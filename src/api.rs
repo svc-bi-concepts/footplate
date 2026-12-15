@@ -14999,11 +14999,17 @@ mod tests {
             let client = yard.client();
             let way = client.place();
             let slow = Duration::from_millis(100);
+            // The wait of the GET that is answered the second time. Its first
+            // try is held and gives up after all of it, so this costs a
+            // second; the retry that answers gets that room because a loaded
+            // machine missed it at 100 ms.
+            let answering = Duration::from_secs(1);
             // Each try that gave up leaves a line, with no edge id: no head
-            // came to carry one.
-            let gave_up = |method: &str, path: &str| {
+            // came to carry one. It names the wait it gave up at, as a
+            // `Duration` prints it.
+            let gave_up = |method: &str, path: &str, timeout: &str| {
                 format!(
-                    "call failed: request=none method={method} path={path} outcome=timeout status=none timeout=100ms"
+                    "call failed: request=none method={method} path={path} outcome=timeout status=none timeout={timeout}"
                 )
             };
             yard.answer("Head", r#"{"result": 4}"#);
@@ -15033,12 +15039,16 @@ mod tests {
             assert_eq!(yard.asked("Head").len(), 2, "{way}");
             assert_eq!(
                 take_said(),
-                [gave_up("GET", "/call/Head"), gave_up("GET", "/call/Head")],
+                [
+                    gave_up("GET", "/call/Head", "100ms"),
+                    gave_up("GET", "/call/Head", "100ms")
+                ],
                 "{way}"
             );
             // A GET that answers the second time shows no error.
             yard.stall_once("/call/Crew");
-            let Ok((status, mut body)) = client.send("GET", "/call/Crew", "", "", Some(slow), true)
+            let Ok((status, mut body)) =
+                client.send("GET", "/call/Crew", "", "", Some(answering), true)
             else {
                 panic!("{way}: the second try failed");
             };
@@ -15048,7 +15058,7 @@ mod tests {
             assert_eq!(bytes, br#"{"result": []}"#, "{way}");
             assert_eq!(yard.asked("Crew").len(), 2, "{way}");
             // The try that gave up said so, though the call went on to answer.
-            assert_eq!(take_said(), [gave_up("GET", "/call/Crew")], "{way}");
+            assert_eq!(take_said(), [gave_up("GET", "/call/Crew", "1s")], "{way}");
             // Anything else is asked once, and says it may have run.
             yard.stall("/call/Mail");
             let Err(err) = client.call_once("Mail", &json!({}), slow) else {
@@ -15071,7 +15081,11 @@ mod tests {
             );
             assert!(!err.to_string().contains("os error"), "{way}: {err}");
             assert_eq!(yard.asked("Mail").len(), 1, "{way}");
-            assert_eq!(take_said(), [gave_up("POST", "/call/Mail")], "{way}");
+            assert_eq!(
+                take_said(),
+                [gave_up("POST", "/call/Mail", "100ms")],
+                "{way}"
+            );
             // A read is a POST too, and changed nothing: it is said to be
             // slow, as a GET is, not to have maybe run. Only a GET is asked
             // again, so it is asked once.
@@ -15095,7 +15109,11 @@ mod tests {
                 "{way}"
             );
             assert_eq!(yard.asked("Flows").len(), 1, "{way}");
-            assert_eq!(take_said(), [gave_up("POST", "/call/Flows")], "{way}");
+            assert_eq!(
+                take_said(),
+                [gave_up("POST", "/call/Flows", "100ms")],
+                "{way}"
+            );
             // A stream whose head never comes is said plainly too.
             yard.stall("/events");
             let before = yard.requests();
@@ -15121,8 +15139,8 @@ mod tests {
             assert_eq!(
                 take_said(),
                 [
-                    gave_up("GET", "/events?after=20"),
-                    gave_up("GET", "/events?after=20")
+                    gave_up("GET", "/events?after=20", "100ms"),
+                    gave_up("GET", "/events?after=20", "100ms")
                 ],
                 "{way}"
             );
