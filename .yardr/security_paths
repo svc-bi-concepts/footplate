@@ -1,0 +1,47 @@
+# The paths a bead's diff may not touch if its reviewer is to report done-safe
+# and the bead is to skip review-security. The store refuses done-safe for a
+# diff that touches one, naming the files, and the reviewer reports done
+# instead. One git pathspec a line, read as a glob from the repository's root:
+# ** crosses directories, * stays in one, and # starts a comment on a line of
+# its own (a # after a path is part of the path). It is read at the tip of
+# main, never from a bead's branch, so a bead cannot loosen the list that
+# holds it; the file is on its own list, so a change to it is reviewed twice.
+# yardr's docs/flows.md, "done-safe and the security paths", has the rules.
+#
+# Left off on purpose: src/window.rs, src/window/**, src/api.rs and
+# src/model.rs, which most beads touch. A risky change there is the reviewer's
+# to name from the meaning list in .yardr/flows/default/review.md.
+
+# Who a request goes to and with whose token; pairing and the sealed link.
+src/yard.rs
+src/pake.rs
+src/e2e.rs
+src/session.rs
+# The system unlock before a weighty card.
+src/unlock.rs
+# What the Linux archive installs: the unlock's polkit action, the menu entry.
+assets/linux/**
+# Processes started, and what they fetch or install.
+src/fetch.rs
+src/setup.rs
+src/notify.rs
+# Files written, and what is kept on disk.
+src/save.rs
+src/settings.rs
+src/draft.rs
+src/log.rs
+# Dependencies and the toolchain.
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+build.rs
+# What builds, signs and ships a release.
+scripts/release*
+scripts/bundle-mac.sh
+scripts/codesign-retry.sh
+packaging/**
+.github/workflows/**
+# What a flow's exec group runs unattended: the hand flow's push and fetch.
+scripts/hand-*
+# What judges a bead: the flows, the roles, the gate and this file.
+.yardr/**

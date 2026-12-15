@@ -19,9 +19,10 @@ Top level: `src/` the program, `build.rs` (the Windows stack size, nothing
 else), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
 `scripts/` release, screenshot, hand-out/back and shell-test helpers,
 `assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
-the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate, and
-`.github/` the Windows jobs (build and test, which the gate does not try, and
-the release's Windows zip), the Linux job (build and test, which the gate
+the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
+in `security_paths`, the paths whose change always has the security review,
+and `.github/` the Windows jobs (build and test, which the gate does not try,
+and the release's Windows zip), the Linux job (build and test, which the gate
 does not try either) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
 packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
