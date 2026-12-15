@@ -1275,6 +1275,11 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_6();
+        // Whether one of the crew is on it, first: what a person opens the
+        // card to ask of the bead before reading it.
+        if let Some(note) = model.crew_note(&card.bead) {
+            out = out.child(super::bead::crew_note_line(&card.bead, &note, palette));
+        }
         // About: what the work is.
         if !detail.body.is_empty() || extra {
             let (lead, more) = body_lead(&detail.body);

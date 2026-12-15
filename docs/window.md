@@ -68,7 +68,10 @@ Accept to the backlog`, `2 Drop closes it`, `to review` for another stage),
 the pick filled, or the first where none is picked; Enter makes only a pick.
 The line for the move's note is drawn under the row once `i` asks for it, or
 while it holds words. A parked bead has no Put aside: putting aside is an
-ask's, and the bead has none. Under an ask's card stand the bead's About (its
+ask's, and the bead has none. Under an ask's card stand, first, the newest
+note a member of the yard's crew wrote on the bead in one faint line (`who:
+its first line · when`; none where no crew member noted it, and a builder's
+or reviewer's session is no crew member), then the bead's About (its
 body as Markdown, folded to its first heading and paragraph, `e` for the
 whole bead with its design doc and the beads it is about) and its Activity
 (its notes newest first on a timeline, each day named once at its left, the
@@ -389,7 +392,9 @@ park for you, or that has a question of yours open on it, ends with no
 moves. A move made leaves the bead open, since it is the bead you are
 reading: its moves go with its row, its route and notes follow the yard's
 events, and the back link still leads to the panel, board, line or No line
-it was opened from. The drawer that opens beside a
+it was opened from. Over its body, a bead's details say in one faint line
+the newest note a member of the yard's crew wrote on it, as a Decide card
+does. The drawer that opens beside a
 conversation shows the bead whole without the moves, since the line there is
 the conversation's; its Open shows the bead full width, with them.
 

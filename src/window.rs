@@ -8102,6 +8102,27 @@ yardr.dev
             "the newest note is not above the first: {newest:?} {first:?}"
         );
         assert!(drawn(cx, "thread bead-a"));
+        // The yardmaster's newest note stands in one line over the About.
+        let crew = bounds_of(cx, "crew note bead-a");
+        assert!(
+            crew.bottom() <= bounds_of(cx, "decide about").top(),
+            "the crew's note is not over the About: {crew:?}"
+        );
+        // On the same open-card path, a builder's note and a user's note
+        // leave no crew line.
+        let mut no_crew: serde_json::Value =
+            serde_json::from_str(&bead_note_pictures(&held, &gone)).unwrap();
+        no_crew["result"]["notes"][0]["author"] = "opus-builders".into();
+        no_crew["result"]["notes"][1]["author"] = "jo".into();
+        let bead = serde_json::from_value::<crate::api::Bead>(no_crew["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.model.as_mut().unwrap().bead_loaded(bead);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(!drawn(cx, "crew note bead-a"));
         // Each picture stands in its 156 by 96 frame, the one the yard
         // holds and the one gone, which says so in its own.
         for hash in [&held, &gone] {
@@ -27282,6 +27303,9 @@ yardr.dev
         assert!(drawn(cx, "bead remark yd-zulu"));
         assert!(drawn(cx, "bead labels yd-zulu"));
         assert!(drawn(cx, "bead asks yd-zulu"));
+        // The yardmaster, one of the crew, noted it: its newest note
+        // stands in one line over the body.
+        assert!(drawn(cx, "crew note yd-zulu"));
         // No session works it, so no worked-by line stands under the id.
         assert!(!drawn(cx, "bead worker yd-zulu"));
         // The asks line links nothing: a click leaves the bead open.

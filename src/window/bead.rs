@@ -3328,8 +3328,13 @@ impl Footplate {
                     .child(ask_words(detail.open_asks)),
             );
         }
-        list =
-            list.child(self.bead_body(select::key(("bead", &detail.bead)), &detail, palette, cx));
+        list = list.child(self.bead_body(
+            select::key(("bead", &detail.bead)),
+            &detail,
+            model.crew_note(&detail.bead),
+            palette,
+            cx,
+        ));
         // The moves are the card's own, from the same read: where the yard
         // parks the bead for the person there is no other trigger, and the
         // line of a yard without the read stands in their place, never
@@ -3356,16 +3361,22 @@ impl Footplate {
             })
     }
 
-    /// One arrival's bead whole: its body, and its notes newest last,
-    /// each with its author and time, a note's files as a mail's.
+    /// One arrival's bead whole: the newest crew member's note in one
+    /// line, its body, and its notes newest last, each with its author and
+    /// time, a note's files as a mail's.
     pub(crate) fn bead_body(
         &self,
         bead_key: u64,
         detail: &ArrivalDetail,
+        crew: Option<model::CrewNote>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mut out = div().flex().flex_col().gap_2();
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(crew.map(|note| crew_note_line(&detail.bead, &note, palette)));
         if !detail.body.is_empty() {
             out = out
                 .child(
@@ -3535,4 +3546,35 @@ impl Footplate {
         }
         out
     }
+}
+
+/// The newest note a crew member wrote on a bead, as one faint line under
+/// the bead's head and over its Decide card's Activity: `who: its first
+/// line · when`, the words cut at the line's end and the time kept, so that
+/// the person sees whether one of the crew is on it, and since when,
+/// without reading the notes.
+pub(crate) fn crew_note_line(bead: &str, note: &model::CrewNote, palette: Palette) -> Div {
+    let when = super::providers::when(&note.at, &chrono::Local::now());
+    let bead = bead.to_string();
+    div()
+        .debug_selector(move || format!("crew note {bead}"))
+        .w_full()
+        .min_w_0()
+        .flex()
+        .text_sm()
+        .text_color(palette.faint)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(format!("{}: {}", note.author, note.line)),
+        )
+        .when(!when.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(format!("\u{a0}\u{b7} {when}")),
+            )
+        })
 }

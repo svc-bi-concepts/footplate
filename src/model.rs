@@ -315,6 +315,40 @@ fn waits_names(remark: &str) -> Option<Vec<&str>> {
     })
 }
 
+/// The newest note one of the crew wrote on a bead: who, its first line
+/// and when (RFC 3339, as the yard gives it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrewNote {
+    pub author: String,
+    pub line: String,
+    pub at: String,
+}
+
+/// The newest note (`kind` `note`) whose author is a member of `crew`, by
+/// its seq and, within one seq, by the order served, with its first line
+/// that holds anything. A note by a group (a builder's or a reviewer's
+/// session) or by a user is none, and nor is one with no words.
+pub fn crew_note(crew: &[CrewMember], notes: &[BeadNote]) -> Option<CrewNote> {
+    let (_, note, line) = notes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == "note" && crew.iter().any(|m| m.name == n.author))
+        .filter_map(|(ix, n)| {
+            let line = plain(&n.text)
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())?
+                .to_string();
+            Some((ix, n, line))
+        })
+        .max_by_key(|(ix, n, _)| (n.seq, *ix))?;
+    Some(CrewNote {
+        author: note.author.clone(),
+        line,
+        at: note.at.clone(),
+    })
+}
+
 /// What a crew member's session does, in the words of `yardr chat`. One at
 /// its harness's login screen reads no mail, however its runtime reads it
 /// (often idle): the yard's words for it, whatever its status.
@@ -3524,6 +3558,13 @@ impl Model {
     /// rows have it.
     pub fn crew_state(&self, name: &str) -> Option<&'static str> {
         self.member(name).map(state_of)
+    }
+
+    /// The newest note a crew member of this yard wrote on a bead whose
+    /// whole the window holds, as the bead and its Decide card say it in
+    /// one line under their head: whether one of the crew is on it.
+    pub fn crew_note(&self, bead: &str) -> Option<CrewNote> {
+        crew_note(&self.crew, &self.beads.get(bead)?.notes)
     }
 
     /// The one of a linked yard with the address, when a peer exposes it.
@@ -18452,6 +18493,50 @@ mod tests {
         assert_eq!(m.crew_state("jo"), None);
         assert_eq!(m.crew_state("clerk@north"), None);
         assert_eq!(m.crew_state("nobody"), None);
+    }
+
+    #[test]
+    fn a_bead_says_the_newest_note_a_crew_member_wrote_and_nothing_without_one() {
+        let crew = vec![
+            member("yardmaster", "running", "working"),
+            member("assembly", "running", "idle"),
+        ];
+        let note = |seq: u64, kind: &str, author: &str, text: &str| BeadNote {
+            seq,
+            kind: kind.into(),
+            author: author.into(),
+            text: text.into(),
+            at: format!("2026-12-15T06:{seq:02}:00Z"),
+            files: vec![],
+        };
+        // A group's (a builder session's) and a user's notes are none.
+        let others = vec![
+            note(1, "note", "opus-builders", "built it"),
+            note(2, "note", "mckean", "did you address?"),
+        ];
+        assert_eq!(crew_note(&crew, &others), None);
+        assert_eq!(crew_note(&[], &others), None);
+        // The newest of the crew's wins, by seq whatever the order served,
+        // with its first line that holds words.
+        let mut notes = others.clone();
+        notes.push(note(
+            9,
+            "note",
+            "yardmaster",
+            "\n  fix sent, build retried  \nmore below",
+        ));
+        notes.push(note(4, "note", "assembly", "landed"));
+        notes.push(note(10, "note", "mckean", "thanks"));
+        notes.push(note(11, "moved", "yardmaster", "to review"));
+        notes.push(note(12, "note", "assembly", " \n "));
+        assert_eq!(
+            crew_note(&crew, &notes),
+            Some(CrewNote {
+                author: "yardmaster".into(),
+                line: "fix sent, build retried".into(),
+                at: "2026-12-15T06:09:00Z".into(),
+            })
+        );
     }
 
     /// A yard whose yardmaster wrote `texts` to jo, with the asks given
