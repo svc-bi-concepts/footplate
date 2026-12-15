@@ -1297,7 +1297,8 @@ Setup, release and tests:
 - Tests live in-file (`mod tests`), run with no yard, no network and
   no screen: the client against `src/fake.rs`, the window on gpui's
   test platform. Fixtures live in `src/fixtures/`. Shell tests are
-  `scripts/test-*.sh`, run directly. Ignored tests needing the net or a
+  `scripts/test-*.sh`, run directly; `scripts/test-gate.sh` is the exception,
+  run by the gate itself. Ignored tests needing the net or a
   real yardr say so where they are defined. A test probes no port of its
   machine that it did not open itself: the usual web view and sandbox
   origin are not asked in a test (`rail::reaches`), since the person's own

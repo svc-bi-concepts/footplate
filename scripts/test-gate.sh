@@ -188,6 +188,19 @@ dependencies_only() {
     [ -n "$(find "$1" -name 'libdep*' | head -n 1)" ] || fail "$2 keeps no build of the dependency"
 }
 
+# The fixture's path dependency lives under the source worktree. Cargo keeps
+# its old target root in dep's dep-info and build output, then relocates it via
+# run/root-output; exclude those expected paths and check the rest of the files
+# Cargo reads for build scripts, depfiles or fingerprints.
+seed_source_absent() {
+    found=$(find "$1" -type f \
+        \( -path '*/build/*/run/*' -o -name '*.d' -o -path '*/.fingerprint/*' \) \
+        -not -path '*/build/dep/*' \
+        -not -name 'dep-*' \
+        -exec grep -lF -- "$2" {} + 2>/dev/null | head -n 1)
+    [ -z "$found" ] || fail "$3 names the source worktree in $found"
+}
+
 n=0
 ok() {
     echo "ok - $1"
@@ -208,7 +221,9 @@ ok "a gate that passes leaves a cache of the dependencies and none of footplate,
 make_tree "$tmp/b"
 add_test "$tmp/b"
 age "$tmp/b"
+seed=$tmp/a
 gate_in b b
+seed_source_absent "$tmp/b/target" "$seed" "a seeded worktree"
 said b "test more::second ... ok" || fail "a seeded worktree ran the cache's tests, not its own"
 said b "Compiling footplate " || fail "a seeded worktree did not compile footplate"
 ! said b "Compiling dep " || fail "a seeded worktree compiled the dependency of the seed again"

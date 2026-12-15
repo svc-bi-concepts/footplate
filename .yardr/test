@@ -78,23 +78,6 @@ if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ] && [ ! -e target/.rustc_inf
         if [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ]; then
             rm -rf target
             if warm_copy "$warm/target" target; then
-                # The copy names the worktree it was built in, in the few
-                # files that hold absolute paths to it; point those at this
-                # one, and put their times back, so the build reads its own
-                # copy and cargo still takes it as fresh.
-                from=$(cat "$warm/from")
-                esc_from=$(printf '%s' "$from" | sed 's/[\\&|]/\\&/g')
-                esc_pwd=$(printf '%s' "$PWD" | sed 's/[\\&|]/\\&/g')
-                # A rewrite that fails leaves a half-pointed copy, which is
-                # worse than none: drop the seed and build from nothing.
-                grep -rl -F "$from" target/debug/build --include=output 2>/dev/null | while IFS= read -r f; do
-                    tmp=$(mktemp)
-                    touch -r "$f" "$tmp"
-                    sed "s|$esc_from|$esc_pwd|g" "$f" > "$tmp.out"
-                    cat "$tmp.out" > "$f"
-                    touch -r "$tmp" "$f"
-                    rm -f "$tmp" "$tmp.out"
-                done || rm -rf target
                 if [ -e target ]; then
                     seeded=1
                 fi
@@ -124,7 +107,7 @@ fi
 # lock is held. A target built here is fresh by its own sources, and nothing is
 # cleaned before it is built. --locked as in the steps below: cargo clean would
 # otherwise write a stale Cargo.lock out and hide it from them. A clean that
-# fails drops the seed, as a failed rewrite does.
+# fails drops the seed.
 # scripts/test-gate.sh holds the gate to all of this.
 if [ -n "$seeded" ]; then
     clean_footplate_everywhere || rm -rf target
@@ -142,6 +125,11 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo clippy --release --locked -- -D warnings
 cargo test --locked
 cargo build --locked
+# The throwaway crates used by scripts/test-gate.sh have no scripts/ directory,
+# so this check does not run the gate's own test recursively inside one.
+if [ -f scripts/test-gate.sh ]; then
+    sh scripts/test-gate.sh
+fi
 # The gate passed: clean footplate out of this worktree's target, and leave the
 # dependencies for the next fresh worktree. Each compile of footplate leaves
 # object files that nothing removes, so a target that keeps them grows with
@@ -156,6 +144,7 @@ if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ]; then
         rm -rf "$warm.tmp" || true
         if mkdir -p "$warm.tmp" 2>/dev/null && warm_copy target "$warm.tmp/target" 2>/dev/null; then
             rm -rf "$warm.tmp/target/debug/incremental" || true
+            # This mark only says the copy is complete. It no longer feeds a path rewrite.
             printf '%s' "$PWD" > "$warm.tmp/from" || true
             if [ -f "$warm.tmp/from" ]; then
                 rm -rf "$warm.old" || true
