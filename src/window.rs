@@ -8557,9 +8557,66 @@ yardr.dev
         );
     }
 
+    /// A window that reaches its yard through the edge lists and reads its
+    /// pages as one on the yard's machine does: the sheet shows the rows,
+    /// and the newest page's head and versions.
     #[gpui::test]
-    fn no_pages_says_how_one_is_published_through_the_edge_too(cx: &mut TestAppContext) {
-        // Through the edge the yard lists none, and answers no error.
+    fn a_hosted_yard_lists_its_pages_and_reads_one_through_the_edge(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION, TOKEN};
+
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        let (page, file) = ("ab".repeat(32), "12".repeat(32));
+        let image = fetch::sha256(&png());
+        far.blob(&image, &png());
+        far.answer("Pages", &page_rows());
+        far.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        let edge = Router::start(&far, SESSION);
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(edge.client_with(TOKEN, SESSION), "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        wait(cx, "the hosted yard's conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        click_on(cx, "pages tile");
+        wait(cx, "the pages listed", |cx| drawn(cx, "page row pg-new"));
+        assert!(drawn(cx, "page row pg-old"));
+        assert!(drawn(cx, "page shared pg-new"));
+        // The newest is read and shown: its head, the files of its current
+        // version with the image, and each version, any of them on a press.
+        wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+        assert!(drawn(cx, "page title"));
+        assert!(drawn(cx, "page for"));
+        assert!(drawn(cx, "page from"));
+        assert!(drawn(cx, &format!("page file {page}")));
+        wait(cx, "the image", |cx| picture(&view, cx, &image) == "here");
+        assert!(drawn(cx, "page pick 2"));
+        click_on(cx, "page pick 1");
+        assert!(drawn(cx, "page version 1"));
+        // All of it crossed the edge, to the yard's device paths.
+        for asked in [
+            "POST /user/call/Pages ".to_string(),
+            "POST /user/call/Bead ".to_string(),
+            format!("GET /user/blobs/{image} "),
+        ] {
+            assert!(!edge.seen(&asked).is_empty(), "{asked}");
+        }
+        assert_eq!(far.asked("Pages")[0]["viewer"], "jo");
+    }
+
+    #[gpui::test]
+    fn no_pages_says_how_one_is_published(cx: &mut TestAppContext) {
+        // A yard with none for the window's user answers no error.
         let yard = Yard::start();
         yard.answer("Pages", r#"{"result": []}"#);
         let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);

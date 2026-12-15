@@ -10,8 +10,10 @@
 //! never opens one for another, mints no token and signs no URL. Anywhere
 //! else Open stands disabled with the line that says how to make it open.
 //! A version's images draw as a note's do, and its other files open for
-//! download as a note's do. Through the edge the yard lists no pages, and
-//! the list says it has none.
+//! download as a note's do. A window that reaches its yard through the edge
+//! lists and reads pages as one on the yard's machine does: the yard serves
+//! a paired device the pages its user may read, with their versions and
+//! files.
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
@@ -35,7 +37,7 @@ use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 
-/// What an empty list says, through the edge too, where the yard lists none.
+/// What an empty list says.
 pub(crate) const EMPTY: &str = "No pages yet. An agent publishes one with yardr page publish.";
 
 /// The help line under Open: a browser that never had the view's cookie is

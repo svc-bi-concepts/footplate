@@ -1267,8 +1267,8 @@ Each row is the page's title over its version, who published it and when, and
 `shared` at its right where the page is shared with the yard's users. The
 first is shown beside the list, and a press on another shows that one. With no
 page the list says "No pages yet. An agent publishes one with yardr page
-publish.", and so does every window that reaches its yard through the edge:
-no page crosses the edge, and the yard lists none there.
+publish.". A window that reaches its yard through the edge lists and reads
+pages as one on the yard's machine does.
 
 The page beside the list is its title, whom it is for, `shared` where it is,
 and the bead that published it, which opens on the yard's web view. Under that

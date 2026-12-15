@@ -5994,8 +5994,9 @@ impl Client {
     }
 
     /// The published pages `viewer` may read, newest publication first, as
-    /// the yard lists them. Over the network the yard serves the device's
-    /// own user whatever is named; through the edge it lists none.
+    /// the yard lists them. Over the network, through the edge too, the yard
+    /// serves the device's own user and refuses a `viewer` that names
+    /// another.
     pub fn pages(&self, viewer: &str) -> Result<Vec<PageRow>> {
         self.answer("Pages", json!({ "viewer": viewer }))
     }
