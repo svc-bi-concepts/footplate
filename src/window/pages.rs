@@ -25,6 +25,13 @@
 //! disabled with the line that says how to make it open. On a Mac held
 //! back, a sentence says why; a window not the operator's has no browser
 //! way to the page there, and the sentence says that instead of Open.
+//! A page whose row carries a `host` (its own address under the edge,
+//! which the yard gives its operator alone) opens there instead, at
+//! `https://<host>/`, whatever the view and the WebKit build are: Open
+//! goes to it with no gate and no line, and a page drawn in the web view
+//! has Open in browser beside whom it is for. The browser asks for the
+//! edge's login the first time, as for a preview. A row with no `host`
+//! (a reader the page is shared with, a yard on no edge) opens as above.
 //! A version's images draw as a note's do, and its other files open for
 //! download as a note's do. A window that reaches its yard through the edge
 //! lists and reads pages as one on the yard's machine does: the yard serves
@@ -267,6 +274,18 @@ pub(crate) fn open_gate(view_as: Option<&str>, me: &str) -> Result<(), String> {
         )),
         who if who == me => Ok(()),
         who => Err(format!("Open this as {who} in the yard's view")),
+    }
+}
+
+/// The browser's address of a page at its `host` under the edge: None for
+/// a row with none, and for one that is not a plain host name, so that a
+/// row can name no path, port, user or scheme.
+pub(crate) fn host_url(host: Option<&str>) -> Option<String> {
+    let host = host?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    match !host.is_empty() && host.chars().all(plain) {
+        true => Some(format!("https://{host}/")),
+        false => None,
     }
 }
 
@@ -644,6 +663,15 @@ impl Footplate {
     pub(crate) fn page_open_url(&self, hash: &str) -> Option<String> {
         self.page_gate()?.ok()?;
         Address::parse_view(&self.view_base()?).ok()?.page_url(hash)
+    }
+
+    /// The address of the page `id` at its host under the edge, where its
+    /// row has one.
+    pub(crate) fn page_host_url(&self, id: &str) -> Option<String> {
+        match &self.pages.list {
+            Listed::Rows(rows) => host_url(rows.iter().find(|row| row.id == id)?.host.as_deref()),
+            _ => None,
+        }
     }
 
     /// Sends what the note box holds as a comment on the page shown: one
@@ -1205,7 +1233,7 @@ impl Footplate {
             for file in &note.files {
                 files = files.child(match model::is_page(file) && file.not_taken.is_empty() {
                     true => self
-                        .page_open_row(file, &engine, palette)
+                        .page_open_row(file, &engine, self.page_host_url(&page.id), palette)
                         .into_any_element(),
                     false => self
                         .picture(file, false, false, palette, cx)
@@ -1314,6 +1342,17 @@ impl Footplate {
                     .flex_none()
                     .child(for_words(originator)),
             );
+        // The page at its host, where its row has one: the line is cut at
+        // its end, so it stands second, before what may be cut.
+        if let Some(url) = host_url(row.and_then(|row| row.host.as_deref())) {
+            let open = self.means.open.clone();
+            about = about.child("·").child(
+                div().flex_none().child(
+                    kit_link("page open in browser".to_string(), "Open in browser")
+                        .on_click(move |_, _, cx| (open)(&url, cx)),
+                ),
+            );
+        }
         if row.is_some_and(|row| row.shared) {
             about = about.child("·").child(div().flex_none().child("shared"));
         }
@@ -1779,10 +1818,19 @@ impl Footplate {
     /// On a Mac whose WebKit build is not proved the sentence that says so
     /// stands over it; for a window not the operator's that sentence stands
     /// alone, since such a window has no way to the page in a browser.
-    fn page_open_row(&self, file: &BlobRef, engine: &Engine, palette: Palette) -> Div {
+    ///
+    /// Where the page's row has a host (`host`, its address), Open goes
+    /// there, with neither line nor sentence: the view is not needed.
+    fn page_open_row(
+        &self,
+        file: &BlobRef,
+        engine: &Engine,
+        host: Option<String>,
+        palette: Palette,
+    ) -> Div {
         let hash = file.hash.clone();
         let build = match engine {
-            Engine::Held(build) => Some(build.as_str()),
+            Engine::Held(build) if host.is_none() => Some(build.as_str()),
             _ => None,
         };
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
@@ -1800,8 +1848,11 @@ impl Footplate {
                         .child(no_fallback(build)),
                 );
         }
-        let gate = self.page_gate();
-        let url = self.page_open_url(&hash);
+        let gate = match host {
+            Some(_) => None,
+            None => self.page_gate(),
+        };
+        let url = host.or_else(|| self.page_open_url(&hash));
         let open = self.means.open.clone();
         let line = match &gate {
             Some(Ok(())) => Some(FIRST_TIME.to_string()),
@@ -1930,6 +1981,26 @@ mod tests {
         assert_eq!(open_gate(None, "jo"), start);
         // A window that knows no user of its own opens nothing.
         assert!(open_gate(Some("jo"), "").is_err());
+    }
+
+    #[test]
+    fn a_page_s_host_is_its_address_and_nothing_else() {
+        assert_eq!(
+            host_url(Some("p-41.yardr.page")),
+            Some("https://p-41.yardr.page/".to_string())
+        );
+        // No host, an empty one, and anything that is no plain host name.
+        for host in [
+            None,
+            Some(""),
+            Some("p-41.yardr.page/x"),
+            Some("evil.example@p-41.yardr.page"),
+            Some("p-41.yardr.page:8443"),
+            Some("javascript:alert(1)"),
+            Some("p-41 .yardr.page"),
+        ] {
+            assert_eq!(host_url(host), None, "{host:?}");
+        }
     }
 
     #[test]

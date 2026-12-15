@@ -8329,6 +8329,14 @@ yardr.dev
         .to_string()
     }
 
+    /// `page_rows` as a yard answers its operator on an edge: the newer
+    /// page with its host, the older with none.
+    fn page_rows_hosted() -> String {
+        let mut rows: serde_json::Value = serde_json::from_str(&page_rows()).unwrap();
+        rows["result"][1]["host"] = json!("p-41.yardr.page");
+        rows.to_string()
+    }
+
     /// The window on `yard`, the yard's view at `base`, with the Pages sheet
     /// open and its list and first page read.
     fn pages_open<'a>(
@@ -8535,7 +8543,9 @@ yardr.dev
     }
 
     #[gpui::test]
-    fn a_page_opens_for_no_one_but_the_view_s_own_user(cx: &mut TestAppContext) {
+    fn a_page_open_uses_its_host_or_requires_the_view_user(cx: &mut TestAppContext) {
+        let mut hosted_test = cx.clone();
+        let mut held_back_test = cx.clone();
         let yard = Yard::start();
         let (page, file) = ("ab".repeat(32), "12".repeat(32));
         let image = fetch::sha256(&png());
@@ -8591,6 +8601,56 @@ yardr.dev
             page_gate(&view, cx) == Some(start.clone())
         });
         held(&view, cx, &start);
+        let address = "https://p-41.yardr.page/".to_string();
+        let hosted_yard = || {
+            let yard = Yard::start();
+            yard.blob(&image, &png());
+            yard.blob(&page, PAGE_HTML);
+            yard.answer("Pages", &page_rows_hosted());
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "pg-new",
+                &page_bead(&page, &image, &file, &[]),
+            );
+            yard
+        };
+        // A row with a host opens there even when the local view cannot open
+        // the yard's page for the named user. The older shared row has none.
+        {
+            let yard = hosted_yard();
+            let (view, cx) = pages_open(&yard, &view_acting_as(Some("mckean")), &mut hosted_test);
+            wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+            let as_other = Err("Open this as mckean in the yard's view".to_string());
+            wait(cx, "the view's health", |cx| {
+                page_gate(&view, cx) == Some(as_other.clone())
+            });
+            let opened = opened_pages(&view, cx);
+            assert!(drawn(cx, &format!("page open {page}")));
+            assert!(!drawn(cx, &format!("page held {page}")));
+            assert!(!drawn(cx, &format!("page first time {page}")));
+            click_on(cx, &format!("page open {page}"));
+            cx.run_until_parked();
+            assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+            assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
+        }
+        // A Mac held back, for a window not the operator's.
+        {
+            let yard = hosted_yard();
+            a_yard_of_jo(&yard);
+            yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+            let held: Rc<dyn Fn() -> pages::Engine> =
+                Rc::new(|| pages::Engine::Held("20622.1.3".to_string()));
+            let (view, cx) = pages_drawn_by(&yard, held, &mut held_back_test);
+            wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+            assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()));
+            let opened = opened_pages(&view, cx);
+            assert!(!drawn(cx, &format!("page no fallback {page}")));
+            assert!(!drawn(cx, &format!("page held back {page}")));
+            click_on(cx, &format!("page open {page}"));
+            cx.run_until_parked();
+            assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+        }
     }
 
     #[gpui::test]
@@ -8794,6 +8854,7 @@ yardr.dev
     /// stopped draws again on Reload.
     #[gpui::test]
     fn a_proved_mac_draws_the_page_in_the_web_view(cx: &mut TestAppContext) {
+        let mut hosted_test = cx.clone();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let page = fetch::sha256(PAGE_HTML);
@@ -8858,9 +8919,12 @@ yardr.dev
         let head = bounds_of(cx, "page head");
         assert_eq!(head.size.height, px(pages::PAGE_HEAD));
         assert!(bounds_of(cx, "page foot").origin.y >= at.origin.y + at.size.height);
-        // No browser Open, and no help for one: the page is here.
+        // No browser Open, and no help for one: the page is here. A row
+        // with no host has no address to open either.
         assert!(!drawn(cx, &format!("page open {page}")));
         assert!(!drawn(cx, &format!("page first time {page}")));
+        assert!(!drawn(cx, "page open in browser"));
+        assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-new")), None);
         // The folds open upward and the page shrinks for them.
         assert!(!drawn(cx, "page comment 9"));
         click_on(cx, "page comments");
@@ -8936,6 +9000,32 @@ yardr.dev
         // The yard left takes the view away.
         view.update(cx, |this, cx| this.leave_yard("another yard", true, cx));
         assert_eq!(seen.dropped.get(), 4);
+
+        // An edge host is offered beside the page and opens from the system
+        // browser; the older shared row has no address.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows_hosted());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        let (web, _) = proved_web();
+        let (view, cx) = pages_drawn_by(&yard, web, &mut hosted_test);
+        wait(cx, "the hosted page drawn", |cx| drawn(cx, "page web"));
+        assert!(drawn(cx, "page open in browser"));
+        let opened = opened_pages(&view, cx);
+        let address = "https://p-41.yardr.page/".to_string();
+        click_on(cx, "page open in browser");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+        assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
     }
 
     /// A page's request to open an address stands in the head, outside the

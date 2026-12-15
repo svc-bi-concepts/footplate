@@ -449,12 +449,18 @@ fn shot_layout(look: u8) -> Vec<u8> {
 
 /// The list the Pages shots read: the newest first once the window sorts
 /// it, as a yard might send it in any order.
-fn shot_page_rows() -> String {
+fn shot_page_rows(state: &str) -> String {
+    // Through the edge the yard gives its operator each page's host.
+    let host = match state {
+        "pages-edge" => json!("p-41.yardr.page"),
+        _ => serde_json::Value::Null,
+    };
     json!({"result": [
         {"id": "pg-release", "title": "Release notes, 0.12", "originator": "jo", "version": 1,
          "published_at": "2026-11-20T09:30:00Z", "author": "assembly"},
         {"id": "pg-weekly", "title": "Weekly summary", "originator": "jo", "version": 2,
-         "published_at": "2026-12-10T16:05:00Z", "author": "yardmaster", "shared": true},
+         "published_at": "2026-12-10T16:05:00Z", "author": "yardmaster", "shared": true,
+         "host": host},
         {"id": "pg-mockup", "title": "Settings mockup", "originator": "jo", "version": 3,
          "published_at": "2026-12-04T11:12:00Z", "author": "muse-builders"}
     ]})
@@ -2640,11 +2646,12 @@ fn populate(yard: &Yard, state: &str) {
     // The Pages shots: two pages, the newer shared and shown, with two
     // versions (the current one a page, an image and a file) and a comment.
     // The view is taken as acting as jo, or as another user where Open is
-    // held (`pages::shot_view_as`).
+    // held (`pages::shot_view_as`). Through the edge the shown page has its
+    // host, where Open goes.
     if matches!(state, "pages" | "pages-held" | "pages-edge") {
         yard.blob(IMAGE_HASH, IMAGE);
         yard.blob(&crate::fetch::sha256(SCRIPT_TEST), SCRIPT_TEST);
-        yard.answer("Pages", &shot_page_rows());
+        yard.answer("Pages", &shot_page_rows(state));
         yard.answer_for("Bead", "bead", "pg-weekly", &shot_page());
     }
     match state {

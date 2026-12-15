@@ -2743,7 +2743,8 @@ pub struct BeadNote {
 
 /// A published page as `Pages` lists it: the page bead's handle and title,
 /// who it is for, its current version and when and by whom that was
-/// published, and whether it is shared with the yard's users. The page
+/// published, whether it is shared with the yard's users, and its host at
+/// the edge where it has one. The page
 /// itself, its versions and comments, is the page bead ([`Client::page`]).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct PageRow {
@@ -2763,6 +2764,11 @@ pub struct PageRow {
     pub author: String,
     #[serde(default)]
     pub shared: bool,
+    /// The page's own host under the edge (`p-<id>.yardr.page`), where the
+    /// yard is connected to one: the yard gives it to its operator alone, and
+    /// none to a user who reads the page because it is shared.
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 /// One bead whole: body, stage, labels, notes and its asks.

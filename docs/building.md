@@ -456,7 +456,8 @@ versions, the current one's page with Open, its image and its file, and a
 comment under them; the view taken as acting as the window's user) and
 `pages-held` (the same with the view taken as acting as another user, so that
 Open stands disabled with its line), `pages-edge` (the same yard reached
-through the stand-in edge); on a Mac whose WebKit is proved the current
+through the stand-in edge, its shown page with a host, where Open goes, or
+Open in browser beside whom it is for where the page is drawn); on a Mac whose WebKit is proved the current
 version of the three is yd-hqz1's script test, drawn running in the pane's
 web view,
 `stopped` (the head with a stopped
