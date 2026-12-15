@@ -285,9 +285,6 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
 }
 
 #[cfg(target_os = "macos")]
-// A release build reaches them once the Pages pane draws a page (F3); until
-// then only the debug build's proof does.
-#[cfg_attr(not(debug_assertions), allow(unused_imports))]
 pub use mac::{WebView, this_mac};
 
 #[cfg(target_os = "macos")]
@@ -709,11 +706,31 @@ mod mac {
         /// Hides the view while a layer of the window's stands over its
         /// rectangle, and shows it after: a native view stands above
         /// everything gpui draws. Hiding is not unloading.
-        // The Pages pane's (F3 of footplate-yk75), which hides it under a
-        // gpui layer.
-        #[allow(dead_code)]
         pub fn hide(&self, hidden: bool) {
             self.view.setHidden(hidden);
+        }
+
+        /// Gives the keyboard back to the window's own view, where the page
+        /// holds it: a click on the page gave it the page, and a press
+        /// outside it is the person's to take back.
+        pub fn keys_back(&self) {
+            let Some(window) = self.view.window() else {
+                return;
+            };
+            let in_page = window
+                .firstResponder()
+                .and_then(|first| first.downcast::<NSView>().ok())
+                .is_some_and(|first| first.isDescendantOf(&self.view));
+            if in_page {
+                window.makeFirstResponder(Some(&self.parent));
+            }
+        }
+
+        /// What the view tells, as it tells it: the caller waits on this in
+        /// place of asking `told` at each frame. One receiver of the view's
+        /// own, so that what one reads the other does not.
+        pub fn events(&self) -> async_channel::Receiver<(Instant, Event)> {
+            self.events.clone()
         }
 
         /// What the view has told since it was last asked, each with when:

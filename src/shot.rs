@@ -242,6 +242,7 @@ pub const STATES: &[&str] = &[
     "yard-telemetry",
     "pages",
     "pages-held",
+    "pages-edge",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -475,7 +476,7 @@ fn shot_page() -> String {
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
              "at": "2026-12-10T16:05:00Z", "files": [
-                html(&"ab".repeat(32), 18400),
+                html(&crate::fetch::sha256(SCRIPT_TEST), SCRIPT_TEST.len() as u64),
                 {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
                 {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
              ]}
@@ -483,6 +484,11 @@ fn shot_page() -> String {
     }})
     .to_string()
 }
+
+/// The current version's page in the Pages states: yd-hqz1's script test,
+/// a kept page whose script says what its host lets it do, which draws in
+/// the web view on a Mac whose WebKit is proved.
+const SCRIPT_TEST: &[u8] = include_bytes!("fixtures/script-test.html");
 
 /// The image in the `page`, `mail`, `image` and `image-menu` states, and its
 /// hash: the yard serves the bytes, and the note or the mail names them.
@@ -1666,7 +1672,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             std::process::exit(1);
         }
     };
-    if matches!(state, "signedout" | "screen-hosted") {
+    if matches!(state, "signedout" | "screen-hosted" | "pages-edge") {
         // The window opens south through the edge, as the sign-in-again
         // test has it: the session stands in its file, and the edge
         // knows it until it is revoked there. Signedout's is revoked,
@@ -2635,8 +2641,9 @@ fn populate(yard: &Yard, state: &str) {
     // versions (the current one a page, an image and a file) and a comment.
     // The view is taken as acting as jo, or as another user where Open is
     // held (`pages::shot_view_as`).
-    if matches!(state, "pages" | "pages-held") {
+    if matches!(state, "pages" | "pages-held" | "pages-edge") {
         yard.blob(IMAGE_HASH, IMAGE);
+        yard.blob(&crate::fetch::sha256(SCRIPT_TEST), SCRIPT_TEST);
         yard.answer("Pages", &shot_page_rows());
         yard.answer_for("Bead", "bead", "pg-weekly", &shot_page());
     }
@@ -2666,6 +2673,7 @@ fn populate(yard: &Yard, state: &str) {
         | "far"
         | "pages"
         | "pages-held"
+        | "pages-edge"
         | "settings"
         | "settings-appearance"
         | "settings-yards"
@@ -7132,6 +7140,7 @@ mod tests {
                 | "far"
                 | "pages"
                 | "pages-held"
+                | "pages-edge"
                 | "settings"
                 | "settings-appearance"
                 | "settings-yards"
@@ -8996,7 +9005,7 @@ mod tests {
                 assert!(far.path().join("yard-far.token").is_file(), "{state}");
             }
 
-            for state in ["signedout", "screen-hosted"] {
+            for state in ["signedout", "screen-hosted", "pages-edge"] {
                 let hosted = tempfile::tempdir().unwrap();
                 let file = hosted.path().join("settings.json");
                 keep_hosted_settings(&file, "https://edge.example.net", look, state);

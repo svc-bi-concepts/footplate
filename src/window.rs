@@ -64,7 +64,7 @@ use firstrun::{FirstRun, Means};
 pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
-    NO_LINE_CONTEXT, SWITCH_CONTEXT,
+    NO_LINE_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
@@ -146,6 +146,13 @@ actions!(
         EditGroup,
         NewRoute,
         InviteTeammate,
+        PageOlder,
+        PageNewer,
+        PageComments,
+        PageFiles,
+        PageOpenAsked,
+        PageDismissAsked,
+        PageReload,
         Copy
     ]
 );
@@ -169,7 +176,7 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
     crate::theme::kit_ensure(cx);
-    for context in [CONTEXT, NO_LINE_CONTEXT, AGENTS_CONTEXT] {
+    for context in [CONTEXT, NO_LINE_CONTEXT, AGENTS_CONTEXT, PAGES_CONTEXT] {
         cx.bind_keys([
             KeyBinding::new("tab", Next, Some(context)),
             KeyBinding::new("shift-tab", Previous, Some(context)),
@@ -263,6 +270,17 @@ pub fn bind_keys(cx: &mut App) {
         key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
         // New route… on Routing.
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
+    ]);
+    // The Pages sheet's own, where the note box does not take the letters.
+    cx.bind_keys([
+        KeyBinding::new("[", PageOlder, Some(PAGES_CONTEXT)),
+        KeyBinding::new("]", PageNewer, Some(PAGES_CONTEXT)),
+        KeyBinding::new("c", PageComments, Some(PAGES_CONTEXT)),
+        KeyBinding::new("f", PageFiles, Some(PAGES_CONTEXT)),
+        KeyBinding::new("o", PageOpenAsked, Some(PAGES_CONTEXT)),
+        KeyBinding::new("x", PageDismissAsked, Some(PAGES_CONTEXT)),
+        KeyBinding::new("r", PageReload, Some(PAGES_CONTEXT)),
+        KeyBinding::new("?", ShowKeys, Some(PAGES_CONTEXT)),
     ]);
     cx.bind_keys([
         KeyBinding::new("up", ChoiceUp, Some(SWITCH_CONTEXT)),
@@ -1598,6 +1616,9 @@ impl Render for Footplate {
         // The Pages sheet's note box, where a shot opened the sheet with no
         // window at hand.
         self.pages_box(window, cx);
+        // The page's web view follows the pane: hidden under a layer or
+        // another sheet, taken away for another page or version.
+        self.sync_page_view(cx);
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -1633,6 +1654,15 @@ impl Render for Footplate {
                 CONTEXT
             }
             _ if self.agents_shown() => AGENTS_CONTEXT,
+            // The Pages sheet's web view has its own keys, but for its note
+            // box. Elsewhere its pane keeps the keys it had before the view.
+            _ if self.pages_shown()
+                && matches!((self.means.web)(), pages::Engine::Proved(_))
+                && !(self.pages.comment.as_ref())
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window)) =>
+            {
+                PAGES_CONTEXT
+            }
             // The settings stand there too, with fields of their own.
             _ if self.sheet_open() => CONTEXT,
             // Nor are they for the window with an image over it: the
@@ -1707,6 +1737,16 @@ impl Render for Footplate {
         let root = div()
             .key_context(context)
             .track_focus(&self.focus)
+            // A press anywhere gpui draws takes the keys back from a page's
+            // web view, which a press in the page gave them to.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
+            .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
+            .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
+            .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
+            .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
+            .on_action(cx.listener(|this, _: &PageOpenAsked, _, cx| this.open_asked(cx)))
+            .on_action(cx.listener(|this, _: &PageDismissAsked, _, cx| this.dismiss_asked(cx)))
+            .on_action(cx.listener(|this, _: &PageReload, _, cx| this.reload_page(cx)))
             .on_action(cx.listener(|this, _: &Next, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &Previous, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &NextMode, window, cx| this.step_mode(1, window, cx)))
@@ -8336,6 +8376,15 @@ yardr.dev
         let base = view_acting_as(Some("jo"));
         let (view, cx) = pages_open(&yard, &base, cx);
         assert!(view.read_with(cx, |v, _| v.pages_shown()));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            KeysView::PagesFallback
+        );
+        // Without the in-window web view, the old pane has no comment or
+        // file folds. Its keys stay as they were before the web view.
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("c f");
+        assert!(view.read_with(cx, |v, _| { !v.pages.comments_open && !v.pages.files_open }));
         // The list is the yard's, newest first, asked for the window's user;
         // the shared page says so.
         let ids = view.read_with(cx, |v, _| match &v.pages.list {
@@ -8634,6 +8683,504 @@ yardr.dev
             assert!(!edge.seen(&asked).is_empty(), "{asked}");
         }
         assert_eq!(far.asked("Pages")[0]["viewer"], "jo");
+    }
+
+    /// What a stand-in for the system's web view was asked: the documents
+    /// it was made with, where it stands, whether it is hidden, how often
+    /// it gave the keys back, how many were taken away, and the way to
+    /// tell the window what the last one made tells.
+    #[derive(Default)]
+    struct WebSeen {
+        made: RefCell<Vec<Vec<u8>>>,
+        at: Cell<Option<crate::webview::Rect>>,
+        hidden: Cell<bool>,
+        keys_back: Cell<usize>,
+        dropped: Cell<usize>,
+        tell: RefCell<Vec<async_channel::Sender<(std::time::Instant, crate::webview::Event)>>>,
+    }
+
+    struct WebStandIn(
+        Rc<WebSeen>,
+        async_channel::Receiver<(std::time::Instant, crate::webview::Event)>,
+    );
+
+    impl pages::Drawn for WebStandIn {
+        fn place(&self, rect: crate::webview::Rect) {
+            self.0.at.set(Some(rect));
+        }
+        fn hide(&self, hidden: bool) {
+            self.0.hidden.set(hidden);
+        }
+        fn keys_back(&self) {
+            self.0.keys_back.set(self.0.keys_back.get() + 1);
+        }
+        fn events(&self) -> async_channel::Receiver<(std::time::Instant, crate::webview::Event)> {
+            self.1.clone()
+        }
+    }
+
+    impl Drop for WebStandIn {
+        fn drop(&mut self) {
+            self.0.dropped.set(self.0.dropped.get() + 1);
+        }
+    }
+
+    impl WebSeen {
+        fn tell(&self, event: crate::webview::Event) {
+            let tell = self
+                .tell
+                .borrow()
+                .last()
+                .cloned()
+                .expect("a web view stands");
+            tell.try_send((std::time::Instant::now(), event)).unwrap();
+        }
+
+        fn tell_at(&self, view: usize, event: crate::webview::Event) {
+            let tell = self
+                .tell
+                .borrow()
+                .get(view)
+                .cloned()
+                .expect("that web view stood");
+            tell.try_send((std::time::Instant::now(), event)).unwrap();
+        }
+    }
+
+    /// An engine of a Mac whose WebKit is proved, whose web views are
+    /// stand-ins that report to what it hands back.
+    fn proved_web() -> (Rc<dyn Fn() -> pages::Engine>, Rc<WebSeen>) {
+        let seen = Rc::new(WebSeen::default());
+        let made = seen.clone();
+        let draws: pages::Draws = Rc::new(move |_, rect, document| {
+            let (tell, events) = async_channel::unbounded();
+            made.made.borrow_mut().push(document);
+            made.at.set(Some(rect));
+            made.tell.borrow_mut().push(tell);
+            Ok(Box::new(WebStandIn(made.clone(), events)) as Box<dyn pages::Drawn>)
+        });
+        (Rc::new(move || pages::Engine::Proved(draws.clone())), seen)
+    }
+
+    /// The window on `yard`, which answers as a yard of jo's, with `web`
+    /// as what draws a page, and the Pages sheet open and listed.
+    fn pages_drawn_by<'a>(
+        yard: &Yard,
+        web: Rc<dyn Fn() -> pages::Engine>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        yard.answer("Conversation", r#"{"result": []}"#);
+        let (view, cx) = opened(yard, &[], cx);
+        view.update(cx, |v, _| v.means.web = web);
+        wait(cx, "the yard read", |cx| {
+            view.read_with(cx, |v, _| v.model.is_some() && v.down.is_none())
+        });
+        click_on(cx, "pages tile");
+        wait(cx, "the pages listed", |cx| {
+            view.read_with(cx, |v, _| matches!(v.pages.list, pages::Listed::Rows(_)))
+        });
+        (view, cx)
+    }
+
+    /// The page's HTML, as the yard keeps it under its hash.
+    const PAGE_HTML: &[u8] =
+        b"<!doctype html><p id=row>ok</p><script>row.textContent='ran'</script>";
+
+    /// On a Mac whose WebKit is proved the page draws in the web view,
+    /// from its bytes, between a head that holds the versions and a foot
+    /// that folds the comments and files; the view is hidden under a layer
+    /// and another sheet without being taken away, another version is
+    /// another view, a press outside takes the keys back, and a page that
+    /// stopped draws again on Reload.
+    #[gpui::test]
+    fn a_proved_mac_draws_the_page_in_the_web_view(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        let mut same_page_versions: serde_json::Value =
+            serde_json::from_str(&page_bead(&page, &image, &file, &[(9, "Looks right.")])).unwrap();
+        let notes = same_page_versions["result"]["notes"]
+            .as_array_mut()
+            .unwrap();
+        let mut repeated = notes[1].clone();
+        repeated["seq"] = json!(6);
+        repeated["text"] = json!("same page, another version");
+        notes.insert(2, repeated);
+        yard.answer_for("Bead", "bead", "pg-new", &same_page_versions.to_string());
+        let (web, seen) = proved_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        // The page's bytes, read as any file is, are the one document.
+        assert_eq!(seen.made.borrow().as_slice(), [PAGE_HTML.to_vec()]);
+        assert!(
+            yard.blobs_asked().contains(&page),
+            "{:?}",
+            yard.blobs_asked()
+        );
+        // It stands where its element was laid out, shown.
+        let at = bounds_of(cx, "page web");
+        let rect = seen.at.get().expect("placed");
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (
+                f64::from(f32::from(at.origin.x)),
+                f64::from(f32::from(at.origin.y)),
+                f64::from(f32::from(at.size.width)),
+                f64::from(f32::from(at.size.height)),
+            )
+        );
+        assert!(!seen.hidden.get());
+        // The head: title over whom it is for, the versions as buttons, the
+        // current picked. The foot: the folds, the note box, the keys.
+        for part in [
+            "page head",
+            "page title",
+            "page about",
+            "page for",
+            "page from",
+            "page version button 1",
+            "page version button 2",
+            "page version button 3",
+            "page foot",
+            "page comments",
+            "page files",
+            "page comment box",
+            "page keys",
+            "page key c",
+            "page key [ ]",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let head = bounds_of(cx, "page head");
+        assert_eq!(head.size.height, px(pages::PAGE_HEAD));
+        assert!(bounds_of(cx, "page foot").origin.y >= at.origin.y + at.size.height);
+        // No browser Open, and no help for one: the page is here.
+        assert!(!drawn(cx, &format!("page open {page}")));
+        assert!(!drawn(cx, &format!("page first time {page}")));
+        // The folds open upward and the page shrinks for them.
+        assert!(!drawn(cx, "page comment 9"));
+        click_on(cx, "page comments");
+        assert!(drawn(cx, "page comment 9"));
+        assert!(bounds_of(cx, "page web").size.height < at.size.height);
+        view.update_in(cx, |_, window, cx| window.focus(&cx.focus_handle(), cx));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("c");
+        assert!(!drawn(cx, "page comment 9"));
+        cx.simulate_keystrokes("f");
+        wait(cx, "the version's files", |cx| drawn(cx, "page files open"));
+        assert!(drawn(cx, &format!("image open {image}")));
+        cx.simulate_keystrokes("f");
+        assert!(!drawn(cx, "page files open"));
+        // A press anywhere outside the page takes the keys back from it.
+        let before = seen.keys_back.get();
+        click_on(cx, "page title");
+        assert!(seen.keys_back.get() > before);
+        // A layer over the window hides the page, and so does another
+        // sheet; neither takes it away.
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        assert!(seen.hidden.get());
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        assert!(!seen.hidden.get());
+        view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+        cx.run_until_parked();
+        assert!(seen.hidden.get());
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        assert!(drawn(cx, "page web"));
+        assert!(!seen.hidden.get());
+        assert_eq!((seen.made.borrow().len(), seen.dropped.get()), (1, 0));
+        // Another version is another view even when the bytes are the same.
+        cx.simulate_keystrokes("[");
+        wait(cx, "the same bytes in a fresh version view", |_cx| {
+            seen.made.borrow().len() == 2 && seen.dropped.get() == 1
+        });
+        assert!(drawn(cx, "page web"));
+        assert_eq!(seen.made.borrow()[0], seen.made.borrow()[1]);
+        // A version whose page the yard no longer has says so in its place.
+        cx.simulate_keystrokes("[");
+        wait(cx, "the first version's page", |cx| {
+            drawn(cx, "page bytes failed")
+        });
+        assert_eq!(seen.dropped.get(), 2);
+        assert!(!drawn(cx, "page web"));
+        click_on(cx, "page version button 3");
+        wait(cx, "the page drawn again", |cx| drawn(cx, "page web"));
+        assert_eq!(seen.made.borrow().len(), 3);
+        // A page that stopped stands as stopped, hidden, until Reload draws
+        // it in a new view.
+        seen.tell(crate::webview::Event::Stopped);
+        wait(cx, "the page stopped", |cx| drawn(cx, "page stopped"));
+        assert!(seen.hidden.get());
+        assert!(!drawn(cx, "page web"));
+        assert!(drawn(cx, "page key r"));
+        click_on(cx, "page reload");
+        wait(cx, "the page drawn after Reload", |cx| {
+            drawn(cx, "page web")
+        });
+        assert_eq!((seen.made.borrow().len(), seen.dropped.get()), (4, 3));
+        assert!(!seen.hidden.get());
+        // A queued event from the old view cannot affect its reload, even
+        // though the page, version and bytes are the same.
+        seen.tell_at(
+            2,
+            crate::webview::Event::Asked("https://example.com/stale".into()),
+        );
+        cx.run_until_parked();
+        assert!(!drawn(cx, "page asked"));
+        assert!(view.read_with(cx, |v, _| v.pages.asked.is_none()));
+        // The yard left takes the view away.
+        view.update(cx, |this, cx| this.leave_yard("another yard", true, cx));
+        assert_eq!(seen.dropped.get(), 4);
+    }
+
+    /// A page's request to open an address stands in the head, outside the
+    /// page; Open in browser takes no press, by click or key, until the
+    /// address has stood a second, and then hands the browser that address
+    /// once. A later request replaces it and stands its own second; Dismiss
+    /// opens nothing.
+    #[gpui::test]
+    fn open_in_browser_opens_the_shown_address_once_after_its_second(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        let (web, seen) = proved_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        let later = Rc::new(Cell::new(Duration::ZERO));
+        let start = std::time::Instant::now();
+        view.update(cx, |v, _| {
+            let later = later.clone();
+            v.means.now = Rc::new(move || start + later.get());
+        });
+        let opened = opened_pages(&view, cx);
+        assert!(!drawn(cx, "page asked"));
+        seen.tell(crate::webview::Event::Asked(
+            "https://example.com/a?b=1".into(),
+        ));
+        wait(cx, "the address asked for", |cx| drawn(cx, "page asked"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.pages.asked.clone().map(|(a, _)| a)),
+            Some("https://example.com/a?b=1".to_string())
+        );
+        assert!(drawn(cx, "page key o") && drawn(cx, "page key x"));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        // Before its second neither the button nor the key opens it.
+        later.set(Duration::from_millis(999));
+        click_on(cx, "page asked open");
+        cx.simulate_keystrokes("o");
+        cx.run_until_parked();
+        assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
+        assert!(drawn(cx, "page asked"));
+        // At its second the press opens it, once, and the line goes.
+        later.set(Duration::from_secs(1));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().as_slice(), ["https://example.com/a?b=1"]);
+        assert!(!drawn(cx, "page asked"));
+        click_on(cx, "page title");
+        cx.simulate_keystrokes("o");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().len(), 1);
+        // A later request replaces an earlier one, and stands its own
+        // second: a page cannot swap the address under a press.
+        seen.tell(crate::webview::Event::Asked("https://example.com/c".into()));
+        wait(cx, "the first", |cx| drawn(cx, "page asked"));
+        later.set(Duration::from_millis(1800));
+        seen.tell(crate::webview::Event::Asked("mailto:jo@example.com".into()));
+        wait(cx, "the second", |cx| {
+            view.read_with(cx, |v, _| v.pages.asked.clone().map(|(a, _)| a))
+                == Some("mailto:jo@example.com".to_string())
+        });
+        later.set(Duration::from_millis(2300));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().len(), 1);
+        // Dismiss takes it away unopened.
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("x");
+        assert!(!drawn(cx, "page asked"));
+        later.set(Duration::from_secs(10));
+        cx.simulate_keystrokes("o");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().as_slice(), ["https://example.com/a?b=1"]);
+        seen.tell(crate::webview::Event::Asked("https://example.com/d".into()));
+        wait(cx, "another", |cx| drawn(cx, "page asked"));
+        click_on(cx, "page asked dismiss");
+        assert!(!drawn(cx, "page asked"));
+        assert_eq!(opened.borrow().len(), 1);
+        // An address asked for under another sheet gets a full second once
+        // the head is visible again, however long the sheet stood over it.
+        later.set(Duration::ZERO);
+        seen.tell(crate::webview::Event::Asked("https://example.com/e".into()));
+        wait(cx, "the address under the page head", |cx| {
+            drawn(cx, "page asked")
+        });
+        view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+        cx.run_until_parked();
+        later.set(Duration::from_secs(10));
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        wait(cx, "the address shown again", |cx| drawn(cx, "page asked"));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().len(), 1);
+        later.set(Duration::from_secs(11));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().as_slice(),
+            ["https://example.com/a?b=1", "https://example.com/e"]
+        );
+    }
+
+    /// At the window's floor the pane is at its narrowest, and the head
+    /// stays one row of its 52: the title and the line under it cut, and
+    /// the newest versions that fit stand with "older…", which opens every
+    /// version in the foot. A wide pane holds six.
+    #[gpui::test]
+    fn the_page_head_holds_in_its_52_at_the_narrowest_pane(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        yard.blob(&page, PAGE_HTML);
+        let html = json!({"hash": page, "type": "text/html; charset=utf-8", "bytes": 70, "name": "index.html"});
+        let notes: Vec<_> = (1..=8)
+            .map(|n| {
+                json!({"seq": n, "kind": "note", "author": "yardmaster", "text": format!("cut {n}"),
+                            "at": "2026-12-01T09:30:00Z", "files": [html.clone()]})
+            })
+            .collect();
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &json!({"result": {"id": "pg-new",
+                "title": "The quarterly plan for every depot of the yard, with its figures and the notes on each",
+                "notes": notes, "page_from": "bead-src"}})
+            .to_string(),
+        );
+        let (web, _seen) = proved_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        for (wide, high) in [(WINDOW_MIN, WINDOW_MIN_H), (1280., 800.)] {
+            cx.simulate_resize(gpui::size(px(wide), px(high)));
+            wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+            let (pane, rem) = cx.update(|window, _| {
+                let rem = f32::from(window.rem_size());
+                (metrics::pane_width(window.viewport_size().width, rem), rem)
+            });
+            let (fit, older) = pages::head_versions(pane, rem, 8);
+            let head = bounds_of(cx, "page head");
+            assert_eq!(head.size.height, px(pages::PAGE_HEAD), "{wide}");
+            for part in ["page title", "page about", "page versions", "page older"] {
+                let at = bounds_of(cx, part);
+                assert!(
+                    at.origin.x >= head.origin.x
+                        && at.origin.y >= head.origin.y
+                        && at.origin.x + at.size.width <= head.origin.x + head.size.width
+                        && at.origin.y + at.size.height <= head.origin.y + head.size.height,
+                    "{part} at {wide}: {at:?} outside {head:?}"
+                );
+            }
+            // The title stands left of the versions, on one line.
+            let (title, buttons) = (bounds_of(cx, "page title"), bounds_of(cx, "page versions"));
+            assert!(
+                title.origin.x + title.size.width <= buttons.origin.x,
+                "{wide}"
+            );
+            assert!(older, "{wide}");
+            let shown: Vec<usize> = (1..=8)
+                .filter(|n| drawn(cx, &format!("page version button {n}")))
+                .collect();
+            assert_eq!(shown, ((9 - fit)..=8).collect::<Vec<_>>(), "{wide}");
+            if wide == WINDOW_MIN {
+                assert_eq!(pane, 290.);
+                assert!(fit < pages::VERSIONS_SHOWN);
+            } else {
+                assert_eq!(fit, pages::VERSIONS_SHOWN);
+            }
+        }
+        // "older…" opens every version in the foot, any picked on a press.
+        click_on(cx, "page older");
+        assert!(drawn(cx, "page versions open"));
+        click_on(cx, "page pick 6");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(6));
+        // `[` and `]` step through them.
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("[ [");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(4));
+        cx.simulate_keystrokes("]");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(5));
+    }
+
+    /// On a Mac whose WebKit build is not proved, the pane is as before,
+    /// with the sentence that says why over Open for the yard's operator;
+    /// a window not the operator's has no browser way to the page, and its
+    /// pane says so in Open's place.
+    #[gpui::test]
+    fn a_mac_held_back_says_why_and_a_reader_has_no_browser_way(cx: &mut TestAppContext) {
+        for operator in ["jo", "mckean"] {
+            let mut test = cx.clone();
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            yard.answer(
+                "Settings",
+                &json!({"result": {"operator": operator}}).to_string(),
+            );
+            let (page, file) = ("ab".repeat(32), "12".repeat(32));
+            let image = fetch::sha256(&png());
+            yard.blob(&image, &png());
+            yard.answer("Pages", &page_rows());
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "pg-new",
+                &page_bead(&page, &image, &file, &[]),
+            );
+            let held: Rc<dyn Fn() -> pages::Engine> =
+                Rc::new(|| pages::Engine::Held("20622.1.3".to_string()));
+            let (view, cx) = pages_drawn_by(&yard, held, &mut test);
+            wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+            assert_eq!(
+                view.read_with(cx, |v, _| v.keys_view()),
+                KeysView::PagesFallback
+            );
+            assert!(!drawn(cx, "page web"));
+            let me = view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator());
+            assert_eq!(me, operator == "jo");
+            match me {
+                true => {
+                    assert!(drawn(cx, &format!("page held back {page}")));
+                    assert!(drawn(cx, &format!("page open {page}")));
+                    assert!(!drawn(cx, &format!("page no fallback {page}")));
+                }
+                false => {
+                    assert!(drawn(cx, &format!("page no fallback {page}")));
+                    assert!(!drawn(cx, &format!("page open {page}")));
+                    assert!(!drawn(cx, &format!("page held back {page}")));
+                }
+            }
+        }
+        assert!(pages::held_back("20622.1.3").starts_with(
+            "This Mac's WebKit (20622.1.3) has not yet been checked to keep a page off the network, so the page opens in your browser."
+        ));
+        assert!(
+            pages::no_fallback("20622.1.3")
+                .contains("only the yard's operator can open a page in a browser")
+        );
     }
 
     #[gpui::test]

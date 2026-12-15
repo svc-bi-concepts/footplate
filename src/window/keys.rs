@@ -46,6 +46,13 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 /// address fields take text.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
+/// Where the Pages sheet draws in the proved web view, with the note box
+/// unfocused: `[` and `]` show the previous and next version; `c` and `f`
+/// open and shut the comments and the version's files; `o` opens a page's
+/// requested address after a second, `x` dismisses it, and `r` reloads a
+/// stopped page. With the focus in the note box the keys are its text.
+pub(crate) const PAGES_CONTEXT: &str = "FootplatePages";
+
 /// Where Decide shows its read-only history lists: only their own keys act
 /// there, not the keys of the waiting card that remains selected underneath.
 pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";
@@ -72,6 +79,12 @@ pub(crate) enum KeysView {
     /// operator pages add their own keys; Connection has fields, so its
     /// key context is the window's usual one.
     Agents,
+    /// The Pages sheet where its page draws in the web view: versions,
+    /// foot folds and what it asked to open.
+    Pages,
+    /// The Pages sheet where it keeps the browser pane it had before the
+    /// web view: only the window's keys act.
+    PagesFallback,
     Conversation,
     Card,
     Waiting,
@@ -99,6 +112,8 @@ impl KeysView {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
             KeysView::Agents => "Yard",
+            KeysView::Pages => "Pages",
+            KeysView::PagesFallback => "Pages",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
@@ -162,6 +177,19 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             ("esc".into(), "back to what was open".into()),
         ],
+        KeysView::Pages => vec![
+            ("[ · ]".into(), "the version before, after".into()),
+            ("c".into(), "opens or shuts the comments".into()),
+            ("f".into(), "opens or shuts the version's words and files".into()),
+            (
+                "o".into(),
+                "opens what the page asked to, in the browser, a second after it asked".into(),
+            ),
+            ("x".into(), "dismisses what the page asked to open".into()),
+            ("r".into(), "draws a page that stopped again".into()),
+            ("esc".into(), "back to what was open".into()),
+        ],
+        KeysView::PagesFallback => vec![("esc".into(), "back to what was open".into())],
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
             ("shift+enter".into(), "breaks the line".into()),
@@ -362,6 +390,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             KeysView::Switcher
             | KeysView::Settings
             | KeysView::Agents
+            | KeysView::Pages
+            | KeysView::PagesFallback
             | KeysView::Away
             | KeysView::Moves
             | KeysView::DecideHistory => {}

@@ -124,6 +124,11 @@ pub struct Means {
     /// The folder a picture is saved into: the person's Downloads, none
     /// where this machine names no place for one.
     pub downloads: Option<PathBuf>,
+    /// What draws a kept page in the Pages pane here: the system's web
+    /// view where its build is proved, else why not. Asked when the pane
+    /// draws, since the Mac's answer loads WebKit; a test has none, as
+    /// Linux, unless it stands one in.
+    pub web: Rc<dyn Fn() -> super::pages::Engine>,
 }
 
 impl Means {
@@ -193,6 +198,13 @@ impl Means {
             downloads: crate::save::downloads_here(),
             #[cfg(test)]
             downloads: None,
+            #[cfg(not(test))]
+            web: {
+                let here: Rc<std::cell::OnceCell<super::pages::Engine>> = Rc::default();
+                Rc::new(move || here.get_or_init(super::pages::engine_here).clone())
+            },
+            #[cfg(test)]
+            web: Rc::new(|| super::pages::Engine::None),
         }
     }
 }

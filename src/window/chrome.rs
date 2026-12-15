@@ -1745,7 +1745,7 @@ impl Footplate {
                         // The Pages sheet over the yardmaster's
                         // conversation, as a press on its item leaves it:
                         // its note box is made as the frame is drawn.
-                        Ok("pages" | "pages-held") => {
+                        Ok("pages" | "pages-held" | "pages-edge") => {
                             self.pages.open = true;
                             self.read_pages(cx);
                             self.ask_view_as(cx);
@@ -5344,6 +5344,12 @@ impl Footplate {
         }
         if self.agents_shown() {
             return KeysView::Agents;
+        }
+        if self.pages_shown() {
+            return match (self.means.web)() {
+                super::pages::Engine::Proved(_) => KeysView::Pages,
+                _ => KeysView::PagesFallback,
+            };
         }
         if self.image_open.is_some()
             || self.screen_open.is_some()

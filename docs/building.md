@@ -455,7 +455,10 @@ shot's yardr saying both services are installed),
 versions, the current one's page with Open, its image and its file, and a
 comment under them; the view taken as acting as the window's user) and
 `pages-held` (the same with the view taken as acting as another user, so that
-Open stands disabled with its line),
+Open stands disabled with its line), `pages-edge` (the same yard reached
+through the stand-in edge); on a Mac whose WebKit is proved the current
+version of the three is yd-hqz1's script test, drawn running in the pane's
+web view,
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and

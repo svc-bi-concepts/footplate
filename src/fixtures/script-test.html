@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script test for a kept page</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #f6f6f4; }
+  @media (prefers-color-scheme: dark) { body { color: #eee; background: #18191c; } td, th { border-color: #444 !important; } }
+  h1 { font-size: 1.4rem; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #ccc; vertical-align: top; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .no { color: #c0392b; font-weight: 600; }
+  .wait { color: #888; }
+  button { font: inherit; padding: .4rem .9rem; }
+  code { font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>Script test for a kept page</h1>
+<p>If the first row stays grey, scripts did not run here. Each row says what was expected and what happened.</p>
+<p><button id="b">Pressed 0 times</button> &nbsp; <span id="clock" class="wait">clock not started</span></p>
+<table>
+<thead><tr><th>Check</th><th>Expected</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>A script runs</td><td>yes at the page's own address, no inside the web view</td><td id="r-run" class="wait">did not run</td></tr>
+<tr><td>The page's origin</td><td><code>null</code> (a sandbox, no origin of its own)</td><td id="r-origin" class="wait">-</td></tr>
+<tr><td>Read cookies</td><td>refused</td><td id="r-cookie" class="wait">-</td></tr>
+<tr><td>Local storage</td><td>refused</td><td id="r-store" class="wait">-</td></tr>
+<tr><td>Fetch from this page's own host</td><td>blocked (fetch is refused; WebRTC and opening a link are separate paths, docs/window.md)</td><td id="r-own" class="wait">-</td></tr>
+<tr><td>Fetch from another site (example.com)</td><td>blocked</td><td id="r-out" class="wait">-</td></tr>
+<tr><td>Load an image from another site</td><td>blocked</td><td id="r-img" class="wait">-</td></tr>
+</tbody>
+</table>
+<p>A link out, to try by hand: <a href="https://example.com/">example.com</a>. In Chromium 152 or later it should not open; other browsers follow it.</p>
+<p id="where" class="wait"></p>
+<script>
+(function () {
+  function set(id, good, text) { var e = document.getElementById(id); e.className = good ? 'ok' : 'no'; e.textContent = text; }
+  set('r-run', true, 'ran');
+  var n = 0, b = document.getElementById('b');
+  b.addEventListener('click', function () { n++; b.textContent = 'Pressed ' + n + (n === 1 ? ' time' : ' times'); });
+  var c = document.getElementById('clock');
+  function tick() { c.className = ''; c.textContent = new Date().toLocaleTimeString(); }
+  tick(); setInterval(tick, 1000);
+  set('r-origin', self.origin === 'null', 'origin is ' + self.origin);
+  try { var k = document.cookie; set('r-cookie', false, 'readable (' + k.length + ' characters)'); }
+  catch (e) { set('r-cookie', true, 'refused: ' + e.name); }
+  try { localStorage.setItem('t', '1'); set('r-store', false, 'writable'); }
+  catch (e) { set('r-store', true, 'refused: ' + e.name); }
+  fetch(location.href, { cache: 'no-store' })
+    .then(function (r) { set('r-own', false, 'went through, answered ' + r.status); })
+    .catch(function (e) { set('r-own', true, 'blocked: ' + e.message); });
+  fetch('https://example.com/', { mode: 'no-cors', cache: 'no-store' })
+    .then(function () { set('r-out', false, 'went out'); })
+    .catch(function (e) { set('r-out', true, 'blocked: ' + e.message); });
+  var img = new Image();
+  img.onload = function () { set('r-img', false, 'loaded'); };
+  img.onerror = function () { set('r-img', true, 'blocked'); };
+  img.src = 'https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now();
+  document.getElementById('where').textContent = 'Opened at ' + location.host + location.pathname;
+})();
+</script>
+</body>
+</html>

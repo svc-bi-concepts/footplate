@@ -492,8 +492,29 @@ The window, its state and the yard:
     files `bead.rs`'s `picture` draws as a note's, its `page_from` by
     `bead_url`, its comments (`comments`: notes with none) and the note box,
     a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
-    (`send_comment`). A version's page opens by `page_url` on the web view
-    only where `open_gate` lets it: the view's `/health` `view.as`
+    (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
+    `webview::PROVED_WEBKIT`, `engine_here`), `page_drawn` draws the version's
+    page in the web view (design footplate-yk75, 3.5): the head
+    (`PAGE_HEAD`, the versions as buttons, as many as `head_versions` fits,
+    "older…" past them), the line of an address the page asked to open
+    (`Pages::asked`; Open in browser by `open_asked` once `webview::ask_ready`,
+    the one call of `Means::open` for it; `dismiss_asked`), the page
+    (`page_web`, a canvas whose prepaint makes the view through the engine's
+    `Draws` from the bytes `read_page_bytes` read, and places it at each
+    frame), "The page stopped." with Reload (`reload_page`), and the foot
+    (`page_foot`: the comments and the version's files folded, the note box,
+    the keys of `keys::PAGES_CONTEXT`). The view is a `Drawn` (the Mac's
+    `WebView`, or a test's stand-in) in `Pages::web`, keyed by the page, its
+    version note and the file hash (`ViewKey`), so equal bytes in another
+    version still start a fresh view; its instance token rejects queued
+    events from a dropped view. `sync_page_view` keeps it at each frame's
+    start: hidden under a layer (`page_layer`) or another sheet, and heard
+    from; an address's second starts while its line is visible and restarts
+    if that line is hidden. Any press gpui sees gives the keys back
+    (`page_keys_back`). Elsewhere a
+    version's page opens by `page_url` on the web view
+    only where `open_gate` lets it, under `held_back` on a Mac off the list,
+    or not at all for a window not the operator's there (`no_fallback`): the view's `/health` `view.as`
     (`api::Address::view_as`, asked by `ask_view_as` through `rail.rs`'s
     `acts_as`, which no test asks of the usual view) is the window's own
     user; else Open stands disabled with the line that says why. The rules
@@ -1083,7 +1104,8 @@ Platform surface:
   panel, no fullscreen, no download), what it tells (`Event`, with when,
   `told`), and `this_mac`, the macOS version and the WebKit framework's
   `CFBundleVersion`. It names no gpui type. Kept by its caller, never in a
-  global; nothing draws it in Pages yet (F3). A debug build adds what the
+  global: the Pages pane holds it (`pages.rs`), and `keys_back` and
+  `events` are what it asks of it besides `place` and `hide`. A debug build adds what the
   proof needs (`evaluate`, `hover_at`, `click_at`, `snapshot`,
   `window_number`, `proxy`).
 - `src/cage_proof.rs` (debug builds on a Mac only): the page cage's proof,

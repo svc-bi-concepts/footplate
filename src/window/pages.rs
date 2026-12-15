@@ -4,38 +4,61 @@
 //! are its versions, oldest first, and its notes with none its comments,
 //! which the note box under it adds to by `AddNote`, with no files.
 //!
-//! A version's page opens in the browser on the yard's web view, and only
-//! where the view acts as the window's own user (`view.as` of its
-//! `/health`): the view serves a page to that user alone, and footplate
-//! never opens one for another, mints no token and signs no URL. Anywhere
-//! else Open stands disabled with the line that says how to make it open.
+//! On a Mac whose WebKit build the page cage was proved on
+//! (`webview::PROVED_WEBKIT`), the version's page draws in the pane in the
+//! system's web view, scripts running, held to the cage (design
+//! footplate-yk75, section 3.5): the head holds the versions as buttons,
+//! the page fills the pane, and the foot holds the comments and the
+//! version's words and files, folded. The page is the version's bytes,
+//! read from the yard as any file is, so it draws the same on the yard's
+//! machine and through the edge. A native view stands over whatever gpui
+//! draws in its rectangle, so it is hidden (not unloaded) while a layer of
+//! the window's or another sheet stands. A page that asks to open an
+//! address is refused, and the head says so with Open in browser, which
+//! takes a press only once the address has stood a second.
+//!
+//! Elsewhere (Linux, Windows, a Mac whose build is not proved) a version's
+//! page opens in the browser on the yard's web view, and only where the
+//! view acts as the window's own user (`view.as` of its `/health`): the
+//! view serves a page to that user alone, and footplate never opens one for
+//! another, mints no token and signs no URL. Anywhere else Open stands
+//! disabled with the line that says how to make it open. On a Mac held
+//! back, a sentence says why; a window not the operator's has no browser
+//! way to the page there, and the sentence says that instead of Open.
 //! A version's images draw as a note's do, and its other files open for
 //! download as a note's do. A window that reaches its yard through the edge
 //! lists and reads pages as one on the yard's machine does: the yard serves
 //! a paired device the pages its user may read, with their versions and
 //! files.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    rems,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Enter, InputEvent, TextareaState},
     tooltip::Tooltip,
 };
 
 use super::Footplate;
+use super::agents::key_bar_fitted;
+use super::ask::move_button;
 use super::chrome::row_shell;
-use super::metrics::{RAIL_LABEL, RAIL_TILE};
+use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
 use super::providers::{PANE_HEAD, meta_line, quiet};
 use super::ui::{kit_link, set_textarea_value, textarea as kit_textarea};
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
+use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
 
 /// What an empty list says.
 pub(crate) const EMPTY: &str = "No pages yet. An agent publishes one with yardr page publish.";
@@ -48,6 +71,188 @@ pub(crate) const FIRST_TIME: &str = "The first time, open the address yardr web 
 /// What a page the yard does not answer for the window's user says: one
 /// private to another is missing to them, as one that is not there.
 pub(crate) const MISSING: &str = "This page is missing.";
+
+/// What stands in the web view's place when WebKit ended the page's
+/// process: a page that ran away, or a crash. Reload draws it again.
+pub(crate) const STOPPED: &str = "The page stopped.";
+
+/// What a version's page file says where the yard no longer has it.
+pub(crate) const PAGE_GONE: &str = "The yard no longer has this version's page.";
+
+/// The page head of a page drawn in the web view, in pixels: docs/look.md's
+/// page head, which holds the title over the line of whom it is for, and
+/// the versions at its right.
+pub(crate) const PAGE_HEAD: f32 = 52.;
+
+/// The most versions the head holds as buttons, the newest; past them
+/// "older…" opens every version in the foot.
+pub(crate) const VERSIONS_SHOWN: usize = 6;
+
+/// A version's button in the head, "older…", the gap between them, the
+/// least the title keeps beside them, and what the head's sides and its
+/// gap take, in pixels at the usual text size.
+pub(crate) const VERSION_BUTTON: f32 = 32.;
+pub(crate) const OLDER_BUTTON: f32 = 60.;
+const VERSION_GAP: f32 = 4.;
+pub(crate) const TITLE_LEAST: f32 = 96.;
+const HEAD_SIDES: f32 = 2. * 24. + 12.;
+
+/// The most an opened fold of the foot takes before it scrolls: the page
+/// keeps the rest of the pane.
+const FOOT_OPEN: f32 = 220.;
+
+/// How many of a page's `count` versions the head holds as buttons in a
+/// pane `pane` pixels wide at the text size `rem`, the newest, and whether
+/// "older…" stands after them: at most `VERSIONS_SHOWN`, and fewer where
+/// the title would keep less than `TITLE_LEAST` beside them, but never
+/// none of a page that has one. The title and the line under it truncate
+/// in what the buttons leave, so the head stays one row in its 52.
+pub(crate) fn head_versions(pane: f32, rem: f32, count: usize) -> (usize, bool) {
+    let scale = rem / 16.;
+    let room = pane - (HEAD_SIDES + TITLE_LEAST) * scale;
+    let need = |n: usize, older: bool| {
+        let buttons = n as f32 * VERSION_BUTTON + n.saturating_sub(1) as f32 * VERSION_GAP;
+        let older = match older {
+            true => VERSION_GAP + OLDER_BUTTON,
+            false => 0.,
+        };
+        (buttons + older) * scale
+    };
+    let most = count.min(VERSIONS_SHOWN);
+    (1..=most)
+        .rev()
+        .map(|n| (n, n < count))
+        .find(|&(n, older)| need(n, older) <= room)
+        .unwrap_or((most.min(1), count > 1))
+}
+
+/// The sentence over Open on a Mac whose WebKit build is not proved, for
+/// the yard's operator: the page goes to the browser, as before.
+pub(crate) fn held_back(build: &str) -> String {
+    format!(
+        "This Mac's WebKit ({build}) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it."
+    )
+}
+
+/// The sentence in Open's place on such a Mac for a window that is not
+/// the operator's: the yard gives a page's browser address to its operator
+/// alone, so nothing here shows the page until that build is proved.
+pub(crate) fn no_fallback(build: &str) -> String {
+    format!(
+        "This Mac's WebKit ({build}) has not yet been checked to keep a page off the network, and only the yard's operator can open a page in a browser, so it cannot be shown here until a footplate update adds it."
+    )
+}
+
+/// The fold of the version's words and files in the foot: what it holds.
+pub(crate) fn files_words(n: usize, words: bool, files: usize) -> String {
+    match words {
+        true => format!("v{n}'s words · its files ({files})"),
+        false => format!("v{n}'s files ({files})"),
+    }
+}
+
+/// A page drawn in the system's web view, as the pane keeps it: the Mac's
+/// `webview::WebView`, or a test's stand-in. Dropping it takes it out of
+/// the window.
+pub trait Drawn {
+    /// Stands it at `rect`, in the window's points: each frame, where its
+    /// element was laid out.
+    fn place(&self, rect: Rect);
+    /// Hides it, or shows it again. Hiding is not unloading.
+    fn hide(&self, hidden: bool);
+    /// Gives the keyboard back to the window, where the page holds it.
+    fn keys_back(&self);
+    /// What it tells (an address asked for, the page stopped), as it tells it.
+    fn events(&self) -> async_channel::Receiver<(Instant, Event)>;
+}
+
+/// Makes a page's web view over the window at a rectangle, loading the
+/// document: in a sentence, why it could not.
+pub type Draws = Rc<dyn Fn(&mut Window, Rect, Vec<u8>) -> Result<Box<dyn Drawn>, String>>;
+
+/// What draws a kept page in the Pages pane on this machine.
+#[derive(Clone)]
+pub enum Engine {
+    /// The system's web view, proved to hold the cage: made by this.
+    Proved(Draws),
+    /// A Mac whose WebKit build (named) is not proved: the page goes to
+    /// the browser, as where there is none.
+    Held(String),
+    /// No web view here: Linux and Windows.
+    #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+    None,
+}
+
+/// This machine's: on a Mac its macOS and WebKit build against
+/// `PROVED_WEBKIT`, elsewhere none.
+#[cfg_attr(test, allow(dead_code))]
+pub fn engine_here() -> Engine {
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::HasWindowHandle as _;
+        let (macos, webkit) = crate::webview::this_mac();
+        match crate::webview::web_view_allowed(&macos, &webkit) {
+            true => Engine::Proved(Rc::new(|window, rect, document| {
+                let handle = window.window_handle().map_err(|err| err.to_string())?;
+                let view = crate::webview::WebView::new(
+                    handle.as_raw(),
+                    rect,
+                    crate::webview::Cage::PAGE,
+                    document,
+                )?;
+                Ok(Box::new(view) as Box<dyn Drawn>)
+            })),
+            false => Engine::Held(webkit),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    Engine::None
+}
+
+#[cfg(target_os = "macos")]
+impl Drawn for crate::webview::WebView {
+    fn place(&self, rect: Rect) {
+        crate::webview::WebView::place(self, rect)
+    }
+    fn hide(&self, hidden: bool) {
+        crate::webview::WebView::hide(self, hidden)
+    }
+    fn keys_back(&self) {
+        crate::webview::WebView::keys_back(self)
+    }
+    fn events(&self) -> async_channel::Receiver<(Instant, Event)> {
+        crate::webview::WebView::events(self)
+    }
+}
+
+/// The page drawn in the web view: another version or page is another view,
+/// even where its file has the same bytes, so nothing carries from one to
+/// the next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ViewKey {
+    page: String,
+    note: u64,
+    hash: String,
+}
+
+pub(crate) struct Live {
+    key: ViewKey,
+    /// Distinguishes a reload of the same version from its earlier view, so
+    /// a queued event from the old view cannot reach the new one.
+    instance: Rc<()>,
+    /// The view, or why it could not be made or loaded.
+    pub(crate) view: Result<Box<dyn Drawn>, String>,
+    /// What it tells is waited on.
+    heard: bool,
+}
+
+/// A version's page file, as read for the web view.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Bytes {
+    Asking,
+    Here(Rc<Vec<u8>>),
+    Failed(String),
+}
 
 /// Whether a page opens in the browser from the view that acts as
 /// `view_as` (`view.as` of its `/health`; None where there is no view or
@@ -159,6 +364,24 @@ pub(crate) struct Pages {
     pub(crate) sending: bool,
     /// Why the last comment did not go, with its words still in the box.
     pub(crate) said: Option<String>,
+    /// The page file shown in the web view, by its hash, as it was read.
+    pub(crate) bytes: Option<(String, Bytes)>,
+    /// The web view, where one stands: shared with the element that places
+    /// it at each frame.
+    pub(crate) web: Rc<RefCell<Option<Live>>>,
+    /// The web view stands hidden this frame: a layer or another sheet is
+    /// over it, or the page stopped.
+    pub(crate) hidden: bool,
+    /// The address the page last asked to open, and when the head came to
+    /// show it; none while the head is hidden.
+    pub(crate) asked: Option<(String, Option<Instant>)>,
+    /// WebKit ended the page's process.
+    pub(crate) stopped: bool,
+    /// The foot's folds: the comments, the version's words and files, and
+    /// every version ("older…").
+    pub(crate) comments_open: bool,
+    pub(crate) files_open: bool,
+    pub(crate) versions_open: bool,
 }
 
 impl Footplate {
@@ -462,6 +685,256 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The page file of the version shown, where it has one the yard took.
+    fn page_file(&self) -> Option<(ViewKey, BlobRef)> {
+        let page = self.page_read()?;
+        let (_, note) = self.version_shown(page)?;
+        let file = note
+            .files
+            .iter()
+            .find(|file| model::is_page(file) && file.not_taken.is_empty())
+            .cloned()?;
+        Some((
+            ViewKey {
+                page: page.id.clone(),
+                note: note.seq,
+                hash: file.hash.clone(),
+            },
+            file,
+        ))
+    }
+
+    /// Whether a layer of the window's stands where the page would draw:
+    /// a native view stands over everything gpui draws in its rectangle,
+    /// so the page is hidden under any of them.
+    fn page_layer(&self) -> bool {
+        self.switching.is_some()
+            || self.image_open.is_some()
+            || self.picture_menu.is_some()
+            || self.open_picture_menu.is_some()
+            || self.screen_open.is_some()
+            || self.show_keys
+            || self.about.is_some()
+            || self.feedback.is_some()
+            || self.providers_menu.is_some()
+            || self.open_menu.is_some()
+    }
+
+    /// Keeps the web view in step with the pane, at the start of each
+    /// frame: a page or version other than the one it draws takes it away,
+    /// the version's page file is read where it was not, and the view is
+    /// hidden while the sheet is not shown, a layer stands over it or the
+    /// page stopped, and shown again after. What a view tells is waited on
+    /// from when it stands.
+    pub(crate) fn sync_page_view(&mut self, cx: &mut Context<Self>) {
+        if !matches!((self.means.web)(), Engine::Proved(_)) {
+            return;
+        }
+        let chosen = self.page_file().map(|(key, _)| key);
+        let live = (self.pages.web.borrow().as_ref()).map(|live| live.key.clone());
+        if live.is_some() && live != chosen {
+            self.drop_page_view();
+        }
+        if let Some(hash) = chosen.as_ref().map(|key| key.hash.clone())
+            && self.pages.bytes.as_ref().is_none_or(|(at, _)| at != &hash)
+        {
+            self.read_page_bytes(hash, cx);
+        }
+        // The address must stand in the visible head for a second. A page
+        // may ask while a sheet or layer hides that head; start the hold
+        // when it comes back, and restart it when visibility is interrupted.
+        let head_visible = self.pages_shown() && !self.page_layer();
+        let mut start_hold = false;
+        if let Some((_, since)) = &mut self.pages.asked {
+            if head_visible {
+                if since.is_none() {
+                    *since = Some((self.means.now)());
+                    start_hold = true;
+                }
+            } else {
+                *since = None;
+            }
+        }
+        if start_hold {
+            self.page_asked_timer(cx);
+        }
+        self.pages.hidden = !self.pages_shown() || self.page_layer() || self.pages.stopped;
+        let mut web = self.pages.web.borrow_mut();
+        let Some(live) = web.as_mut() else {
+            return;
+        };
+        let Ok(view) = &live.view else {
+            return;
+        };
+        view.hide(self.pages.hidden);
+        if !live.heard {
+            live.heard = true;
+            let (events, key, instance) = (view.events(), live.key.clone(), live.instance.clone());
+            cx.spawn(async move |this, cx| {
+                while let Ok((_, event)) = events.recv().await {
+                    let told =
+                        this.update(cx, |this, cx| this.page_told(&key, &instance, event, cx));
+                    if told.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Takes the web view away, with what its page asked and whether it
+    /// stopped.
+    fn drop_page_view(&mut self) {
+        self.pages.web.borrow_mut().take();
+        self.pages.asked = None;
+        self.pages.stopped = false;
+    }
+
+    /// Reads the page file `hash` for the web view, as any file is read.
+    fn read_page_bytes(&mut self, hash: String, cx: &mut Context<Self>) {
+        self.pages.bytes = Some((hash.clone(), Bytes::Asking));
+        let asked = hash.clone();
+        self.ask(
+            cx,
+            move |client, _| client.blob(&asked),
+            move |this, answer, cx| {
+                if this.pages.bytes.as_ref().is_none_or(|(at, _)| at != &hash) {
+                    return;
+                }
+                let bytes = match answer {
+                    Ok(Some(bytes)) => Bytes::Here(Rc::new(bytes)),
+                    Ok(None) => Bytes::Failed(PAGE_GONE.to_string()),
+                    Err(err) => Bytes::Failed(err.to_string()),
+                };
+                this.pages.bytes = Some((hash, bytes));
+                cx.notify();
+            },
+        );
+    }
+
+    /// What the web view for `key` told, where that page and version still
+    /// stand: an address the page asked to open stands in the head from
+    /// now, replacing any before it, and the button that opens it takes a
+    /// press once it has stood `ASK_HOLD`; the page stopped; or the cage
+    /// could not be set up, and nothing was loaded.
+    fn page_told(
+        &mut self,
+        key: &ViewKey,
+        instance: &Rc<()>,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) {
+        let head_visible = self.pages_shown() && !self.page_layer();
+        let now = (self.means.now)();
+        let mut web = self.pages.web.borrow_mut();
+        let Some(live) = web
+            .as_mut()
+            .filter(|live| &live.key == key && Rc::ptr_eq(&live.instance, instance))
+        else {
+            return;
+        };
+        let mut start_hold = false;
+        match event {
+            Event::Asked(address) => {
+                let shown_at = head_visible.then_some(now);
+                self.pages.asked = Some((address, shown_at));
+                start_hold = shown_at.is_some();
+            }
+            Event::Stopped => self.pages.stopped = true,
+            Event::Failed(why) => live.view = Err(why),
+        }
+        drop(web);
+        if start_hold {
+            self.page_asked_timer(cx);
+        }
+        cx.notify();
+    }
+
+    /// Redraws the Open in browser button once the address has stood for a
+    /// second in the head.
+    fn page_asked_timer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ASK_HOLD).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    /// Open in browser: hands the system the address the head shows, once
+    /// it has stood `ASK_HOLD`, and only then. The one way a page's address
+    /// leaves the web view.
+    pub(crate) fn open_asked(&mut self, cx: &mut Context<Self>) {
+        let Some((address, Some(at))) = self.pages.asked.clone() else {
+            return;
+        };
+        if !ask_ready(at, (self.means.now)()) {
+            return;
+        }
+        self.pages.asked = None;
+        (self.means.open)(&address, cx);
+        cx.notify();
+    }
+
+    /// Dismiss: the address asked for goes, unopened.
+    pub(crate) fn dismiss_asked(&mut self, cx: &mut Context<Self>) {
+        if self.pages.asked.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Reload: the page drawn again in a new web view, where it stopped or
+    /// could not be drawn.
+    pub(crate) fn reload_page(&mut self, cx: &mut Context<Self>) {
+        let again = self.pages.stopped
+            || matches!(self.pages.web.borrow().as_ref(), Some(live) if live.view.is_err());
+        if again {
+            self.drop_page_view();
+            cx.notify();
+        }
+    }
+
+    /// Hands the keyboard back to the window from the page, on a press
+    /// anywhere gpui draws: a press in the page is the web view's own.
+    pub(crate) fn page_keys_back(&self) {
+        if let Some(Live { view: Ok(view), .. }) = self.pages.web.borrow().as_ref() {
+            view.keys_back();
+        }
+    }
+
+    /// Shows the version before the shown one (`by` -1) or after it (1),
+    /// where there is one.
+    pub(crate) fn step_version(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(page) = self.page_read() else {
+            return;
+        };
+        let count = versions(page).len() as isize;
+        let Some((n, _)) = self.version_shown(page) else {
+            return;
+        };
+        let to = n as isize + by;
+        if (1..=count).contains(&to) {
+            self.pick_version(to as usize, cx);
+        }
+    }
+
+    /// Opens or shuts a fold of the foot: the comments (`c`), the version's
+    /// words and files (`f`), or every version ("older…").
+    pub(crate) fn fold_comments(&mut self, cx: &mut Context<Self>) {
+        self.pages.comments_open = !self.pages.comments_open;
+        cx.notify();
+    }
+
+    pub(crate) fn fold_files(&mut self, cx: &mut Context<Self>) {
+        self.pages.files_open = !self.pages.files_open;
+        cx.notify();
+    }
+
+    pub(crate) fn fold_versions(&mut self, cx: &mut Context<Self>) {
+        self.pages.versions_open = !self.pages.versions_open;
+        cx.notify();
+    }
+
     /// The rail's Pages, over the Yard: its word alone, as the Yard's is,
     /// for a window whose yard answers.
     pub(crate) fn pages_tile(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -505,7 +978,7 @@ impl Footplate {
         vec![
             self.column(list, palette, top, window, cx)
                 .into_any_element(),
-            self.page_pane(palette, cx).into_any_element(),
+            self.page_pane(palette, window, cx).into_any_element(),
         ]
     }
 
@@ -579,7 +1052,8 @@ impl Footplate {
     /// The page shown: its head (title, who it is for, where it came from),
     /// the version shown's files, the list of versions, the comments and the
     /// note box.
-    fn page_pane(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+    fn page_pane(&self, palette: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        let engine = (self.means.web)();
         let frame = div()
             .debug_selector(|| "pages content".to_string())
             .flex_1()
@@ -587,9 +1061,13 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col();
+        let high = match engine {
+            Engine::Proved(_) => PAGE_HEAD,
+            _ => PANE_HEAD,
+        };
         let head = |title: String| {
             div()
-                .h(px(PANE_HEAD))
+                .h(px(high))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -649,6 +1127,9 @@ impl Footplate {
                 )));
             }
         };
+        if let Engine::Proved(draws) = engine {
+            return self.page_drawn(page, draws, frame, palette, window, cx);
+        }
         let row = match &self.pages.list {
             Listed::Rows(rows) => rows.iter().find(|row| row.id == page.id),
             _ => None,
@@ -723,7 +1204,9 @@ impl Footplate {
             }
             for file in &note.files {
                 files = files.child(match model::is_page(file) && file.not_taken.is_empty() {
-                    true => self.page_open_row(file, palette).into_any_element(),
+                    true => self
+                        .page_open_row(file, &engine, palette)
+                        .into_any_element(),
                     false => self
                         .picture(file, false, false, palette, cx)
                         .into_any_element(),
@@ -762,70 +1245,528 @@ impl Footplate {
             body = body.child(list);
         }
         // The comments, oldest first, then the note box.
-        let said = comments(page);
-        let mut talk = div().flex().flex_col().gap_3().child(
-            div()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::MEDIUM)
-                .child("Comments"),
-        );
-        for note in said {
-            let seq = note.seq;
-            let who = [note.author.clone(), model::clock(&note.at, &chrono::Local)]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            talk = talk.child(
+        let talk = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
                 div()
-                    .debug_selector(move || format!("page comment {seq}"))
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Comments"),
+            )
+            .children(comment_rows(page, palette))
+            .children(self.note_box(palette, cx));
+        frame.child(head(title)).child(body.child(talk))
+    }
+
+    /// The page drawn in the web view (design footplate-yk75, section 3.5):
+    /// the head (title over whom it is for, `shared` and where it came
+    /// from, the versions at its right), the line of an address the page
+    /// asked to open where it asked, the page filling the pane, and the
+    /// foot: the comments and the version's words and files folded to
+    /// their counts, the note box, and the keys.
+    fn page_drawn(
+        &self,
+        page: &Bead,
+        draws: Draws,
+        frame: Div,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row = match &self.pages.list {
+            Listed::Rows(rows) => rows.iter().find(|row| row.id == page.id),
+            _ => None,
+        };
+        let originator = row.map(|row| row.originator.as_str()).unwrap_or_default();
+        let title = match page.title.is_empty() {
+            true => page.id.clone(),
+            false => page.title.clone(),
+        };
+        let all = versions(page);
+        let shown = self.version_shown(page);
+        let picked = shown.map(|(n, _)| n);
+        let rem = f32::from(window.rem_size());
+        let scale = rem / 16.;
+        let (fit, older) = head_versions(
+            pane_width(window.viewport_size().width, rem),
+            rem,
+            all.len(),
+        );
+
+        // The line under the title: one line, cut where the head is narrow.
+        let mut about = div()
+            .debug_selector(|| "page about".to_string())
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(
+                // Each part keeps its width: the line is cut at its end,
+                // where the head runs out, never at its start.
+                div()
+                    .debug_selector(|| "page for".to_string())
+                    .flex_none()
+                    .child(for_words(originator)),
+            );
+        if row.is_some_and(|row| row.shared) {
+            about = about.child("·").child(div().flex_none().child("shared"));
+        }
+        if !page.page_from.is_empty() {
+            about = about.child("·").child(div().flex_none().child("from"));
+            let url = self
+                .view_base()
+                .and_then(|base| Address::parse_view(&base).ok())
+                .and_then(|view| view.bead_url(&page.page_from));
+            about = match url {
+                Some(url) => {
+                    let open = self.means.open.clone();
+                    about.child(
+                        div().flex_none().child(
+                            kit_link("page from".to_string(), page.page_from.clone())
+                                .on_click(move |_, _, cx| (open)(&url, cx)),
+                        ),
+                    )
+                }
+                None => about.child(
+                    div()
+                        .debug_selector(|| "page from".to_string())
+                        .flex_none()
+                        .child(page.page_from.clone()),
+                ),
+            };
+        }
+        // The newest versions as buttons, the shown one picked; past them
+        // "older…", picked where the version shown is older than they.
+        let first = all.len() + 1 - fit.min(all.len()).max(1);
+        let mut buttons = div()
+            .debug_selector(|| "page versions".to_string())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(VERSION_GAP * scale));
+        for n in (first..=all.len()).filter(|n| *n > 0) {
+            buttons = buttons.child(
+                Button::new(SharedString::from(format!("page version button {n}")))
+                    .debug_selector(move || format!("page version button {n}"))
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .w(px(VERSION_BUTTON * scale))
+                    .label(format!("v{n}"))
+                    .selected(picked == Some(n))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx))),
+            );
+        }
+        if older {
+            let behind = picked.is_some_and(|n| n < first);
+            buttons = buttons.child(
+                Button::new("page older")
+                    .debug_selector(|| "page older".to_string())
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .w(px(OLDER_BUTTON * scale))
+                    .label("older…")
+                    .selected(behind || self.pages.versions_open)
+                    .on_click(cx.listener(|this, _, _, cx| this.fold_versions(cx))),
+            );
+        }
+        let head = div()
+            .debug_selector(|| "page head".to_string())
+            .h(px(PAGE_HEAD))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_6()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
-                    .child(meta_line(who, palette))
                     .child(
                         div()
-                            .text_size(rems(TYPE_BODY))
-                            .child(note.text.trim().to_string()),
-                    ),
-            );
+                            .debug_selector(|| "page title".to_string())
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(about),
+            )
+            .child(buttons);
+
+        // The address the page asked to open, outside the page: only a
+        // press here opens it, once it has stood a second.
+        let asked = self.pages.asked.as_ref().map(|(address, at)| {
+            let ready = at.is_some_and(|at| ask_ready(at, (self.means.now)()));
+            div()
+                .debug_selector(|| "page asked".to_string())
+                .flex_none()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_6()
+                .py_2()
+                .border_b_1()
+                .border_color(palette.line)
+                .bg(palette.side)
+                .child(
+                    div()
+                        .debug_selector(|| "page asked address".to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(rems(TYPE_BODY))
+                        .child(format!("This page wants to open {address}")),
+                )
+                .child(
+                    move_button(
+                        "page asked open".to_string(),
+                        "Open in browser".to_string(),
+                        "o".to_string(),
+                        false,
+                        ready.then(|| cx.listener(|this, _, _, cx| this.open_asked(cx))),
+                    )
+                    .small(),
+                )
+                .child(
+                    move_button(
+                        "page asked dismiss".to_string(),
+                        "Dismiss".to_string(),
+                        "x".to_string(),
+                        false,
+                        Some(cx.listener(|this, _, _, cx| this.dismiss_asked(cx))),
+                    )
+                    .small()
+                    .ghost(),
+                )
+        });
+
+        // The page itself, or what stands in its place.
+        let file = shown.and_then(|(_, note)| {
+            note.files
+                .iter()
+                .find(|file| model::is_page(file) && file.not_taken.is_empty())
+        });
+        let place = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .px_6()
+            .py_5()
+            .gap_2();
+        let reload = || {
+            move_button(
+                "page reload".to_string(),
+                "Reload".to_string(),
+                "r".to_string(),
+                false,
+                Some(cx.listener(|this, _, _, cx| this.reload_page(cx))),
+            )
+            .small()
+        };
+        let key = shown.and_then(|(_, note)| {
+            let file = note
+                .files
+                .iter()
+                .find(|file| model::is_page(file) && file.not_taken.is_empty())?;
+            Some(ViewKey {
+                page: page.id.clone(),
+                note: note.seq,
+                hash: file.hash.clone(),
+            })
+        });
+        let made = self.pages.web.borrow().as_ref().and_then(|live| {
+            let here = key.as_ref() == Some(&live.key);
+            live.view.as_ref().err().filter(|_| here).cloned()
+        });
+        let body = match (file, key, &self.pages.bytes) {
+            (None, _, _) if shown.is_none() => place.child(quiet(
+                "page no version",
+                "no version is published yet".to_string(),
+                palette,
+            )),
+            (None, _, _) => place.child(quiet(
+                "page no page",
+                "this version has no page; its files are below".to_string(),
+                palette,
+            )),
+            (_, _, _) if self.pages.stopped => place
+                .debug_selector(|| "page stopped".to_string())
+                .items_start()
+                .child(div().text_size(rems(TYPE_BODY)).child(STOPPED))
+                .child(reload()),
+            (_, _, _) if made.is_some() => place
+                .items_start()
+                .child(quiet("page web failed", made.unwrap_or_default(), palette))
+                .child(reload()),
+            (Some(_), Some(key), Some((at, Bytes::Here(document)))) if at == &key.hash => {
+                self.page_web(key, document.clone(), draws)
+            }
+            (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
+                place.child(quiet("page bytes failed", why.clone(), palette))
+            }
+            _ => place.child(quiet("page reading", "reading…".to_string(), palette)),
+        };
+
+        frame
+            .child(head)
+            .children(asked)
+            .child(body)
+            .child(self.page_foot(page, shown, palette, cx))
+    }
+
+    /// The web view's place: an element whose bounds, at each frame, are
+    /// where the view stands. The view is made at the first frame that
+    /// draws it, over the window, with the document.
+    fn page_web(&self, key: ViewKey, document: Rc<Vec<u8>>, draws: Draws) -> Div {
+        let web = self.pages.web.clone();
+        let hidden = self.pages.hidden;
+        let instance = Rc::new(());
+        div()
+            .debug_selector(|| "page web".to_string())
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let rect = Rect {
+                            x: f64::from(f32::from(bounds.origin.x)),
+                            y: f64::from(f32::from(bounds.origin.y)),
+                            width: f64::from(f32::from(bounds.size.width)),
+                            height: f64::from(f32::from(bounds.size.height)),
+                        };
+                        let mut web = web.borrow_mut();
+                        match web.as_ref() {
+                            Some(live) if live.key == key => {
+                                if let Ok(view) = &live.view {
+                                    view.place(rect);
+                                    view.hide(hidden);
+                                }
+                            }
+                            _ => {
+                                let view = draws(window, rect, document.to_vec());
+                                if let Ok(view) = &view {
+                                    view.hide(hidden);
+                                }
+                                *web = Some(Live {
+                                    key,
+                                    instance,
+                                    view,
+                                    heard: false,
+                                });
+                                // What it tells is waited on from the next
+                                // frame's start.
+                                window.refresh();
+                            }
+                        }
+                    },
+                    |_, _, _, _| (),
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
+    /// The foot of a page drawn in the web view: what its folds open, over
+    /// the folds (the comments, and the version's words and files, each to
+    /// its count), the note box, and the keys that act on the page now.
+    /// An opened fold pushes the page up, never over it.
+    fn page_foot(
+        &self,
+        page: &Bead,
+        shown: Option<(usize, &BeadNote)>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let all = versions(page);
+        let said = comment_rows(page, palette);
+        let count = said.len();
+        let (n, words, files) = match shown {
+            Some((n, note)) => {
+                let files: Vec<BlobRef> = note
+                    .files
+                    .iter()
+                    .filter(|file| !(model::is_page(file) && file.not_taken.is_empty()))
+                    .cloned()
+                    .collect();
+                (n, note.text.trim().to_string(), files)
+            }
+            None => (0, String::new(), Vec::new()),
+        };
+        let has_files = n > 0 && (!words.is_empty() || !files.is_empty());
+        let opened = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .max_h(px(FOOT_OPEN))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_3()
+        };
+        let mut open = Vec::new();
+        if self.pages.versions_open && all.len() > 1 {
+            let mut list = opened("page versions open").gap_0p5();
+            for (i, note) in all.iter().enumerate().rev() {
+                let n = i + 1;
+                list = list.child(
+                    row_shell(
+                        format!("page pick {n}"),
+                        shown.map(|(at, _)| at) == Some(n),
+                        palette,
+                    )
+                    .mx_0()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
+                    .child(meta_line(version_words(n, &note.author, &note.at), palette)),
+                );
+            }
+            open.push(list);
         }
-        if let Some(field) = &self.pages.comment {
-            let typed = !field.read(cx).value().trim().is_empty();
-            talk = talk.child(
+        if self.pages.comments_open && count > 0 {
+            open.push(opened("page comments open").children(said));
+        }
+        if self.pages.files_open && has_files {
+            let mut list = opened("page files open").gap_2();
+            if !words.is_empty() {
+                list = list.child(div().text_size(rems(TYPE_BODY)).child(words.clone()));
+            }
+            for file in &files {
+                list = list.child(self.picture(file, false, false, palette, cx));
+            }
+            open.push(list);
+        }
+        let fold = |id: &'static str, label: String, key: &str, open: bool| {
+            let mark = match open {
+                true => "▴",
+                false => "▾",
+            };
+            Button::new(id)
+                .debug_selector(move || id.to_string())
+                .small()
+                .ghost()
+                .tab_stop(false)
+                .label(format!("{label} {mark}"))
+                .child(gpui_kit::component::kbd::Kbd::label(key.to_string()))
+        };
+        let folds = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(
+                fold(
+                    "page comments",
+                    format!("Comments ({count})"),
+                    "c",
+                    self.pages.comments_open,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.fold_comments(cx))),
+            )
+            .when(has_files, |el| {
+                el.child(
+                    fold(
+                        "page files",
+                        files_words(n, !words.is_empty(), files.len()),
+                        "f",
+                        self.pages.files_open,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.fold_files(cx))),
+                )
+            });
+        let mut keys: Vec<(&str, &str)> = Vec::new();
+        if all.len() > 1 {
+            keys.push(("[ ]", "version"));
+        }
+        keys.push(("c", "comments"));
+        if has_files {
+            keys.push(("f", "files"));
+        }
+        if self.pages.asked.is_some() {
+            keys.push(("o", "open in browser"));
+            keys.push(("x", "dismiss"));
+        }
+        if self.pages.stopped {
+            keys.push(("r", "reload"));
+        }
+        div()
+            .debug_selector(|| "page foot".to_string())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(palette.line)
+            .child(
                 div()
                     .flex()
-                    .items_end()
+                    .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(|| "page comment box".to_string())
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            // `TextareaState::submit_on_enter` propagates
-                            // `Enter` after `PressEnter`: eaten here, so no
-                            // line break is typed.
-                            .on_action(|_: &Enter, _, _| {})
-                            .child(kit_textarea(field)),
-                    )
-                    .child(
-                        Button::new("page comment send")
-                            .debug_selector(|| "page comment send".to_string())
-                            .small()
-                            .tab_stop(false)
-                            .primary()
-                            .label("Comment")
-                            .disabled(!typed || self.pages.sending)
-                            .on_click(cx.listener(|this, _, _, cx| this.send_comment(cx))),
-                    ),
-            );
-            if let Some(why) = &self.pages.said {
-                talk = talk.child(quiet("page comment said", why.clone(), palette));
-            }
-        }
-        frame.child(head(title)).child(body.child(talk))
+                    .px_6()
+                    .py_2()
+                    .children(open)
+                    .child(folds)
+                    .children(self.note_box(palette, cx)),
+            )
+            .child(key_bar_fitted("page", &keys, palette))
+    }
+
+    /// The note box under a page, with Comment, and what the yard said of
+    /// the last comment that did not go.
+    fn note_box(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let field = self.pages.comment.as_ref()?;
+        let typed = !field.read(cx).value().trim().is_empty();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| "page comment box".to_string())
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                // `TextareaState::submit_on_enter` propagates
+                                // `Enter` after `PressEnter`: eaten here, so no
+                                // line break is typed.
+                                .on_action(|_: &Enter, _, _| {})
+                                .child(kit_textarea(field)),
+                        )
+                        .child(
+                            Button::new("page comment send")
+                                .debug_selector(|| "page comment send".to_string())
+                                .small()
+                                .tab_stop(false)
+                                .primary()
+                                .label("Comment")
+                                .disabled(!typed || self.pages.sending)
+                                .on_click(cx.listener(|this, _, _, cx| this.send_comment(cx))),
+                        ),
+                )
+                .children(
+                    (self.pages.said.clone()).map(|why| quiet("page comment said", why, palette)),
+                ),
+        )
     }
 
     /// The version's page: its size, and Open, which hands the browser the
@@ -834,8 +1775,31 @@ impl Footplate {
     /// how it would open; where it opens, the help line under it says what
     /// a browser without the view's cookie needs. While the view is asked
     /// Open stands disabled with no line.
-    fn page_open_row(&self, file: &BlobRef, palette: Palette) -> Div {
+    ///
+    /// On a Mac whose WebKit build is not proved the sentence that says so
+    /// stands over it; for a window not the operator's that sentence stands
+    /// alone, since such a window has no way to the page in a browser.
+    fn page_open_row(&self, file: &BlobRef, engine: &Engine, palette: Palette) -> Div {
         let hash = file.hash.clone();
+        let build = match engine {
+            Engine::Held(build) => Some(build.as_str()),
+            _ => None,
+        };
+        let operator = self.model.as_ref().is_some_and(Model::is_operator);
+        if let Some(build) = build.filter(|_| !operator) {
+            return div()
+                .debug_selector({
+                    let hash = hash.clone();
+                    move || format!("page file {hash}")
+                })
+                .child(
+                    div()
+                        .debug_selector(move || format!("page no fallback {hash}"))
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(no_fallback(build)),
+                );
+        }
         let gate = self.page_gate();
         let url = self.page_open_url(&hash);
         let open = self.means.open.clone();
@@ -856,6 +1820,14 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_1()
+            .children(build.map(|build| {
+                let hash = hash.clone();
+                div()
+                    .debug_selector(move || format!("page held back {hash}"))
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child(held_back(build))
+            }))
             .child(
                 div()
                     .flex()
@@ -893,6 +1865,32 @@ impl Footplate {
                 })
             }))
     }
+}
+
+/// A page's comments, oldest first: who and when over the words.
+fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
+    comments(page)
+        .into_iter()
+        .map(|note| {
+            let seq = note.seq;
+            let who = [note.author.clone(), model::clock(&note.at, &chrono::Local)]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            div()
+                .debug_selector(move || format!("page comment {seq}"))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(meta_line(who, palette))
+                .child(
+                    div()
+                        .text_size(rems(TYPE_BODY))
+                        .child(note.text.trim().to_string()),
+                )
+        })
+        .collect()
 }
 
 /// The user the Pages shots pose the web view as acting as: the shot's
@@ -971,6 +1969,23 @@ mod tests {
         let seqs = |notes: Vec<&BeadNote>| notes.iter().map(|n| n.seq).collect::<Vec<_>>();
         assert_eq!(seqs(versions(&page)), [1, 3]);
         assert_eq!(seqs(comments(&page)), [2]);
+    }
+
+    #[test]
+    fn the_head_holds_the_newest_versions_that_fit() {
+        // The narrowest pane, at the window's floor and the usual text.
+        assert_eq!(head_versions(290., 16., 8), (2, true));
+        assert_eq!(head_versions(290., 16., 2), (2, false));
+        // A wide pane holds six, and "older…" past them.
+        assert_eq!(head_versions(996., 16., 8), (6, true));
+        assert_eq!(head_versions(996., 16., 6), (6, false));
+        assert_eq!(head_versions(996., 16., 3), (3, false));
+        // Larger text takes more of the pane; never none of a page with one.
+        assert_eq!(head_versions(290., 24., 8), (1, true));
+        assert_eq!(head_versions(120., 16., 8), (1, true));
+        assert_eq!(head_versions(996., 16., 0), (0, false));
+        assert_eq!(files_words(3, true, 2), "v3's words · its files (2)");
+        assert_eq!(files_words(1, false, 0), "v1's files (0)");
     }
 
     #[test]

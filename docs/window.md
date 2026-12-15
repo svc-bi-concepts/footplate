@@ -678,6 +678,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | opens [the Pages list](#pages) where the list and the conversation are, and reads it; `esc`, the key again or another click on the item goes back |
+| `[`, `]`, `c`, `f`, `o`, `x`, `r` in the Pages list on a Mac whose WebKit is proved, with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
@@ -1285,6 +1286,63 @@ press shows that one, the current one or any before it. Under them stand the
 comments, oldest first, and the note box: Enter or **Comment** sends what it
 holds as a note on the page, with no files, which the yard takes to whoever
 published it; what the yard refuses stays in the box, with its words under it.
+
+### A page drawn in the window, on a Mac
+
+On a Mac whose macOS and WebKit build are on the list the page cage was
+proved on, the page itself draws in the pane, in the system's web view, its
+scripts running and held to the cage of a kept page (design footplate-yk75):
+ordinary fetches and page loads outside the kept document are blocked, with no
+storage, no window of its own and no access to the app's data. Two network
+paths remain: a page can send small WebRTC packets to addresses it chooses,
+showing those servers the reader's address and slowly carrying data the page
+can read; and activating a link opens one empty connection. Public hosts for
+that connection reach only a dead proxy, while a numeric local address can
+reach the Mac. It is the version's page as the yard keeps it, read as any file
+is, so it draws the same on the yard's machine and through the edge, for the
+page's owner and for a reader it is shared with. The pane is then three parts:
+
+- **The head**, 52 high: the title over the line of whom it is for, `shared`
+  and the bead it came from, each cut short where the pane is narrow, and at
+  the right the versions as small buttons, `v1` to `vN`, the one shown picked.
+  The head holds the newest six; past them, and at a narrow pane past as many
+  as leave the title its room (two at the window's floor), **older…** opens
+  every version in the foot. `[` and `]` show the version before and after.
+- **The page**, filling the pane between head and foot: `reading…` while its
+  bytes are read, and a version with no page says so there. Another version,
+  or another page, is drawn afresh: nothing carries from one to the next.
+- **The foot**: **Comments (n)** and the version's words and files (`v3's
+  words · its files (2)`) folded to their counts, either opening upward over
+  them as the page shrinks (`c` and `f`), the note box always shown, and the
+  keys that act on the page now.
+
+The page stands over whatever the window would draw in its place, so it is
+hidden, not unloaded, while anything stands over it (the cheatsheet, a menu,
+a picture full size, the switcher, About or Feedback) or another sheet is
+open, and shows again after. A press in the page gives it the keyboard; a
+press anywhere outside it gives the keyboard back to the window.
+
+A page never leaves the window by itself: whatever starts it, a page's move
+to another address is refused. Where that address is a web or mail address
+(`https:`, `http:`, `mailto:`), a line under the head says "This page wants to
+open <the whole address>" with **Open in browser** (`o`) and **Dismiss**
+(`x`). Open in browser takes no press until the address has stood a second,
+so that a page cannot change it under a press meant for the one before; a
+later request replaces the line and stands its own second. That press, and
+nothing else, hands the address to the browser. Where WebKit ends the page
+(one that ran away, or a crash), "The page stopped." stands in its place with
+**Reload** (`r`), which draws it again.
+
+### Open in the browser
+
+On Linux, on Windows, and on a Mac whose WebKit build is not on the list, the
+pane is as the rest of this section says, and Open hands the page to the
+browser. On such a Mac a sentence over Open says so: "This Mac's WebKit
+(<build>) has not yet been checked to keep a page off the network, so the page
+opens in your browser. A footplate update may add it.". A window that is not
+the yard's operator's has no way to the page in a browser there, so its
+sentence says that the page cannot be shown here until a footplate update
+adds that build, and no Open stands.
 
 Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
 and only where the view acts as you: the window reads the view's `/health`
