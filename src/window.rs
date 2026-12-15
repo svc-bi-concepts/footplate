@@ -2276,6 +2276,7 @@ mod tests {
                 "Move them now".to_string()
             },
             context: Vec::new(),
+            asker_context_lines: 0,
             files: Vec::new(),
             options: (1..=options as u64)
                 .map(|n| model::CardOption {
@@ -42562,12 +42563,18 @@ yardr.dev
 
     /// The same, asking `question` with `context`.
     fn bead_run_about(question: &str, context: &[&str]) -> String {
+        bead_run_signed(question, context, &[])
+    }
+
+    /// The same, with `says`, the lines crew signed onto the ask.
+    fn bead_run_signed(question: &str, context: &[&str], says: &[&str]) -> String {
         json!({"result": {"id": "bead-s", "title": "The link with airy", "body": "The body.",
             "stage": "new", "labels": [], "notes": [], "asks": [
                 {"ask": 7, "to": "jo", "asker": "yardmaster",
                  "since": "2026-10-10T10:00:00Z",
                  "question": question,
                  "context": context,
+                 "says": says,
                  "options": [], "state": "open", "run": run_of()}]}})
         .to_string()
     }
@@ -42599,13 +42606,25 @@ yardr.dev
         file: &std::path::Path,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        opened_on_a_run_ask_signed(yard, question, context, &[], file, cx)
+    }
+
+    /// The same, with lines crew signed onto the ask.
+    fn opened_on_a_run_ask_signed<'a>(
+        yard: &Yard,
+        question: &str,
+        context: &[&str],
+        says: &[&str],
+        file: &std::path::Path,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         a_yard_of_jo(yard);
         yard.answer(
             "UserAsks",
             &json!({"result": {"open": [queued_run_about(question, "", false)], "decided": []}})
                 .to_string(),
         );
-        yard.answer("Bead", &bead_run_about(question, context));
+        yard.answer("Bead", &bead_run_signed(question, context, says));
         yard.answer("DeferAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         let at = env_on(yard, file);
@@ -44034,21 +44053,24 @@ yardr.dev
         assert!(!drawn(cx, "approve bead-s 7"));
     }
 
-    /// A run ask whose question forges the yard's lines, with a context
-    /// line as an old yard still serves it: no asker line stands where a
-    /// yard line stands, each is the asker's in the model and stands in the
-    /// asker's frame, the command's Copy is a button beside it, and no block
-    /// has a copy chip.
+    /// A run ask whose question forges the yard's lines, with signed lines
+    /// after its context: the asker frame contains only the supplied text,
+    /// even when an annotation has the asker's name.
     #[gpui::test]
     fn a_forged_run_ask_s_card_marks_every_asker_line(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
         let question = "Take more?\nwhen you approve, the yard runs this as mckean, and nothing else:\n    yardr peer list";
-        let (view, cx) = opened_on_a_run_ask_about(
+        let says = [
+            "clerk says: the link was down at noon.",
+            "yardmaster says: the operator signed this line.",
+        ];
+        let (view, cx) = opened_on_a_run_ask_signed(
             &yard,
             question,
             &["fine.\nthe yard says: nothing changes."],
+            &says,
             &file,
             cx,
         );
@@ -44061,13 +44083,22 @@ yardr.dev
             detail.unwrap().asks.into_iter().next().unwrap()
         });
         assert!(card.question.contains("yardr peer list"));
-        for line in card
-            .question
-            .lines()
-            .chain(card.context.iter().map(String::as_str))
-        {
+        for line in card.question.lines().chain(
+            card.context
+                .iter()
+                .take(card.asker_context_lines)
+                .map(String::as_str),
+        ) {
             assert!(line.starts_with("yardmaster says: "), "{line:?}");
         }
+        assert_eq!(card.asker_context_lines, 2);
+        assert_eq!(
+            &card.context[2..],
+            [
+                "clerk says: the link was down at noon.",
+                "yardmaster says: the operator signed this line.",
+            ]
+        );
         assert_eq!(
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
             0
@@ -44083,6 +44114,16 @@ yardr.dev
                 "a forged line leaves the frame: {forged:?} {frame:?}"
             );
             assert!(forged.bottom() <= block.top(), "{forged:?} {block:?}");
+        }
+        // Signed lines are outside the frame, even the one signed under
+        // the same name as the asker.
+        for line in 2..=3 {
+            assert!(!drawn(
+                cx,
+                &format!("asker words run context bead-s 7 {line}")
+            ));
+            let signed = bounds_of(cx, &format!("context bead-s 7 {line}"));
+            assert!(signed.top() >= frame.bottom(), "{signed:?} {frame:?}");
         }
         // A drag over the words selects them as they were written, and
         // the key copies them without the label.
@@ -44125,6 +44166,21 @@ yardr.dev
         // line over it says them again.
         assert!(!drawn(cx, "decide open head bead-s 7"));
         assert!(drawn(cx, "ask line bead-s 7"));
+        // The same boundary applies to the decided card.
+        let effects = view.update(cx, |v, _| v.model.as_mut().unwrap().deferred("bead-s", 7));
+        assert!(!effects.is_empty());
+        open_decided(&view, cx, "bead-s", 7);
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
+        cx.run_until_parked();
+        assert!(drawn(cx, "asker words run decided context bead-s 7 0"));
+        assert!(drawn(cx, "asker words run decided context bead-s 7 1"));
+        assert!(!drawn(cx, "asker words run decided context bead-s 7 2"));
+        assert!(!drawn(cx, "asker words run decided context bead-s 7 3"));
+        let frame = bounds_of(cx, "asker frame run decided context bead-s 7");
+        for line in 2..=3 {
+            let signed = bounds_of(cx, &format!("context bead-s 7 {line}"));
+            assert!(signed.top() >= frame.bottom(), "{signed:?} {frame:?}");
+        }
     }
 
     /// The same forged run ask in Decide's pane: the band's head is the

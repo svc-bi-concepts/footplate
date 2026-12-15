@@ -3794,23 +3794,24 @@ impl Footplate {
             .text_size(rems(if current { TYPE_QUESTION } else { TYPE_TITLE }))
             .font_weight(FontWeight::SEMIBOLD)
             .child(question);
-        // A run ask's question and context are the asker's, every line of
-        // them, and stand in one frame under who says them: nothing of
-        // theirs stands where the yard's block does.
+        // A run ask's question and supplied context are marked as the
+        // asker's. Signed lines follow outside the frame under their author.
+        let framed = ask.asker_context_lines;
         if asker_marked {
             card = card.child(self.asker_frame(
                 card_key,
                 &format!("run context {bead_id} {ask_seq}"),
                 Some(question),
-                &ask.context,
+                &ask.context[..framed],
                 &ask.asker,
                 palette,
             ));
         } else {
             card = card.child(question);
         }
-        // The context lines of any other ask: text as it was written.
-        for (line, text) in ask.context.iter().enumerate().filter(|_| !asker_marked) {
+        // The context lines of any other ask, and those signed onto a run
+        // ask: text as it was written.
+        for (line, text) in ask.context.iter().enumerate().skip(framed) {
             card = card.child(
                 div()
                     .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
@@ -5899,17 +5900,20 @@ impl Footplate {
             body = body.child(div().text_color(palette.faint).child("Reading the bead."));
         } else {
             // The context, the options to pick again, the recommendation.
-            if asker_marked && !detail.context.is_empty() {
+            // As on the open card, only the supplied context stands in the
+            // run asker's frame; signed lines follow under their author.
+            let framed = detail.asker_context_lines;
+            if framed > 0 {
                 body = body.child(self.asker_frame(
                     card_key,
                     &format!("run decided context {bead} {ask}"),
                     None,
-                    &detail.context,
+                    &detail.context[..framed],
                     &detail.asker,
                     palette,
                 ));
             }
-            for (line, text) in detail.context.iter().enumerate().filter(|_| !asker_marked) {
+            for (line, text) in detail.context.iter().enumerate().skip(framed) {
                 body = body.child(
                     div()
                         .debug_selector(|| format!("context {bead} {ask} {line}"))

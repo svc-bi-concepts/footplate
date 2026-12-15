@@ -2612,6 +2612,13 @@ pub struct BeadAsk {
     pub question: String,
     #[serde(default, deserialize_with = "or_default")]
     pub context: Vec<String>,
+    /// The lines crew signed onto the ask while it was open, each already
+    /// `<author> says: <line>` as the yard wrote it. A run ask's come here,
+    /// apart from its context, whose every line the card marks as the
+    /// asker's; any other ask's come at the end of `context`. Empty from a
+    /// yard from before them.
+    #[serde(default, deserialize_with = "or_default")]
+    pub says: Vec<String>,
     /// The files of the whole question, a before and an after, which its
     /// card draws above the options; empty on an ask with none, and on an
     /// ask from another yard, which carries none.

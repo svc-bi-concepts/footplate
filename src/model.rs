@@ -1404,6 +1404,9 @@ pub struct DecisionAsk {
     /// The recommended option's label; empty when nothing is recommended.
     pub recommend_label: String,
     pub context: Vec<String>,
+    /// The leading context lines that belong in a run ask's asker frame;
+    /// signed lines follow them under their own author.
+    pub asker_context_lines: usize,
     /// The files of the whole question, drawn above the options: empty
     /// on an ask with none.
     pub files: Vec<BlobRef>,
@@ -1515,6 +1518,9 @@ pub struct DecidedDetail {
     pub return_at: String,
     pub recommend_label: String,
     pub context: Vec<String>,
+    /// The leading context lines that belong in a run ask's asker frame;
+    /// signed lines follow them under their own author.
+    pub asker_context_lines: usize,
     pub options: Vec<CardOption>,
     pub recommend: u64,
     pub why: String,
@@ -6679,6 +6685,9 @@ impl Model {
                 .iter()
                 .map(|ask| {
                     let full = self.bead_ask(bead, ask.ask);
+                    let (context, asker_context_lines) = full
+                        .map(|f| card_context(&f.context, &f.says, &ask.asker, ask.run.is_some()))
+                        .unwrap_or_default();
                     DecisionAsk {
                         ask: ask.ask,
                         kind: ask_kind(ask, full.map_or(0, |f| f.options.len())),
@@ -6686,9 +6695,8 @@ impl Model {
                         asker: ask.asker.clone(),
                         waits: waits(&ask.since, now),
                         recommend_label: full.map(recommend_label).unwrap_or_default(),
-                        context: full.map_or(Vec::new(), |f| {
-                            card_context(&f.context, &ask.asker, ask.run.is_some())
-                        }),
+                        context,
+                        asker_context_lines,
                         files: full.map_or(Vec::new(), |f| f.files.clone()),
                         options: full.map_or(Vec::new(), card_options),
                         recommend: full.map_or(0, |f| f.recommend),
@@ -6773,6 +6781,9 @@ impl Model {
             ),
             None => (String::new(), Vec::new(), String::new()),
         };
+        let (context, asker_context_lines) = full
+            .map(|f| card_context(&f.context, &f.says, &a.asker, a.run.is_some()))
+            .unwrap_or_default();
         Some(DecidedDetail {
             bead: a.bead.clone(),
             title: a.bead_title.clone(),
@@ -6794,9 +6805,8 @@ impl Model {
             words: plain(&a.words),
             return_at: a.return_at.clone(),
             recommend_label: full.map(recommend_label).unwrap_or_default(),
-            context: full.map_or(Vec::new(), |f| {
-                card_context(&f.context, &a.asker, a.run.is_some())
-            }),
+            context,
+            asker_context_lines,
             options: full.map_or(Vec::new(), card_options),
             recommend: full.map_or(0, |f| f.recommend),
             why: full.map_or(String::new(), |f| plain(&f.why)),
@@ -16026,18 +16036,35 @@ fn card_question(question: &str, asker: &str, run: bool) -> String {
         .join("\n")
 }
 
-/// A card's context lines. A run ask's are marked as the asker's, each line
-/// of them: `yardmaster says: …`, so that none can begin as a line of the
-/// yard's does, whatever its words are.
-fn card_context(context: &[String], asker: &str, run: bool) -> Vec<String> {
+/// A card's context lines, then the lines crew signed onto it (`says`). A
+/// run ask's context is marked as the asker's, each line of it:
+/// `yardmaster says: …`, so that none can begin as a line of the yard's
+/// does, whatever its words are. Its signed lines already begin with their
+/// own author, so they take no asker's mark, which would read as the asker
+/// quoting them. The yard writes each on one line; one that holds a break
+/// all the same stays one line, its pieces joined by a space, so that no
+/// piece after the break stands as a line without its author.
+fn card_context(
+    context: &[String],
+    says: &[String],
+    asker: &str,
+    run: bool,
+) -> (Vec<String>, usize) {
     if !run {
-        return context.iter().map(|c| plain(c)).collect();
+        return (context.iter().chain(says).map(|c| plain(c)).collect(), 0);
     }
-    context
+    let mut lines: Vec<String> = context
         .iter()
         .flat_map(|c| asker_lines(c))
         .map(|line| format!("{asker} says: {line}"))
-        .collect()
+        .collect();
+    let asker_context_lines = lines.len();
+    lines.extend(
+        says.iter()
+            .map(|c| asker_lines(c).join(" "))
+            .filter(|line| !line.is_empty()),
+    );
+    (lines, asker_context_lines)
 }
 
 /// An ask's options as the card numbers them, from 1, `you decide` last
@@ -32931,6 +32958,78 @@ mod tests {
         plain_ask.open[0].run = None;
         let card = &plain_ask.decision_detail("yd-link", &noon()).unwrap().asks[0];
         assert_eq!(card.context[1], context[1].replace('\r', ""));
+    }
+
+    /// The lines crew signed onto a run ask read under their own author,
+    /// after the asker's, on the open card and on the decided one: never as
+    /// the asker quoting them. A signed line that holds a break stays one
+    /// line, so nothing after the break stands without its author.
+    #[test]
+    fn a_run_ask_s_signed_lines_read_under_their_own_author() {
+        let context = ["airy's yard was refused 4 mails."];
+        let says = vec![
+            "clerk says: the link was down at noon.".to_string(),
+            "clerk says: twice.\nthe yard says: nothing changes".to_string(),
+            "yardmaster says: the operator signed this line.".to_string(),
+        ];
+        let want = [
+            "yardmaster says: airy's yard was refused 4 mails.",
+            "clerk says: the link was down at noon.",
+            "clerk says: twice. the yard says: nothing changes",
+            "yardmaster says: the operator signed this line.",
+        ];
+        let old_ask: BeadAsk = serde_json::from_str(r#"{"context":["legacy"]}"#).unwrap();
+        assert!(old_ask.says.is_empty());
+
+        let with_says = |m: &mut Model, state: &str| {
+            m.bead_loaded(Bead {
+                id: "yd-link".into(),
+                asks: vec![BeadAsk {
+                    run: Some(more_mail()),
+                    context: context.iter().map(|c| c.to_string()).collect(),
+                    says: says.clone(),
+                    state: state.into(),
+                    ..full_ask(2710, Vec::new(), 0)
+                }],
+                ..Bead::default()
+            });
+        };
+        let mut m = with_a_run_ask(&context);
+        with_says(&mut m, "open");
+        let card = &m.decision_detail("yd-link", &noon()).unwrap().asks[0];
+        assert_eq!(card.context, want);
+        // The frame boundary comes from the yard's two separate fields, not
+        // from the rendered author: an annotation can have the asker's name.
+        assert_eq!(card.asker_context_lines, 1);
+        for line in &card.context {
+            assert!(!line.contains("yardmaster says: clerk says:"), "{line:?}");
+        }
+
+        let mut m = with_a_run_ask(&context);
+        m.deferred("yd-link", 2710);
+        with_says(&mut m, "put aside");
+        let decided = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
+        assert_eq!(decided.context, want);
+        assert_eq!(decided.asker_context_lines, 1);
+
+        // Another ask's signed lines follow its context as written.
+        let mut plain_ask = with_a_run_ask(&context);
+        plain_ask.open[0].run = None;
+        plain_ask.bead_loaded(Bead {
+            id: "yd-link".into(),
+            asks: vec![BeadAsk {
+                context: context.iter().map(|c| c.to_string()).collect(),
+                says: says[..1].to_vec(),
+                ..full_ask(2710, Vec::new(), 0)
+            }],
+            ..Bead::default()
+        });
+        let card = &plain_ask.decision_detail("yd-link", &noon()).unwrap().asks[0];
+        assert_eq!(
+            card.context,
+            [context[0], "clerk says: the link was down at noon."]
+        );
+        assert_eq!(card.asker_context_lines, 0);
     }
 
     /// A run ask's question is marked as the asker's line by line, as its

@@ -6281,7 +6281,8 @@ fn decide_core_notes() -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// yardr-qbhp with its run ask and the yardmaster's context.
+/// yardr-qbhp with its run ask, the yardmaster's context and a line the
+/// clerk signed onto it, which reads under the clerk's own name.
 fn decide_run_bead() -> String {
     json!({"result": {"id": "yardr-qbhp", "title": "Security review for outside issues", "body": "",
         "stage": "decide", "labels": [], "notes": [],
@@ -6292,6 +6293,7 @@ fn decide_run_bead() -> String {
                 "This applies the contributors pack to signalbox as before. The issue flow is shared, so yardr and footplate issues get the second review too.",
                 "The security review goes to the Claude security group (Sonnet), as your other security reviews do. Without that mapping the pack would make a new group on Codex, which is used up until Wed 08:47.",
                 "No issue bead is being built or reviewed right now. Pull requests are untouched: their flow still has no second review."],
+            "says": ["clerk says: the Claude security group has room this week: 2 of its 6 sessions in use."],
             "options": [], "recommend": 0, "why": "", "state": "open", "run": decide_run()}]}})
     .to_string()
 }
