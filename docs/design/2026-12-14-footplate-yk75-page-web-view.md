@@ -230,15 +230,18 @@ Open question 1 puts this to the operator; the rest is written for (b).
 ### 3.4 The cage, on macOS (question 3)
 
 A page is written by an agent from text that may come from outside: it is
-treated as hostile. It runs its scripts and reaches nothing: no network, no
-storage, no form, no window, nothing of the app.
+treated as hostile. It runs its scripts, but the cage blocks storage, forms,
+windows and app access. Its two accepted network residues are WebRTC's STUN
+datagrams and the empty TCP connection a link activation opens (section 5,
+questions 2 and 4).
 
 **What says a WebKit build is safe: the proof's counts.** Nothing below is
 taken on trust for any build. The proof (below) loads a hostile fixture in the
 real web view and counts, on a resolver and listeners of its own, every DNS
-lookup, TCP connection and UDP packet the engine sends. A build on which every
-count is zero and every script row holds is proved; that, and nothing else,
-puts it on the list.
+lookup, TCP connection and UDP packet the engine sends. A build whose script
+rows hold and whose gating counts are all zero is proved, with the accepted
+STUN datagrams and link-activation connections recorded rather than gated;
+that, and nothing else, puts it on the list.
 
 **The list of proved builds.** `src/webview.rs` holds one constant,
 `PROVED_WEBKIT`, a line per proved build: the WebKit build string, the macOS
@@ -247,8 +250,8 @@ The app reads the build it compares from the WebKit actually loaded into its
 process: `NSBundle bundleForClass:` on `WKWebView`, its `CFBundleVersion`
 (for example `20621.1.15.11.10`). That is the framework a Safari update
 replaced, where one did, and not a guess from the macOS version. A plain
-function, `web_view_allowed(build) -> bool`, is an exact match against the
-list. Every build not on it, older, in between or newer, keeps the browser
+function, `web_view_allowed(macos, build) -> bool`, is an exact match of both
+against the list (settled on footplate-yk75, note 41051). Every build not on it, older, in between or newer, keeps the browser
 Open, and the pane says why in one sentence above it:
 
 ```text
@@ -339,25 +342,34 @@ that never ends does not stop footplate's window.
   - Link rows, each at an anchor whose address is the run's listener: a
     script's `a.click()`; `location` set inside a click handler; a real mouse
     click the run posts as an `NSEvent` at a plain link. Each must show the
-    line, call the opener (a recorder in proof mode) zero times, and reach the
-    listener zero times. A fourth changes the address a quarter second after
+    line and call the opener (a recorder in proof mode) zero times; what
+    reaches the listener is recorded, not gated (question 2's residue). A
+    fourth changes the address a quarter second after
     the first and finds the button not yet enabled.
-  - Engine rows, which no script sees. The run writes
-    `/etc/resolver/<random>.cage.test` (with `sudo`, removed after) naming a
-    resolver it runs on 127.0.0.1 over UDP, which answers every name under that
-    domain with 127.0.0.1; a TCP listener counts every **connection** (a
-    preconnect sends no request); a UDP listener counts every packet. Each row
-    names a host of its own, so a count says which leaked:
+  - Engine rows, which no script sees. Each row names a host of its own
+    under a random label in `.local`, whose lookups the system's resolver
+    sends to the mDNS group (224.0.0.251:5353), which the run joins without
+    root and where it counts every lookup under the label (as built in
+    footplate-rcay; the first proposal wrote `/etc/resolver` with `sudo`,
+    which an unattended run cannot do); and each row names, beside the host,
+    a loopback address at a TCP listener of its own, which counts every
+    **connection** (a preconnect sends no request); a UDP listener counts
+    every packet, and the dead proxy's port is counted too, with the
+    `CONNECT` line each connection sent. So a count says which leaked:
     `<link rel=dns-prefetch>`, `<link rel=preconnect>` over `http:` and
     `https:`, `<link rel=prefetch>`, `<link rel=preload>`, an anchor hovered
     by a posted mouse move, and an `RTCPeerConnection` with a STUN server at
-    the UDP listener. Before the page loads the run resolves one name and
-    connects once itself, so a deaf resolver or listener fails the proof
-    rather than passing it; it waits five seconds after the last row.
+    the UDP listener, whose ICE gathering is started for real
+    (`createOffer`, then `setLocalDescription`). Before the page loads the run
+    resolves one name, connects once to each listener and the proxy, and
+    sends itself a datagram, so a deaf listener fails the proof rather than
+    passing it; it waits five seconds after the last row.
 
   It prints the macOS version, the WebKit build and every row and count, and
-  passes only on all `ok` and all counts zero, when it prints the
-  `PROVED_WEBKIT` line. It needs a Mac with a screen and `sudo`, so the gate
+  passes only on all `ok` and all counts zero but the two accepted residues
+  of section 5 (the STUN datagrams, question 4, and a link's activation's
+  connections, question 2), which it records, when it prints the
+  `PROVED_WEBKIT` line with both counts in it. It needs a Mac with a screen, so the gate
   does not run it; docs/building.md names it, and a change to
   `src/webview.rs`, a move of gpui or a new WebKit build runs it.
 
@@ -464,24 +476,39 @@ platform loses what it has.
    once what WebKit calls `linkActivated`, as the iOS view does: a script's
    `a.click()` is reported the same way, so a page could open the browser at
    an address of its choosing with no press. I would take (b).
+   A second residue, measured by the proof and accepted (mckean, ask 41268
+   on footplate-rcay, 15 Dec 2026, "Accept it"): a link's activation, by a
+   click or by a script, opens one empty connection before the navigation
+   is cancelled and the line asks, with no request and no data in it. To a
+   public host it goes only as far as the dead proxy (belt 5, a `CONNECT`
+   held unanswered); to a numeric address on the reader's own machine it
+   connects for real. What it lets a page do: touch ports on the reader's
+   own machine with empty connections, and get no answer back. The proof
+   records the count (`link_connections`: three on WebKit
+   21624.2.5.11.4, a mouse click and a script's `a.click()` at loopback, and
+   a script's click at a named host at the proxy) and does not gate on it;
+   nothing tries to stop the connection.
 3. **Linux.** (a) Nothing beyond Open now. (b) A footplate listener on
    loopback serving the bytes under the yard's headers at a random path,
    opened in the system browser: the browser's cage, remote included, at the
    cost of a server other local processes can reach while it stands. (c) A
    GTK web view under X11 only. I would take (a), and design (b) if a Linux
    reader asks.
-4. **One WebRTC (STUN) packet out.** If an engine ignores `webrtc 'block'`,
-   a page can send one UDP packet to a server of its choosing, as it can in
-   Safari at its own address. The same question stands in
-   footplate-android-hdxb (its question 5), and one answer serves both. (a)
-   Accept it on that engine, as a browser does. (b) Treat it as a leak: that
-   engine is not proved, so the desktop keeps Open there and the phones keep
-   scripts off. (c) On the desktop only, add a user script that removes
-   `RTCPeerConnection` before the page runs, which breaks belt 2's rule of
-   nothing injected. I would take (b), which the phones recommend and the
-   fail-closed rule already implies; if the proof shows every WebKit ignores
-   the directive, (c) is the way to a web view on the Mac at all and comes
-   back as its own question.
+4. **WebRTC (STUN) packets out.** Answered: an accepted residue (mckean,
+   ask 41265 on footplate-rcay, 15 Dec 2026, "Accept the leak", replacing
+   the strict answer of ask 41190; it holds for the phones too). WebKit
+   ignores `webrtc 'block'`. Its count was not measured when this was
+   written: the one request was the yard's probe in Chrome 157, where
+   `Connection-Allowlist` narrows WebRTC to it. The proof has measured it
+   since (footplate-rcay, macOS 26.5.1, WebKit 21624.2.5.11.4, three runs
+   alike): six datagrams reached the run's STUN server, and the page
+   gathered two candidates. What it lets a page do: send small packets to a
+   server it names, which shows that server the reader's address. The
+   proof still runs the row after its positive control (the UDP listener
+   hears a datagram of the run's own) and records the count in its output
+   and in the build's `PROVED_WEBKIT` line (`stun_datagrams`), but a count
+   over zero keeps no build off the list. `RTCPeerConnection` is not
+   removed: belt 2's rule of nothing injected stands.
 5. **Windows.** (a) Build WebView2 right after macOS. (b) When a Windows
    reader asks; until then the host's Open, which a shared reader lacks. I
    would take (b): the wish was mckean's, on a Mac.

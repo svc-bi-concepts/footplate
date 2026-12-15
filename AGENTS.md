@@ -1060,6 +1060,47 @@ Platform surface:
 - `src/titlebar.rs`: the window's title bar options per platform, and on
   macOS, where the content reaches up into it, the drag and double-click on
   the window's top strip, which gpui has no call for there.
+- `src/webview.rs`: a kept page drawn in the system's web view, held to
+  the page cage (design footplate-yk75, sections 3.2 to 3.4 and 3.6). The
+  rules are plain functions tested on any system: the cage as a `Cage` the
+  caller passes (`Cage::PAGE`: yardr's `scriptedPolicy` and
+  `scriptedHeaders` with `no-store`, `SCRIPTED_HEADERS`, pinned word for
+  word by a test; the content rule list's JSON, `PAGE_RULES`; the
+  navigation rule `navigation(url, first_load)`: the first load of
+  `PAGE_URL` loads, an `https:`, `http:` or `mailto:` address is handed to
+  the caller to ask the person about, the rest refused), the scheme's
+  `answer` (the document at `yardr-page://page/`, anything else 404),
+  `ask_ready` (an asked address takes a press after `ASK_HOLD`), and
+  `PROVED_WEBKIT` with `web_view_allowed(macos, webkit)`, an exact match of
+  both. Behind `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
+  a subview of a raw AppKit handle at a `Rect` in window points (`place`,
+  `hide`), with the nine belts (the headers on a real `NSHTTPURLResponse`
+  from the `Scheme` handler; no script message handler or user script; a
+  non-persistent store per view; the rule list compiled before the one load;
+  the dead proxy, a loopback port bound and never answered, set through
+  Network's `nw_proxy_config` looked up with dlsym on macOS 14 and later;
+  the `Delegate`'s navigation rule, no new window, capture denied, no open
+  panel, no fullscreen, no download), what it tells (`Event`, with when,
+  `told`), and `this_mac`, the macOS version and the WebKit framework's
+  `CFBundleVersion`. It names no gpui type. Kept by its caller, never in a
+  global; nothing draws it in Pages yet (F3). A debug build adds what the
+  proof needs (`evaluate`, `hover_at`, `click_at`, `snapshot`,
+  `window_number`, `proxy`).
+- `src/cage_proof.rs` (debug builds on a Mac only): the page cage's proof,
+  run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
+  `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
+  script-test.html) drawn in `WebView` in a plain gpui window at a
+  `canvas`'s bounds, its script rows read, its link rows driven (a script's
+  click, a click handler, a mouse click posted, two addresses a quarter
+  second apart), and every lookup (the mDNS group, under a random `.local`
+  label: no `sudo`), connection (a TCP listener per row, and the dead
+  proxy's port, with the `CONNECT` line each sent) and datagram (the STUN
+  row's UDP listener) counted, each listener checked to hear first. It
+  passes on every row held and every count zero but the two accepted
+  residues (`Residue`: the STUN datagrams and a link's activation's
+  connections, recorded and no gate) and prints the line for
+  `PROVED_WEBKIT` with both counts; it shoots the window, or the web view's own picture where
+  the screen cannot be shot.
 - `src/log.rs`: what footplate says on stderr, kept as well in a file in the
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain
@@ -1134,7 +1175,8 @@ Setup, release and tests:
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or
   its being gone; a call nothing was scripted for says `no such method`, as
   the listener says to a caller that is not the operator.
-- `src/fixtures/`: `shot-page.png` and the terminal screens.
+- `src/fixtures/`: `shot-page.png`, the terminal screens and
+  `page-cage.html`, the page cage proof's fixture.
 
 ## Where to start
 

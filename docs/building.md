@@ -760,6 +760,30 @@ The temporary PNG is removed after attachment; evidence is never left in
 /tmp. The yard's /private/tmp was emptied on 13 Oct, cause unknown — the
 note's file is the record.
 
+### The page cage's proof
+
+A kept page is drawn in WKWebView (`src/webview.rs`) only on a pair of macOS
+version and WebKit build listed in `PROVED_WEBKIT`, and a pair gets there by
+passing the proof, on that Mac, logged in, with its screen:
+
+    scripts/test-page-cage.sh [shot.png]
+
+It builds the debug footplate and runs it with `FOOTPLATE_PAGE_CAGE`, which
+draws `src/fixtures/page-cage.html` in the web view under the kept page's cage
+and counts what got out on listeners of its own (`src/cage_proof.rs`): the
+mDNS group for lookups, a TCP listener per row and the dead proxy for
+connections, a UDP listener for WebRTC. No `sudo`, and nothing of the
+system's is changed. It prints the macOS version, the WebKit build, the
+self-checks, each row and count, and exits 0 only where every row held and
+every count is zero but the two residues mckean accepted (WebRTC's STUN
+datagrams, and the empty connection a link's activation opens), which it
+prints as `rec` lines, with the line to paste into `PROVED_WEBKIT`, both
+counts in it. The gate
+does not run it: a change to `src/webview.rs`, a move of gpui or a new WebKit
+build (a Safari update) does, and its output and shot go on the bead's note.
+Where the screen cannot be shot (the Mac locked), the shot is the web view's
+own picture, which shows the page but not where it stands in the window.
+
 ## The icon
 
 The icon is a capital Y drawn as a wye, the junction where a track forks in
@@ -871,6 +895,8 @@ options have no icon, so the program sees to it when it starts
 | `src/dock.rs` | macOS: the number on the dock's icon, of what waits |
 | `src/titlebar.rs` | the window's title bar: its options for each platform, its measures (the band's height, where the traffic lights end, where a head may begin), and on macOS, where the content reaches up into it, the drag and the double-click on the window's top strip, as plain functions; then AppKit's move of the window, which gpui has no call for |
 | `src/tray.rs` | the item in the Mac's menu bar and in a Linux desktop's tray: what it says and what its icon shows as plain functions, and its menu of the yards |
+| `src/webview.rs` | macOS: a kept page in WKWebView held to the page cage: the cage, the scheme's answer, the navigation rule, the one-second hold and the proved builds as plain functions; then the web view at a rectangle over gpui's window, its scheme handler, delegates, rule list and dead proxy |
+| `src/cage_proof.rs` | macOS, debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted (scripts/test-page-cage.sh) |
 | `src/notify.rs` | the system's notifications: what is told of and that a burst is one, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |
 

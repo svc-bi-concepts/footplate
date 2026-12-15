@@ -142,7 +142,9 @@ cpal = "=0.18.2"
 # on it (dock.rs), which gpui has no call for either, the item in the
 # menu bar with its menu (tray.rs), and the move of the window by the top
 # of its content (titlebar.rs), which gpui has no macOS call for: more
-# features of the same crates, and no crate more. objc2-core-foundation is
+# features of the same crates, and no crate more. One exception, granted by
+# mckean on footplate-rcay (ask 41203): objc2-web-kit, below, for the kept
+# page's web view. objc2-core-foundation is
 # the status item's length (NSVariableStatusItemLength, statusItemWithLength,
 # tray.rs), and NSArray with NSEnumerator the walk over the application's
 # windows (main.rs): gpui-pre-macos and gpui-pre-apple both turn them on,
@@ -150,7 +152,7 @@ cpal = "=0.18.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSData", "NSError", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
 # A notification of the system's (notify.rs) goes through the user
 # notifications framework, whose answers come to blocks. block2 is in
 # gpui's tree already; the framework's bindings are the one crate footplate
@@ -168,6 +170,16 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 # AVCaptureDevice's answer block, so block2 is enabled here; it is already in
 # the tree for the other system calls.
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+# A kept page is drawn in the system's web view (webview.rs), WKWebView,
+# held to the page cage: the one exception to "no crate more" above, since
+# binding WebKit by hand would put several
+# hundred unchecked selectors under the cage the page is held to, where the
+# generated bindings check each against WebKit's headers. It is of the same
+# family as the crates above and binds the system's own framework, so the
+# archive grows by bindings alone and no engine is shipped. Its features are
+# the classes and delegates webview.rs names, and AppKit's for the view;
+# JavaScriptCore's are left out.
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentRuleList", "WKContentRuleListStore", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 
 # On Linux the icon is also a property of the X11 window, set on a
 # connection of our own, on the window whose id gpui's handle gives. In

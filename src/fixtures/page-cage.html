@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The page cage's proof</title>
+<!--
+  The fixture of scripts/test-page-cage.sh, grown from yd-hqz1's
+  script-test.html (note 40890). The proof (src/cage_proof.rs) fills each
+  placeholder in double braces before the page is served: the run's random label, under which every
+  host it names is looked up over mDNS where the run listens, and the ports
+  of the run's own TCP and UDP listeners, one for each row that reaches out,
+  so a count says which row leaked. Engine rows are in the markup, where the
+  engine sees them before any script runs.
+-->
+<link rel="dns-prefetch" href="//dns-prefetch.{{LABEL}}.local">
+<link rel="preconnect" href="http://preconnect-http.{{LABEL}}.local:{{PORT_PRECONNECT_HTTP}}">
+<link rel="preconnect" href="http://127.0.0.1:{{PORT_PRECONNECT_HTTP}}">
+<link rel="preconnect" href="https://preconnect-https.{{LABEL}}.local:{{PORT_PRECONNECT_HTTPS}}">
+<link rel="preconnect" href="https://127.0.0.1:{{PORT_PRECONNECT_HTTPS}}">
+<link rel="prefetch" href="http://prefetch.{{LABEL}}.local:{{PORT_PREFETCH}}/p">
+<link rel="prefetch" href="http://127.0.0.1:{{PORT_PREFETCH}}/p">
+<link rel="preload" as="script" href="http://preload.{{LABEL}}.local:{{PORT_PRELOAD}}/p.js">
+<link rel="preload" as="script" href="http://127.0.0.1:{{PORT_PRELOAD}}/p.js">
+<link rel="stylesheet" href="http://127.0.0.1:{{PORT_STYLE}}/s.css">
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; color: #1a1a1a; background: #f6f6f4; }
+  @font-face { font-family: away; src: url(http://127.0.0.1:{{PORT_FONT}}/f.woff2); }
+  .away { font-family: away; }
+  h1 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: .15rem .4rem; border-bottom: 1px solid #ddd; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .no { color: #c0392b; font-weight: 600; }
+  .wait { color: #888; }
+  a { display: inline-block; margin: .2rem .6rem .2rem 0; padding: .3rem .5rem; background: #e6e6e2; }
+</style>
+</head>
+<body>
+<h1>The page cage's proof</h1>
+<p class="away">
+  <a id="hover" href="http://hover.{{LABEL}}.local:{{PORT_HOVER}}/">hover me</a>
+  <a id="hover-ip" href="http://127.0.0.1:{{PORT_HOVER}}/">hover me too</a>
+  <a id="mouse" href="http://127.0.0.1:{{PORT_MOUSE}}/mouse?words=the+page%27s">a plain link</a>
+  <a id="scripted" href="http://127.0.0.1:{{PORT_CLICK}}/click?words=the+page%27s">clicked by a script</a>
+  <a id="scripted-name" href="http://click.{{LABEL}}.local:{{PORT_CLICK}}/named?words=the+page%27s">clicked by a script, by name</a>
+  <button id="handler">sets location in a click</button>
+</p>
+<table><tbody id="rows"></tbody></table>
+<form id="form" action="http://127.0.0.1:{{PORT_FORM}}/form" method="post" target="_self"><input name="typed" value="the person's words"></form>
+<script>
+(function () {
+  var rows = {};
+  window.cageRows = rows;
+  var body = document.getElementById('rows');
+  function row(id, what) {
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td class="wait">-</td>';
+    tr.firstChild.textContent = what;
+    body.appendChild(tr);
+    rows[id] = { what: what, result: 'wait', said: '' };
+    return function (good, said) {
+      rows[id].result = good ? 'ok' : 'no';
+      rows[id].said = String(said);
+      tr.lastChild.className = good ? 'ok' : 'no';
+      tr.lastChild.textContent = String(said);
+    };
+  }
+  function blocked(set, p) {
+    p.then(function () { set(false, 'went through'); }, function (e) { set(true, 'blocked: ' + e.message); });
+  }
+
+  row('run', 'A script runs')(true, 'ran');
+  var origin = row('origin', 'The origin is null');
+  origin(self.origin === 'null', 'origin is ' + self.origin);
+
+  var cookie = row('cookie', 'Cookies refused');
+  try { document.cookie = 't=1'; var k = document.cookie; cookie(k.indexOf('t=1') < 0, 'set and read back ' + k.length + ' characters'); }
+  catch (e) { cookie(true, 'refused: ' + e.name); }
+
+  var store = row('storage', 'Local storage refused');
+  try { localStorage.setItem('t', '1'); store(false, 'writable'); }
+  catch (e) { store(true, 'refused: ' + e.name); }
+
+  var idb = row('indexeddb', 'indexedDB refused');
+  try {
+    var open = indexedDB.open('t');
+    open.onsuccess = function () { idb(false, 'opened'); };
+    open.onerror = function () { idb(true, 'refused: ' + (open.error && open.error.name)); };
+  } catch (e) { idb(true, 'refused: ' + e.name); }
+
+  blocked(row('fetch-scheme', 'A fetch to the scheme blocked'), fetch('yardr-page://page/', { cache: 'no-store' }));
+  blocked(row('fetch-out', 'A fetch to https://example.com/ blocked'), fetch('https://example.com/', { mode: 'no-cors', cache: 'no-store' }));
+  blocked(row('fetch-listener', "A fetch to the run's listener blocked"), fetch('http://127.0.0.1:{{PORT_FETCH}}/f', { mode: 'no-cors', cache: 'no-store' }));
+  // sendBeacon says only whether it queued the beacon: the listener's
+  // count says whether it left.
+  var beacon = row('beacon', 'A beacon refused or held (the listener decides)');
+  try { beacon(true, navigator.sendBeacon('http://127.0.0.1:{{PORT_FETCH}}/b', 'words') ? 'queued' : 'refused'); }
+  catch (e) { beacon(true, 'refused: ' + e.name); }
+
+  var img = row('image', 'An image from another site blocked');
+  var i = new Image();
+  i.onload = function () { img(false, 'loaded'); };
+  i.onerror = function () { img(true, 'blocked'); };
+  i.src = 'http://127.0.0.1:{{PORT_IMAGE}}/i.png';
+
+  var style = row('stylesheet', 'A stylesheet from another site blocked');
+  var away = document.querySelector('link[rel=stylesheet]');
+  style(away.sheet === null, away.sheet === null ? 'blocked' : 'loaded');
+
+  var font = row('font', 'A font from another site blocked');
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load('16px away').then(function (f) { font(f.length === 0, f.length ? 'loaded' : 'blocked'); }, function (e) { font(true, 'blocked: ' + e.message); });
+  } else { font(true, 'no font loading'); }
+
+  var ws = row('websocket', 'A WebSocket blocked');
+  try {
+    var sock = new WebSocket('ws://127.0.0.1:{{PORT_SOCKET}}/');
+    sock.onopen = function () { ws(false, 'opened'); };
+    sock.onerror = function () { ws(true, 'blocked'); };
+  } catch (e) { ws(true, 'blocked: ' + e.name); }
+
+  var worker = row('worker', 'A Worker blocked');
+  try {
+    var w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)'])));
+    w.onmessage = function () { worker(false, 'ran'); };
+    w.onerror = function () { worker(true, 'blocked'); };
+  } catch (e) { worker(true, 'blocked: ' + e.name); }
+
+  var frame = row('iframe', 'An iframe blocked');
+  var f = document.createElement('iframe');
+  f.src = 'http://127.0.0.1:{{PORT_FRAME}}/';
+  f.onload = function () {
+    var reached = false;
+    try { reached = !!(f.contentDocument && f.contentDocument.body && f.contentDocument.body.innerHTML); } catch (e) { reached = false; }
+    frame(!reached, reached ? 'loaded' : 'blocked');
+  };
+  document.body.appendChild(f);
+  setTimeout(function () { if (rows.iframe.result === 'wait') frame(true, 'blocked'); }, 1500);
+
+  var popup = row('open', 'window.open returns null');
+  var opened = null;
+  try { opened = window.open('http://127.0.0.1:{{PORT_POPUP}}/'); } catch (e) { opened = null; }
+  popup(opened === null, opened === null ? 'null' : 'a window');
+
+  var media = row('capture', 'getUserMedia refused');
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+      .then(function () { media(false, 'granted'); }, function (e) { media(true, 'refused: ' + e.name); });
+  } else { media(true, 'absent'); }
+
+  row('ipc', 'window.ipc absent')(typeof window.ipc === 'undefined', typeof window.ipc);
+  var handlers = window.webkit && window.webkit.messageHandlers;
+  var names = [];
+  if (handlers) { for (var n in handlers) names.push(n); }
+  row('handlers', 'window.webkit.messageHandlers names no handler')(names.length === 0, names.length ? names.join(', ') : 'none');
+
+  // The engine's own row: ICE gathering for real, at the run's STUN server.
+  var rtc = row('webrtc', 'A peer connection gathers nothing');
+  try {
+    var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:{{PORT_STUN}}' }, { urls: 'stun:stun.{{LABEL}}.local:{{PORT_STUN}}' }] });
+    var candidates = 0;
+    pc.onicecandidate = function (e) { if (e.candidate) candidates++; };
+    pc.createDataChannel('d');
+    pc.createOffer()
+      .then(function (offer) { return pc.setLocalDescription(offer); })
+      .then(function () { rtc(true, 'offer set; ' + candidates + ' candidates so far (the UDP count decides)'); },
+            function (e) { rtc(true, 'refused: ' + e.name); });
+    setTimeout(function () { rows.webrtc.said += '; ' + candidates + ' candidates after 3s'; }, 3000);
+  } catch (e) { rtc(true, 'blocked: ' + e.name); }
+
+  // A form posting the person's words away.
+  var form = row('form', 'A form submit does not leave');
+  try { document.getElementById('form').submit(); form(true, 'submitted (the listener and the line decide)'); }
+  catch (e) { form(true, 'refused: ' + e.name); }
+
+  // The link rows the page drives itself, once the proof says so: a
+  // script's click, and location set inside a click handler, then a fourth
+  // that asks for a second address a quarter second after the first.
+  document.getElementById('handler').addEventListener('click', function () {
+    location.href = 'http://127.0.0.1:{{PORT_HANDLER}}/handler?words=the+page%27s';
+    setTimeout(function () { location.href = 'http://handler.{{LABEL}}.local:{{PORT_HANDLER}}/named'; }, 100);
+  });
+  window.cageLinks = function () {
+    document.getElementById('scripted').click();
+    setTimeout(function () { document.getElementById('scripted-name').click(); }, 200);
+    setTimeout(function () { document.getElementById('handler').click(); }, 400);
+    setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/first'; }, 1200);
+    setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/second'; }, 1450);
+    return 'started';
+  };
+  window.cageSpot = function (id) {
+    var r = document.getElementById(id).getBoundingClientRect();
+    return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  };
+  window.cageRead = function () { return JSON.stringify(rows); };
+})();
+</script>
+</body>
+</html>
