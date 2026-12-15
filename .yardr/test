@@ -59,6 +59,19 @@ clean_footplate() {
     fi
     cargo "$@"
 }
+# Cleans footplate out of every build directory of the worktree's own target:
+# debug and release, and either under a directory named for a triple. Each is
+# found as a directory and not by a file of cargo's layout in it: the gate once
+# asked only where .fingerprint stood, which cargo 1.100 no longer writes, and
+# cleaned nothing. A profile never built, and the glob's own pattern where
+# nothing matched it, are no directory, so cargo is not asked. A clean that
+# fails stops here, and the directories after it are not asked.
+clean_footplate_everywhere() {
+    for dir in target/debug target/release target/*/debug target/*/release; do
+        [ -d "$dir" ] || continue
+        clean_footplate "$dir" || return 1
+    done
+}
 seeded=
 if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ] && [ ! -e target/.rustc_info.json ] && [ -f "$warm/target/.rustc_info.json" ] && [ -f "$warm/from" ]; then
     if warm_lock; then
@@ -92,38 +105,29 @@ if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ] && [ ! -e target/.rustc_inf
         warm_unlock
     fi
 fi
-# The copy holds footplate as the worktree it came from built it, and cargo
-# takes a package as fresh when no source file is newer than its build: a
+# A cache that an older gate wrote holds footplate as the worktree it came from
+# built it (the end of this script keeps it out of the copies it makes now), and
+# cargo takes a package as fresh when no source file is newer than its build: a
 # worktree whose files are older than the copy (a branch behind main, a bead
 # held for days) would pass the gate as the copy's tree and not as itself.
 # Cleaning the package leaves cargo no build of it to trust, so it compiles
 # footplate from these sources whatever their times; the dependencies stay
-# cached. The steps below build the host's debug and check its release, but
-# the copy is the whole target of a worktree that passed, with the other
-# builds of footplate that worktree left: a release (before
-# scripts/bundle-mac.sh) and builds for a target (the Windows cross-check,
-# the release's two Macs), each in a directory of its own. A build of those
-# outside the steps below would finish at once on that tree's, so each
-# directory the copy has is cleaned. Cargo is asked to clean each, and no
-# find deletes their fingerprints: a layout cargo does not know is an error
-# that shows, where a pattern that stopped matching would keep the stale
-# builds quietly. This target is the worktree's own, so no lock is held.
-# Only a seed is cleaned: a target built here is fresh by its own sources,
-# and cleaning it would compile footplate at every run. --locked as in the
-# steps below: cargo clean would otherwise write a stale Cargo.lock out and
-# hide it from them. A clean that fails drops the seed, as a failed rewrite
-# does, and the directories after it are not asked.
+# cached. The steps below build the host's debug and check its release, but such
+# a copy is the whole target of a worktree that passed, with the other builds of
+# footplate that worktree left: a release (before scripts/bundle-mac.sh) and
+# builds for a target (the Windows cross-check, the release's two Macs), each in
+# a directory of its own. A build of those outside the steps below would finish
+# at once on that tree's, so each directory the copy has is cleaned. Cargo is
+# asked to clean each, and no find deletes their fingerprints: a layout cargo
+# does not know is an error that shows, where a pattern that stopped matching
+# would keep the stale builds quietly. This target is the worktree's own, so no
+# lock is held. A target built here is fresh by its own sources, and nothing is
+# cleaned before it is built. --locked as in the steps below: cargo clean would
+# otherwise write a stale Cargo.lock out and hide it from them. A clean that
+# fails drops the seed, as a failed rewrite does.
 # scripts/test-gate.sh holds the gate to all of this.
 if [ -n "$seeded" ]; then
-    for dir in target/debug target/release target/*/debug target/*/release; do
-        # A profile never built, and the glob's own pattern where nothing
-        # matched it, have no fingerprints: cargo is not asked.
-        [ -d "$dir/.fingerprint" ] || continue
-        clean_footplate "$dir" || {
-            rm -rf target
-            break
-        }
-    done
+    clean_footplate_everywhere || rm -rf target
 fi
 # From the lockfile, so this builds what a clean checkout builds.
 cargo fmt --all -- --check
@@ -138,12 +142,17 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo clippy --release --locked -- -D warnings
 cargo test --locked
 cargo build --locked
-# The gate passed: leave this build's dependencies for the next fresh
-# worktree. The cache is built aside and moved into place under the lock,
-# so a reader never sees a half-written copy, and a failure here must not
-# fail the gate.
+# The gate passed: clean footplate out of this worktree's target, and leave the
+# dependencies for the next fresh worktree. Each compile of footplate leaves
+# object files that nothing removes, so a target that keeps them grows with
+# every run, in this worktree (which may wait days for its review) and in every
+# copy made of it. A clean that fails leaves the old cache as it is. A target
+# named by the environment is not the worktree's own: it is neither cleaned nor
+# copied. The cache is built aside and moved into place under the lock, so a
+# reader never sees a half-written copy, and a failure here must not fail the
+# gate.
 if [ -z "$CARGO_TARGET_DIR$CARGO_BUILD_TARGET_DIR" ]; then
-    if warm_lock; then
+    if clean_footplate_everywhere && warm_lock; then
         rm -rf "$warm.tmp" || true
         if mkdir -p "$warm.tmp" 2>/dev/null && warm_copy target "$warm.tmp/target" 2>/dev/null; then
             rm -rf "$warm.tmp/target/debug/incremental" || true

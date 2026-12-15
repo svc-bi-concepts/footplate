@@ -47,9 +47,12 @@ gpui is gpui-pre 0.3.15, a weekly snapshot of Zed's gpui on crates.io, named
 Compiling gpui's tree takes a while, and every fresh worktree would pay it
 again. The gate keeps the built dependencies of a worktree that passed it,
 in `~/.cache/footplate-warm-target`, and a fresh worktree starts from that
-copy, compiling only footplate itself. Deleting that directory loses
-nothing but time: the next gate run builds from nothing and leaves a fresh
-copy behind it.
+copy, compiling only footplate itself. The cache keeps the dependencies
+only: each compile of footplate leaves object files that nothing removes,
+so a gate that passes cleans footplate out of the worktree's `target` before
+it takes the copy, and you run `cargo build` again before you run a binary
+there. Deleting the cache loses nothing but time: the next gate run builds
+from nothing and leaves a fresh copy behind it.
 
 A build of your own has no installer. The binary is the application, so copy
 it where you like and run it. A release is installed as
@@ -301,7 +304,8 @@ fresh from its sources' mtimes.
 A look the Linux container cannot draw — on macOS the content reaches
 into the title bar and the traffic lights stand over the rail — is shot
 on the Mac itself instead, with `scripts/shot-mac.sh`, from the
-worktree, after the last commit:
+worktree, after the last commit and a `cargo build` (a gate that passed has
+removed footplate's):
 
     scripts/shot-mac.sh <state> <light|dark> "$shot"
 

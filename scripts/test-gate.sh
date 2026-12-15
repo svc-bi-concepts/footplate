@@ -3,19 +3,25 @@
 # the cache compiles footplate from its own sources, whatever their times,
 # in every build directory the seed holds (the debug one the gate builds, a
 # release, a target's), and takes nothing but its dependencies from the seed.
+# A gate that passes cleans footplate out of the worktree's own target and
+# leaves a cache of the dependencies alone; a clean that fails leaves the old
+# cache standing.
 # The gate also checks the release profile, where code that only a debug build
 # uses is dead and no debug step sees it: it does, in a seeded worktree too.
 # The gate is run for real in worktrees of a throwaway crate named footplate
 # (the package the gate cleans) with a dependency of its own to stand for
 # gpui's tree, and in a home of its own: nothing here compiles gpui, and the
-# machine's own cache is neither read nor written.
+# machine's own cache is neither read nor written. The worktrees are built by
+# the toolchain the gate runs (rust-toolchain.toml): what cargo keeps under
+# target/ is its toolchain's, and under the pinned cargo the gate once cleaned
+# nothing while these tests, run by the default one, passed.
 set -eu
 
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 gate=$root/.yardr/test
 tmp=$(mktemp -d)
 cleanup() {
-    rm -rf "$tmp"
+    rm -rf "${tmp:?}"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -27,7 +33,8 @@ fail() {
 
 # The gate puts $HOME/.cargo/bin first on PATH, and the home below has none:
 # the toolchain is found where it is now, with cargo's and rustup's homes
-# kept. A target dir of the person's own would switch the seeding off.
+# kept. A target dir of the person's own would switch the seeding off, and a
+# toolchain of their own would win over the one each worktree names.
 PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null 2>&1 || {
     echo "test-gate.sh: requires cargo" >&2
@@ -37,16 +44,18 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 CARGO_TERM_COLOR=never
 export PATH CARGO_HOME RUSTUP_HOME CARGO_TERM_COLOR
-unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN
 real_cargo=$(command -v cargo)
 mkdir "$tmp/home"
 HOME=$tmp/home
 export HOME
+cache=$HOME/.cache/footplate-warm-target
 
 # A crate named footplate, with a dependency on a path. It prints the name of
 # its directory, so that a binary says which tree built it.
 make_tree() {
     mkdir -p "$1/src" "$1/dep/src"
+    cp "$root/rust-toolchain.toml" "$1/"
     cat > "$1/Cargo.toml" <<'EOF'
 [package]
 name = "footplate"
@@ -141,18 +150,42 @@ said() {
     grep -q -F -- "$2" "$tmp/$1.log"
 }
 
-# A cargo in $tmp/bin, for the front of PATH, that fails a clean whose
+# A cargo in $tmp/bin, for the front of PATH, that fails the calls whose
 # arguments match the case pattern $1 and is the real one for anything else.
 refusing_cargo() {
     mkdir -p "$tmp/bin"
     cat > "$tmp/bin/cargo" <<EOF
 #!/bin/sh
-if [ "\$1" = clean ]; then
-    case "\$*" in $1) exit 1 ;; esac
-fi
+case "\$*" in $1) exit 1 ;; esac
 exec "$real_cargo" "\$@"
 EOF
     chmod +x "$tmp/bin/cargo"
+}
+
+# What the gate builds, in the worktree $1, without the gate: the target of a
+# gate that cleaned nothing, footplate's builds and all.
+gate_steps() {
+    cargo_in "$1" "$1-steps" clippy --all-targets --locked -- -D warnings
+    cargo_in "$1" "$1-steps" clippy --release --locked -- -D warnings
+    cargo_in "$1" "$1-steps" test --locked
+    cargo_in "$1" "$1-steps" build --locked
+}
+
+# The cache as a gate from before footplate was cleaned out of it left it: the
+# whole target of the worktree $1, its builds of footplate included.
+old_cache() {
+    rm -rf "${cache:?}"
+    mkdir -p "$cache"
+    cp -pR "$tmp/$1/target" "$cache/target"
+    printf '%s' "$tmp/$1" > "$cache/from"
+}
+
+# Fails unless the target $1, said as $2, holds a build of the dependency and
+# nothing of footplate's, whatever cargo calls its files.
+dependencies_only() {
+    left=$(find "$1" -name '*footplate*' | head -n 3)
+    [ -z "$left" ] || fail "$2 keeps footplate: $left"
+    [ -n "$(find "$1" -name 'libdep*' | head -n 1)" ] || fail "$2 keeps no build of the dependency"
 }
 
 n=0
@@ -161,11 +194,14 @@ ok() {
     n=$((n + 1))
 }
 
-# The first gate has no cache to start from, and leaves one.
+# The first gate has no cache to start from, and leaves one. Neither it nor the
+# worktree's own target keeps a build of footplate.
 make_tree "$tmp/a"
 gate_in a a
-[ -f "$HOME/.cache/footplate-warm-target/from" ] || fail "the gate left no cache"
-ok "a gate that passes leaves the cache"
+[ -f "$cache/from" ] || fail "the gate left no cache"
+dependencies_only "$cache/target" "the cache"
+dependencies_only "$tmp/a/target" "the worktree's target"
+ok "a gate that passes leaves a cache of the dependencies and none of footplate, in its own target too"
 
 # The next worktree is older than the cache's build and has a test that
 # build lacks. Its tests are its own, and the dependency is the seed's.
@@ -181,36 +217,62 @@ said b "Compiling footplate " || fail "a seeded worktree did not compile footpla
 ! said b "Checking dep " || fail "a seeded worktree checked the dependency of the seed again"
 ok "a seeded worktree compiles footplate and keeps the seed's dependency"
 
-# What is not seeded is not cleaned: the next run in it is incremental.
+# The gate cleaned footplate out of the worktree it passed in, so the next run
+# there compiles it again, and not the dependency.
 gate_in b b-again
-! said b-again "Compiling footplate " || fail "a worktree's own build was compiled again"
-! said b-again "Checking footplate " || fail "a worktree's own check was run again"
-ok "a worktree with a target of its own keeps it"
+said b-again "Compiling footplate " || fail "a worktree's next run did not compile footplate"
+! said b-again "Compiling dep " || fail "a worktree's next run compiled its dependency again"
+! said b-again "Checking dep " || fail "a worktree's next run checked its dependency again"
+ok "a worktree with a target of its own keeps its dependencies"
 
-# A clean that fails drops the seed, so the build is from nothing.
-refusing_cargo '*'
+# A clean that fails drops the seed, so the build is from nothing, and a gate
+# that cannot clean its own target leaves the old cache as it is.
+refusing_cargo 'clean*'
 make_tree "$tmp/c"
 age "$tmp/c"
+: > "$cache/kept"
 (PATH=$tmp/bin:$PATH && gate_in c c)
 said c "Compiling dep " || fail "a failed clean kept the seed"
-ok "a clean that fails drops the seed"
+[ -e "$cache/kept" ] || fail "a gate whose clean failed replaced the cache"
+[ ! -e "$cache.tmp" ] || fail "a gate whose clean failed left a half-made cache"
+ok "a clean that fails drops the seed and keeps the old cache"
 
-# The seed holds builds of footplate besides the debug one the gate makes: a
-# release (what scripts/bundle-mac.sh is run after) and builds for a target
-# (the Windows cross-check, the release's Macs), each in a directory of its
-# own; the host stands for the target here. Cargo goes by the same rule for
-# each, so a build of them outside the gate would hand on the seed's binary.
-# The first tree makes them before its gate, which leaves its whole target in
-# the cache; the second is older than all of that and has no target.
+# A cache written before footplate was cleaned out of it still holds it, the
+# debug build the gate makes and others besides: a release (what
+# scripts/bundle-mac.sh is run after) and builds for a target (the Windows
+# cross-check, the release's Macs), each in a directory of its own; the host
+# stands for the target here. The gate of a worktree seeded from such a cache
+# cleans them all before it builds, so that a worktree older than the builds (a
+# bead held for days) is tested as itself, and the cache that its pass leaves
+# holds none.
 host=$(rustc -vV | sed -n 's/^host: //p')
-make_tree "$tmp/d"
-cargo_in d d-release build --release --locked
-cargo_in d d-target build --target "$host" --locked
-cargo_in d d-target-release build --release --target "$host" --locked
-gate_in d d
+make_tree "$tmp/h"
+gate_steps h
+cargo_in h h-release build --release --locked
+cargo_in h h-target build --target "$host" --locked
+cargo_in h h-target-release build --release --target "$host" --locked
+old_cache h
+make_tree "$tmp/i"
+add_test "$tmp/i"
+age "$tmp/i"
+gate_in i i
+said i "test more::second ... ok" || fail "a seeded worktree ran the old cache's tests, not its own"
+said i "Compiling footplate " || fail "a seeded worktree did not compile footplate over an old cache's build"
+! said i "Compiling dep " || fail "a seeded worktree compiled the dependency of an old cache again"
+dependencies_only "$cache/target" "the cache that replaces an old one"
+dependencies_only "$tmp/i/target" "a worktree seeded from an old cache"
+ok "a worktree seeded from a cache that holds footplate tests itself"
+
+# Cargo goes by the same rule for each of those directories, so a build of them
+# outside the gate would hand on the seed's binary. A gate that stops at its
+# first step leaves the target as the seed left it.
+old_cache h
 make_tree "$tmp/e"
 age "$tmp/e"
-gate_in e e
+refusing_cargo 'fmt*'
+if (cd "$tmp/e" && PATH=$tmp/bin:$PATH sh "$gate") > "$tmp/e.log" 2>&1; then
+    fail "the gate passed with a cargo that fails fmt"
+fi
 while read -r binary args; do
     # $args is several words.
     cargo_in e e-build build --locked $args
@@ -224,20 +286,23 @@ $host/release/footplate --release --target $host
 EOF
 ok "a seeded worktree's release and target builds are its own"
 
-# The cache is now the second tree's, with all of those directories: a clean
-# that fails after the first, here the release's, drops the seed as well.
-refusing_cargo '*--release*'
+# A clean that fails after the first, here the release's, drops the seed as
+# well, and again the old cache stays.
+refusing_cargo 'clean*--release*'
 make_tree "$tmp/f"
 age "$tmp/f"
+: > "$cache/kept"
 (PATH=$tmp/bin:$PATH && gate_in f f)
 said f "Compiling dep " || fail "a clean that failed after the first kept the seed"
-ok "a clean that fails after the first drops the seed"
+[ -e "$cache/kept" ] || fail "a gate whose clean failed after the first replaced the cache"
+ok "a clean that fails after the first drops the seed and keeps the old cache"
 
 # What only a debug build calls is dead in a release build, and the steps that
 # build debug do not see it, so the gate checks the release profile as well.
 # The cache holds a release check of footplate, and this worktree is older than
 # it: a seed that was trusted would pass the gate with the check of the other
 # tree.
+old_cache h
 make_tree "$tmp/g"
 debug_only_call "$tmp/g"
 age "$tmp/g"

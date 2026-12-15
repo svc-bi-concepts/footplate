@@ -1263,11 +1263,13 @@ Setup, release and tests:
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
   where what only debug builds and tests use is dead, `cargo test`,
-  `cargo build`). Landing runs the base copy of that script, not yours. It
-  runs on a Mac; `.github/workflows/windows.yml` runs `cargo build` and
-  `cargo test` on Windows, and builds the release's Windows zip there;
-  `.github/workflows/linux.yml` runs the two on Debian 13. Neither runs on a
-  push: `docs/building.md` has the command that starts one.
+  `cargo build`). A pass ends by cleaning footplate out of the worktree's
+  `target` (build again before you run a binary there), and the warm cache
+  keeps the dependencies only. Landing runs the base copy of that script,
+  not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo
+  build` and `cargo test` on Windows, and builds the release's Windows zip
+  there; `.github/workflows/linux.yml` runs the two on Debian 13. Neither
+  runs on a push: `docs/building.md` has the command that starts one.
 
 ## Do not touch
 
