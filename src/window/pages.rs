@@ -29,7 +29,7 @@
 //! which the yard gives its operator alone) opens there instead, at
 //! `https://<host>/`, whatever the view and the WebKit build are: Open
 //! goes to it with no gate and no line, and a page drawn in the web view
-//! has Open in browser beside whom it is for. The browser asks for the
+//! has Open ↗ in its head, at the right after the versions. The browser asks for the
 //! edge's login the first time, as for a preview. A row with no `host`
 //! (a reader the page is shared with, a yard on no edge) opens as above.
 //! A version's images draw as a note's do, and its other files open for
@@ -101,6 +101,16 @@ pub(crate) const VERSIONS_SHOWN: usize = 6;
 pub(crate) const VERSION_BUTTON: f32 = 32.;
 pub(crate) const OLDER_BUTTON: f32 = 60.;
 const VERSION_GAP: f32 = 4.;
+/// What Open ↗ takes in the head, where the page's row has a host, and the
+/// head's gap before it. The button keeps its label's width, which the Mac
+/// draws wider than the test platform, so this is its most.
+pub(crate) const OPEN_BUTTON: f32 = 72.;
+const HEAD_GAP: f32 = 12.;
+pub(crate) const OPEN_HOST_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘O"
+} else {
+    "Ctrl+O"
+};
 pub(crate) const TITLE_LEAST: f32 = 96.;
 const HEAD_SIDES: f32 = 2. * 24. + 12.;
 
@@ -112,11 +122,16 @@ const FOOT_OPEN: f32 = 220.;
 /// pane `pane` pixels wide at the text size `rem`, the newest, and whether
 /// "older…" stands after them: at most `VERSIONS_SHOWN`, and fewer where
 /// the title would keep less than `TITLE_LEAST` beside them, but never
-/// none of a page that has one. The title and the line under it truncate
-/// in what the buttons leave, so the head stays one row in its 52.
-pub(crate) fn head_versions(pane: f32, rem: f32, count: usize) -> (usize, bool) {
+/// none of a page that has one. Open ↗, where it stands (`open`), takes
+/// its width first. The title and the line under it truncate in what the
+/// buttons leave, so the head stays one row in its 52.
+pub(crate) fn head_versions(pane: f32, rem: f32, count: usize, open: bool) -> (usize, bool) {
     let scale = rem / 16.;
-    let room = pane - (HEAD_SIDES + TITLE_LEAST) * scale;
+    let open = match open {
+        true => HEAD_GAP + OPEN_BUTTON,
+        false => 0.,
+    };
+    let room = pane - (HEAD_SIDES + TITLE_LEAST + open) * scale;
     let need = |n: usize, older: bool| {
         let buttons = n as f32 * VERSION_BUTTON + n.saturating_sub(1) as f32 * VERSION_GAP;
         let older = match older {
@@ -672,6 +687,17 @@ impl Footplate {
             Listed::Rows(rows) => host_url(rows.iter().find(|row| row.id == id)?.host.as_deref()),
             _ => None,
         }
+    }
+
+    /// Opens the selected page at its edge host, where its Pages row has one.
+    pub(crate) fn open_page_host(&self, cx: &mut Context<Self>) {
+        let Some(id) = self.page_shown() else {
+            return;
+        };
+        let Some(url) = self.page_host_url(&id) else {
+            return;
+        };
+        (self.means.open)(&url, cx);
     }
 
     /// Sends what the note box holds as a comment on the page shown: one
@@ -1317,10 +1343,13 @@ impl Footplate {
         let picked = shown.map(|(n, _)| n);
         let rem = f32::from(window.rem_size());
         let scale = rem / 16.;
+        // The page at its host, where its row has one: Open ↗ in the head.
+        let host = host_url(row.and_then(|row| row.host.as_deref()));
         let (fit, older) = head_versions(
             pane_width(window.viewport_size().width, rem),
             rem,
             all.len(),
+            host.is_some(),
         );
 
         // The line under the title: one line, cut where the head is narrow.
@@ -1342,17 +1371,6 @@ impl Footplate {
                     .flex_none()
                     .child(for_words(originator)),
             );
-        // The page at its host, where its row has one: the line is cut at
-        // its end, so it stands second, before what may be cut.
-        if let Some(url) = host_url(row.and_then(|row| row.host.as_deref())) {
-            let open = self.means.open.clone();
-            about = about.child("·").child(
-                div().flex_none().child(
-                    kit_link("page open in browser".to_string(), "Open in browser")
-                        .on_click(move |_, _, cx| (open)(&url, cx)),
-                ),
-            );
-        }
         if row.is_some_and(|row| row.shared) {
             about = about.child("·").child(div().flex_none().child("shared"));
         }
@@ -1416,6 +1434,17 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, _, cx| this.fold_versions(cx))),
             );
         }
+        let open_host = host.map(|url| {
+            let open = self.means.open.clone();
+            Button::new("page open host")
+                .debug_selector(|| "page open host".to_string())
+                .small()
+                .ghost()
+                .tab_stop(false)
+                .flex_none()
+                .label("Open ↗")
+                .on_click(move |_, _, cx| (open)(&url, cx))
+        });
         let head = div()
             .debug_selector(|| "page head".to_string())
             .h(px(PAGE_HEAD))
@@ -1443,7 +1472,8 @@ impl Footplate {
                     )
                     .child(about),
             )
-            .child(buttons);
+            .child(buttons)
+            .children(open_host);
 
         // The address the page asked to open, outside the page: only a
         // press here opens it, once it has stood a second.
@@ -1728,6 +1758,9 @@ impl Footplate {
                 )
             });
         let mut keys: Vec<(&str, &str)> = Vec::new();
+        if self.page_host_url(&page.id).is_some() {
+            keys.push((OPEN_HOST_KEY, "open host"));
+        }
         if all.len() > 1 {
             keys.push(("[ ]", "version"));
         }
@@ -2045,16 +2078,22 @@ mod tests {
     #[test]
     fn the_head_holds_the_newest_versions_that_fit() {
         // The narrowest pane, at the window's floor and the usual text.
-        assert_eq!(head_versions(290., 16., 8), (2, true));
-        assert_eq!(head_versions(290., 16., 2), (2, false));
+        assert_eq!(head_versions(290., 16., 8, false), (2, true));
+        assert_eq!(head_versions(290., 16., 2, false), (2, false));
         // A wide pane holds six, and "older…" past them.
-        assert_eq!(head_versions(996., 16., 8), (6, true));
-        assert_eq!(head_versions(996., 16., 6), (6, false));
-        assert_eq!(head_versions(996., 16., 3), (3, false));
+        assert_eq!(head_versions(996., 16., 8, false), (6, true));
+        assert_eq!(head_versions(996., 16., 6, false), (6, false));
+        assert_eq!(head_versions(996., 16., 3, false), (3, false));
         // Larger text takes more of the pane; never none of a page with one.
-        assert_eq!(head_versions(290., 24., 8), (1, true));
-        assert_eq!(head_versions(120., 16., 8), (1, true));
-        assert_eq!(head_versions(996., 16., 0), (0, false));
+        assert_eq!(head_versions(290., 24., 8, false), (1, true));
+        assert_eq!(head_versions(120., 16., 8, false), (1, true));
+        assert_eq!(head_versions(996., 16., 0, false), (0, false));
+        // Open ↗ takes its width first: at the floor the title keeps less
+        // than its least before the versions go to none.
+        assert_eq!(head_versions(290., 16., 8, true), (1, true));
+        assert_eq!(head_versions(996., 16., 8, true), (6, true));
+        assert_eq!(head_versions(480., 16., 8, true), (5, true));
+        assert_eq!(head_versions(480., 16., 8, false), (6, true));
         assert_eq!(files_words(3, true, 2), "v3's words · its files (2)");
         assert_eq!(files_words(1, false, 0), "v1's files (0)");
     }

@@ -150,6 +150,7 @@ actions!(
         PageNewer,
         PageComments,
         PageFiles,
+        PageOpenHost,
         PageOpenAsked,
         PageDismissAsked,
         PageReload,
@@ -277,6 +278,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("]", PageNewer, Some(PAGES_CONTEXT)),
         KeyBinding::new("c", PageComments, Some(PAGES_CONTEXT)),
         KeyBinding::new("f", PageFiles, Some(PAGES_CONTEXT)),
+        key("secondary-o", PageOpenHost, Some(PAGES_CONTEXT), cx),
         KeyBinding::new("o", PageOpenAsked, Some(PAGES_CONTEXT)),
         KeyBinding::new("x", PageDismissAsked, Some(PAGES_CONTEXT)),
         KeyBinding::new("r", PageReload, Some(PAGES_CONTEXT)),
@@ -1744,6 +1746,7 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
+            .on_action(cx.listener(|this, _: &PageOpenHost, _, cx| this.open_page_host(cx)))
             .on_action(cx.listener(|this, _: &PageOpenAsked, _, cx| this.open_asked(cx)))
             .on_action(cx.listener(|this, _: &PageDismissAsked, _, cx| this.dismiss_asked(cx)))
             .on_action(cx.listener(|this, _: &PageReload, _, cx| this.reload_page(cx)))
@@ -8916,14 +8919,16 @@ yardr.dev
         ] {
             assert!(drawn(cx, part), "{part}");
         }
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Pages);
         let head = bounds_of(cx, "page head");
         assert_eq!(head.size.height, px(pages::PAGE_HEAD));
         assert!(bounds_of(cx, "page foot").origin.y >= at.origin.y + at.size.height);
         // No browser Open, and no help for one: the page is here. A row
-        // with no host has no address to open either.
+        // with no host has no address to open either, and no Open ↗.
         assert!(!drawn(cx, &format!("page open {page}")));
         assert!(!drawn(cx, &format!("page first time {page}")));
-        assert!(!drawn(cx, "page open in browser"));
+        assert!(!drawn(cx, "page open host"));
+        assert!(!drawn(cx, &format!("page key {}", pages::OPEN_HOST_KEY)));
         assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-new")), None);
         // The folds open upward and the page shrinks for them.
         assert!(!drawn(cx, "page comment 9"));
@@ -9001,8 +9006,9 @@ yardr.dev
         view.update(cx, |this, cx| this.leave_yard("another yard", true, cx));
         assert_eq!(seen.dropped.get(), 4);
 
-        // An edge host is offered beside the page and opens from the system
-        // browser; the older shared row has no address.
+        // An edge host is Open ↗ in the head, at its right after the
+        // versions, and opens in the system browser; the older shared row
+        // has no address.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let page = fetch::sha256(PAGE_HTML);
@@ -9019,12 +9025,29 @@ yardr.dev
         let (web, _) = proved_web();
         let (view, cx) = pages_drawn_by(&yard, web, &mut hosted_test);
         wait(cx, "the hosted page drawn", |cx| drawn(cx, "page web"));
-        assert!(drawn(cx, "page open in browser"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            KeysView::PagesHosted
+        );
+        assert!(drawn(cx, &format!("page key {}", pages::OPEN_HOST_KEY)));
+        let (head, open) = (bounds_of(cx, "page head"), bounds_of(cx, "page open host"));
+        let versions = bounds_of(cx, "page versions");
+        assert!(open.origin.x >= versions.origin.x + versions.size.width);
+        assert!(open.origin.x + open.size.width <= head.origin.x + head.size.width);
+        assert!(open.origin.y >= head.origin.y);
+        assert!(open.origin.y + open.size.height <= head.origin.y + head.size.height);
         let opened = opened_pages(&view, cx);
         let address = "https://p-41.yardr.page/".to_string();
-        click_on(cx, "page open in browser");
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("secondary-o");
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+        click_on(cx, "page open host");
+        cx.run_until_parked();
+        let opened = opened.borrow();
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0], address);
+        assert_eq!(opened[1], address);
         assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
     }
 
@@ -9172,7 +9195,7 @@ yardr.dev
                 let rem = f32::from(window.rem_size());
                 (metrics::pane_width(window.viewport_size().width, rem), rem)
             });
-            let (fit, older) = pages::head_versions(pane, rem, 8);
+            let (fit, older) = pages::head_versions(pane, rem, 8, false);
             let head = bounds_of(cx, "page head");
             assert_eq!(head.size.height, px(pages::PAGE_HEAD), "{wide}");
             for part in ["page title", "page about", "page versions", "page older"] {
@@ -23070,6 +23093,9 @@ yardr.dev
             KeysView::Switcher,
             KeysView::Settings,
             KeysView::Agents,
+            KeysView::Pages,
+            KeysView::PagesHosted,
+            KeysView::PagesFallback,
             KeysView::Conversation,
             KeysView::Card,
             KeysView::Waiting,
@@ -23085,6 +23111,8 @@ yardr.dev
         }
         assert!(rows(KeysView::Card).contains(&"d".to_string()));
         assert!(rows(KeysView::Card).contains(&"?".to_string()));
+        assert!(rows(KeysView::PagesHosted).contains(&format!("{SECONDARY}+o")));
+        assert!(!rows(KeysView::Pages).contains(&format!("{SECONDARY}+o")));
         // A parked bead's card picks moves and types a note, and puts
         // nothing aside, declines nothing and asks nothing.
         for key in ["1–9", "enter", "i", "?"] {

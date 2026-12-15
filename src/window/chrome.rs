@@ -5347,6 +5347,14 @@ impl Footplate {
         }
         if self.pages_shown() {
             return match (self.means.web)() {
+                super::pages::Engine::Proved(_)
+                    if self
+                        .page_shown()
+                        .as_deref()
+                        .is_some_and(|id| self.page_host_url(id).is_some()) =>
+                {
+                    KeysView::PagesHosted
+                }
                 super::pages::Engine::Proved(_) => KeysView::Pages,
                 _ => KeysView::PagesFallback,
             };

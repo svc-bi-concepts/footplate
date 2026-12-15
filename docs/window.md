@@ -679,6 +679,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | opens [the Pages list](#pages) where the list and the conversation are, and reads it; `esc`, the key again or another click on the item goes back |
 | `[`, `]`, `c`, `f`, `o`, `x`, `r` in the Pages list on a Mac whose WebKit is proved, with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
@@ -1308,6 +1309,11 @@ page's owner and for a reader it is shared with. The pane is then three parts:
   The head holds the newest six; past them, and at a narrow pane past as many
   as leave the title its room (two at the window's floor), **older…** opens
   every version in the foot. `[` and `]` show the version before and after.
+  Where the yard gives the page's host under the edge, which it gives its
+  operator alone, **Open ↗** stands last and opens the page there in the
+  system browser. When the note box is not focused, the key bar names `⌘O`
+  (`Ctrl+O` on Linux and Windows); a reader it is shared with has neither
+  the button nor the key.
 - **The page**, filling the pane between head and foot: `reading…` while its
   bytes are read, and a version with no page says so there. Another version,
   or another page, is drawn afresh: nothing carries from one to the next.

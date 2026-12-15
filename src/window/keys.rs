@@ -82,6 +82,8 @@ pub(crate) enum KeysView {
     /// The Pages sheet where its page draws in the web view: versions,
     /// foot folds and what it asked to open.
     Pages,
+    /// Pages where the selected page has an edge host to open in the browser.
+    PagesHosted,
     /// The Pages sheet where it keeps the browser pane it had before the
     /// web view: only the window's keys act.
     PagesFallback,
@@ -113,6 +115,7 @@ impl KeysView {
             KeysView::Settings => "the settings",
             KeysView::Agents => "Yard",
             KeysView::Pages => "Pages",
+            KeysView::PagesHosted => "Pages",
             KeysView::PagesFallback => "Pages",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
@@ -177,18 +180,27 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             ("esc".into(), "back to what was open".into()),
         ],
-        KeysView::Pages => vec![
-            ("[ · ]".into(), "the version before, after".into()),
-            ("c".into(), "opens or shuts the comments".into()),
-            ("f".into(), "opens or shuts the version's words and files".into()),
-            (
-                "o".into(),
-                "opens what the page asked to, in the browser, a second after it asked".into(),
-            ),
-            ("x".into(), "dismisses what the page asked to open".into()),
-            ("r".into(), "draws a page that stopped again".into()),
-            ("esc".into(), "back to what was open".into()),
-        ],
+        KeysView::Pages | KeysView::PagesHosted => {
+            let mut pages = vec![
+                ("[ · ]".into(), "the version before, after".into()),
+                ("c".into(), "opens or shuts the comments".into()),
+                ("f".into(), "opens or shuts the version's words and files".into()),
+                (
+                    "o".into(),
+                    "opens what the page asked to, in the browser, a second after it asked".into(),
+                ),
+                ("x".into(), "dismisses what the page asked to open".into()),
+                ("r".into(), "draws a page that stopped again".into()),
+                ("esc".into(), "back to what was open".into()),
+            ];
+            if view == KeysView::PagesHosted {
+                pages.push((
+                    format!("{SECONDARY}+o"),
+                    "opens this page at its host in the browser".into(),
+                ));
+            }
+            pages
+        }
         KeysView::PagesFallback => vec![("esc".into(), "back to what was open".into())],
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
@@ -391,6 +403,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Settings
             | KeysView::Agents
             | KeysView::Pages
+            | KeysView::PagesHosted
             | KeysView::PagesFallback
             | KeysView::Away
             | KeysView::Moves
