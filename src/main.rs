@@ -246,6 +246,7 @@ fn main() {
         });
         match opened {
             Ok((window, _)) => {
+                window_icon(window, cx);
                 opened_window.set(Some(window));
                 cx.activate(true);
             }
@@ -355,7 +356,7 @@ fn hidden(_frame: Instant) -> bool {
 }
 
 /// On Linux it is the desktop entry of the window's id, and under X11 a
-/// property of the window too.
+/// property of the window too, set once it is open (window_icon).
 #[cfg(target_os = "linux")]
 fn dock_icon() {
     taskbar::show(NAME, taskbar::ICON);
@@ -363,6 +364,28 @@ fn dock_icon() {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn dock_icon() {}
+
+/// Under X11 the window's own icon is set once it is open, on the id of the
+/// X11 window that gpui's handle for it gives.
+#[cfg(target_os = "linux")]
+fn window_icon(window: gpui::AnyWindowHandle, cx: &mut App) {
+    use raw_window_handle::HasWindowHandle;
+
+    let id = cx
+        .update_window(window, |_, window, _| {
+            window
+                .window_handle()
+                .ok()
+                .and_then(|handle| taskbar::xcb_window(handle.as_raw()))
+        })
+        .ok()
+        .flatten();
+    taskbar::show_on_window(NAME, taskbar::ICON, id);
+}
+
+/// Elsewhere the icon is the application's (dock_icon), or nothing.
+#[cfg(not(target_os = "linux"))]
+fn window_icon(_window: gpui::AnyWindowHandle, _cx: &mut App) {}
 
 #[cfg(test)]
 mod tests {

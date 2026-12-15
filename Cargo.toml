@@ -77,6 +77,10 @@ zip = { version = "=9.0.3", default-features = false, features = ["deflate-flate
 # (tray.rs); on Linux it is scaled to a panel's sizes, and the window's
 # icon too (taskbar.rs). In gpui's tree already.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The handle gpui gives for its window, read for an X11 window's id
+# (taskbar.rs): the version gpui-pre implements HasWindowHandle with. In
+# gpui's tree already.
+raw-window-handle = "0.6"
 # The Pair a phone pane draws the pairing's QR string as a QR code, which
 # a phone scans in place of typing: encoded by qrcode (MIT OR Apache-2.0,
 # pure Rust, no dependency of its own but image), rendered through the
@@ -166,7 +170,7 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
 
 # On Linux the icon is also a property of the X11 window, set on a
-# connection of our own: gpui hands out no handle to its X11 window. In
+# connection of our own, on the window whose id gpui's handle gives. In
 # gpui's tree already.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"

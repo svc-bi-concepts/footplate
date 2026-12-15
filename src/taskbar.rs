@@ -262,9 +262,10 @@ pub fn net_wm_icons(icon: &[u8], sizes: &[u32]) -> Result<Vec<u32>, image::Image
         .collect())
 }
 
-/// Shows `icon` (a PNG) for the window of the application `name`. Nothing
-/// here is worth stopping for: what fails is said on stderr, and the window
-/// is there without its icon.
+/// Shows `icon` (a PNG) for the windows of the application `name`, through
+/// its desktop entry; the X11 window's own property is `show_on_window`'s,
+/// once the window is open. Nothing here is worth stopping for: what fails
+/// is said on stderr, and the window is there without its icon.
 #[cfg(target_os = "linux")]
 pub fn show(name: &'static str, icon: &'static [u8]) {
     use std::env;
@@ -278,22 +279,45 @@ pub fn show(name: &'static str, icon: &'static [u8]) {
     if let Err(err) = installed {
         eprintln!("footplate: no desktop entry for the taskbar: {err}");
     }
-    if gpui::guess_compositor() == "X11" {
-        // On a thread: the window is found from outside gpui, once the X
-        // server has it, and nothing waits for that.
-        std::thread::spawn(move || {
-            if let Err(err) = x11::show(name, icon) {
-                eprintln!("footplate: no icon on the X11 window: {err}");
-            }
-        });
+}
+
+/// The X11 window's id in the handle gpui gives for its window: the handle
+/// of an X11 window is Xcb's, and any other is none.
+pub fn xcb_window(handle: raw_window_handle::RawWindowHandle) -> Option<u32> {
+    match handle {
+        raw_window_handle::RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        _ => None,
     }
+}
+
+/// Shows `icon` (a PNG) on the X11 window of the application `name`, once
+/// gpui has opened it: on `window`, the id its handle gave, or where it gave
+/// none, on the window found on the server. Under Wayland there is no such
+/// property, and nothing is done. What fails is said on stderr.
+#[cfg(target_os = "linux")]
+pub fn show_on_window(name: &'static str, icon: &'static [u8], window: Option<u32>) {
+    if gpui::guess_compositor() != "X11" {
+        return;
+    }
+    // On a thread: the icon is scaled to five sizes and sent on a connection
+    // of its own, and nothing waits for that.
+    std::thread::spawn(move || {
+        let shown = match window {
+            Some(window) => x11::show(window, icon),
+            None => {
+                eprintln!("footplate: gpui gave no X11 handle for the window: it is searched for");
+                x11::search(name, icon)
+            }
+        };
+        if let Err(err) = shown {
+            eprintln!("footplate: no icon on the X11 window: {err}");
+        }
+    });
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) mod x11 {
     use std::error::Error;
-    use std::thread;
-    use std::time::Duration;
 
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, PropMode, Window};
@@ -303,47 +327,53 @@ pub(crate) mod x11 {
     /// device pixels a point.
     const SIZES: [u32; 5] = [32, 48, 64, 128, 256];
 
-    /// The window is on the server soon after gpui opened it: looked for
-    /// this often, this far apart, before it is given up.
-    const TRIES: u32 = 40;
-    const BETWEEN: Duration = Duration::from_millis(250);
-
-    /// Sets `_NET_WM_ICON` on this process's window. gpui gives no handle
-    /// to its X11 window (its `window_handle` is `unimplemented!()`), so the
-    /// window is found on a connection of our own, by the class gpui sets
-    /// from the app id and by the process id.
-    pub fn show(name: &str, icon: &[u8]) -> Result<(), Box<dyn Error>> {
+    /// Sets `_NET_WM_ICON` on `window`, the id gpui's handle gave for this
+    /// process's window, on a connection of our own.
+    pub fn show(window: Window, icon: &[u8]) -> Result<(), Box<dyn Error>> {
         let data = super::net_wm_icons(icon, &SIZES)?;
+        let (connection, _) = x11rb::connect(None)?;
+        set(&connection, window, &data)
+    }
 
+    /// Sets `_NET_WM_ICON` on this process's window where gpui's handle gave
+    /// no id for it: the window is found on the server, by the class gpui
+    /// sets from the app id and by the process id. It is there by now, since
+    /// gpui has opened it.
+    pub fn search(name: &str, icon: &[u8]) -> Result<(), Box<dyn Error>> {
+        let data = super::net_wm_icons(icon, &SIZES)?;
         let (connection, screen) = x11rb::connect(None)?;
         let root = connection.setup().roots[screen].root;
         let pid = connection.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
+        let window = find(&connection, root, name, pid)?
+            .ok_or("the window was not found on the X server")?;
+        set(&connection, window, &data)
+    }
+
+    fn set(
+        connection: &impl Connection,
+        window: Window,
+        data: &[u32],
+    ) -> Result<(), Box<dyn Error>> {
         let net_wm_icon = connection
             .intern_atom(false, b"_NET_WM_ICON")?
             .reply()?
             .atom;
-        for _ in 0..TRIES {
-            if let Some(window) = find(&connection, root, name, pid)? {
-                connection
-                    .change_property32(
-                        PropMode::REPLACE,
-                        window,
-                        net_wm_icon,
-                        AtomEnum::CARDINAL,
-                        &data,
-                    )?
-                    .check()?;
-                return Ok(());
-            }
-            thread::sleep(BETWEEN);
-        }
-        Err("the window was not found on the X server".into())
+        connection
+            .change_property32(
+                PropMode::REPLACE,
+                window,
+                net_wm_icon,
+                AtomEnum::CARDINAL,
+                data,
+            )?
+            .check()?;
+        Ok(())
     }
 
     /// The window of class `name` that this process made, wherever a window
     /// manager has put it under the root. A window that goes away while it
     /// is asked about is no error: it is not ours. (`shown` finds its window
-    /// the same way.)
+    /// the same way, though gpui's handle would give it the id too.)
     pub(crate) fn find(
         connection: &impl Connection,
         root: Window,
@@ -382,6 +412,25 @@ pub(crate) mod x11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_x11_window_is_the_id_of_an_xcb_handle_and_no_other() {
+        use raw_window_handle::{
+            RawWindowHandle, WaylandWindowHandle, XcbWindowHandle, XlibWindowHandle,
+        };
+        use std::num::NonZeroU32;
+        use std::ptr::NonNull;
+
+        let xcb = XcbWindowHandle::new(NonZeroU32::new(0x0420_0007).unwrap());
+        assert_eq!(xcb_window(RawWindowHandle::Xcb(xcb)), Some(0x0420_0007));
+        assert_eq!(
+            xcb_window(RawWindowHandle::Xlib(XlibWindowHandle::new(7))),
+            None
+        );
+        let mut surface = 0u8;
+        let wayland = WaylandWindowHandle::new(NonNull::from(&mut surface).cast());
+        assert_eq!(xcb_window(RawWindowHandle::Wayland(wayland)), None);
+    }
 
     #[test]
     fn the_data_home_is_the_one_named_else_under_the_home() {

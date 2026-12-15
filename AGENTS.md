@@ -1172,7 +1172,8 @@ Setup, release and tests:
 - Screenshots: states in `src/shot.rs`, taken by `scripts/shot-linux.sh`
   (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`,
   so other builds can run beside it); the states are named in
-  `docs/building.md`.
+  `docs/building.md`. The X11 window's icon, which sway has no place for,
+  is shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar).
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
   a yardr in one or at one over 25 MiB, which the site's host refuses as a
   file (`Cargo.toml`'s release profile strips the symbols to stay under it),

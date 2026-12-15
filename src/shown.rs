@@ -5,8 +5,11 @@
 //!
 //! - Under X11 the window manager puts `_NET_WM_STATE_HIDDEN` in the window's
 //!   `_NET_WM_STATE` when it has minimized it. footplate reads it on a
-//!   connection of its own, since gpui gives no handle to its X11 window. A
-//!   window that others cover shows still, as it does on a Mac.
+//!   connection of its own, and finds the window on the server by its class
+//!   and process id. gpui's window handle gives the window's id under X11
+//!   (as the icon takes it, `taskbar::show_on_window`), so this could take it
+//!   the same way; it has not been moved to. A window that others cover shows
+//!   still, as it does on a Mac.
 //! - A Wayland compositor tells a client nothing of it, but it sends no frame
 //!   callbacks to a surface that shows nowhere. So the window stamps its
 //!   frames (`Means::frame`, kept by the voice session while it stands), and

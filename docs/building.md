@@ -277,6 +277,12 @@ A builder with a bead to prove takes a picture of the window with
     shot=$(mktemp -d)/footplate-shot.png
     scripts/shot-linux.sh "$shot"
 
+sway is Wayland, which has no window icon of its own. Under X11 the window
+carries `_NET_WM_ICON`, and `scripts/shot-x11.sh [output.png]` shows it: the
+same container with Xvfb and icewm, footplate's first screen, the whole
+screen shot with icewm's taskbar at its foot, and what xprop reads of the
+window's icon printed beside footplate's log.
+
 The picture goes into a directory of its own, made for this shot: every
 builder on this Mac shares /tmp, and under one fixed name there a builder
 would attach, or remove, another builder's picture.

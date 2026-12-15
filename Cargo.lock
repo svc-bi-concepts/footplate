@@ -2189,6 +2189,7 @@ dependencies = [
  "pakery-spake2",
  "qrcode",
  "rand_core 0.10.1",
+ "raw-window-handle",
  "rustls",
  "rustls-native-certs",
  "serde",
