@@ -56,5 +56,8 @@ int main(void)
 
     SIZE("WPEToplevelClass", WPEToplevelClass);
     queried("WPEToplevelClass", "WPEToplevel", wpe_toplevel_get_type());
+
+    SIZE("WPEInputMethodContextClass", WPEInputMethodContextClass);
+    queried("WPEInputMethodContextClass", "WPEInputMethodContext", wpe_input_method_context_get_type());
     return 0;
 }

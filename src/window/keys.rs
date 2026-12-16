@@ -53,6 +53,12 @@ pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 /// stopped page. With the focus in the note box the keys are its text.
 pub(crate) const PAGES_CONTEXT: &str = "FootplatePages";
 
+/// Where a page painted in the Pages pane holds the keys (Linux's, after a
+/// press in it): no key of the window's but the ones bound everywhere, such
+/// as the one that shuts the sheet, so a letter or esc typed goes to the
+/// page.
+pub(crate) const PAGE_WEB_CONTEXT: &str = "FootplatePageWeb";
+
 /// Where Decide shows its read-only history lists: only their own keys act
 /// there, not the keys of the waiting card that remains selected underneath.
 pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";

@@ -1344,9 +1344,54 @@ Runtime, held to the same cage, but only on a runtime whose full version is on
 a list of its own that the proof was run on. That list is empty: no runtime
 has been proved yet, so on Windows the page opens in the browser, as below.
 
+### A page drawn in the window, on Linux
+
+On Linux whose WPE WebKit build is on Linux's list (below), and once WebKit
+has shown, in a check footplate runs once as it starts, that it can start its
+sandbox, the same pane draws the page, held to the same cage (design
+footplate-fpfs). Its head, its asked line with its one-second hold, its foot
+and "The page stopped." with **Reload** are the Mac's. What differs is how it
+is drawn: WebKit paints the page into memory on a thread of footplate's own,
+and the window draws each frame as a picture in the pane, at the window's
+scale (a fractional one too). WebKit paints the next frame only once the
+window drew the last, so a page paints no faster than the window draws. A
+page that asks for the reader's colour scheme is told the window's look, light
+or dark (a Mac's web view tells it the system's appearance instead).
+
+Because the page is a picture the window draws, nothing hides it: the
+cheatsheet, a menu or About draws over it as over the rest of the window.
+WebKit stops painting it only while the sheet is away (another sheet, or
+Pages shut), the page stopped, or the platform hides the window. A hidden
+window unmaps the page when its visibility changes; frames are not acknowledged
+while it is away, and painting resumes when the window returns.
+
+What you do in the page goes to it:
+
+- **The pointer and the wheel** over the page, at the page's own
+  coordinates: a press, its release and a drag begun in the page (wherever
+  the release falls), a double-click as one, and the wheel in pixels or in
+  notches. The pointer takes the page's shape (a hand over a link, the text
+  cursor over text), the arrow where the window has no such shape.
+- **The keys**, once a press in the page gave it them: each key as the
+  system's key (its keysym), and a key that types a letter, accented or
+  composed (`é` from the compose key), as that letter. The window's keys
+  that answer everywhere still answer first: `ctrl+shift+p` shuts Pages with
+  the page holding the keys. The Pages keys that are letters (`c`, `f`, `o`,
+  `x`, `r`, `[`, `]`), `esc`, `tab` and `ctrl+c` are the page's while it
+  holds them. A press
+  anywhere outside the page takes them back.
+- **Text an input method commits** with no key of its own goes into the
+  page's text field.
+
+Left out for now: copy and paste between the page and the system (a page's
+own copy stays in the page), the text an input method shows while you
+compose (it appears once committed), the page's `event.code` (gpui gives no
+hardware key, so a page that reads it sees none), WebKit's context menu (a
+right press shows none), and dragging into or out of the page.
+
 ### Open in the browser
 
-On Linux, on Windows, and on a Mac whose WebKit build is not on the list, the
+On Linux and on a Mac whose WebKit build is not on its list, on Windows, the
 pane is as the rest of this section says, and Open hands the page to the
 browser. On such a Mac a sentence over Open says so: "This Mac's WebKit
 (<build>) has not yet been checked to keep a page off the network, so the page
@@ -1359,14 +1404,16 @@ system's own WPE WebKit (Arch's `wpewebkit`, an optional dependency of its AUR
 packages) as it starts, loads it without linking it, and names its build by a
 hash of the files that hold a page off the network; footplate's log keeps a
 line of what it found (the version, whether WPEPlatform is there, the system,
-the sandbox and the hash). No build is on Linux's list yet, and the sentence
-says which of these holds, the first that does:
+the sandbox and the hash). Two builds are on Linux's list (Arch's on x86_64
+and Debian sid's on aarch64, each named by its packages), and where the page
+does not draw, the sentence says which of these holds, the first that does:
 
 | Where | The sentence |
 |---|---|
 | No WPE WebKit | "This system has no WPE WebKit, so the page opens in your browser." |
 | WPE WebKit without WPEPlatform (Debian 13's 2.48.3) | "This system's WPE WebKit (<version>) is too old to draw a page here, so the page opens in your browser." |
 | `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set where footplate runs | "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser." |
+| `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER` set where footplate runs | "WebKit's remote inspector is turned on where footplate runs, so the page opens in your browser." |
 | WebKit's sandbox could not start | "WebKit could not start its sandbox on this system, so the page opens in your browser." |
 | A build not on the list, or one whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
 

@@ -304,11 +304,9 @@ pub enum Event {
     Failed(String),
 }
 
-/// What the pane tells a page view, to the page thread. Input is L4's. The
-/// pane (L4 of footplate-fpfs) sends these; until it lands only a debug
-/// build's drawing sends one.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the pane tells a page view, to the page thread.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Ask {
     /// The pane's new size or scale.
     Size(Size),
@@ -317,6 +315,143 @@ pub(crate) enum Ask {
     /// The page is in view, or not (another sheet stands, the window is
     /// hidden): WebKit renders nothing for a page out of view.
     Shown(bool),
+    /// What the person did in the page (section 3.4's rows marked "In").
+    Input(Input),
+    /// The window is dark, or light: pages that ask for the reader's
+    /// colour scheme are told this one.
+    Dark(bool),
+}
+
+/// Input passed into a page, in the page's own logical pixels and WPE's
+/// terms: its modifiers are `WPEModifiers` bits (`MODIFIER_*`), its buttons
+/// `WPE_BUTTON_*`, its keys XKB keysyms (`keysym`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    /// The pointer moved to `(x, y)`.
+    Move { x: f64, y: f64, modifiers: u32 },
+    /// A button went down (`down`) or up at `(x, y)`. The press count is the
+    /// page thread's, from WPE's own rule (`wpe_view_compute_press_count`).
+    Button {
+        down: bool,
+        button: u32,
+        x: f64,
+        y: f64,
+        modifiers: u32,
+    },
+    /// The wheel at `(x, y)`: in pixels where `precise`, else in a wheel's
+    /// notches, each positive towards the page's top and left, as WPE has it.
+    Scroll {
+        dx: f64,
+        dy: f64,
+        precise: bool,
+        x: f64,
+        y: f64,
+        modifiers: u32,
+    },
+    /// A key went down (`down`) or up. gpui gives no hardware keycode, so
+    /// the page sees none (`event.code` is empty).
+    Key {
+        down: bool,
+        keysym: u32,
+        modifiers: u32,
+    },
+    /// Text an input method or a compose sequence committed with no key of
+    /// its own, handed to the page's input method context.
+    Text(String),
+    /// The page took the keys (true) or lost them.
+    Focus(bool),
+}
+
+// WPEEvent.h's modifiers and buttons.
+pub const MODIFIER_CONTROL: u32 = 1 << 0;
+pub const MODIFIER_SHIFT: u32 = 1 << 1;
+pub const MODIFIER_ALT: u32 = 1 << 2;
+pub const MODIFIER_META: u32 = 1 << 3;
+pub const MODIFIER_BUTTON1: u32 = 1 << 8;
+pub const MODIFIER_BUTTON2: u32 = 1 << 9;
+pub const MODIFIER_BUTTON3: u32 = 1 << 10;
+pub const BUTTON_PRIMARY: u32 = 1;
+pub const BUTTON_MIDDLE: u32 = 2;
+pub const BUTTON_SECONDARY: u32 = 3;
+
+/// The pointer modifier a button holds down while it is pressed.
+pub fn button_modifier(button: u32) -> u32 {
+    match button {
+        BUTTON_PRIMARY => MODIFIER_BUTTON1,
+        BUTTON_MIDDLE => MODIFIER_BUTTON2,
+        BUTTON_SECONDARY => MODIFIER_BUTTON3,
+        _ => 0,
+    }
+}
+
+/// The XKB keysyms of the keys gpui names (its `Keystroke::key`), by that
+/// name: the keys that type no character, and space.
+const NAMED_KEYS: &[(&str, u32)] = &[
+    ("space", 0x0020),
+    ("backspace", 0xff08),
+    ("tab", 0xff09),
+    ("enter", 0xff0d),
+    ("escape", 0xff1b),
+    ("home", 0xff50),
+    ("left", 0xff51),
+    ("up", 0xff52),
+    ("right", 0xff53),
+    ("down", 0xff54),
+    ("pageup", 0xff55),
+    ("pagedown", 0xff56),
+    ("end", 0xff57),
+    ("insert", 0xff63),
+    ("menu", 0xff67),
+    ("delete", 0xffff),
+    ("shift", 0xffe1),
+    ("control", 0xffe3),
+    ("capslock", 0xffe5),
+    ("alt", 0xffe9),
+    ("platform", 0xffeb),
+];
+
+/// The keysym of a key gpui pressed, by its name (`key`) and the character
+/// it types (`key_char`): a named key by the table, F1 to F24 by number, a
+/// key that types one character by that character (Latin-1 is its own
+/// keysym, the rest of Unicode is `0x01000000` over its code point, as XKB
+/// has it), else the key's own name where that is one character (`a` with
+/// ctrl types nothing). None for a key the table does not know.
+pub fn keysym(key: &str, key_char: Option<&str>) -> Option<u32> {
+    if let Some((_, sym)) = NAMED_KEYS.iter().find(|(name, _)| *name == key) {
+        return Some(*sym);
+    }
+    if let Some(n) = key.strip_prefix('f').and_then(|n| n.parse::<u32>().ok())
+        && (1..=24).contains(&n)
+    {
+        return Some(0xffbe + n - 1);
+    }
+    let one = |text: &str| {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        }
+    };
+    let c = key_char.and_then(one).or_else(|| one(key))?;
+    match c as u32 {
+        code @ (0x20..=0x7e | 0xa0..=0xff) => Some(code),
+        _ if c.is_control() => None,
+        code => Some(0x0100_0000 + code),
+    }
+}
+
+/// How far a gpui wheel scrolls the page, as WPE's scroll event takes it:
+/// pixels as pixels, made precise, divided by the 2.5 WebKit multiplies a
+/// precise mouse delta by, so the page moves as far as footplate's own
+/// panes; lines as notches, gpui counting three lines a notch on Linux
+/// (`SCROLL_LINES`). Both are positive towards the top and left in each.
+pub fn scroll(pixels: bool, dx: f64, dy: f64) -> (f64, f64, bool) {
+    const PRECISE_MULTIPLIER: f64 = 2.5;
+    const SCROLL_LINES: f64 = 3.;
+    match pixels {
+        true => (dx / PRECISE_MULTIPLIER, dy / PRECISE_MULTIPLIER, true),
+        false => (dx / SCROLL_LINES, dy / SCROLL_LINES, false),
+    }
 }
 
 /// A frame's bytes from WPE's shared memory, whose rows are `stride` bytes
@@ -815,6 +950,20 @@ pub mod page {
 
     #[repr(C)]
     #[allow(dead_code)]
+    pub(super) struct WpeInputMethodContextClass {
+        parent_class: GObjectClass,
+        get_preedit_string: Slot,
+        filter_key_event: Slot,
+        focus_in: Slot,
+        focus_out: Slot,
+        set_cursor_area: Slot,
+        set_surrounding: Slot,
+        reset: Slot,
+        padding: [Ptr; 8],
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
     pub(super) struct GError {
         domain: u32,
         code: c_int,
@@ -851,6 +1000,7 @@ pub mod page {
             struct Api {
                 $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
                 g_object_new: unsafe extern "C" fn(GType, *const c_char, ...) -> Ptr,
+                g_signal_emit_by_name: unsafe extern "C" fn(Ptr, *const c_char, ...),
             }
 
             impl Api {
@@ -876,6 +1026,13 @@ pub mod page {
                         g_object_new: unsafe {
                             std::mem::transmute::<Ptr, unsafe extern "C" fn(GType, *const c_char, ...) -> Ptr>(
                                 find(c"g_object_new")?,
+                            )
+                        },
+                        // SAFETY: as above; `g_signal_emit_by_name` is
+                        // variadic.
+                        g_signal_emit_by_name: unsafe {
+                            std::mem::transmute::<Ptr, unsafe extern "C" fn(Ptr, *const c_char, ...)>(
+                                find(c"g_signal_emit_by_name")?,
                             )
                         },
                     })
@@ -930,6 +1087,18 @@ pub mod page {
         wpe_toplevel_resized: fn(Ptr, c_int, c_int);
         wpe_toplevel_scale_changed: fn(Ptr, f64);
         wpe_toplevel_state_changed: fn(Ptr, c_uint);
+        wpe_input_method_context_get_type: fn() -> GType;
+        wpe_event_pointer_move_new: fn(c_uint, Ptr, c_uint, u32, c_uint, f64, f64, f64, f64) -> Ptr;
+        wpe_event_pointer_button_new: fn(c_uint, Ptr, c_uint, u32, c_uint, c_uint, f64, f64, c_uint) -> Ptr;
+        wpe_event_scroll_new: fn(Ptr, c_uint, u32, c_uint, f64, f64, c_int, c_int, f64, f64) -> Ptr;
+        wpe_event_keyboard_new: fn(c_uint, Ptr, c_uint, u32, c_uint, c_uint, c_uint) -> Ptr;
+        wpe_event_unref: fn(Ptr);
+        wpe_view_event: fn(Ptr, Ptr);
+        wpe_view_compute_press_count: fn(Ptr, f64, f64, c_uint, u32) -> c_uint;
+        wpe_view_focus_in: fn(Ptr);
+        wpe_view_focus_out: fn(Ptr);
+        wpe_display_get_settings: fn(Ptr) -> Ptr;
+        wpe_settings_set_boolean: fn(Ptr, *const c_char, c_int, c_uint, *mut *mut GError) -> c_int;
         // WebKit
         webkit_web_view_get_type: fn() -> GType;
         webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
@@ -977,6 +1146,7 @@ pub mod page {
     const TOPLEVEL_STATE_ACTIVE: c_uint = 1 << 2;
     const PIXEL_FORMAT_ARGB8888: c_uint = 0;
     const SOUP_MESSAGE_HEADERS_RESPONSE: c_uint = 1;
+    const SETTINGS_SOURCE_APPLICATION: c_uint = 1;
 
     /// The table, loaded once a run from the library L1 opened.
     fn api() -> Result<&'static Api, String> {
@@ -998,6 +1168,7 @@ pub mod page {
         display: GType,
         view: GType,
         toplevel: GType,
+        input: GType,
     }
 
     static TYPES: OnceLock<Types> = OnceLock::new();
@@ -1064,11 +1235,12 @@ pub mod page {
             return Ok(*types);
         }
         // SAFETY: WPE's own type functions.
-        let (display, view, toplevel) = unsafe {
+        let (display, view, toplevel, input) = unsafe {
             (
                 (api.wpe_display_get_type)(),
                 (api.wpe_view_get_type)(),
                 (api.wpe_toplevel_get_type)(),
+                (api.wpe_input_method_context_get_type)(),
             )
         };
         let types = Types {
@@ -1093,6 +1265,13 @@ pub mod page {
                 std::mem::size_of::<WpeToplevelClass>(),
                 toplevel_class_init,
             )?,
+            input: register(
+                api,
+                input,
+                c"FootplateInputMethodContext",
+                std::mem::size_of::<WpeInputMethodContextClass>(),
+                input_class_init,
+            )?,
         };
         Ok(*TYPES.get_or_init(|| types))
     }
@@ -1116,6 +1295,11 @@ pub mod page {
     }
 
     unsafe extern "C" fn toplevel_class_init(_: Ptr, _: Ptr) {}
+
+    /// The input method context sets none of its class's functions: WPE
+    /// asks each only where it is set, so a key is never filtered, and the
+    /// context's one use is its `committed` signal (`commit`).
+    unsafe extern "C" fn input_class_init(_: Ptr, _: Ptr) {}
 
     /// The display has no system behind it: it connects to nothing.
     unsafe extern "C" fn display_connect(_: Ptr, _: *mut *mut GError) -> c_int {
@@ -1173,12 +1357,52 @@ pub mod page {
         })
     }
 
-    /// No input method's context: WPE's base type is abstract, and
-    /// `wpe_input_method_context_new` asks the display, so it cannot stand
-    /// in. Text and an input method are L4's and L5's, which add a context
-    /// of footplate's own; until then WebKit runs with none.
-    unsafe extern "C" fn display_create_input_method_context(_: Ptr, _: Ptr) -> Ptr {
-        std::ptr::null_mut()
+    thread_local! {
+        /// Each view's input method context, by the view: WebKit asks for
+        /// it as it makes the web view, before the view is hosted, and holds
+        /// it for the web view's life. `close` lets the entry go before the
+        /// web view goes.
+        static INPUT: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new());
+    }
+
+    /// A context of footplate's own for `view`, made with the view as its
+    /// one property: WPE's base type is abstract, and
+    /// `wpe_input_method_context_new` asks the display for it, so the
+    /// display makes the subclass. It filters no key; committed text reaches
+    /// WebKit through it (`commit`), and WebKit takes that only while an
+    /// editable element has the focus.
+    unsafe extern "C" fn display_create_input_method_context(_: Ptr, view: Ptr) -> Ptr {
+        let (Ok(api), Some(types)) = (api(), TYPES.get()) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: footplate's context type, whose one construct property
+        // named is WPEInputMethodContext's own, ended by a null.
+        let context = unsafe {
+            (api.g_object_new)(
+                types.input,
+                c"view".as_ptr(),
+                view,
+                std::ptr::null::<c_char>(),
+            )
+        };
+        if !context.is_null() {
+            INPUT.with(|input| input.borrow_mut().insert(view as usize, context as usize));
+        }
+        context
+    }
+
+    /// Hands `text` to the page as an input method's commit.
+    fn commit(api: &Api, view: Ptr, text: &str) {
+        let Some(context) = INPUT.with(|input| input.borrow().get(&(view as usize)).copied())
+        else {
+            return;
+        };
+        let Ok(text) = CString::new(text) else { return };
+        // SAFETY: the view's live context (its entry goes before the web
+        // view that holds it), and the signal's one string argument.
+        unsafe {
+            (api.g_signal_emit_by_name)(context as Ptr, c"committed".as_ptr(), text.as_ptr())
+        };
     }
 
     /// One page view on the thread: what WebKit made for it, and what its
@@ -1433,6 +1657,11 @@ pub mod page {
     }
 
     /// Belt 8: no fullscreen; true stops WebKit's own handling.
+    /// WebKit's context menu: answered as handled, so none is shown.
+    unsafe extern "C" fn on_context_menu(_: Ptr, _: Ptr, _: Ptr, _: Ptr) -> c_int {
+        1
+    }
+
     unsafe extern "C" fn on_enter_fullscreen(_: Ptr, _: Ptr) -> c_int {
         1
     }
@@ -1666,6 +1895,7 @@ pub mod page {
                 on_enter_fullscreen as Ptr,
                 id,
             );
+            connect(api, web, c"context-menu", on_context_menu as Ptr, id);
             connect(
                 api,
                 web,
@@ -1711,6 +1941,7 @@ pub mod page {
         let Some(hosted) = HOSTED.with(|map| map.borrow_mut().remove(&id)) else {
             return;
         };
+        INPUT.with(|input| input.borrow_mut().remove(&(hosted.view as usize)));
         // SAFETY: each object is the hosted view's own reference.
         unsafe {
             let pending = hosted.pending.replace(std::ptr::null_mut());
@@ -1749,6 +1980,138 @@ pub mod page {
                 }
                 Ask::Shown(true) => (api.wpe_view_map)(hosted.view),
                 Ask::Shown(false) => (api.wpe_view_unmap)(hosted.view),
+                Ask::Input(input) => post(api, hosted.view, input),
+                Ask::Dark(dark) => {
+                    let settings = (api.wpe_display_get_settings)(DISPLAY.with(Cell::get));
+                    let mut error: *mut GError = std::ptr::null_mut();
+                    if !settings.is_null()
+                        && (api.wpe_settings_set_boolean)(
+                            settings,
+                            c"/wpe-platform/dark-mode".as_ptr(),
+                            c_int::from(dark),
+                            SETTINGS_SOURCE_APPLICATION,
+                            &mut error,
+                        ) == 0
+                        && !error.is_null()
+                    {
+                        (api.g_error_free)(error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The time an event carries, in milliseconds of the run, as WPE's
+    /// own platforms stamp theirs: the press count reads clicks by it.
+    fn event_time() -> u32 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_millis() as u32
+    }
+
+    // WPEEvent.h's event types and the pointer's source.
+    const EVENT_POINTER_DOWN: c_uint = 1;
+    const EVENT_POINTER_UP: c_uint = 2;
+    const EVENT_POINTER_MOVE: c_uint = 3;
+    const EVENT_KEYBOARD_KEY_DOWN: c_uint = 7;
+    const EVENT_KEYBOARD_KEY_UP: c_uint = 8;
+    const INPUT_SOURCE_MOUSE: c_uint = 0;
+    const INPUT_SOURCE_KEYBOARD: c_uint = 2;
+
+    /// Hands `input` to `view` as WPE's event, or as its focus or its
+    /// input method's commit.
+    ///
+    /// SAFETY: `view` is a hosted view's own, live while it is hosted.
+    unsafe fn post(api: &Api, view: Ptr, input: super::Input) {
+        use super::Input;
+        let time = event_time();
+        // SAFETY: an event made for the view, handed to it and let go.
+        let handed = |event: Ptr| unsafe {
+            if !event.is_null() {
+                (api.wpe_view_event)(view, event);
+                (api.wpe_event_unref)(event);
+            }
+        };
+        // SAFETY: WPE's constructors over the view, each with its header's
+        // arguments.
+        unsafe {
+            match input {
+                Input::Move { x, y, modifiers } => handed((api.wpe_event_pointer_move_new)(
+                    EVENT_POINTER_MOVE,
+                    view,
+                    INPUT_SOURCE_MOUSE,
+                    time,
+                    modifiers,
+                    x,
+                    y,
+                    0.,
+                    0.,
+                )),
+                Input::Button {
+                    down,
+                    button,
+                    x,
+                    y,
+                    modifiers,
+                } => {
+                    // A press counts its clicks by WPE's own rule; a release
+                    // counts none, since WPE asserts on one that does.
+                    let (kind, presses) = match down {
+                        true => (
+                            EVENT_POINTER_DOWN,
+                            (api.wpe_view_compute_press_count)(view, x, y, button, time),
+                        ),
+                        false => (EVENT_POINTER_UP, 0),
+                    };
+                    handed((api.wpe_event_pointer_button_new)(
+                        kind,
+                        view,
+                        INPUT_SOURCE_MOUSE,
+                        time,
+                        modifiers,
+                        button,
+                        x,
+                        y,
+                        presses,
+                    ))
+                }
+                Input::Scroll {
+                    dx,
+                    dy,
+                    precise,
+                    x,
+                    y,
+                    modifiers,
+                } => handed((api.wpe_event_scroll_new)(
+                    view,
+                    INPUT_SOURCE_MOUSE,
+                    time,
+                    modifiers,
+                    dx,
+                    dy,
+                    c_int::from(precise),
+                    0,
+                    x,
+                    y,
+                )),
+                Input::Key {
+                    down,
+                    keysym,
+                    modifiers,
+                } => handed((api.wpe_event_keyboard_new)(
+                    match down {
+                        true => EVENT_KEYBOARD_KEY_DOWN,
+                        false => EVENT_KEYBOARD_KEY_UP,
+                    },
+                    view,
+                    INPUT_SOURCE_KEYBOARD,
+                    time,
+                    modifiers,
+                    0,
+                    keysym,
+                )),
+                Input::Text(text) => commit(api, view, &text),
+                Input::Focus(true) => (api.wpe_view_focus_in)(view),
+                Input::Focus(false) => (api.wpe_view_focus_out)(view),
             }
         }
     }
@@ -1928,6 +2291,16 @@ pub mod page {
         pub fn shown(&self, shown: bool) {
             self.thread.send(Order::Ask(self.id, Ask::Shown(shown)));
         }
+
+        /// What the person did in the page.
+        pub fn input(&self, input: super::Input) {
+            self.thread.send(Order::Ask(self.id, Ask::Input(input)));
+        }
+
+        /// The window is dark, or light.
+        pub fn dark(&self, dark: bool) {
+            self.thread.send(Order::Ask(self.id, Ask::Dark(dark)));
+        }
     }
 
     impl Drop for PageView {
@@ -2072,21 +2445,6 @@ pub mod page {
                 unsafe extern "C" fn(Ptr, Ptr, *mut *mut GError) -> Ptr,
             jsc_value_to_string: unsafe extern "C" fn(Ptr) -> *mut c_char,
             g_free: unsafe extern "C" fn(Ptr),
-            wpe_event_pointer_move_new:
-                unsafe extern "C" fn(c_uint, Ptr, c_uint, u32, c_uint, f64, f64, f64, f64) -> Ptr,
-            wpe_event_pointer_button_new: unsafe extern "C" fn(
-                c_uint,
-                Ptr,
-                c_uint,
-                u32,
-                c_uint,
-                c_uint,
-                f64,
-                f64,
-                c_uint,
-            ) -> Ptr,
-            wpe_view_event: unsafe extern "C" fn(Ptr, Ptr),
-            wpe_event_unref: unsafe extern "C" fn(Ptr),
             webkit_policy_decision_download: unsafe extern "C" fn(Ptr),
         }
 
@@ -2120,10 +2478,6 @@ pub mod page {
                             )?,
                             jsc_value_to_string: take(l, c"jsc_value_to_string")?,
                             g_free: take(l, c"g_free")?,
-                            wpe_event_pointer_move_new: take(l, c"wpe_event_pointer_move_new")?,
-                            wpe_event_pointer_button_new: take(l, c"wpe_event_pointer_button_new")?,
-                            wpe_view_event: take(l, c"wpe_view_event")?,
-                            wpe_event_unref: take(l, c"wpe_event_unref")?,
                             webkit_policy_decision_download: take(
                                 l,
                                 c"webkit_policy_decision_download",
@@ -2133,14 +2487,6 @@ pub mod page {
                 })
                 .as_ref()
         }
-
-        // WPEEvent.h's enums.
-        const EVENT_POINTER_DOWN: c_uint = 1;
-        const EVENT_POINTER_UP: c_uint = 2;
-        const EVENT_POINTER_MOVE: c_uint = 3;
-        const INPUT_SOURCE_MOUSE: c_uint = 0;
-        const MODIFIER_POINTER_BUTTON1: c_uint = 1 << 8;
-        const BUTTON_PRIMARY: c_uint = 1;
 
         pub(super) fn answer(api: &Api, id: u64, probe: Probe) {
             let hosted = hosted(id);
@@ -2170,50 +2516,26 @@ pub mod page {
                     };
                 }
                 Probe::Pointer(how, x, y) => {
-                    let (Some(hosted), Some(calls)) = (hosted, calls()) else {
-                        return;
+                    let Some(hosted) = hosted else { return };
+                    let modifiers = match how {
+                        Pointer::Hover => 0,
+                        Pointer::Click => crate::wpe::MODIFIER_BUTTON1,
                     };
-                    static TIME: std::sync::atomic::AtomicU32 =
-                        std::sync::atomic::AtomicU32::new(1);
-                    let time = || TIME.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
-                    // SAFETY: events made for the hosted view and handed to
-                    // it, each let go once handed.
-                    unsafe {
-                        let post = |event: Ptr| {
-                            if !event.is_null() {
-                                (calls.wpe_view_event)(hosted.view, event);
-                                (calls.wpe_event_unref)(event);
-                            }
-                        };
-                        post((calls.wpe_event_pointer_move_new)(
-                            EVENT_POINTER_MOVE,
-                            hosted.view,
-                            INPUT_SOURCE_MOUSE,
-                            time(),
-                            0,
-                            x,
-                            y,
-                            0.,
-                            0.,
-                        ));
-                        if how == Pointer::Click {
-                            // A press counts its clicks; a release counts
-                            // none (WPE refuses one that does).
-                            for (kind, presses) in [(EVENT_POINTER_DOWN, 1), (EVENT_POINTER_UP, 0)]
-                            {
-                                post((calls.wpe_event_pointer_button_new)(
-                                    kind,
-                                    hosted.view,
-                                    INPUT_SOURCE_MOUSE,
-                                    time(),
-                                    MODIFIER_POINTER_BUTTON1,
-                                    BUTTON_PRIMARY,
-                                    x,
-                                    y,
-                                    presses,
-                                ));
-                            }
+                    let mut inputs = vec![crate::wpe::Input::Move { x, y, modifiers: 0 }];
+                    if how == Pointer::Click {
+                        for down in [true, false] {
+                            inputs.push(crate::wpe::Input::Button {
+                                down,
+                                button: crate::wpe::BUTTON_PRIMARY,
+                                x,
+                                y,
+                                modifiers,
+                            });
                         }
+                    }
+                    for input in inputs {
+                        // SAFETY: the hosted view, live while it is hosted.
+                        unsafe { post(api, hosted.view, input) };
                     }
                 }
                 Probe::Proxy(reply) => {
@@ -2224,7 +2546,6 @@ pub mod page {
                         .send(DOWNLOADS.with(|d| d.borrow().get(&id).copied().unwrap_or_default()));
                 }
             }
-            let _ = api;
         }
 
         unsafe extern "C" fn evaluated(web: Ptr, result: Ptr, data: Ptr) {
@@ -2482,11 +2803,12 @@ pub mod page {
             query
         };
         // SAFETY: WPE's own type functions.
-        let (display, view, toplevel) = unsafe {
+        let (display, view, toplevel, input) = unsafe {
             (
                 queried((api.wpe_display_get_type)()),
                 queried((api.wpe_view_get_type)()),
                 queried((api.wpe_toplevel_get_type)()),
+                queried((api.wpe_input_method_context_get_type)()),
             )
         };
         let lines = [
@@ -2546,6 +2868,18 @@ pub mod page {
             ("WPEToplevelClass size", size_of::<WpeToplevelClass>()),
             ("WPEToplevelClass class_size", toplevel.class_size as usize),
             ("WPEToplevel instance_size", toplevel.instance_size as usize),
+            (
+                "WPEInputMethodContextClass size",
+                size_of::<WpeInputMethodContextClass>(),
+            ),
+            (
+                "WPEInputMethodContextClass class_size",
+                input.class_size as usize,
+            ),
+            (
+                "WPEInputMethodContext instance_size",
+                input.instance_size as usize,
+            ),
         ];
         Ok(lines
             .iter()
@@ -2570,6 +2904,10 @@ pub mod page {
             assert_eq!(
                 std::mem::size_of::<WpeToplevelClass>(),
                 (17 + 7 + 32) * word
+            );
+            assert_eq!(
+                std::mem::size_of::<WpeInputMethodContextClass>(),
+                (17 + 7 + 8) * word
             );
             assert_eq!(
                 std::mem::offset_of!(WpeDisplayClass, create_input_method_context),
@@ -2811,6 +3149,37 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_its_xkb_keysym_and_the_wheel_wpe_s_delta() {
+        for (key, typed, sym) in [
+            ("enter", None, Some(0xff0d)),
+            ("escape", None, Some(0xff1b)),
+            ("backspace", None, Some(0xff08)),
+            ("pagedown", None, Some(0xff56)),
+            ("space", Some(" "), Some(0x20)),
+            ("f1", None, Some(0xffbe)),
+            ("f24", None, Some(0xffd5)),
+            ("f25", None, None),
+            ("a", Some("A"), Some(0x41)),
+            ("a", None, Some(0x61)),
+            ("udiaeresis", Some("ü"), Some(0xfc)),
+            ("x", Some("ж"), Some(0x0100_0436)),
+            ("x", Some("😀"), Some(0x0101_f600)),
+            ("tab", Some("\t"), Some(0xff09)),
+            ("unknown", None, None),
+            ("x", Some("\u{7}"), None),
+            ("x", Some("ab"), Some(0x78)),
+        ] {
+            assert_eq!(keysym(key, typed), sym, "{key} {typed:?}");
+        }
+        // gpui's pixels go precise at what WebKit multiplies back; its lines
+        // go as notches, three to one.
+        assert_eq!(scroll(true, 5., -10.), (2., -4., true));
+        assert_eq!(scroll(false, 0., 3.), (0., 1., false));
+        assert_eq!(button_modifier(BUTTON_SECONDARY), MODIFIER_BUTTON3);
+        assert_eq!(button_modifier(8), 0);
+    }
+
+    #[test]
     fn a_frame_is_packed_out_of_wpe_s_rows_and_refused_where_its_memory_is_short() {
         // Two pixels a row, rows of 12 bytes: the last 4 of each are WPE's.
         let memory: Vec<u8> = (0..36).collect();
@@ -2918,6 +3287,9 @@ mod tests {
         }
     }
 
+    // Unix alone: the folders are Linux's, and on Windows `/run/user/1000`
+    // has no drive, so it is no absolute path and the rule takes none.
+    #[cfg(unix)]
     #[test]
     fn the_rules_compile_in_the_runtime_folder_and_the_proxy_is_loopback() {
         let some = |dir: &str| Some(std::ffi::OsString::from(dir));

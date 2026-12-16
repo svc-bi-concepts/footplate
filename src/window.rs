@@ -44,6 +44,7 @@ mod keys;
 mod line;
 mod metrics;
 mod pages;
+mod painted;
 mod panel;
 mod providers;
 mod rail;
@@ -64,7 +65,7 @@ use firstrun::{FirstRun, Means};
 pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
-    NO_LINE_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
+    NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
@@ -302,6 +303,14 @@ pub fn bind_keys(cx: &mut App) {
     // themselves; the handler takes it only where no yard was made and no
     // way's fields are open, and never stops it.
     cx.bind_keys([KeyBinding::new("enter", AwayDetails, None)]);
+    // A painted page that holds the keys takes Tab and the copy key for
+    // itself: the kit's root would move the focus on Tab, or copy for the
+    // window, before the page heard either.
+    cx.bind_keys([
+        KeyBinding::new("tab", gpui::NoAction, Some(PAGE_WEB_CONTEXT)),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some(PAGE_WEB_CONTEXT)),
+        key("secondary-c", gpui::NoAction, Some(PAGE_WEB_CONTEXT), cx),
+    ]);
     // The modes step with the brackets from anywhere, as the yards do
     // with digits: with the modifier, and with no context, so they
     // answer with the focus in the line too.
@@ -1262,6 +1271,26 @@ impl Footplate {
             this.front = window.is_window_active()
         })
         .detach();
+        // WebKit paints nothing while the platform is not presenting the
+        // window. Unmap the page at the visibility change, even where the
+        // compositor stops giving the window frames before it can render
+        // again.
+        cx.observe_window_visibility(window, |this, visibility, window, _| {
+            this.pages.window_hidden = !visibility.is_visible();
+            if this.pages.window_hidden
+                && let Some((_, since)) = &mut this.pages.asked
+            {
+                *since = None;
+            }
+            this.pages.hidden = this.page_hidden();
+            if let Some(live) = this.pages.web.borrow().as_ref()
+                && let Ok(view) = &live.view
+            {
+                view.hide(this.pages.hidden);
+            }
+            window.refresh();
+        })
+        .detach();
         // The window's close button asks here first. Where closing hides,
         // the window is kept and the application hidden with it, so this
         // view, its followers, its models and its drafts go on; else the
@@ -1421,7 +1450,10 @@ impl Footplate {
             unkept: None,
             settings_open: false,
             agents_open: false,
-            pages: pages::Pages::default(),
+            pages: pages::Pages {
+                window_hidden: !window.is_visible(),
+                ..pages::Pages::default()
+            },
             agents_entry: YardEntry::default(),
             agents_stage: None,
             providers_menu: None,
@@ -1620,7 +1652,7 @@ impl Render for Footplate {
         self.pages_box(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
-        self.sync_page_view(cx);
+        self.sync_page_view(window, cx);
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -1656,6 +1688,16 @@ impl Render for Footplate {
                 CONTEXT
             }
             _ if self.agents_shown() => AGENTS_CONTEXT,
+            // A painted page holds the keys after a press in it: only what
+            // is bound everywhere answers before the page.
+            _ if self.pages_shown()
+                && !self.pages.stopped
+                && (self.pages.web.borrow().as_ref())
+                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()))
+                && (self.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window)) =>
+            {
+                PAGE_WEB_CONTEXT
+            }
             // The Pages sheet's web view has its own keys, but for its note
             // box. Elsewhere its pane keeps the keys it had before the view.
             _ if self.pages_shown()
@@ -8815,7 +8857,7 @@ yardr.dev
     fn proved_web() -> (Rc<dyn Fn() -> pages::Engine>, Rc<WebSeen>) {
         let seen = Rc::new(WebSeen::default());
         let made = seen.clone();
-        let draws: pages::Draws = Rc::new(move |_, rect, document| {
+        let draws: pages::Draws = Rc::new(move |_, _, rect, document| {
             let (tell, events) = async_channel::unbounded();
             made.made.borrow_mut().push(document);
             made.at.set(Some(rect));
@@ -8823,6 +8865,333 @@ yardr.dev
             Ok(Box::new(WebStandIn(made.clone(), events)) as Box<dyn pages::Drawn>)
         });
         (Rc::new(move || pages::Engine::Proved(draws.clone())), seen)
+    }
+
+    /// What a stand-in for the page thread was asked by a painted page,
+    /// and the way to tell the painted page what the page thread tells.
+    #[derive(Default)]
+    struct PaintSeen {
+        asked: RefCell<Vec<crate::wpe::Ask>>,
+        tell: RefCell<Option<async_channel::Sender<crate::wpe::Event>>>,
+        trace: Rc<RefCell<painted::Trace>>,
+        retired: Rc<RefCell<Vec<std::sync::Arc<gpui::RenderImage>>>>,
+    }
+
+    struct SourceStandIn(Rc<PaintSeen>);
+
+    impl painted::Source for SourceStandIn {
+        fn resize(&self, size: crate::wpe::Size) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Size(size));
+        }
+        fn drawn(&self) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Drawn);
+        }
+        fn shown(&self, shown: bool) {
+            self.0
+                .asked
+                .borrow_mut()
+                .push(crate::wpe::Ask::Shown(shown));
+        }
+        fn input(&self, input: crate::wpe::Input) {
+            self.0
+                .asked
+                .borrow_mut()
+                .push(crate::wpe::Ask::Input(input));
+        }
+        fn dark(&self, dark: bool) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Dark(dark));
+        }
+    }
+
+    impl PaintSeen {
+        fn tell(&self, event: crate::wpe::Event) {
+            (self.tell.borrow().as_ref())
+                .expect("a page is painted")
+                .try_send(event)
+                .unwrap();
+        }
+
+        fn count(&self, ask: &crate::wpe::Ask) -> usize {
+            self.asked.borrow().iter().filter(|a| *a == ask).count()
+        }
+
+        fn inputs(&self) -> Vec<crate::wpe::Input> {
+            (self.asked.borrow().iter())
+                .filter_map(|ask| match ask {
+                    crate::wpe::Ask::Input(input) => Some(input.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// An engine of a Linux whose WPE build is proved, whose pages are
+    /// painted over stand-ins for the page thread that report to what it
+    /// hands back.
+    fn painted_web() -> (Rc<dyn Fn() -> pages::Engine>, Rc<PaintSeen>) {
+        let seen = Rc::new(PaintSeen::default());
+        let made = seen.clone();
+        let draws: pages::Draws = Rc::new(move |window, cx, _, _| {
+            let (tell, told) = async_channel::unbounded();
+            *made.tell.borrow_mut() = Some(tell);
+            Ok(Box::new(painted::Painted::new(
+                SourceStandIn(made.clone()),
+                told,
+                made.retired.clone(),
+                made.trace.clone(),
+                window,
+                cx,
+            )) as Box<dyn pages::Drawn>)
+        });
+        (Rc::new(move || pages::Engine::Proved(draws.clone())), seen)
+    }
+
+    /// A frame of `width` by `height` pixels, all of one byte.
+    fn page_frame(width: u32, height: u32, byte: u8) -> crate::wpe::Event {
+        crate::wpe::Event::Frame(crate::wpe::Frame {
+            width,
+            height,
+            bytes: vec![byte; (width * height * 4) as usize],
+        })
+    }
+
+    /// On Linux whose WPE build is proved, the page is painted in the pane:
+    /// told its element's size and the window's scale, each frame drawn as
+    /// an image that replaces the one before (which is let go of) and said
+    /// drawn once drawn; a press in it is a pointer event at the element's
+    /// own coordinates and gives it the keys, which go to it as keysyms
+    /// while the window's own bindings everywhere still answer first; its
+    /// cursor is the window's; a layer draws over it with no hiding, and
+    /// another sheet unmaps it.
+    #[gpui::test]
+    fn a_proved_linux_paints_the_page_and_takes_its_input(cx: &mut TestAppContext) {
+        use crate::wpe::{Ask, Input};
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[(9, "Looks right.")]),
+        );
+        let (web, seen) = painted_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        // It is told its element's size and the window's scale, in view.
+        let at = bounds_of(cx, "page web");
+        let scale = cx.update(|window, _| window.scale_factor());
+        let size = Ask::Size(crate::wpe::Size {
+            width: f32::from(at.size.width).round() as u32,
+            height: f32::from(at.size.height).round() as u32,
+            scale: f64::from(scale),
+        });
+        assert!(seen.count(&size) >= 1, "{:?}", seen.asked.borrow());
+        assert_eq!(seen.count(&Ask::Shown(true)), 1);
+        assert_eq!(seen.count(&Ask::Drawn), 0);
+        // And the window's look, which a page that asks for the reader's
+        // colour scheme is told.
+        let dark = view.update_in(cx, |_, window, cx| Palette::now(window, cx).dark);
+        assert_eq!(seen.count(&Ask::Dark(dark)), 1);
+        // A frame is drawn as an image and said drawn; the next replaces it,
+        // and the one before is let go of.
+        seen.tell(page_frame(4, 2, 0x20));
+        wait(cx, "the first frame drawn", |_| {
+            seen.count(&Ask::Drawn) == 1
+        });
+        assert_eq!(seen.trace.borrow().drawn.len(), 1);
+        seen.tell(page_frame(4, 2, 0x40));
+        wait(cx, "the second frame drawn", |_| {
+            seen.count(&Ask::Drawn) == 2
+        });
+        let (first, second) = {
+            let trace = seen.trace.borrow();
+            (trace.drawn[0], trace.drawn[1])
+        };
+        assert_ne!(first, second);
+        assert_eq!(seen.trace.borrow().dropped, [first]);
+        // No frame is said drawn twice: the next is WebKit's to paint.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 2);
+        // A hidden window unmaps the page. A frame that arrives while it is
+        // out of view is left unacknowledged until the window is shown.
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert_eq!(seen.count(&Ask::Shown(false)), 1);
+        seen.tell(page_frame(4, 2, 0x50));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 2);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the hidden frame drawn on return", |_| {
+            seen.count(&Ask::Drawn) == 3
+        });
+        assert_eq!(seen.count(&Ask::Shown(true)), 2);
+        // A press in the page is a button at the element's own coordinates,
+        // after the move there, and gives it the keys (a window's focus is
+        // told only while it is active).
+        cx.update(|window, _| window.activate_window());
+        let inside = gpui::point(at.origin.x + px(10.), at.origin.y + px(20.));
+        cx.simulate_mouse_move(inside, None, gpui::Modifiers::default());
+        cx.simulate_click(inside, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let inputs = seen.inputs();
+        for input in [
+            Input::Move {
+                x: 10.,
+                y: 20.,
+                modifiers: 0,
+            },
+            Input::Button {
+                down: true,
+                button: crate::wpe::BUTTON_PRIMARY,
+                x: 10.,
+                y: 20.,
+                modifiers: crate::wpe::MODIFIER_BUTTON1,
+            },
+            Input::Button {
+                down: false,
+                button: crate::wpe::BUTTON_PRIMARY,
+                x: 10.,
+                y: 20.,
+                modifiers: crate::wpe::MODIFIER_BUTTON1,
+            },
+            Input::Focus(true),
+        ] {
+            assert!(inputs.contains(&input), "{input:?} in {inputs:?}");
+        }
+        // Chord two buttons and release them outside the page: each release
+        // reaches WPE, so neither button stays down.
+        let outside = bounds_of(cx, "page title").center();
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(
+            outside,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let buttons: Vec<_> = seen
+            .inputs()
+            .into_iter()
+            .filter_map(|input| match input {
+                Input::Button {
+                    down,
+                    button,
+                    modifiers,
+                    ..
+                } => Some((down, button, modifiers)),
+                _ => None,
+            })
+            .collect();
+        for event in [
+            (
+                true,
+                crate::wpe::BUTTON_PRIMARY,
+                crate::wpe::MODIFIER_BUTTON1,
+            ),
+            (
+                true,
+                crate::wpe::BUTTON_SECONDARY,
+                crate::wpe::MODIFIER_BUTTON1 | crate::wpe::MODIFIER_BUTTON3,
+            ),
+            (
+                false,
+                crate::wpe::BUTTON_PRIMARY,
+                crate::wpe::MODIFIER_BUTTON1 | crate::wpe::MODIFIER_BUTTON3,
+            ),
+            (
+                false,
+                crate::wpe::BUTTON_SECONDARY,
+                crate::wpe::MODIFIER_BUTTON3,
+            ),
+        ] {
+            assert!(buttons.contains(&event), "{event:?} in {buttons:?}");
+        }
+        // A key goes to the page as its keysym, and a letter the Pages
+        // sheet has a key for (c folds the comments) is the page's now.
+        let before = seen.inputs().len();
+        cx.simulate_keystrokes("a enter c tab");
+        let keys: Vec<_> = (seen.inputs().into_iter().skip(before))
+            .filter_map(|input| match input {
+                Input::Key {
+                    down: true, keysym, ..
+                } => Some(keysym),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [0x61, 0xff0d, 0x63, 0xff09]);
+        assert!(!drawn(cx, "page comment 9"));
+        // Tab stayed in the page: the keys are still its.
+        let held = view.update_in(cx, |v, window, _| {
+            (v.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window))
+        });
+        assert!(held);
+        // Text committed with no key of its own goes as text.
+        let text = view.read_with(cx, |v, _| v.pages.text.clone().unwrap());
+        cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(text, None, "日本", window, cx)
+            })
+        });
+        assert!(seen.inputs().contains(&Input::Text("日本".into())));
+        // The pointer's shape is the page's, mapped to the window's.
+        seen.tell(crate::wpe::Event::Cursor("pointer".into()));
+        cx.run_until_parked();
+        let cursor = view.read_with(cx, |v, _| {
+            (v.pages.web.borrow().as_ref())
+                .and_then(|live| live.view.as_ref().ok().and_then(|view| view.cursor()))
+        });
+        assert_eq!(cursor, Some(gpui::CursorStyle::PointingHand));
+        // A press outside takes the keys from it.
+        click_on(cx, "page title");
+        assert!(seen.inputs().contains(&Input::Focus(false)));
+        // A layer draws over the page, which is not hidden for it.
+        let hidden_before_layer = seen.count(&Ask::Shown(false));
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Shown(false)), hidden_before_layer);
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        // The window's binding everywhere still answers with the page
+        // holding the keys: the Pages sheet shuts, and the page is unmapped.
+        cx.simulate_click(inside, gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-shift-p");
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.pages_shown()));
+        assert_eq!(seen.count(&Ask::Shown(false)), 2);
+        // A frame painted while the sheet is away is drawn, and said drawn,
+        // only once the sheet stands again.
+        seen.tell(page_frame(4, 2, 0x60));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 3);
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        wait(cx, "the frame drawn on return", |_| {
+            seen.count(&Ask::Drawn) == 4
+        });
+        assert_eq!(seen.count(&Ask::Shown(true)), 3);
+        // An address the page asked to open stands in the head, as on the
+        // Mac.
+        seen.tell(crate::wpe::Event::Asked("https://example.com/".into()));
+        wait(cx, "the asked line", |cx| drawn(cx, "page asked"));
+        // The page taken away leaves its image for the window to let go of.
+        assert!(seen.retired.borrow().is_empty());
+        seen.tell(crate::wpe::Event::Stopped);
+        wait(cx, "the page stopped", |cx| drawn(cx, "page stopped"));
+        // After the web process stops, the page no longer owns the keys;
+        // the Pages context's reload key must work from the retained focus.
+        cx.simulate_keystrokes("r");
+        wait(cx, "the page reloaded by key", |_| {
+            seen.count(&Ask::Shown(true)) == 4
+        });
+        wait(cx, "the image retired", |_| {
+            seen.retired.borrow().len() == 1
+        });
     }
 
     /// The window on `yard`, which answers as a yard of jo's, with `web`
@@ -9156,6 +9525,34 @@ yardr.dev
         assert_eq!(
             opened.borrow().as_slice(),
             ["https://example.com/a?b=1", "https://example.com/e"]
+        );
+        // Hiding the window interrupts the hold too: a long time away does
+        // not make the address ready when the window comes back.
+        later.set(Duration::ZERO);
+        seen.tell(crate::webview::Event::Asked("https://example.com/f".into()));
+        wait(cx, "the address before the window is hidden", |cx| {
+            drawn(cx, "page asked")
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        later.set(Duration::from_secs(10));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the address after the window returns", |cx| {
+            drawn(cx, "page asked")
+        });
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().len(), 2);
+        assert!(drawn(cx, "page asked"));
+        later.set(Duration::from_secs(11));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().as_slice(),
+            [
+                "https://example.com/a?b=1",
+                "https://example.com/e",
+                "https://example.com/f"
+            ]
         );
     }
 

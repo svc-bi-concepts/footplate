@@ -495,8 +495,9 @@ The window, its state and the yard:
     (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
     `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`,
     which is empty, by `windows_engine`, a plain function a test gives its
-    list; `engine_here`; Linux answers `Engine::Held` by `linux_held` over
-    `src/wpe.rs`'s read, with nothing to draw on yet), `page_drawn` draws the version's
+    list; `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,
+    `Engine::Proved(linux_draws)` where it holds none: `painted.rs`'s
+    `Painted` over a `wpe::page::PageView`), `page_drawn` draws the version's
     page in the web view (design footplate-yk75, 3.5): the head
     (`PAGE_HEAD`, the versions as buttons, as many as `head_versions` fits,
     "older…" past them), the line of an address the page asked to open
@@ -504,17 +505,27 @@ The window, its state and the yard:
     the one call of `Means::open` for it; `dismiss_asked`), the page
     (`page_web`, a canvas whose prepaint makes the view through the engine's
     `Draws` from the bytes `read_page_bytes` read, and places it at each
-    frame), "The page stopped." with Reload (`reload_page`), and the foot
+    frame, and whose paint has a painted view (`Drawn::painted`) paint
+    itself, set its cursor, take committed text through `Pages::text` and the
+    pointer and wheel by `page_pointer`; the element tracks `Pages::focus`,
+    whose focus and blur tell the page, and hands it the keys left over after
+    the window's bindings, which answer in `keys::PAGE_WEB_CONTEXT` while it
+    is focused), "The page stopped." with Reload (`reload_page`), and the foot
     (`page_foot`: the comments and the version's files folded, the note box,
-    the keys of `keys::PAGES_CONTEXT`). The view is a `Drawn` (the Mac's
-    `WebView`, or a test's stand-in) in `Pages::web`, keyed by the page, its
+    the keys of `keys::PAGES_CONTEXT`). The view is a `Drawn` (the Mac's or
+    Windows' `WebView`, Linux's `Painted`, or a test's stand-in) in
+    `Pages::web`, keyed by the page, its
     version note and the file hash (`ViewKey`), so equal bytes in another
     version still start a fresh view; its instance token rejects queued
-    events from a dropped view. `sync_page_view` keeps it at each frame's
-    start: hidden under a layer (`page_layer`) or another sheet, and heard
-    from; an address's second starts while its line is visible and restarts
-    if that line is hidden. Any press gpui sees gives the keys back
-    (`page_keys_back`). Elsewhere a
+    events from a dropped view. `sync_page_view` takes away a page when
+    another page or version is chosen, reads its bytes where missing, hides
+    it while another sheet or the window is away (`observe_window_visibility`)
+    or a layer covers a native view (a painted image stays mapped under
+    window layers), hears its events and lets go of retired images
+    (`retired_images`). A stopped page loses the page keys so Reload answers
+    in the Pages context; an address's second starts while its line is
+    visible and restarts if that line is hidden. Any press gpui sees gives
+    the keys back (`page_keys_back`). Elsewhere a
     version's page opens by `page_url` on the web view
     only where `open_gate` lets it, under `held_back` on a Mac off the list,
     or not at all for a window not the operator's there (`no_fallback`): the view's `/health` `view.as`
@@ -522,6 +533,18 @@ The window, its state and the yard:
     `acts_as`, which no test asks of the usual view) is the window's own
     user; else Open stands disabled with the line that says why. The rules
     are plain functions tested with no screen.
+  - `src/window/painted.rs`: a kept page painted in the Pages pane (design
+    footplate-fpfs, 3.3 and 3.4), Linux's: `Painted`, a `pages::Drawn` over a
+    `Source` (`wpe::page::PageView`, or a test's stand-in), keeps the newest
+    frame from the page's events (a task splits them: frames and cursor names
+    stay, the rest go on as `webview::Event`), and at each paint tells the
+    page its size (`page_size`), makes a `RenderImage` of a new frame, lets go
+    of the one before (`drop_image`; the last when it goes, through
+    `pages::retired_images`), draws it at its own size from the top left over
+    the pane's ground (`frame_bounds`) and says it drawn, but not while it is
+    unmapped. `PageText` is the input handler committed text goes through.
+    The mappings are plain functions tested with no screen: `cursor_style`,
+    `button`, `modifiers`, `page_point`, `key` (over `wpe::keysym`).
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the Providers page of the Agents view
@@ -1149,17 +1172,22 @@ Platform surface:
   takes orders on an `async_channel` (woken by `g_main_context_wakeup`) and
   dispatches GLib between them. GLib, GObject, Gio, libsoup, WPE and WebKit
   are reached through `dlsym` on that one handle, in a table of their C
-  functions (`Api`). Three GObject types of footplate's own subclass
-  `WPEDisplay`, `WPEView` and `WPEToplevel` through `g_type_register_static`,
+  functions (`Api`). Four GObject types of footplate's own subclass
+  `WPEDisplay`, `WPEView`, `WPEToplevel` and `WPEInputMethodContext` through
+  `g_type_register_static`,
   over `#[repr(C)]` copies of the 2.54 class structs, refused where GObject's
   size of a parent's class differs (the instance takes the parent's size as
   GObject says it, since WebKit's is past its header's); the display answers
   `connect`, `create_view`, `get_keymap`, `get_clipboard` and
-  `create_input_method_context` (none yet: WPE's base context is abstract,
-  and input is L4's), the view `render_buffer` and `set_cursor_from_name`. A
+  `create_input_method_context` (the subclass, which sets no function of its
+  class, so WPE filters no key with it; its `committed` signal is how text
+  reaches the page, `commit`), the view `render_buffer` and
+  `set_cursor_from_name`. A
   `PageView` (the pane's handle) opens a page under a `Cage` and holds an
-  id; dropping it closes the view. In go a size, a frame drawn and shown or
-  not (`Ask`); out come `Event`s: a `Frame` (the SHM buffer copied once by
+  id; dropping it closes the view. In go a size, a frame drawn, shown or
+  not, and `Input` (`Ask`), which `post` makes WPE's events of (the press
+  count WPE's own, a release's none), the view's focus or a commit; out
+  come `Event`s: a `Frame` (the SHM buffer copied once by
   `packed` into B, G, R, A bytes, the buffer released at once and said
   rendered only when the pane says it drew the frame), an asked address, the
   cursor's name, `Stopped` (`web-process-terminated`) and `Failed`. Each
@@ -1170,7 +1198,8 @@ Platform surface:
   page loads, the dead proxy (`proxy_uri`, a loopback port bound and never
   accepted on), `decide-policy` by `decide` over `webview::navigation`, no
   `create`, permissions denied, the file chooser cancelled, fullscreen
-  refused, WebRTC and media off, downloads cancelled; no view opens where
+  refused, WebRTC and media off, downloads cancelled, WebKit's context menu
+  answered with none; no view opens where
   WebKit's sandbox is turned off or its remote inspector on. WebKit aborts the process where its
   sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
   `page::check`, answered first in `src/main.rs`) paints an empty document
@@ -1187,8 +1216,10 @@ Platform surface:
   `scripts/page-layout.c` prints from the installed headers. A debug build's
   `page::probe` is what the proof asks of a view: `evaluate`, posted pointer
   events (`pointer`), the dead proxy's listener and the downloads' counts,
-  and `Breaks`, belts the proof takes off. Nothing draws in the pane yet
-  (L4).
+  and `Breaks`, belts the proof takes off. The input's rules are plain
+  functions: `Input`, the `MODIFIER_*` and `BUTTON_*` of `WPEEvent.h`,
+  `keysym` (gpui's key name and character to an XKB keysym by `NAMED_KEYS`)
+  and `scroll` (gpui's pixels and lines to WPE's deltas).
 - `src/cage_proof.rs` (debug builds): the page cage's proof,
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
