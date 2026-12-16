@@ -11,6 +11,7 @@ first_dir=
 second_dir=
 stale_dir=
 capped_dir=
+sid_dir=
 # The two directories are named by the script under test, so they are never
 # removed with what they hold: only the shot is, and then the directory if
 # that left it empty. A script that went wrong and wrote into a directory it
@@ -25,6 +26,7 @@ cleanup() {
     remove_shot_dir "$second_dir"
     remove_shot_dir "$stale_dir"
     remove_shot_dir "$capped_dir"
+    remove_shot_dir "$sid_dir"
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -96,8 +98,9 @@ suffix=$(basename "$root")
 suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 name=footplate-shot-$suffix
 
-# Whatever cap the caller's shell asks for is not this test's to take.
-unset SHOT_CPUS
+# Whatever cap or image the caller's shell asks for is not this test's to
+# take.
+unset SHOT_CPUS SHOT_IMAGE
 
 run_shot() {
     MOCK_LOG=$1 PATH="$tmp/bin:$PATH" "$script"
@@ -135,6 +138,27 @@ expect_run "the second shot" "$tmp/log-second" 2
 capped=$(SHOT_CPUS=2 run_shot "$tmp/log-capped")
 capped_dir=$(dirname "$capped")
 expect_run "the SHOT_CPUS=2 shot" "$tmp/log-capped" 2 2
+
+# The release's image by default, under docker's own profile.
+grep -F -q -- " debian:13 sleep infinity" "$tmp/log-first" \
+    || fail "the default shot did not start debian:13: $(cat "$tmp/log-first")"
+if grep -F -q -- "unconfined" "$tmp/log-first"; then
+    fail "the default shot relaxed docker's profile"
+fi
+
+# SHOT_IMAGE starts another image, with the profile bubblewrap needs and
+# /dev/net/tun, in a container and a build volume of its own.
+sid=$(SHOT_IMAGE=debian:sid run_shot "$tmp/log-sid")
+sid_dir=$(dirname "$sid")
+sid_name=$name-debian-sid
+grep -F -q -- "--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun -d --name $sid_name " "$tmp/log-sid" \
+    || fail "the SHOT_IMAGE shot started no container of its own with bubblewrap's profile: $(cat "$tmp/log-sid")"
+grep -F -q -- "-v footplate-shot-cargo:/cargo -v footplate-shot-target-debian-sid:/target" "$tmp/log-sid" \
+    || fail "the SHOT_IMAGE shot did not build in a volume of its image's own"
+grep -F -q -- " debian:sid sleep infinity" "$tmp/log-sid" \
+    || fail "the SHOT_IMAGE shot did not start debian:sid"
+[ "$(tail -n 1 "$tmp/log-sid")" = "rm -f $sid_name" ] \
+    || fail "the SHOT_IMAGE shot left its container behind"
 
 # A failure after the container has started still removes it.
 if MOCK_FAIL_CP=1 MOCK_LOG=$tmp/log-failure PATH="$tmp/bin:$PATH" \

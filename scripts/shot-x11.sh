@@ -39,6 +39,8 @@ cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="Xvfb icewm import xprop dbus-run-session"
 extra_pkgs="xvfb icewm imagemagick x11-utils mesa-vulkan-drivers libvulkan1 dbus fonts-dejavu-core"
+image=debian:13
+docker_opts=""
 linux_provision "$name"
 
 docker exec "$name" sh -c 'cd /src && /cargo/bin/cargo build --locked' >&2

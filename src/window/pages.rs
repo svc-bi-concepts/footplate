@@ -351,13 +351,18 @@ pub fn engine_here() -> Engine {
             system_draws(),
         )
     }
-    // The sandbox check runs in a child before WebKit would (L2 of
-    // footplate-fpfs): until then none has failed. Nothing draws on a
-    // proved build yet, so it keeps the pane as before.
+    // The sandbox check runs in a child once a run, and only where a page
+    // would otherwise draw (wpe::sandbox_failed). Nothing draws on a proved
+    // build yet (L4 of footplate-fpfs), so it keeps the pane as before.
     #[cfg(target_os = "linux")]
-    match linux_held(crate::wpe::here(), false, crate::wpe::PROVED_WPE) {
-        Some(held) => Engine::Held(held),
-        None => Engine::None,
+    {
+        let found = crate::wpe::here();
+        let held = linux_held(found, false, crate::wpe::PROVED_WPE)
+            .or_else(|| linux_held(found, crate::wpe::sandbox_failed(), crate::wpe::PROVED_WPE));
+        match held {
+            Some(held) => Engine::Held(held),
+            None => Engine::None,
+        }
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     Engine::None

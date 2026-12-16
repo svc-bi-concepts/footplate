@@ -9,8 +9,10 @@
 # own, which the provisioning passes explicitly), cpus (docker's --cpus
 # and CARGO_BUILD_JOBS, empty for uncapped), extra_bins (binaries
 # beyond cc and cargo that must answer before the provisioning is
-# skipped) and extra_pkgs (the apt packages beyond the build's own that
-# provide them).
+# skipped), extra_pkgs (the apt packages beyond the build's own that
+# provide them), image (the Debian image, debian:13 where unset: the
+# release's, which scripts/release.sh leaves as it is) and docker_opts
+# (more words for docker run, split on spaces, empty where unset).
 
 have() {
     docker exec "$1" sh -c "command -v $2" >/dev/null 2>&1
@@ -44,13 +46,15 @@ linux_provision() {
     if [ -n "${cpus:-}" ]; then
         set -- "$@" --cpus "$cpus" -e CARGO_BUILD_JOBS="$cpus"
     fi
-    docker run "$@" -d --name "$name" --init \
+    # docker_opts is word-split on purpose: it is a list of options.
+    # shellcheck disable=SC2086
+    docker run "$@" ${docker_opts:-} -d --name "$name" --init \
         -v "$root:/src:ro" \
         -v "$cargo_vol:/cargo" -v "$target_vol:/target" \
         -e CARGO_HOME="$cargo_home" -e RUSTUP_HOME="$cargo_home/rustup" \
         -e CARGO_TARGET_DIR="$target_dir" \
         -e PATH="$cargo_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-        debian:13 sleep infinity >/dev/null
+        "${image:-debian:13}" sleep infinity >/dev/null
     # The checkout is mounted read-only: cargo reads it and writes the
     # build to a directory in the target volume, so a build never dirties
     # the checkout it builds.

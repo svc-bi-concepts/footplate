@@ -842,7 +842,9 @@ stray_refused() {
 # With neither variable the apps are signed ad hoc, as they were, and Apple
 # is not asked: no hardened runtime, no verify, no notary, no ticket, and
 # each zip made once. An image is made of each app, and is not signed.
-release_run adhoc "" ""
+# A shell that exports the container helper's image or docker_opts (the
+# shot's SHOT_IMAGE words) does not change the release's container.
+release_run adhoc "" "" image=debian:sid docker_opts=--privileged
 [ "$rc" = 0 ] || fail "adhoc: a release with neither variable failed: $text"
 case "$text" in
     *"signed ad hoc and not notarized"*) ;;
@@ -884,6 +886,10 @@ archives_in_out
     fail "adhoc: docker run was called: $(grep '^docker ' "$calls" 2>&1)"
 lack "--cpus"
 lack "CARGO_BUILD_JOBS"
+# Both on debian:13 under docker's own profile, whatever the shell exported.
+[ "$(grep -c '^docker run .* debian:13 sleep infinity$' "$calls")" = 2 ] ||
+    fail "adhoc: the release did not build on debian:13: $(grep '^docker run ' "$calls")"
+lack "--privileged"
 # The Windows zip is the run's for this commit, asked for before the builds and
 # again after them, and downloaded from the run that succeeded; a run that is
 # over is not waited for.

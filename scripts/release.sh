@@ -454,6 +454,10 @@ cargo_vol=footplate-shot-cargo
 cpus=""
 extra_bins=""
 extra_pkgs=""
+# The release builds on debian:13 under docker's own profile, whatever the
+# shell exported for the helper.
+image=debian:13
+docker_opts=""
 for arch in arm64 amd64; do
     case "$arch" in
         arm64)

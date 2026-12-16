@@ -12,11 +12,20 @@
 //! build with none is drawn on nowhere. Nothing is drawn here: what the
 //! Pages pane says of this is `window::pages`'s `linux_held`.
 //!
+//! It also draws: the page thread (`page`, section 3.3) has WPE paint a kept
+//! page into memory under the page cage (section 3.5), through a display,
+//! view and toplevel of footplate's own, and hands each frame out as bytes.
+//! WebKit aborts the process it runs in when its sandbox cannot start, so a
+//! run starts it only after `footplate --page-check` passed in a child
+//! (`sandbox_failed`, through `run_child`, which a later proof runs the same
+//! way).
+//!
 //! The rules are plain functions, tested on any system; what calls the
 //! system sits behind `cfg(target_os = "linux")`.
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The library footplate opens, by the name its package installs.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -187,6 +196,340 @@ pub(crate) fn found_line(found: Option<&Found>) -> String {
     }
 }
 
+/// A page view's size: the pane's bounds in logical pixels and the window's
+/// scale, which WebKit multiplies into the frame's device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+/// One frame of a page: its device pixels, four bytes each in B, G, R, A
+/// order (WPE's ARGB8888 in memory, gpui's order), row after row with no
+/// gap.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Frame {}x{}", self.width, self.height)
+    }
+}
+
+/// What a page view tells its pane, from the page thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// A frame was painted. The next is painted once the pane says this one
+    /// was drawn (`PageView::drawn`).
+    Frame(Frame),
+    /// The page asked to open this address, and the navigation was
+    /// ignored: the pane may offer it to the person outside the page.
+    Asked(String),
+    /// The pointer's shape over the page, by its CSS name.
+    Cursor(String),
+    /// WebKit ended the page's process (a page that ran away, a crash).
+    Stopped,
+    /// The cage could not be set up, so nothing was loaded.
+    Failed(String),
+}
+
+/// What the pane tells a page view, to the page thread. Input is L4's. The
+/// pane (L4 of footplate-fpfs) sends these; until it lands only a debug
+/// build's drawing sends one.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Ask {
+    /// The pane's new size or scale.
+    Size(Size),
+    /// The last frame was drawn: WebKit may paint the next.
+    Drawn,
+    /// The page is in view, or not (another sheet stands, the window is
+    /// hidden): WebKit renders nothing for a page out of view.
+    Shown(bool),
+}
+
+/// A frame's bytes from WPE's shared memory, whose rows are `stride` bytes
+/// apart, packed into rows of `width` pixels: the one copy a frame takes on
+/// the page thread. None where the memory is shorter than the frame says.
+pub(crate) fn packed(memory: &[u8], stride: usize, width: usize, height: usize) -> Option<Vec<u8>> {
+    let row = width.checked_mul(4)?;
+    if stride < row {
+        return None;
+    }
+    if height > 0 && memory.len() < stride.checked_mul(height - 1)?.checked_add(row)? {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(row * height);
+    for y in 0..height {
+        bytes.extend_from_slice(&memory[y * stride..y * stride + row]);
+    }
+    Some(bytes)
+}
+
+/// What `decide-policy` asks about: a navigation of the page, a new window,
+/// or a response, which is the page's own document or a part of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Policy {
+    Navigation,
+    NewWindow,
+    Response { main_resource: bool },
+}
+
+/// What becomes of a policy decision: used, or ignored and, where the cage
+/// says so, the address handed to the pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Use,
+    Ignore,
+    Ask(String),
+}
+
+/// Belts 6, 7 and 9 of the design's section 3.5, by the cage's navigation
+/// rule (`webview::navigation`, as the Mac's delegate has it): the first load
+/// of the page is used and marks the page loaded; every other navigation and
+/// every new window is ignored, and an address the rule asks about is
+/// handed on; a response is used only for the page's own document, so no
+/// part of it becomes a download.
+pub(crate) fn decide(
+    cage: &crate::webview::Cage,
+    policy: Policy,
+    url: &str,
+    loaded: &mut bool,
+) -> Decision {
+    use crate::webview::Navigation;
+    match policy {
+        Policy::Response { main_resource } => match main_resource {
+            true => Decision::Use,
+            false => Decision::Ignore,
+        },
+        Policy::Navigation | Policy::NewWindow => {
+            let first_load = policy == Policy::Navigation && !*loaded;
+            match (cage.navigation)(url, first_load) {
+                Navigation::Load if first_load => {
+                    *loaded = true;
+                    Decision::Use
+                }
+                Navigation::Load | Navigation::Refuse => Decision::Ignore,
+                Navigation::Ask => Decision::Ask(url.to_string()),
+            }
+        }
+    }
+}
+
+/// The dead proxy's address: a loopback port footplate bound and never
+/// answers, through which WebKit sends every request it makes off the
+/// scheme.
+pub(crate) fn proxy_uri(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Where WebKit's content filter store compiles `PAGE_RULES` (belt 4): in
+/// footplate's runtime folder (`$XDG_RUNTIME_DIR/footplate`), which only
+/// its user reaches and the system empties at logout; under footplate's
+/// cache folder where the system names no runtime folder. A relative path
+/// is none, as for the settings.
+pub(crate) fn rules_folder(
+    runtime: Option<std::ffi::OsString>,
+    cache: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let absolute =
+        |dir: Option<std::ffi::OsString>| dir.map(PathBuf::from).filter(|dir| dir.is_absolute());
+    absolute(runtime)
+        .or_else(|| absolute(cache))
+        .or_else(|| absolute(home).map(|home| home.join(".cache")))
+        .map(|dir| dir.join("footplate").join("content-rules"))
+}
+
+/// How long the page check may take before it counts as failed: WebKit
+/// starts two processes and paints one frame of an empty page, which takes a
+/// fraction of a second on a laptop and a few under emulation.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const CHECK_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The flag that runs the page check in place of the window.
+pub const PAGE_CHECK: &str = "--page-check";
+
+/// How many of a child's last lines are kept to say what became of it.
+const TAIL_LINES: usize = 20;
+
+/// What became of a child footplate run for a check: its exit status, the
+/// signal that ended it, whether its deadline ran out first, and its last
+/// lines of output (standard output and error, as they came).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildRun {
+    /// The exit status; None where a signal ended it or it was stopped.
+    pub status: Option<i32>,
+    /// The signal that ended it (WebKit's abort is 6).
+    pub signal: Option<i32>,
+    /// Whether it was stopped at its deadline.
+    pub timed_out: bool,
+    /// Its last lines, oldest first.
+    pub tail: Vec<String>,
+}
+
+impl ChildRun {
+    /// Whether the check passed: it exited 0 in time.
+    pub fn passed(&self) -> bool {
+        self.status == Some(0) && !self.timed_out
+    }
+
+    /// The log's line for it, for a person to check.
+    pub fn line(&self, what: &str) -> String {
+        let end = match (self.timed_out, self.status, self.signal) {
+            (true, _, _) => "ran past its deadline and was stopped".to_string(),
+            (false, Some(0), _) => "passed".to_string(),
+            (false, Some(status), _) => format!("failed, exit status {status}"),
+            (false, None, Some(signal)) => format!("failed, ended by signal {signal}"),
+            (false, None, None) => "failed".to_string(),
+        };
+        match (self.passed(), self.tail.is_empty()) {
+            (true, _) | (false, true) => format!("{what} {end}"),
+            (false, false) => format!("{what} {end}; it said: {}", self.tail.join(" | ")),
+        }
+    }
+}
+
+/// The last `n` lines of `lines`, oldest first.
+pub(crate) fn tail(lines: &[String], n: usize) -> Vec<String> {
+    lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+/// Keeps only the last `n` lines while a child is still writing. A sandbox
+/// check can emit diagnostics until its deadline, so its output must not
+/// grow with the length of the run.
+fn keep_tail(lines: &mut std::collections::VecDeque<String>, line: String, n: usize) {
+    if n == 0 {
+        return;
+    }
+    while lines.len() >= n {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
+
+/// Runs `program` with `args` as a child in a process group of its own and
+/// waits for it until `deadline`, then stops the group: a check footplate
+/// runs apart from itself, since what it tries may abort the process it
+/// runs in. The page check is one (`sandbox_failed`); a proof run on this
+/// machine is another. Its output is read on threads of their own, so a
+/// child that writes much never blocks, and what WebKit's own processes
+/// hold open of its pipes after it ended is not waited for.
+#[cfg(unix)]
+pub fn run_child(program: &Path, args: &[&str], deadline: Duration) -> std::io::Result<ChildRun> {
+    use std::io::BufRead as _;
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()?;
+    let output = std::sync::Arc::new(std::sync::Mutex::new(
+        std::collections::VecDeque::<String>::with_capacity(TAIL_LINES),
+    ));
+    let (finished, readers) = std::sync::mpsc::channel::<()>();
+    for out in [
+        child
+            .stdout
+            .take()
+            .map(|out| Box::new(out) as Box<dyn std::io::Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|out| Box::new(out) as Box<dyn std::io::Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let output = output.clone();
+        let finished = finished.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                match output.lock() {
+                    Ok(mut output) => keep_tail(&mut output, line, TAIL_LINES),
+                    Err(_) => break,
+                }
+            }
+            let _ = finished.send(());
+        });
+    }
+    drop(finished);
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= deadline {
+            timed_out = true;
+            // SAFETY: a signal to the child's own process group, which
+            // `process_group(0)` made and nothing else is in but what it
+            // started.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The lines said before it ended, and whatever comes in a moment more;
+    // a pipe a grandchild still holds is not waited for.
+    let settle = Instant::now() + Duration::from_millis(200);
+    for _ in 0..2 {
+        if readers
+            .recv_timeout(settle.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
+            break;
+        }
+    }
+    let lines = output
+        .lock()
+        .map(|lines| lines.iter().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    Ok(ChildRun {
+        status: status.code(),
+        signal: status.signal(),
+        timed_out,
+        tail: tail(&lines, TAIL_LINES),
+    })
+}
+
+/// Whether WebKit's sandbox could not start here, by `footplate
+/// --page-check` run as a child once a run (`run_child`), on the first
+/// call: a page view starts WebKit in footplate's own process only where it
+/// passed. The log keeps a line of it.
+#[cfg(target_os = "linux")]
+pub fn sandbox_failed() -> bool {
+    static FAILED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FAILED.get_or_init(|| {
+        let run =
+            std::env::current_exe().and_then(|exe| run_child(&exe, &[PAGE_CHECK], CHECK_DEADLINE));
+        let line = match &run {
+            Ok(run) => run.line("the page check"),
+            Err(err) => format!("the page check did not start: {err}"),
+        };
+        #[cfg(not(test))]
+        crate::log::say(
+            |text| eprintln!("{text}"),
+            crate::log::file().as_deref(),
+            &line,
+        );
+        #[cfg(test)]
+        let _ = line;
+        !run.is_ok_and(|run| run.passed())
+    })
+}
+
 /// What this system has, read once a run: None where WPE is not there.
 /// The first call reads; `main` makes it on a thread of its own as the
 /// program starts, so that the window does not wait on the hash.
@@ -214,17 +557,22 @@ mod system {
 
     /// The library, opened and never closed: what it loaded stays for the
     /// run, as it would for the view that draws with it.
-    struct Library(*mut c_void);
+    pub(super) struct Library(*mut c_void);
+
+    // SAFETY: a dlopen handle is the loader's, usable from any thread, and
+    // never closed.
+    unsafe impl Send for Library {}
+    unsafe impl Sync for Library {}
 
     impl Library {
-        fn open(name: &CStr) -> Option<Library> {
+        pub(super) fn open(name: &CStr) -> Option<Library> {
             // SAFETY: a C string; the handle is checked before use.
             let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
             (!handle.is_null()).then_some(Library(handle))
         }
 
         /// The address of `symbol` in the library or one it loaded.
-        fn symbol(&self, symbol: &CStr) -> Option<*mut c_void> {
+        pub(super) fn symbol(&self, symbol: &CStr) -> Option<*mut c_void> {
             // SAFETY: a live handle and a C string.
             let address = unsafe { libc::dlsym(self.0, symbol.as_ptr()) };
             (!address.is_null()).then_some(address)
@@ -280,6 +628,1411 @@ mod system {
         let dbus_proxy = built_path(&bytes, "xdg-dbus-proxy");
         drop(bytes);
         build_hash(&hashed_paths(&webkit, &soup, &gio, &bwrap, &dbus_proxy))
+    }
+}
+
+/// The page thread: every WPE call of the process, on one thread of its own
+/// with a GLib main context made for it (design section 3.3). One thread
+/// for every page view, since WebKit takes the first thread that calls it
+/// for its main one. GLib, GObject, Gio, libsoup, WPE and WebKit are reached
+/// through `dlsym` on the library L1 opened: footplate links none of them.
+//
+// The Pages pane (L4 of footplate-fpfs) opens, sizes, paces and shows a view
+// next; until it lands only the check and a debug build's drawing reach the
+// thread.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub mod page {
+    use super::system::Library;
+    use super::{Ask, Decision, Event, Frame, Policy, Size};
+    use crate::webview::Cage;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+    use std::net::TcpListener;
+    use std::rc::Rc;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    type Ptr = *mut c_void;
+    type GType = usize;
+    type Slot = Option<unsafe extern "C" fn()>;
+
+    // The layouts WPE's types are subclassed by: `#[repr(C)]` copies of
+    // GLib 2.90's `GObject` and `GObjectClass` and WPE 2.54's class
+    // structs (`WPEDisplay.h`, `WPEView.h`, `WPEToplevel.h`). A wrong one
+    // is memory corruption, so `register` refuses where GObject's own sizes
+    // of the parents differ from these, and the Linux proof (L3) compiles a
+    // check of every offset against the installed headers. Most of their
+    // fields are never read here: they are there to stand where C has them.
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct GObject {
+        g_class: Ptr,
+        ref_count: c_uint,
+        qdata: Ptr,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct GObjectClass {
+        g_type: GType,
+        construct_properties: Ptr,
+        constructor: Slot,
+        set_property: Slot,
+        get_property: Slot,
+        dispose: Slot,
+        finalize: Slot,
+        dispatch_properties_changed: Slot,
+        notify: Slot,
+        constructed: Slot,
+        flags: usize,
+        n_construct_properties: usize,
+        pspecs: Ptr,
+        n_pspecs: usize,
+        pdummy: [Ptr; 3],
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct WpeDisplayClass {
+        parent_class: GObjectClass,
+        connect: Option<unsafe extern "C" fn(Ptr, *mut *mut GError) -> c_int>,
+        create_view: Option<unsafe extern "C" fn(Ptr) -> Ptr>,
+        get_egl_display: Slot,
+        get_keymap: Option<unsafe extern "C" fn(Ptr) -> Ptr>,
+        get_clipboard: Option<unsafe extern "C" fn(Ptr) -> Ptr>,
+        get_preferred_buffer_formats: Slot,
+        get_n_screens: Slot,
+        get_screen: Slot,
+        get_drm_device: Slot,
+        use_explicit_sync: Slot,
+        create_input_method_context: Option<unsafe extern "C" fn(Ptr, Ptr) -> Ptr>,
+        create_toplevel: Slot,
+        create_gamepad_manager: Slot,
+        padding: [Ptr; 32],
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct WpeViewClass {
+        parent_class: GObjectClass,
+        buffers_changed: Slot,
+        render_buffer: Option<
+            unsafe extern "C" fn(Ptr, Ptr, *const c_void, c_uint, *mut *mut GError) -> c_int,
+        >,
+        lock_pointer: Slot,
+        unlock_pointer: Slot,
+        set_cursor_from_name: Option<unsafe extern "C" fn(Ptr, *const c_char)>,
+        set_cursor_from_bytes: Slot,
+        set_opaque_rectangles: Slot,
+        can_be_mapped: Slot,
+        get_accessible: Slot,
+        padding: [Ptr; 32],
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct WpeToplevelClass {
+        parent_class: GObjectClass,
+        set_title: Slot,
+        get_screen: Slot,
+        resize: Slot,
+        set_fullscreen: Slot,
+        set_maximized: Slot,
+        set_minimized: Slot,
+        get_preferred_buffer_formats: Slot,
+        padding: [Ptr; 32],
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub(super) struct GError {
+        domain: u32,
+        code: c_int,
+        message: *const c_char,
+    }
+
+    #[repr(C)]
+    struct GTypeInfo {
+        class_size: u16,
+        base_init: Slot,
+        base_finalize: Slot,
+        class_init: Option<unsafe extern "C" fn(Ptr, Ptr)>,
+        class_finalize: Slot,
+        class_data: *const c_void,
+        instance_size: u16,
+        n_preallocs: u16,
+        instance_init: Slot,
+        value_table: *const c_void,
+    }
+
+    #[repr(C)]
+    struct GTypeQuery {
+        g_type: GType,
+        type_name: *const c_char,
+        class_size: c_uint,
+        instance_size: c_uint,
+    }
+
+    /// The functions the page thread calls, each looked up once by its C
+    /// name; a library missing one draws nothing.
+    macro_rules! api {
+        ($($name:ident: fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
+            #[allow(non_snake_case)]
+            struct Api {
+                $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
+                g_object_new: unsafe extern "C" fn(GType, *const c_char, ...) -> Ptr,
+            }
+
+            impl Api {
+                fn load(library: &Library) -> Result<Api, String> {
+                    let find = |name: &CStr| {
+                        library
+                            .symbol(name)
+                            .ok_or_else(|| format!("WPE WebKit has no {}", name.to_string_lossy()))
+                    };
+                    Ok(Api {
+                        $($name: {
+                            let address = find(
+                                CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes())
+                                    .expect("a C name"),
+                            )?;
+                            // SAFETY: the C function of that name, whose
+                            // signature the field copies from its header.
+                            unsafe {
+                                std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(address)
+                            }
+                        },)*
+                        // SAFETY: as above; `g_object_new` is variadic.
+                        g_object_new: unsafe {
+                            std::mem::transmute::<Ptr, unsafe extern "C" fn(GType, *const c_char, ...) -> Ptr>(
+                                find(c"g_object_new")?,
+                            )
+                        },
+                    })
+                }
+            }
+        };
+    }
+
+    api! {
+        // GLib
+        g_main_context_new: fn() -> Ptr;
+        g_main_context_push_thread_default: fn(Ptr);
+        g_main_context_iteration: fn(Ptr, c_int) -> c_int;
+        g_main_context_wakeup: fn(Ptr);
+        g_bytes_new: fn(*const c_void, usize) -> Ptr;
+        g_bytes_get_data: fn(Ptr, *mut usize) -> *const c_void;
+        g_bytes_unref: fn(Ptr);
+        g_error_free: fn(*mut GError);
+        g_quark_from_static_string: fn(*const c_char) -> u32;
+        g_set_error_literal: fn(*mut *mut GError, u32, c_int, *const c_char);
+        // GObject
+        g_type_register_static: fn(GType, *const c_char, *const GTypeInfo, c_uint) -> GType;
+        g_type_query: fn(GType, *mut GTypeQuery);
+        g_type_check_instance_is_a: fn(Ptr, GType) -> c_int;
+        g_object_ref: fn(Ptr) -> Ptr;
+        g_object_unref: fn(Ptr);
+        g_signal_connect_data: fn(Ptr, *const c_char, Ptr, Ptr, Ptr, c_uint) -> std::ffi::c_ulong;
+        // Gio
+        g_memory_input_stream_new_from_bytes: fn(Ptr) -> Ptr;
+        // libsoup
+        soup_message_headers_new: fn(c_uint) -> Ptr;
+        soup_message_headers_append: fn(Ptr, *const c_char, *const c_char);
+        // WPEPlatform
+        wpe_display_get_type: fn() -> GType;
+        wpe_view_get_type: fn() -> GType;
+        wpe_toplevel_get_type: fn() -> GType;
+        wpe_buffer_shm_get_type: fn() -> GType;
+        wpe_display_connect: fn(Ptr, *mut *mut GError) -> c_int;
+        wpe_keymap_xkb_new: fn() -> Ptr;
+        wpe_clipboard_new: fn(Ptr) -> Ptr;
+        wpe_buffer_get_width: fn(Ptr) -> c_int;
+        wpe_buffer_get_height: fn(Ptr) -> c_int;
+        wpe_buffer_shm_get_format: fn(Ptr) -> c_uint;
+        wpe_buffer_shm_get_data: fn(Ptr) -> Ptr;
+        wpe_buffer_shm_get_stride: fn(Ptr) -> c_uint;
+        wpe_view_buffer_rendered: fn(Ptr, Ptr);
+        wpe_view_buffer_released: fn(Ptr, Ptr);
+        wpe_view_set_toplevel: fn(Ptr, Ptr);
+        wpe_view_resized: fn(Ptr, c_int, c_int);
+        wpe_view_map: fn(Ptr);
+        wpe_view_unmap: fn(Ptr);
+        wpe_toplevel_resized: fn(Ptr, c_int, c_int);
+        wpe_toplevel_scale_changed: fn(Ptr, f64);
+        wpe_toplevel_state_changed: fn(Ptr, c_uint);
+        // WebKit
+        webkit_web_view_get_type: fn() -> GType;
+        webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
+        webkit_web_view_load_uri: fn(Ptr, *const c_char);
+        webkit_web_view_get_user_content_manager: fn(Ptr) -> Ptr;
+        webkit_user_content_manager_add_filter: fn(Ptr, Ptr);
+        webkit_user_content_filter_store_new: fn(*const c_char) -> Ptr;
+        webkit_user_content_filter_store_save: fn(Ptr, *const c_char, Ptr, Ptr, Ptr, Ptr);
+        webkit_user_content_filter_store_save_finish: fn(Ptr, Ptr, *mut *mut GError) -> Ptr;
+        webkit_user_content_filter_unref: fn(Ptr);
+        webkit_network_session_new_ephemeral: fn() -> Ptr;
+        webkit_network_session_set_proxy_settings: fn(Ptr, c_uint, Ptr);
+        webkit_network_proxy_settings_new: fn(*const c_char, *const *const c_char) -> Ptr;
+        webkit_network_proxy_settings_free: fn(Ptr);
+        webkit_web_context_new: fn() -> Ptr;
+        webkit_web_context_register_uri_scheme: fn(Ptr, *const c_char, Ptr, Ptr, Ptr);
+        webkit_uri_scheme_request_get_uri: fn(Ptr) -> *const c_char;
+        webkit_uri_scheme_request_finish_with_response: fn(Ptr, Ptr);
+        webkit_uri_scheme_response_new: fn(Ptr, i64) -> Ptr;
+        webkit_uri_scheme_response_set_status: fn(Ptr, c_uint, *const c_char);
+        webkit_uri_scheme_response_set_content_type: fn(Ptr, *const c_char);
+        webkit_uri_scheme_response_set_http_headers: fn(Ptr, Ptr);
+        webkit_settings_new: fn() -> Ptr;
+        webkit_settings_set_enable_developer_extras: fn(Ptr, c_int);
+        webkit_settings_set_javascript_can_open_windows_automatically: fn(Ptr, c_int);
+        webkit_settings_set_enable_webrtc: fn(Ptr, c_int);
+        webkit_settings_set_enable_media: fn(Ptr, c_int);
+        webkit_settings_set_enable_fullscreen: fn(Ptr, c_int);
+        webkit_policy_decision_use: fn(Ptr);
+        webkit_policy_decision_ignore: fn(Ptr);
+        webkit_navigation_policy_decision_get_navigation_action: fn(Ptr) -> Ptr;
+        webkit_navigation_action_get_request: fn(Ptr) -> Ptr;
+        webkit_uri_request_get_uri: fn(Ptr) -> *const c_char;
+        webkit_response_policy_decision_is_main_frame_main_resource: fn(Ptr) -> c_int;
+        webkit_permission_request_deny: fn(Ptr);
+        webkit_file_chooser_request_cancel: fn(Ptr);
+        webkit_download_cancel: fn(Ptr);
+    }
+
+    // WebKit's and WPE's enums, from their headers.
+    const POLICY_NAVIGATION_ACTION: c_uint = 0;
+    const POLICY_NEW_WINDOW_ACTION: c_uint = 1;
+    const POLICY_RESPONSE: c_uint = 2;
+    const PROXY_MODE_CUSTOM: c_uint = 2;
+    const TOPLEVEL_STATE_ACTIVE: c_uint = 1 << 2;
+    const PIXEL_FORMAT_ARGB8888: c_uint = 0;
+    const SOUP_MESSAGE_HEADERS_RESPONSE: c_uint = 1;
+
+    /// The table, loaded once a run from the library L1 opened.
+    fn api() -> Result<&'static Api, String> {
+        static API: OnceLock<Result<Api, String>> = OnceLock::new();
+        API.get_or_init(|| {
+            let library = Library::open(c"libWPEWebKit-2.0.so.1")
+                .ok_or_else(|| format!("{} did not open", super::LIBRARY))?;
+            // `Library` closes nothing when it goes: what it loaded stays
+            // for the run, as the functions taken from it must.
+            Api::load(&library)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
+    /// The `GType`s of footplate's display, view and toplevel.
+    #[derive(Clone, Copy)]
+    struct Types {
+        display: GType,
+        view: GType,
+        toplevel: GType,
+    }
+
+    static TYPES: OnceLock<Types> = OnceLock::new();
+
+    /// Registers one subclass of `parent` under `name`, whose class is
+    /// `class_size`. footplate writes into the class, so GObject's own size
+    /// of the parent's class must be the copy's. It adds no field to the
+    /// instance and reads none past `GObject`, so the instance is the
+    /// parent's size as GObject has it: WebKit's type macro puts a private
+    /// pointer after the `GObject` the header names (32 bytes, not 24, on
+    /// 2.54.5 arm64).
+    fn register(
+        api: &Api,
+        parent: GType,
+        name: &CStr,
+        class_size: usize,
+        class_init: unsafe extern "C" fn(Ptr, Ptr),
+    ) -> Result<GType, String> {
+        let mut query = GTypeQuery {
+            g_type: 0,
+            type_name: std::ptr::null(),
+            class_size: 0,
+            instance_size: 0,
+        };
+        // SAFETY: a type of WPE's, and a query struct to fill.
+        unsafe { (api.g_type_query)(parent, &mut query) };
+        let instance_size = query.instance_size as usize;
+        if query.class_size as usize != class_size
+            || instance_size < std::mem::size_of::<GObject>()
+            || instance_size > u16::MAX as usize
+        {
+            return Err(format!(
+                "this WPE's parent of {} is laid out otherwise than footplate's copy (a class of {} bytes, not {class_size}; an instance of {instance_size})",
+                name.to_string_lossy(),
+                query.class_size,
+            ));
+        }
+        let info = GTypeInfo {
+            class_size: class_size as u16,
+            base_init: None,
+            base_finalize: None,
+            class_init: Some(class_init),
+            class_finalize: None,
+            class_data: std::ptr::null(),
+            instance_size: instance_size as u16,
+            n_preallocs: 0,
+            instance_init: None,
+            value_table: std::ptr::null(),
+        };
+        // SAFETY: a parent type, a name and an info that outlives the call
+        // (GObject copies what it keeps).
+        let registered = unsafe { (api.g_type_register_static)(parent, name.as_ptr(), &info, 0) };
+        match registered {
+            0 => Err(format!(
+                "{} could not be registered",
+                name.to_string_lossy()
+            )),
+            registered => Ok(registered),
+        }
+    }
+
+    fn types(api: &Api) -> Result<Types, String> {
+        if let Some(types) = TYPES.get() {
+            return Ok(*types);
+        }
+        // SAFETY: WPE's own type functions.
+        let (display, view, toplevel) = unsafe {
+            (
+                (api.wpe_display_get_type)(),
+                (api.wpe_view_get_type)(),
+                (api.wpe_toplevel_get_type)(),
+            )
+        };
+        let types = Types {
+            display: register(
+                api,
+                display,
+                c"FootplateDisplay",
+                std::mem::size_of::<WpeDisplayClass>(),
+                display_class_init,
+            )?,
+            view: register(
+                api,
+                view,
+                c"FootplateView",
+                std::mem::size_of::<WpeViewClass>(),
+                view_class_init,
+            )?,
+            toplevel: register(
+                api,
+                toplevel,
+                c"FootplateToplevel",
+                std::mem::size_of::<WpeToplevelClass>(),
+                toplevel_class_init,
+            )?,
+        };
+        Ok(*TYPES.get_or_init(|| types))
+    }
+
+    unsafe extern "C" fn display_class_init(class: Ptr, _: Ptr) {
+        // SAFETY: GObject hands the class of the type registered with this
+        // layout's size.
+        let class = unsafe { &mut *(class as *mut WpeDisplayClass) };
+        class.connect = Some(display_connect);
+        class.create_view = Some(display_create_view);
+        class.get_keymap = Some(display_get_keymap);
+        class.get_clipboard = Some(display_get_clipboard);
+        class.create_input_method_context = Some(display_create_input_method_context);
+    }
+
+    unsafe extern "C" fn view_class_init(class: Ptr, _: Ptr) {
+        // SAFETY: as for the display's.
+        let class = unsafe { &mut *(class as *mut WpeViewClass) };
+        class.render_buffer = Some(view_render_buffer);
+        class.set_cursor_from_name = Some(view_set_cursor_from_name);
+    }
+
+    unsafe extern "C" fn toplevel_class_init(_: Ptr, _: Ptr) {}
+
+    /// The display has no system behind it: it connects to nothing.
+    unsafe extern "C" fn display_connect(_: Ptr, _: *mut *mut GError) -> c_int {
+        1
+    }
+
+    unsafe extern "C" fn display_create_view(display: Ptr) -> Ptr {
+        let (Ok(api), Some(types)) = (api(), TYPES.get()) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: footplate's view type, whose one construct property named
+        // is WPEView's own, ended by a null.
+        unsafe {
+            (api.g_object_new)(
+                types.view,
+                c"display".as_ptr(),
+                display,
+                std::ptr::null::<c_char>(),
+            )
+        }
+    }
+
+    thread_local! {
+        /// The display's keymap and clipboard, made when WPE first asks and
+        /// kept for the thread: the display hands them out unowned.
+        static KEYMAP: Cell<Ptr> = const { Cell::new(std::ptr::null_mut()) };
+        static CLIPBOARD: Cell<Ptr> = const { Cell::new(std::ptr::null_mut()) };
+    }
+
+    unsafe extern "C" fn display_get_keymap(_: Ptr) -> Ptr {
+        let Ok(api) = api() else {
+            return std::ptr::null_mut();
+        };
+        KEYMAP.with(|keymap| {
+            if keymap.get().is_null() {
+                // SAFETY: WPE's own constructor.
+                keymap.set(unsafe { (api.wpe_keymap_xkb_new)() });
+            }
+            keymap.get()
+        })
+    }
+
+    /// A clipboard of the display's alone: nothing of the system's is
+    /// carried in or out of it (copy and paste are L5's).
+    unsafe extern "C" fn display_get_clipboard(display: Ptr) -> Ptr {
+        let Ok(api) = api() else {
+            return std::ptr::null_mut();
+        };
+        CLIPBOARD.with(|clipboard| {
+            if clipboard.get().is_null() {
+                // SAFETY: the display WPE asked for it with.
+                clipboard.set(unsafe { (api.wpe_clipboard_new)(display) });
+            }
+            clipboard.get()
+        })
+    }
+
+    /// No input method's context: WPE's base type is abstract, and
+    /// `wpe_input_method_context_new` asks the display, so it cannot stand
+    /// in. Text and an input method are L4's and L5's, which add a context
+    /// of footplate's own; until then WebKit runs with none.
+    unsafe extern "C" fn display_create_input_method_context(_: Ptr, _: Ptr) -> Ptr {
+        std::ptr::null_mut()
+    }
+
+    /// One page view on the thread: what WebKit made for it, and what its
+    /// callbacks read.
+    struct Hosted {
+        cage: Cage,
+        document: Vec<u8>,
+        events: async_channel::Sender<Event>,
+        dropped: async_channel::Receiver<Event>,
+        web: Ptr,
+        view: Ptr,
+        toplevel: Ptr,
+        session: Ptr,
+        context: Ptr,
+        settings: Ptr,
+        store: Ptr,
+        /// The frame sent and not drawn yet, held until the pane says it
+        /// was: WebKit paints no other until then.
+        pending: Cell<Ptr>,
+        /// Whether the page's own first load was used.
+        loaded: Cell<bool>,
+        /// The dead proxy's port, held for the view and never answered.
+        _proxy: TcpListener,
+    }
+
+    impl Hosted {
+        /// Tells the pane, dropping the oldest event where it reads too
+        /// slowly, as the Mac's view does.
+        fn tell(&self, event: Event) {
+            if let Err(async_channel::TrySendError::Full(event)) = self.events.try_send(event) {
+                let _ = self.dropped.try_recv();
+                let _ = self.events.try_send(event);
+            }
+        }
+    }
+
+    thread_local! {
+        static HOSTED: RefCell<HashMap<u64, Rc<Hosted>>> = RefCell::new(HashMap::new());
+        static DISPLAY: Cell<Ptr> = const { Cell::new(std::ptr::null_mut()) };
+    }
+
+    /// The view of `id`, out of the map, so that no borrow of it is held
+    /// while WebKit is called (which may call back).
+    fn hosted(id: u64) -> Option<Rc<Hosted>> {
+        HOSTED.with(|hosted| hosted.borrow().get(&id).cloned())
+    }
+
+    fn hosted_by_view(view: Ptr) -> Option<Rc<Hosted>> {
+        HOSTED.with(|hosted| hosted.borrow().values().find(|h| h.view == view).cloned())
+    }
+
+    fn id_of(data: Ptr) -> u64 {
+        data as usize as u64
+    }
+
+    fn text(text: *const c_char) -> String {
+        match text.is_null() {
+            true => String::new(),
+            // SAFETY: a C string WebKit or WPE handed for this call.
+            false => unsafe { CStr::from_ptr(text) }
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+
+    /// A frame of `buffer`: copied once out of WPE's shared memory, the
+    /// buffer released to WPE at once, and held until the pane drew it.
+    unsafe extern "C" fn view_render_buffer(
+        view: Ptr,
+        buffer: Ptr,
+        _: *const c_void,
+        _: c_uint,
+        error: *mut *mut GError,
+    ) -> c_int {
+        let Ok(api) = api() else { return 0 };
+        let refuse = |why: &CStr| {
+            // SAFETY: WPE's error slot for this call, and static strings.
+            unsafe {
+                let domain = (api.g_quark_from_static_string)(c"footplate-page".as_ptr());
+                (api.g_set_error_literal)(error, domain, 0, why.as_ptr());
+            }
+            0
+        };
+        let Some(hosted) = hosted_by_view(view) else {
+            return refuse(c"the page view is closed");
+        };
+        // SAFETY: the buffer WPE hands for this call, checked to be shared
+        // memory of the one format before it is read as such.
+        let frame = unsafe {
+            if (api.g_type_check_instance_is_a)(buffer, (api.wpe_buffer_shm_get_type)()) == 0 {
+                return refuse(c"footplate draws frames of shared memory alone");
+            }
+            if (api.wpe_buffer_shm_get_format)(buffer) != PIXEL_FORMAT_ARGB8888 {
+                return refuse(c"footplate draws frames of ARGB8888 alone");
+            }
+            let width = (api.wpe_buffer_get_width)(buffer).max(0) as usize;
+            let height = (api.wpe_buffer_get_height)(buffer).max(0) as usize;
+            let stride = (api.wpe_buffer_shm_get_stride)(buffer) as usize;
+            let bytes = (api.wpe_buffer_shm_get_data)(buffer);
+            let mut size = 0usize;
+            let data = (api.g_bytes_get_data)(bytes, &mut size);
+            let memory = match data.is_null() {
+                true => &[][..],
+                false => std::slice::from_raw_parts(data as *const u8, size),
+            };
+            super::packed(memory, stride, width, height).map(|bytes| Frame {
+                width: width as u32,
+                height: height as u32,
+                bytes,
+            })
+        };
+        let Some(frame) = frame else {
+            return refuse(c"the frame's memory is shorter than the frame");
+        };
+        // SAFETY: the buffer and view of this call; the buffer is kept by a
+        // reference of footplate's until it is said rendered.
+        unsafe {
+            (api.wpe_view_buffer_released)(view, buffer);
+            let older = hosted.pending.replace((api.g_object_ref)(buffer));
+            if !older.is_null() {
+                (api.wpe_view_buffer_rendered)(view, older);
+                (api.g_object_unref)(older);
+            }
+        }
+        hosted.tell(Event::Frame(frame));
+        1
+    }
+
+    unsafe extern "C" fn view_set_cursor_from_name(view: Ptr, name: *const c_char) {
+        if let Some(hosted) = hosted_by_view(view) {
+            hosted.tell(Event::Cursor(text(name)));
+        }
+    }
+
+    /// Belt 1: the scheme's one document, as `webview::answer` says.
+    unsafe extern "C" fn on_scheme(request: Ptr, data: Ptr) {
+        let Ok(api) = api() else { return };
+        // SAFETY: the request of this call.
+        let url = text(unsafe { (api.webkit_uri_scheme_request_get_uri)(request) });
+        let hosted = hosted(id_of(data));
+        let (cage, document) = match &hosted {
+            Some(hosted) => (hosted.cage, &hosted.document[..]),
+            None => (Cage::PAGE, &[][..]),
+        };
+        let answer = crate::webview::answer(&cage, &url, document);
+        // SAFETY: GLib copies the body; the stream and response are
+        // footplate's until handed to WebKit, which takes the headers.
+        unsafe {
+            let bytes = (api.g_bytes_new)(answer.body.as_ptr() as *const c_void, answer.body.len());
+            let stream = (api.g_memory_input_stream_new_from_bytes)(bytes);
+            (api.g_bytes_unref)(bytes);
+            let response = (api.webkit_uri_scheme_response_new)(stream, answer.body.len() as i64);
+            (api.webkit_uri_scheme_response_set_status)(
+                response,
+                answer.status as c_uint,
+                std::ptr::null(),
+            );
+            let headers = (api.soup_message_headers_new)(SOUP_MESSAGE_HEADERS_RESPONSE);
+            for (name, value) in &answer.headers {
+                let (Ok(name), Ok(value)) = (CString::new(*name), CString::new(*value)) else {
+                    continue;
+                };
+                if name.as_bytes().eq_ignore_ascii_case(b"content-type") {
+                    (api.webkit_uri_scheme_response_set_content_type)(response, value.as_ptr());
+                }
+                (api.soup_message_headers_append)(headers, name.as_ptr(), value.as_ptr());
+            }
+            (api.webkit_uri_scheme_response_set_http_headers)(response, headers);
+            (api.webkit_uri_scheme_request_finish_with_response)(request, response);
+            (api.g_object_unref)(response);
+            (api.g_object_unref)(stream);
+        }
+    }
+
+    /// Belts 6, 7 and 9: `decide` over what WebKit asks.
+    unsafe extern "C" fn on_decide_policy(_: Ptr, decision: Ptr, kind: c_uint, data: Ptr) -> c_int {
+        let Ok(api) = api() else { return 0 };
+        let Some(hosted) = hosted(id_of(data)) else {
+            // SAFETY: the decision of this call.
+            unsafe { (api.webkit_policy_decision_ignore)(decision) };
+            return 1;
+        };
+        // SAFETY: the decision of this call, of the type its kind names.
+        let (policy, url) = unsafe {
+            match kind {
+                POLICY_RESPONSE => {
+                    let main_resource =
+                        (api.webkit_response_policy_decision_is_main_frame_main_resource)(decision)
+                            != 0;
+                    (Policy::Response { main_resource }, String::new())
+                }
+                POLICY_NAVIGATION_ACTION | POLICY_NEW_WINDOW_ACTION => {
+                    let action =
+                        (api.webkit_navigation_policy_decision_get_navigation_action)(decision);
+                    let request = (api.webkit_navigation_action_get_request)(action);
+                    let url = text((api.webkit_uri_request_get_uri)(request));
+                    let policy = match kind {
+                        POLICY_NAVIGATION_ACTION => Policy::Navigation,
+                        _ => Policy::NewWindow,
+                    };
+                    (policy, url)
+                }
+                // A kind WebKit adds later is refused.
+                _ => {
+                    (api.webkit_policy_decision_ignore)(decision);
+                    return 1;
+                }
+            }
+        };
+        let mut loaded = hosted.loaded.get();
+        let decided = super::decide(&hosted.cage, policy, &url, &mut loaded);
+        hosted.loaded.set(loaded);
+        // SAFETY: the decision of this call, answered once.
+        unsafe {
+            match decided {
+                Decision::Use => (api.webkit_policy_decision_use)(decision),
+                Decision::Ignore => (api.webkit_policy_decision_ignore)(decision),
+                Decision::Ask(url) => {
+                    (api.webkit_policy_decision_ignore)(decision);
+                    hosted.tell(Event::Asked(url));
+                }
+            }
+        }
+        1
+    }
+
+    /// Belt 7: no new window.
+    unsafe extern "C" fn on_create(_: Ptr, _: Ptr, _: Ptr) -> Ptr {
+        std::ptr::null_mut()
+    }
+
+    /// Belt 8: every permission denied.
+    unsafe extern "C" fn on_permission_request(_: Ptr, request: Ptr, _: Ptr) -> c_int {
+        if let Ok(api) = api() {
+            // SAFETY: the request of this call.
+            unsafe { (api.webkit_permission_request_deny)(request) };
+        }
+        1
+    }
+
+    /// Belt 8: no file is chosen.
+    unsafe extern "C" fn on_run_file_chooser(_: Ptr, request: Ptr, _: Ptr) -> c_int {
+        if let Ok(api) = api() {
+            // SAFETY: the request of this call.
+            unsafe { (api.webkit_file_chooser_request_cancel)(request) };
+        }
+        1
+    }
+
+    /// Belt 8: no fullscreen; true stops WebKit's own handling.
+    unsafe extern "C" fn on_enter_fullscreen(_: Ptr, _: Ptr) -> c_int {
+        1
+    }
+
+    /// Belt 9: any download the session starts is cancelled.
+    unsafe extern "C" fn on_download_started(_: Ptr, download: Ptr, _: Ptr) {
+        if let Ok(api) = api() {
+            // SAFETY: the download of this call.
+            unsafe { (api.webkit_download_cancel)(download) };
+        }
+    }
+
+    unsafe extern "C" fn on_web_process_terminated(_: Ptr, _: c_uint, data: Ptr) {
+        if let Some(hosted) = hosted(id_of(data)) {
+            hosted.tell(Event::Stopped);
+        }
+    }
+
+    /// Belt 4: the rules compiled; the page loads only once they are on its
+    /// view.
+    unsafe extern "C" fn on_rules_saved(store: Ptr, result: Ptr, data: Ptr) {
+        let Ok(api) = api() else { return };
+        let mut error: *mut GError = std::ptr::null_mut();
+        // SAFETY: the store and result of this call.
+        let filter = unsafe {
+            (api.webkit_user_content_filter_store_save_finish)(store, result, &mut error)
+        };
+        let Some(hosted) = hosted(id_of(data)) else {
+            // SAFETY: what the call handed, freed as its header says.
+            unsafe {
+                if !filter.is_null() {
+                    (api.webkit_user_content_filter_unref)(filter);
+                }
+                if !error.is_null() {
+                    (api.g_error_free)(error);
+                }
+            }
+            return;
+        };
+        if filter.is_null() {
+            // SAFETY: the error the call set where it made no filter.
+            let why = match error.is_null() {
+                true => "no reason given".to_string(),
+                false => unsafe {
+                    let why = text((*error).message);
+                    (api.g_error_free)(error);
+                    why
+                },
+            };
+            hosted.tell(Event::Failed(format!(
+                "the page's content rules did not compile: {why}"
+            )));
+            return;
+        }
+        // SAFETY: the web view is the hosted one's, live while it is in
+        // the map; the content manager is the view's own.
+        unsafe {
+            let manager = (api.webkit_web_view_get_user_content_manager)(hosted.web);
+            (api.webkit_user_content_manager_add_filter)(manager, filter);
+            (api.webkit_user_content_filter_unref)(filter);
+            let url = CString::new(crate::webview::PAGE_URL).expect("no nul");
+            (api.webkit_web_view_load_uri)(hosted.web, url.as_ptr());
+        }
+    }
+
+    /// Connects `handler` to `signal` of `instance`, with the view's id as
+    /// its data.
+    ///
+    /// SAFETY: `handler` takes the signal's arguments and then the data.
+    unsafe fn connect(api: &Api, instance: Ptr, signal: &CStr, handler: Ptr, id: u64) {
+        unsafe {
+            (api.g_signal_connect_data)(
+                instance,
+                signal.as_ptr(),
+                handler,
+                id as usize as Ptr,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+    }
+
+    /// Makes the view of `opening` under its cage: the belts on its
+    /// session, context, settings and web view, the rules compiled, and the
+    /// page loaded once they are.
+    fn open(
+        api: &Api,
+        types: Types,
+        display: Ptr,
+        id: u64,
+        opening: Opening,
+    ) -> Result<Rc<Hosted>, String> {
+        if super::sandbox_off(
+            std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").as_deref(),
+        ) {
+            return Err("WebKit's sandbox is turned off where footplate runs".into());
+        }
+        let folder = super::rules_folder(
+            std::env::var_os("XDG_RUNTIME_DIR"),
+            std::env::var_os("XDG_CACHE_HOME"),
+            std::env::var_os("HOME"),
+        )
+        .ok_or("footplate has no folder for the page's content rules")?;
+        std::fs::create_dir_all(&folder)
+            .map_err(|err| format!("the page's content rules have no folder: {err}"))?;
+        let folder = CString::new(folder.as_os_str().as_encoded_bytes())
+            .map_err(|_| "the content rules' folder has a nul in its path")?;
+        // Belt 5: a loopback port bound and never accepted on.
+        let proxy = TcpListener::bind("127.0.0.1:0")
+            .map_err(|err| format!("the page's dead proxy could not be bound: {err}"))?;
+        let port = proxy.local_addr().map_err(|err| err.to_string())?.port();
+        let proxy_uri = CString::new(super::proxy_uri(port)).expect("no nul");
+        let scheme = CString::new(crate::webview::SCHEME).expect("no nul");
+        let rules = opening.cage.rules;
+        let Size {
+            width,
+            height,
+            scale,
+        } = opening.size;
+        // SAFETY: WebKit's and WPE's constructors and setters, each over
+        // what was just made; every object made here is kept by the hosted
+        // view and let go in `close`.
+        unsafe {
+            // Belt 3: a session that keeps nothing, of this view alone.
+            let session = (api.webkit_network_session_new_ephemeral)();
+            let settings =
+                (api.webkit_network_proxy_settings_new)(proxy_uri.as_ptr(), std::ptr::null());
+            (api.webkit_network_session_set_proxy_settings)(session, PROXY_MODE_CUSTOM, settings);
+            (api.webkit_network_proxy_settings_free)(settings);
+            connect(
+                api,
+                session,
+                c"download-started",
+                on_download_started as Ptr,
+                id,
+            );
+            // Belt 1: the scheme, answered in this process. Belt 2: no
+            // extension directory is set, and no script or message handler
+            // added.
+            let context = (api.webkit_web_context_new)();
+            (api.webkit_web_context_register_uri_scheme)(
+                context,
+                scheme.as_ptr(),
+                on_scheme as Ptr,
+                id as usize as Ptr,
+                std::ptr::null_mut(),
+            );
+            let settings = (api.webkit_settings_new)();
+            (api.webkit_settings_set_enable_developer_extras)(settings, 0);
+            (api.webkit_settings_set_javascript_can_open_windows_automatically)(settings, 0);
+            (api.webkit_settings_set_enable_webrtc)(settings, 0);
+            (api.webkit_settings_set_enable_media)(settings, 0);
+            (api.webkit_settings_set_enable_fullscreen)(settings, 0);
+            let web = (api.g_object_new)(
+                (api.webkit_web_view_get_type)(),
+                c"display".as_ptr(),
+                display,
+                c"network-session".as_ptr(),
+                session,
+                c"web-context".as_ptr(),
+                context,
+                c"settings".as_ptr(),
+                settings,
+                std::ptr::null::<c_char>(),
+            );
+            if web.is_null() {
+                (api.g_object_unref)(settings);
+                (api.g_object_unref)(context);
+                (api.g_object_unref)(session);
+                return Err("WebKit made no web view".into());
+            }
+            let view = (api.webkit_web_view_get_wpe_view)(web);
+            let toplevel = (api.g_object_new)(
+                types.toplevel,
+                c"display".as_ptr(),
+                display,
+                c"max-views".as_ptr(),
+                1 as c_uint,
+                std::ptr::null::<c_char>(),
+            );
+            (api.wpe_toplevel_state_changed)(toplevel, TOPLEVEL_STATE_ACTIVE);
+            (api.wpe_toplevel_scale_changed)(toplevel, scale);
+            (api.wpe_toplevel_resized)(toplevel, width as c_int, height as c_int);
+            (api.wpe_view_set_toplevel)(view, toplevel);
+            (api.wpe_view_resized)(view, width as c_int, height as c_int);
+            (api.wpe_view_map)(view);
+            connect(api, web, c"decide-policy", on_decide_policy as Ptr, id);
+            connect(api, web, c"create", on_create as Ptr, id);
+            connect(
+                api,
+                web,
+                c"permission-request",
+                on_permission_request as Ptr,
+                id,
+            );
+            connect(
+                api,
+                web,
+                c"run-file-chooser",
+                on_run_file_chooser as Ptr,
+                id,
+            );
+            connect(
+                api,
+                web,
+                c"enter-fullscreen",
+                on_enter_fullscreen as Ptr,
+                id,
+            );
+            connect(
+                api,
+                web,
+                c"web-process-terminated",
+                on_web_process_terminated as Ptr,
+                id,
+            );
+            let store = (api.webkit_user_content_filter_store_new)(folder.as_ptr());
+            let hosted = Rc::new(Hosted {
+                cage: opening.cage,
+                document: opening.document,
+                events: opening.events,
+                dropped: opening.dropped,
+                web,
+                view,
+                toplevel,
+                session,
+                context,
+                settings,
+                store,
+                pending: Cell::new(std::ptr::null_mut()),
+                loaded: Cell::new(false),
+                _proxy: proxy,
+            });
+            HOSTED.with(|map| map.borrow_mut().insert(id, hosted.clone()));
+            let source = (api.g_bytes_new)(rules.as_ptr() as *const c_void, rules.len());
+            (api.webkit_user_content_filter_store_save)(
+                store,
+                c"page".as_ptr(),
+                source,
+                std::ptr::null_mut(),
+                on_rules_saved as Ptr,
+                id as usize as Ptr,
+            );
+            (api.g_bytes_unref)(source);
+            Ok(hosted)
+        }
+    }
+
+    /// Lets go of what the view of `id` made, the web view first, which
+    /// holds the rest.
+    fn close(api: &Api, id: u64) {
+        let Some(hosted) = HOSTED.with(|map| map.borrow_mut().remove(&id)) else {
+            return;
+        };
+        // SAFETY: each object is the hosted view's own reference.
+        unsafe {
+            let pending = hosted.pending.replace(std::ptr::null_mut());
+            if !pending.is_null() {
+                (api.g_object_unref)(pending);
+            }
+            (api.g_object_unref)(hosted.web);
+            (api.g_object_unref)(hosted.toplevel);
+            (api.g_object_unref)(hosted.settings);
+            (api.g_object_unref)(hosted.context);
+            (api.g_object_unref)(hosted.session);
+            (api.g_object_unref)(hosted.store);
+        }
+    }
+
+    fn ask(api: &Api, id: u64, ask: Ask) {
+        let Some(hosted) = hosted(id) else { return };
+        // SAFETY: the hosted view's own objects, live while it is in the map.
+        unsafe {
+            match ask {
+                Ask::Size(Size {
+                    width,
+                    height,
+                    scale,
+                }) => {
+                    (api.wpe_toplevel_scale_changed)(hosted.toplevel, scale);
+                    (api.wpe_toplevel_resized)(hosted.toplevel, width as c_int, height as c_int);
+                    (api.wpe_view_resized)(hosted.view, width as c_int, height as c_int);
+                }
+                Ask::Drawn => {
+                    let pending = hosted.pending.replace(std::ptr::null_mut());
+                    if !pending.is_null() {
+                        (api.wpe_view_buffer_rendered)(hosted.view, pending);
+                        (api.g_object_unref)(pending);
+                    }
+                }
+                Ask::Shown(true) => (api.wpe_view_map)(hosted.view),
+                Ask::Shown(false) => (api.wpe_view_unmap)(hosted.view),
+            }
+        }
+    }
+
+    /// A view to open: its cage, its document and size, and where its
+    /// events go.
+    struct Opening {
+        cage: Cage,
+        document: Vec<u8>,
+        size: Size,
+        events: async_channel::Sender<Event>,
+        dropped: async_channel::Receiver<Event>,
+    }
+
+    enum Order {
+        Open(u64, Box<Opening>),
+        Ask(u64, Ask),
+        Close(u64),
+    }
+
+    /// The thread, as the views' handles reach it: its orders and its
+    /// context, which a sender wakes.
+    struct Thread {
+        orders: async_channel::Sender<Order>,
+        context: usize,
+    }
+
+    impl Thread {
+        fn send(&self, order: Order) {
+            if self.orders.try_send(order).is_ok()
+                && let Ok(api) = api()
+            {
+                // SAFETY: GLib's one call that may be made on a context
+                // from any thread; the context lives for the run.
+                unsafe { (api.g_main_context_wakeup)(self.context as Ptr) };
+            }
+        }
+    }
+
+    /// The page thread's stack. WebKit runs on it as on a program's main
+    /// thread, which Linux gives 8 MiB; Rust's 2 MiB for a thread overflowed
+    /// as the first page loaded. Only what is touched is ever committed.
+    const PAGE_STACK: usize = 16 << 20;
+
+    /// The thread, started on the first view a run opens.
+    fn thread() -> Result<&'static Thread, String> {
+        static THREAD: OnceLock<Result<Thread, String>> = OnceLock::new();
+        THREAD
+            .get_or_init(|| {
+                let api = api()?;
+                let (orders, taken) = async_channel::unbounded();
+                let (ready, started) = std::sync::mpsc::channel();
+                std::thread::Builder::new()
+                    .name("footplate page".into())
+                    .stack_size(PAGE_STACK)
+                    .spawn(move || run(api, taken, ready))
+                    .map_err(|err| format!("the page thread did not start: {err}"))?;
+                let context = started
+                    .recv()
+                    .map_err(|_| "the page thread ended as it started".to_string())??;
+                Ok(Thread { orders, context })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The thread's body: its context made and pushed, the types and the
+    /// display made, then orders taken and GLib's sources dispatched until
+    /// the run ends.
+    fn run(
+        api: &'static Api,
+        orders: async_channel::Receiver<Order>,
+        ready: std::sync::mpsc::Sender<Result<usize, String>>,
+    ) {
+        // SAFETY: a context made for this thread and pushed as its default,
+        // as WebKit's run loop reads it.
+        let context = unsafe {
+            let context = (api.g_main_context_new)();
+            (api.g_main_context_push_thread_default)(context);
+            context
+        };
+        let started = types(api).and_then(|types| {
+            // SAFETY: footplate's display type, made with no property, and
+            // connected (to nothing).
+            let display = unsafe { (api.g_object_new)(types.display, std::ptr::null::<c_char>()) };
+            let mut error: *mut GError = std::ptr::null_mut();
+            if display.is_null() || unsafe { (api.wpe_display_connect)(display, &mut error) } == 0 {
+                return Err("footplate's WPE display did not connect".to_string());
+            }
+            DISPLAY.with(|cell| cell.set(display));
+            Ok(types)
+        });
+        let types = match started {
+            Ok(types) => {
+                let _ = ready.send(Ok(context as usize));
+                types
+            }
+            Err(why) => {
+                let _ = ready.send(Err(why));
+                return;
+            }
+        };
+        let display = DISPLAY.with(Cell::get);
+        loop {
+            while let Ok(order) = orders.try_recv() {
+                match order {
+                    Order::Open(id, opening) => {
+                        let events = opening.events.clone();
+                        if let Err(why) = open(api, types, display, id, *opening) {
+                            let _ = events.try_send(Event::Failed(why));
+                        }
+                    }
+                    Order::Ask(id, order) => ask(api, id, order),
+                    Order::Close(id) => close(api, id),
+                }
+            }
+            // SAFETY: this thread's own context; blocks until a source is
+            // ready or a sender wakes it.
+            unsafe { (api.g_main_context_iteration)(context, 1) };
+        }
+    }
+
+    /// A page view, as the pane holds it: what it tells the page thread,
+    /// and what the thread tells it. Dropping it closes the view.
+    pub struct PageView {
+        id: u64,
+        thread: &'static Thread,
+        /// What the page tells, in order.
+        pub events: async_channel::Receiver<Event>,
+    }
+
+    /// A page can tell faster than its pane reads: a bounded tail, the
+    /// oldest dropped, as the Mac's view keeps.
+    const EVENT_CAPACITY: usize = 32;
+
+    impl PageView {
+        /// Opens `document` under `cage` at `size`, on the page thread. The
+        /// caller has made sure the sandbox check passed: WebKit aborts the
+        /// process where its sandbox cannot start.
+        pub fn open(cage: Cage, document: Vec<u8>, size: Size) -> Result<PageView, String> {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let thread = thread()?;
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (events, told) = async_channel::bounded(EVENT_CAPACITY);
+            thread.send(Order::Open(
+                id,
+                Box::new(Opening {
+                    cage,
+                    document,
+                    size,
+                    events,
+                    dropped: told.clone(),
+                }),
+            ));
+            Ok(PageView {
+                id,
+                thread,
+                events: told,
+            })
+        }
+
+        /// The pane's new size or scale.
+        pub fn resize(&self, size: Size) {
+            self.thread.send(Order::Ask(self.id, Ask::Size(size)));
+        }
+
+        /// The last frame was drawn: WebKit may paint the next.
+        pub fn drawn(&self) {
+            self.thread.send(Order::Ask(self.id, Ask::Drawn));
+        }
+
+        /// The page is in view, or not.
+        pub fn shown(&self, shown: bool) {
+            self.thread.send(Order::Ask(self.id, Ask::Shown(shown)));
+        }
+    }
+
+    impl Drop for PageView {
+        fn drop(&mut self) {
+            self.thread.send(Order::Close(self.id));
+        }
+    }
+
+    /// Waits for the view's next event until `deadline`, answering each
+    /// frame drawn so that the next is painted.
+    fn next(view: &PageView, deadline: Instant) -> Option<Event> {
+        while Instant::now() < deadline {
+            match view.events.try_recv() {
+                Ok(event) => return Some(event),
+                Err(async_channel::TryRecvError::Closed) => return None,
+                Err(async_channel::TryRecvError::Empty) => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+            }
+        }
+        None
+    }
+
+    /// `footplate --page-check`: an empty document under the page cage,
+    /// and 0 at its first frame. Run as a child of footplate (`run_child`),
+    /// since WebKit aborts the process where its sandbox cannot start. 2
+    /// where nothing would be drawn on this system anyway, 1 where WebKit
+    /// said it stopped or nothing came in time.
+    pub fn check() -> i32 {
+        let Some(found) = super::here() else {
+            eprintln!("footplate: the page check: {}", super::found_line(None));
+            return 2;
+        };
+        if !found.platform || found.sandbox_off {
+            eprintln!(
+                "footplate: the page check: {}",
+                super::found_line(Some(found))
+            );
+            return 2;
+        }
+        let deadline = Instant::now() + super::CHECK_DEADLINE;
+        let size = Size {
+            width: 64,
+            height: 64,
+            scale: 1.,
+        };
+        let view = match PageView::open(Cage::PAGE, b"<!DOCTYPE html>".to_vec(), size) {
+            Ok(view) => view,
+            Err(why) => {
+                eprintln!("footplate: the page check: {why}");
+                return 1;
+            }
+        };
+        loop {
+            match next(&view, deadline) {
+                Some(Event::Frame(_)) => return 0,
+                Some(Event::Stopped) => {
+                    eprintln!("footplate: the page check: WebKit's web process stopped");
+                    return 1;
+                }
+                Some(Event::Failed(why)) => {
+                    eprintln!("footplate: the page check: {why}");
+                    return 1;
+                }
+                Some(_) => {}
+                None => {
+                    eprintln!("footplate: the page check: no frame in time");
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /// A debug build's `footplate --page-draw <html> <png> <scale>`: the
+    /// page check as a child, as a run makes it, then the file drawn at
+    /// 1280 by 800 logical pixels and the scale, under the page cage, until
+    /// its frames settle, and the last one written as a PNG. What it prints
+    /// is for a bead's note.
+    #[cfg(debug_assertions)]
+    pub fn draw(args: &[String]) -> i32 {
+        let [html, png, scale] = args else {
+            eprintln!("usage: footplate --page-draw <html> <png> <scale>");
+            return 2;
+        };
+        let Ok(scale) = scale.parse::<f64>() else {
+            eprintln!("footplate: the scale {scale} is no number");
+            return 2;
+        };
+        println!("{}", super::found_line(super::here()));
+        if super::sandbox_failed() {
+            println!("the page check failed: no page is drawn, and footplate goes on");
+            return 1;
+        }
+        println!("the page check passed");
+        let document = match std::fs::read(html) {
+            Ok(document) => document,
+            Err(err) => {
+                eprintln!("footplate: {html}: {err}");
+                return 2;
+            }
+        };
+        let size = Size {
+            width: 1280,
+            height: 800,
+            scale,
+        };
+        let view = match PageView::open(Cage::PAGE, document, size) {
+            Ok(view) => view,
+            Err(why) => {
+                eprintln!("footplate: {why}");
+                return 1;
+            }
+        };
+        let start = Instant::now();
+        let end = start + Duration::from_secs(20);
+        let mut last: Option<Frame> = None;
+        let mut frames = 0;
+        let mut settled = start;
+        loop {
+            // Settled: a second with no frame after the first, or the end.
+            let wait = match &last {
+                Some(_) => (settled + Duration::from_secs(1)).min(end),
+                None => end,
+            };
+            match next(&view, wait) {
+                Some(Event::Frame(frame)) => {
+                    frames += 1;
+                    last = Some(frame);
+                    settled = Instant::now();
+                    view.drawn();
+                }
+                Some(Event::Asked(url)) => println!("asked: {url}"),
+                Some(Event::Cursor(name)) => println!("cursor: {name}"),
+                Some(Event::Stopped) => {
+                    eprintln!("footplate: WebKit's web process stopped");
+                    return 1;
+                }
+                Some(Event::Failed(why)) => {
+                    eprintln!("footplate: {why}");
+                    return 1;
+                }
+                None => break,
+            }
+        }
+        let Some(frame) = last else {
+            eprintln!("footplate: no frame in {:?}", start.elapsed());
+            return 1;
+        };
+        println!(
+            "{frames} frames; the last {}x{} at scale {scale}, after {:?}",
+            frame.width,
+            frame.height,
+            settled - start
+        );
+        let rgba: Vec<u8> = frame
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|[b, g, r, a]| [*r, *g, *b, *a])
+            .collect();
+        let Some(image) = image::RgbaImage::from_raw(frame.width, frame.height, rgba) else {
+            eprintln!("footplate: the frame's bytes do not fill it");
+            return 1;
+        };
+        if let Err(err) = image.save(png) {
+            eprintln!("footplate: {png}: {err}");
+            return 1;
+        }
+        println!("wrote {png}");
+        0
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_copied_layouts_are_the_size_of_wpe_2_54_s_on_this_system() {
+            let word = std::mem::size_of::<usize>();
+            assert_eq!(std::mem::size_of::<GObject>(), 3 * word);
+            assert_eq!(std::mem::size_of::<GObjectClass>(), 17 * word);
+            assert_eq!(
+                std::mem::size_of::<WpeDisplayClass>(),
+                (17 + 13 + 32) * word
+            );
+            assert_eq!(std::mem::size_of::<WpeViewClass>(), (17 + 9 + 32) * word);
+            assert_eq!(
+                std::mem::size_of::<WpeToplevelClass>(),
+                (17 + 7 + 32) * word
+            );
+            assert_eq!(
+                std::mem::offset_of!(WpeDisplayClass, create_input_method_context),
+                (17 + 10) * word
+            );
+            assert_eq!(
+                std::mem::offset_of!(WpeViewClass, render_buffer),
+                (17 + 1) * word
+            );
+            assert_eq!(
+                std::mem::offset_of!(WpeViewClass, set_cursor_from_name),
+                (17 + 4) * word
+            );
+        }
     }
 }
 
@@ -462,6 +2215,233 @@ mod tests {
         assert_eq!(
             found_line(Some(&found)),
             "WPE WebKit 2.54.5, WPEPlatform no, os unknown, sandbox off, build not hashed"
+        );
+    }
+
+    #[test]
+    fn a_frame_is_packed_out_of_wpe_s_rows_and_refused_where_its_memory_is_short() {
+        // Two pixels a row, rows of 12 bytes: the last 4 of each are WPE's.
+        let memory: Vec<u8> = (0..36).collect();
+        let packed_rows = packed(&memory, 12, 2, 3).unwrap();
+        assert_eq!(
+            packed_rows,
+            [&memory[0..8], &memory[12..20], &memory[24..32]].concat()
+        );
+        // Rows with no gap are the memory itself; the last row needs no
+        // stride past it.
+        assert_eq!(packed(&memory[..32], 12, 2, 3), Some(packed_rows));
+        assert_eq!(packed(&memory, 8, 2, 4), Some(memory[..32].to_vec()));
+        // Short memory, or rows narrower than the frame, are no frame.
+        assert_eq!(packed(&memory[..31], 12, 2, 3), None);
+        assert_eq!(packed(&memory, 7, 2, 3), None);
+        assert_eq!(packed(&memory, usize::MAX, 2, 3), None);
+        // An empty frame is empty.
+        assert_eq!(packed(&[], 0, 0, 0), Some(Vec::new()));
+        assert_eq!(packed(&[], 8, 2, 0), Some(Vec::new()));
+    }
+
+    #[test]
+    fn only_the_page_s_first_load_and_its_own_document_are_used() {
+        use crate::webview::{Cage, PAGE_URL};
+        let cage = Cage::PAGE;
+        let mut loaded = false;
+        // Before the page loaded, an address a script set is asked about,
+        // and the page is still not loaded.
+        assert_eq!(
+            decide(
+                &cage,
+                Policy::Navigation,
+                "https://example.com/",
+                &mut loaded
+            ),
+            Decision::Ask("https://example.com/".into())
+        );
+        assert!(!loaded);
+        // A new window is never the first load, even of the page.
+        assert_eq!(
+            decide(&cage, Policy::NewWindow, PAGE_URL, &mut loaded),
+            Decision::Ignore
+        );
+        assert!(!loaded);
+        assert_eq!(
+            decide(&cage, Policy::Navigation, PAGE_URL, &mut loaded),
+            Decision::Use
+        );
+        assert!(loaded);
+        // Once loaded, the page's own address again is refused.
+        assert_eq!(
+            decide(&cage, Policy::Navigation, PAGE_URL, &mut loaded),
+            Decision::Ignore
+        );
+        for (url, decided) in [
+            (
+                "https://example.com/?a=b",
+                Decision::Ask("https://example.com/?a=b".into()),
+            ),
+            (
+                "mailto:jo@example.com",
+                Decision::Ask("mailto:jo@example.com".into()),
+            ),
+            ("data:application/octet-stream,x", Decision::Ignore),
+            ("javascript:alert(1)", Decision::Ignore),
+            ("file:///etc/passwd", Decision::Ignore),
+            ("yardr-page://page/other", Decision::Ignore),
+        ] {
+            for policy in [Policy::Navigation, Policy::NewWindow] {
+                assert_eq!(
+                    decide(&cage, policy, url, &mut loaded),
+                    decided,
+                    "{url} {policy:?}"
+                );
+            }
+        }
+        assert!(loaded);
+        // A response is used for the page's own document alone: no part of
+        // it becomes a download.
+        for loaded_now in [false, true] {
+            let mut loaded = loaded_now;
+            assert_eq!(
+                decide(
+                    &cage,
+                    Policy::Response {
+                        main_resource: true
+                    },
+                    "",
+                    &mut loaded
+                ),
+                Decision::Use
+            );
+            assert_eq!(
+                decide(
+                    &cage,
+                    Policy::Response {
+                        main_resource: false
+                    },
+                    "",
+                    &mut loaded
+                ),
+                Decision::Ignore
+            );
+            assert_eq!(loaded, loaded_now);
+        }
+    }
+
+    #[test]
+    fn the_rules_compile_in_the_runtime_folder_and_the_proxy_is_loopback() {
+        let some = |dir: &str| Some(std::ffi::OsString::from(dir));
+        assert_eq!(
+            rules_folder(some("/run/user/1000"), some("/c"), some("/home/jo")),
+            Some(PathBuf::from("/run/user/1000/footplate/content-rules"))
+        );
+        // A relative folder is none, and the next is taken.
+        assert_eq!(
+            rules_folder(some("run"), some("/home/jo/.cache"), some("/home/jo")),
+            Some(PathBuf::from("/home/jo/.cache/footplate/content-rules"))
+        );
+        assert_eq!(
+            rules_folder(None, some(""), some("/home/jo")),
+            Some(PathBuf::from("/home/jo/.cache/footplate/content-rules"))
+        );
+        assert_eq!(rules_folder(None, None, some("jo")), None);
+        assert_eq!(rules_folder(None, None, None), None);
+        assert_eq!(proxy_uri(41234), "http://127.0.0.1:41234");
+    }
+
+    #[test]
+    fn a_child_s_end_is_said_with_its_last_lines() {
+        let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+        assert_eq!(tail(&lines, 20), lines[10..].to_vec());
+        assert_eq!(tail(&lines[..3], 20), lines[..3].to_vec());
+        assert!(tail(&[], 20).is_empty());
+        let mut kept = std::collections::VecDeque::new();
+        for line in &lines {
+            keep_tail(&mut kept, line.clone(), 20);
+        }
+        keep_tail(&mut kept, "unused".into(), 0);
+        assert_eq!(kept.into_iter().collect::<Vec<_>>(), tail(&lines, 20));
+        let run = |status, signal, timed_out, tail: &[&str]| ChildRun {
+            status,
+            signal,
+            timed_out,
+            tail: tail.iter().map(|line| line.to_string()).collect(),
+        };
+        assert!(run(Some(0), None, false, &["ok"]).passed());
+        assert_eq!(
+            run(Some(0), None, false, &["ok"]).line("the check"),
+            "the check passed"
+        );
+        assert!(!run(Some(0), None, true, &[]).passed());
+        assert_eq!(
+            run(Some(0), None, true, &[]).line("the check"),
+            "the check ran past its deadline and was stopped"
+        );
+        assert_eq!(
+            run(Some(1), None, false, &["a", "b"]).line("the check"),
+            "the check failed, exit status 1; it said: a | b"
+        );
+        assert_eq!(
+            run(None, Some(6), false, &[]).line("the check"),
+            "the check failed, ended by signal 6"
+        );
+        assert!(!run(None, Some(6), false, &[]).passed());
+    }
+
+    // The child is a shell, which Windows has none of.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_is_run_to_its_end_or_its_deadline_and_never_waited_for_past_it() {
+        let sh = Path::new("/bin/sh");
+        let long = Duration::from_secs(20);
+        let ran = run_child(sh, &["-c", "echo one; echo two >&2; exit 3"], long).unwrap();
+        assert_eq!(
+            (ran.status, ran.signal, ran.timed_out),
+            (Some(3), None, false)
+        );
+        let mut said = ran.tail.clone();
+        said.sort();
+        assert_eq!(said, ["one", "two"]);
+        assert!(!ran.passed());
+        // An abort, as WebKit's where its sandbox cannot start.
+        let ran = run_child(sh, &["-c", "kill -ABRT $$"], long).unwrap();
+        assert_eq!((ran.status, ran.signal), (None, Some(libc::SIGABRT)));
+        // The last lines alone.
+        let ran = run_child(
+            sh,
+            &[
+                "-c",
+                "i=1; while [ $i -le 10000 ]; do echo $i; i=$((i+1)); done",
+            ],
+            long,
+        )
+        .unwrap();
+        assert!(ran.passed());
+        assert_eq!(ran.tail.len(), TAIL_LINES);
+        assert_eq!(ran.tail.last().map(String::as_str), Some("10000"));
+        // A child past its deadline is stopped, with what it started.
+        let start = std::time::Instant::now();
+        let ran = run_child(
+            sh,
+            &["-c", "echo started; sleep 30"],
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert!(ran.timed_out, "{ran:?}");
+        assert!(!ran.passed());
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        // One that ended is not waited on for what it left holding its
+        // output, as WebKit's processes may.
+        let start = std::time::Instant::now();
+        let ran = run_child(sh, &["-c", "sleep 5 & echo done"], long).unwrap();
+        assert!(ran.passed());
+        assert_eq!(ran.tail, ["done"]);
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            start.elapsed()
         );
     }
 }

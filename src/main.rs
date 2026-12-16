@@ -74,8 +74,9 @@ mod voice;
 mod webview;
 mod window;
 // What this Linux system has for drawing a kept page (WPE WebKit, loaded at
-// run time): its rules are plain functions tested on any system, and only
-// Linux reads the system.
+// run time), and the page thread that draws one under the page cage: its
+// rules are plain functions tested on any system, and only Linux reads the
+// system or starts WebKit.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod wpe;
 mod yard;
@@ -171,6 +172,21 @@ fn main() {
         attach_parent_console();
         println!("{}", version_line());
         return;
+    }
+    // The page check, which a run starts as a child before WebKit would
+    // start in its own process (wpe::sandbox_failed): it ends the program,
+    // since what it tries may abort it. A debug build's page drawing runs
+    // the same check first, then draws a file to a picture.
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some(wpe::PAGE_CHECK) {
+            std::process::exit(wpe::page::check());
+        }
+        #[cfg(debug_assertions)]
+        if args.first().map(String::as_str) == Some("--page-draw") {
+            std::process::exit(wpe::page::draw(&args[1..]));
+        }
     }
     // In a debug build on a Mac or on Windows, the page cage's proof runs
     // instead of the window where FOOTPLATE_PAGE_CAGE asks for it, and ends

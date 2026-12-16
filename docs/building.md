@@ -301,6 +301,19 @@ builds for minutes and its later ones only rebuild what changed. One shared
 build tree would shoot another checkout's binary: cargo takes a package as
 fresh from its sources' mtimes.
 
+The container is Debian 13, the release's. `SHOT_IMAGE` names another
+Debian image, as `SHOT_IMAGE=debian:sid scripts/shot-linux.sh <state>
+"$shot"`: Debian 13's WPE WebKit (2.48) has no WPEPlatform, so a shot or a
+run that draws a kept page needs sid's (2.54). Such an image also gets
+`bubblewrap`, which WebKit puts its web process in, is started with the
+docker profile bubblewrap needs to make its namespaces (`--security-opt
+seccomp=unconfined --security-opt systempaths=unconfined --security-opt
+apparmor=unconfined`) and with `/dev/net/tun` for the Linux page cage proof,
+and keeps its build in a volume of its own (`footplate-shot-target-<image>`),
+so a sid build never lands in Debian 13's tree. `scripts/linux-container.sh`
+takes the image and those options as `image` and `docker_opts`;
+`scripts/release.sh` sets neither and builds on Debian 13.
+
 A look the Linux container cannot draw — on macOS the content reaches
 into the title bar and the traffic lights stand over the rail — is shot
 on the Mac itself instead, with `scripts/shot-mac.sh`, from the
@@ -764,6 +777,32 @@ The temporary PNG is removed after attachment; evidence is never left in
 /tmp. The yard's /private/tmp was emptied on 13 Oct, cause unknown — the
 note's file is the record.
 
+### The page check (Linux)
+
+On Linux a kept page is painted by the system's WPE WebKit on a thread of
+footplate's own (`src/wpe.rs`). WebKit aborts the whole process when its
+sandbox (bubblewrap) cannot start, as in a container or on a kernel that
+refuses unprivileged user namespaces, so before WebKit starts in a run,
+footplate runs itself as a child with `footplate --page-check`, once a run:
+it paints an empty document under the page cage and exits 0 at its first
+frame, 2 where this system has nothing to draw with (no WPE, no
+WPEPlatform, or `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set), and
+otherwise 1 or WebKit's abort (134). A failed check is the Pages pane's
+"WebKit could not start its sandbox on this system" sentence. It can be run
+by hand the same way, and says why it failed on stderr:
+
+    footplate --page-check; echo $?
+
+A debug build also draws a file to a picture through the same check and
+view, at 1280 by 800 logical pixels and the scale given, under the cage:
+
+    footplate --page-draw src/fixtures/page-cage.html page.png 2
+
+In a Debian sid container started as `SHOT_IMAGE=debian:sid` starts one
+(above), as a user with no root, both draw; under docker's default profile
+bubblewrap cannot make its namespaces, `--page-check` aborts, and
+`--page-draw` says the check failed and exits 1.
+
 ### The page cage's proof
 
 A kept page is drawn in WKWebView (`src/webview.rs`) only on a pair of macOS
@@ -922,6 +961,7 @@ options have no icon, so the program sees to it when it starts
 | `src/titlebar.rs` | the window's title bar: its options for each platform, its measures (the band's height, where the traffic lights end, where a head may begin), and on macOS, where the content reaches up into it, the drag and the double-click on the window's top strip, as plain functions; then AppKit's move of the window, which gpui has no call for |
 | `src/tray.rs` | the item in the Mac's menu bar and in a Linux desktop's tray: what it says and what its icon shows as plain functions, and its menu of the yards |
 | `src/webview.rs` | macOS and Windows: a kept page in WKWebView or WebView2 held to the page cage: the cage, the scheme's answer, the navigation rule, the one-second hold, the proved WebKit builds and WebView2 runtimes, and WebView2's arguments and pieces as plain functions; then each web view at a rectangle over gpui's window: on a Mac its scheme handler, delegates, rule list and dead proxy, on Windows its InPrivate controller, answered requests, event handlers and dead proxy |
+| `src/wpe.rs` | Linux: the system's WPE WebKit, opened at run time by `dlopen`: what it is (version, WPEPlatform, the build's hash) and the page thread that paints a kept page into memory under the page cage through a display, view and toplevel of footplate's own, frames out as bytes; `--page-check`, run as a child (`run_child`) before WebKit starts in footplate's own process; the rules (the frame's copy, the policy decision, where the rules compile, the hash) as plain functions |
 | `src/cage_proof.rs` | macOS and Windows, debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted (scripts/test-page-cage.sh) |
 | `src/notify.rs` | the system's notifications: what is told of and that a burst is one, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |

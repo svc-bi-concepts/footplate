@@ -1139,7 +1139,47 @@ Platform surface:
   list given (`PROVED_WPE`, empty), and `window/pages.rs`'s `linux_held`
   turns what was read into the pane's sentence (`Held`'s Linux rows). The
   rules are plain functions tested on any system; the reads are behind
-  `cfg(target_os = "linux")`. Nothing draws yet.
+  `cfg(target_os = "linux")`. It also holds the page thread (`page`, design
+  sections 3.2, 3.3 and 3.5): one thread for every WPE call of the process
+  (WebKit takes the first thread that calls it for its main one), with a
+  `GMainContext` of its own pushed as its default and a 16 MiB stack, which
+  takes orders on an `async_channel` (woken by `g_main_context_wakeup`) and
+  dispatches GLib between them. GLib, GObject, Gio, libsoup, WPE and WebKit
+  are reached through `dlsym` on that one handle, in a table of their C
+  functions (`Api`). Three GObject types of footplate's own subclass
+  `WPEDisplay`, `WPEView` and `WPEToplevel` through `g_type_register_static`,
+  over `#[repr(C)]` copies of the 2.54 class structs, refused where GObject's
+  size of a parent's class differs (the instance takes the parent's size as
+  GObject says it, since WebKit's is past its header's); the display answers
+  `connect`, `create_view`, `get_keymap`, `get_clipboard` and
+  `create_input_method_context` (none yet: WPE's base context is abstract,
+  and input is L4's), the view `render_buffer` and `set_cursor_from_name`. A
+  `PageView` (the pane's handle) opens a page under a `Cage` and holds an
+  id; dropping it closes the view. In go a size, a frame drawn and shown or
+  not (`Ask`); out come `Event`s: a `Frame` (the SHM buffer copied once by
+  `packed` into B, G, R, A bytes, the buffer released at once and said
+  rendered only when the pane says it drew the frame), an asked address, the
+  cursor's name, `Stopped` (`web-process-terminated`) and `Failed`. Each
+  view carries section 3.5's belts: the `yardr-page` scheme answered by
+  `webview::answer`, no script, handler or extension directory, an
+  ephemeral network session, `PAGE_RULES` compiled into
+  `$XDG_RUNTIME_DIR/footplate/content-rules` (`rules_folder`) before the
+  page loads, the dead proxy (`proxy_uri`, a loopback port bound and never
+  accepted on), `decide-policy` by `decide` over `webview::navigation`, no
+  `create`, permissions denied, the file chooser cancelled, fullscreen
+  refused, WebRTC and media off, downloads cancelled; no view opens where
+  WebKit's sandbox is turned off. WebKit aborts the process where its
+  sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
+  `page::check`, answered first in `src/main.rs`) paints an empty document
+  under the cage and exits 0 at its first frame, and a run starts it as a
+  child once (`sandbox_failed`, which `pages.rs`'s `engine_here` asks only
+  where a page would otherwise draw) through `run_child`: a program, its
+  flags and a deadline, in a process group of its own, answered as a
+  `ChildRun` (exit status, signal, whether it timed out, its last lines),
+  which a proof run on this machine is to take as well. A debug build's
+  `footplate --page-draw <html> <png> <scale>` runs that check, then draws
+  the file at 1280 by 800 and writes the last frame as a PNG. Nothing draws
+  in the pane yet (L4).
 - `src/cage_proof.rs` (debug builds on a Mac or Windows): the page cage's proof,
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
@@ -1271,8 +1311,10 @@ Setup, release and tests:
   given (`tests::keep_in`), or none.
 - Screenshots: states in `src/shot.rs`, taken by `scripts/shot-linux.sh`
   (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`,
-  so other builds can run beside it); the states are named in
-  `docs/building.md`. The X11 window's icon, which sway has no place for,
+  so other builds can run beside it; `SHOT_IMAGE` names another Debian image
+  than `debian:13`, such as `debian:sid`, whose WPE WebKit has WPEPlatform,
+  started with bubblewrap and the docker profile it needs, in a build volume
+  of its own); the states are named in `docs/building.md`. The X11 window's icon, which sway has no place for,
   is shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar).
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
   a yardr in one or at one over 25 MiB, which the site's host refuses as a

@@ -231,6 +231,13 @@
 # shot builds for minutes and its later ones only rebuild what changed. One
 # shared build tree would shoot another checkout's binary: cargo takes a
 # package as fresh from its sources' mtimes, not their contents.
+# SHOT_IMAGE names another Debian image than debian:13, the release's, as
+# `SHOT_IMAGE=debian:sid` for a system whose WPE WebKit has WPEPlatform
+# (docs/design/2026-12-16-footplate-fpfs-linux-page-view.md). Such an image
+# also gets bubblewrap for WebKit's sandbox, the docker profile that lets
+# bubblewrap make its namespaces (seccomp, AppArmor and the masked /proc
+# relaxed) and /dev/net/tun for the Linux page cage proof, and builds in a
+# volume of its own, so its build never lands in Debian 13's tree.
 set -e
 
 caller=$PWD
@@ -357,9 +364,24 @@ tree_name() {
 # another checkout's binary.
 suffix=$(basename "$root")
 suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
-name=${SHOT_CONTAINER:-footplate-shot-$suffix}
+image=${SHOT_IMAGE:-debian:13}
 cargo_vol=footplate-shot-cargo
-target_vol=footplate-shot-target
+if [ "$image" = debian:13 ]; then
+    name=${SHOT_CONTAINER:-footplate-shot-$suffix}
+    target_vol=footplate-shot-target
+    docker_opts=""
+    image_pkgs=""
+    image_bins=""
+else
+    # Cargo's home is shared (the toolchain and the registry are the same on
+    # any Debian of the arch); the build tree is the image's own.
+    image_tag=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
+    name=${SHOT_CONTAINER:-footplate-shot-$suffix-$image_tag}
+    target_vol=footplate-shot-target-$image_tag
+    docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun"
+    image_pkgs=" bubblewrap"
+    image_bins=" bwrap"
+fi
 # The checkout's own build tree under the shared target volume. The hash of
 # the checkout's path keeps two checkouts with the same directory name
 # apart; only the registry and git checkouts in cargo's home are still
@@ -384,16 +406,17 @@ trap 'exit 1' HUP INT TERM
 # the shot wants the compositor's (sway, grim, seatd), Vulkan's (the
 # loader, the software driver, vulkaninfo to say which driver answers) and
 # fonts, so the window's words are drawn as words and not as boxes: one
-# for text, and one for emoji, which mail and reactions carry. Debian 13's
-# WPE WebKit too, which has no WPEPlatform: the Pages shots show the sentence
-# a Linux system with WPE says over Open, as `src/wpe.rs` reads it.
+# for text, and one for emoji, which mail and reactions carry. WPE WebKit
+# too: Debian 13's has no WPEPlatform, so the Pages shots show the sentence a
+# Linux system with WPE says over Open, as `src/wpe.rs` reads it; another
+# image's (SHOT_IMAGE) may draw, with bubblewrap for its sandbox.
 platform=""
 cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
-extra_bins="sway grim seatd vulkaninfo dbus-run-session"
-extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji libwpewebkit-2.0-1"
+extra_bins="sway grim seatd vulkaninfo dbus-run-session$image_bins"
+extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji libwpewebkit-2.0-1$image_pkgs"
 linux_provision "$name"
-echo "shot-linux.sh: container $name, volumes $cargo_vol $target_vol" >&2
+echo "shot-linux.sh: container $name of $image, volumes $cargo_vol $target_vol" >&2
 
 # Build trees of checkouts long gone are pruned before building: each costs
 # GBs no shot will warm from. The depot's live checkouts go to the helper,
