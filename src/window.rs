@@ -18794,10 +18794,14 @@ yardr.dev
         assert!(drawn(cx, "shell cards"));
         assert!(drawn(cx, "shell cards sentence"));
         assert!(drawn(cx, "shell cards switch off"));
-        // The style (asked of yardr, which this test has none of) and the
-        // switch stand as bands; the Shell cards sentence stands on its
-        // band, as the switch's consent.
-        bands_stand_as_rows(cx, &["agents style band", "shell cards"]);
+        // On Windows a yard is always another machine's (switch_for), so
+        // the page's first band is read-only; unix keeps the style band.
+        let style = if cfg!(unix) {
+            "agents style band"
+        } else {
+            "agents read only"
+        };
+        bands_stand_as_rows(cx, &[style, "shell cards"]);
         // Off: a press opens the confirm, and sends nothing.
         click_on(cx, "shell cards switch");
         wait(cx, "the confirm", |cx| drawn(cx, "shell cards confirm"));
@@ -18875,25 +18879,30 @@ yardr.dev
         assert!(!drawn(cx, "shell cards said"));
         // A yard from before the call: the row says so, with the command
         // that turns the switch on on its machine.
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-shift-y");
-        click_on(cx, "agents entry agents-you");
-        // It tells no switch, and an operator reads that as off.
-        assert!(drawn(cx, "shell cards switch off"));
-        click_on(cx, "shell cards switch");
-        wait(cx, "the old yard's confirm", |cx| {
-            drawn(cx, "shell cards confirm turn on")
-        });
-        click_on(cx, "shell cards confirm turn on");
-        wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().shell_cards_said(),
-                Some(model::SHELL_CARDS_TOO_OLD)
-            );
-        });
+        // Unix: Windows has no near yard, and its old-yard block's near
+        // socket row is the Unix-only shape of this case.
+        #[cfg(unix)]
+        {
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+            cx.simulate_keystrokes("secondary-shift-y");
+            click_on(cx, "agents entry agents-you");
+            // It tells no switch, and an operator reads that as off.
+            assert!(drawn(cx, "shell cards switch off"));
+            click_on(cx, "shell cards switch");
+            wait(cx, "the old yard's confirm", |cx| {
+                drawn(cx, "shell cards confirm turn on")
+            });
+            click_on(cx, "shell cards confirm turn on");
+            wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
+            view.read_with(cx, |v, _| {
+                assert_eq!(
+                    v.model.as_ref().unwrap().shell_cards_said(),
+                    Some(model::SHELL_CARDS_TOO_OLD)
+                );
+            });
+        }
         // A yard at an address, the operator's window: the same switch,
         // the same confirm, Turn on with `weighed` and off at once without
         // it, a refusal under the row; the style stays read-only.
