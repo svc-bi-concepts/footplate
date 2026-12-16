@@ -225,6 +225,49 @@ pub fn proved_line(macos: &str, webkit: &str, bead: &str, stun: usize, link: usi
     )
 }
 
+/// A WebView2 runtime the proof passed on (`scripts/test-page-cage.sh` on
+/// Windows), by its full version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProvedRuntime {
+    /// The runtime's version, as `GetAvailableCoreWebView2BrowserVersionString`
+    /// gives it (`143.0.3650.80`).
+    pub webview2: &'static str,
+    /// The bead whose note holds the proof's output.
+    pub bead: &'static str,
+    /// As `Proved::stun_datagrams`: recorded, no gate.
+    pub stun_datagrams: u32,
+    /// As `Proved::link_connections`: recorded, no gate.
+    pub link_connections: u32,
+}
+
+/// The WebView2 runtimes a page is drawn on, a line per proof that passed on
+/// a real Windows machine. Empty: no runtime has been proved yet, so every
+/// Windows keeps the browser's Open. The runtime updates itself with Edge
+/// (a major every two weeks since 152, with patches between), so a line
+/// holds until that machine's next update: fail closed, as on the
+/// Mac, and a footplate release carries the next line.
+pub const PROVED_WEBVIEW2: &[ProvedRuntime] = &[];
+
+/// Whether a page is drawn on this WebView2 runtime: an exact match of its
+/// full version against `PROVED_WEBVIEW2`.
+pub fn webview2_allowed(runtime: &str) -> bool {
+    runtime_allowed_in(PROVED_WEBVIEW2, runtime)
+}
+
+/// Whether `runtime` is one of `proved`, exactly: a patch of Edge can
+/// change what the engine holds of the cage, so no prefix is enough.
+pub fn runtime_allowed_in(proved: &[ProvedRuntime], runtime: &str) -> bool {
+    !runtime.is_empty() && proved.iter().any(|p| p.webview2 == runtime)
+}
+
+/// The line the proof prints for `PROVED_WEBVIEW2`, with the two residues
+/// it recorded.
+pub fn proved_runtime_line(runtime: &str, bead: &str, stun: usize, link: usize) -> String {
+    format!(
+        "    ProvedRuntime {{ webview2: {runtime:?}, bead: {bead:?}, stun_datagrams: {stun}, link_connections: {link} }},"
+    )
+}
+
 /// A rectangle in the window's points, from the top left of its content.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -284,8 +327,85 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
     }
 }
 
+/// The arguments WebView2's browser process is started with, beside the
+/// cage the view itself holds (section 3.4). The dead proxy at `proxy`, a
+/// loopback port footplate binds and never answers (belt 5), as the Mac's
+/// data store has it: a connection the engine opens past the policy and
+/// the answers of `WebResourceRequested` reaches nothing. WebRTC sends no
+/// UDP that is not through that proxy, so no STUN packet leaves, where
+/// WebKit's residue was accepted. And the engine's own network (updates of
+/// its components, background requests) is off, so that what reaches the
+/// proxy is the page's.
+pub fn browser_arguments(proxy: u16) -> String {
+    [
+        format!("--proxy-server=http://127.0.0.1:{proxy}"),
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".into(),
+        "--disable-background-networking".into(),
+        "--disable-component-update".into(),
+    ]
+    .join(" ")
+}
+
+/// Where WebView2 keeps its browser process's own files: one folder per
+/// footplate process under `%LOCALAPPDATA%`, else under the temp folder.
+/// Views in one process share an environment (and its proxy arguments), but
+/// another process has a different proxy port and must not share this folder.
+pub fn user_data_folder(
+    local_app_data: Option<&std::ffi::OsStr>,
+    temp: &std::path::Path,
+    process_id: u32,
+) -> std::path::PathBuf {
+    let folder = match local_app_data.filter(|d| !d.is_empty()) {
+        Some(dir) => std::path::Path::new(dir).join("footplate").join("WebView2"),
+        None => temp.join("footplate-WebView2"),
+    };
+    folder.join(format!("process-{process_id}"))
+}
+
+/// The headers of an answer as WebView2's `CreateWebResourceResponse` takes
+/// them: one `Name: value` a line.
+pub fn header_block(headers: &[(&str, &str)]) -> String {
+    headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect()
+}
+
+/// The reason phrase of a status the scheme answers with.
+pub fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        _ => "Not Found",
+    }
+}
+
+/// A rectangle in the window's points as WebView2 places a view: in the
+/// window's pixels at `scale`, its edges rounded, as left, top, right and
+/// bottom.
+pub fn pixels(rect: Rect, scale: f64) -> (i32, i32, i32, i32) {
+    let at = |v: f64| (v * scale).round() as i32;
+    (
+        at(rect.x),
+        at(rect.y),
+        at(rect.x + rect.width),
+        at(rect.y + rect.height),
+    )
+}
+
+/// What a script returned, as WebView2's `ExecuteScript` hands it (JSON),
+/// where it is a string: the Mac's `evaluate` hands strings alone too.
+pub fn script_text(json: &str) -> Option<String> {
+    match serde_json::from_str(json) {
+        Ok(serde_json::Value::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::{WebView, this_mac};
+
+#[cfg(windows)]
+pub use win::{WebView, this_runtime};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -901,6 +1021,727 @@ mod mac {
     }
 }
 
+#[cfg(windows)]
+mod win {
+    use std::cell::{Cell, RefCell};
+    use std::ffi::c_void;
+    use std::net::TcpListener;
+    use std::rc::Rc;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use raw_window_handle::RawWindowHandle;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
+        GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_4,
+        ICoreWebView2_18, ICoreWebView2_27, ICoreWebView2Controller, ICoreWebView2Controller4,
+        ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
+        ICoreWebView2Settings3, ICoreWebView2Settings4, ICoreWebView2Settings5,
+        ICoreWebView2Settings6, ICoreWebView2Settings8,
+    };
+    use webview2_com::{
+        CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions,
+        CreateCoreWebView2ControllerCompletedHandler,
+        CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
+        LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
+        NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+        ScreenCaptureStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    };
+    use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    use windows::Win32::UI::WindowsAndMessaging::IsChild;
+    use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
+
+    use super::{
+        Cage, Event, Navigation, PAGE_URL, Rect, SCHEME, answer, browser_arguments, header_block,
+        pixels, reason, send_event, user_data_folder,
+    };
+
+    /// WebView2 uses the UI thread's STA and message pump. Keep one COM
+    /// initialization for that thread, rather than incrementing COM's count
+    /// every time a page is opened; balance our call when the thread exits.
+    struct ComApartment;
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            // SAFETY: this guard is thread-local and balances its own
+            // successful CoInitializeEx call on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    thread_local! {
+        static APARTMENT: Result<ComApartment, String> = {
+            // SAFETY: WebView2 requires the host window's thread to be STA.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+                .map(|()| ComApartment)
+                .map_err(|err| format!("WebView2 needs a single-threaded COM apartment: {}", err.message()))
+        };
+    }
+
+    fn ensure_apartment() -> Result<(), String> {
+        APARTMENT.with(|apartment| match apartment {
+            Ok(_) => Ok(()),
+            Err(why) => Err(why.clone()),
+        })
+    }
+
+    /// The WebView2 runtime this machine has, by its full version
+    /// (`143.0.3650.80`): the key `webview2_allowed` takes. None where there
+    /// is none; footplate installs none.
+    pub fn this_runtime() -> Option<String> {
+        let mut version = PWSTR::null();
+        // SAFETY: the loader's call, with a string it allocates for us.
+        unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }
+            .ok()?;
+        let version = take_pwstr(version);
+        (!version.is_empty()).then_some(version)
+    }
+
+    /// Belt 5's dead proxy: one loopback port for the process, bound and
+    /// never answered. One, since every WebView2 of a process that shares
+    /// a folder must be started with the same arguments.
+    fn dead_proxy() -> Option<&'static TcpListener> {
+        static PROXY: OnceLock<Option<TcpListener>> = OnceLock::new();
+        PROXY
+            .get_or_init(|| TcpListener::bind("127.0.0.1:0").ok())
+            .as_ref()
+    }
+
+    /// A profile name no other view of this run has: each view is an
+    /// InPrivate profile of its own (belt 3), so no two pages share a
+    /// store while both stand.
+    fn profile_name() -> String {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        format!("page{}", NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// What the view and its handlers share: the controller once WebView2
+    /// has made it, and where and whether it is to stand until then.
+    struct Shared {
+        parent: HWND,
+        controller: RefCell<Option<ICoreWebView2Controller>>,
+        view: RefCell<Option<ICoreWebView2>>,
+        rect: Cell<Rect>,
+        hidden: Cell<bool>,
+        /// Dropped before WebView2 answered: what it makes is closed.
+        gone: Cell<bool>,
+    }
+
+    impl Shared {
+        fn place(&self) {
+            let Some(controller) = self.controller.borrow().clone() else {
+                return;
+            };
+            // SAFETY: the window's own call, on its thread.
+            let dpi = unsafe { GetDpiForWindow(self.parent) };
+            let scale = match dpi {
+                0 => 1.,
+                dpi => f64::from(dpi) / 96.,
+            };
+            let (left, top, right, bottom) = pixels(self.rect.get(), scale);
+            // SAFETY: the controller's calls, on the thread that made it.
+            unsafe {
+                let _ = controller.SetBounds(RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                });
+                let _ = controller.SetIsVisible(!self.hidden.get());
+            }
+        }
+    }
+
+    /// A page drawn in a WebView2 over a window, held to a cage, for as long
+    /// as this is held: dropping it closes the view. Kept by its caller, as
+    /// the Mac's is. One document for its life.
+    pub struct WebView {
+        shared: Rc<Shared>,
+        events: async_channel::Receiver<(Instant, Event)>,
+    }
+
+    impl WebView {
+        /// Makes the web view as a child of the window at `rect`, and loads
+        /// `document` at the page's address once WebView2 has made it and
+        /// the cage stands. An `Err` where the handle is not a Win32 window
+        /// or WebView2 refused at once; what fails later loads nothing and
+        /// says so as `Event::Failed`.
+        pub fn new(
+            parent: RawWindowHandle,
+            rect: Rect,
+            cage: Cage,
+            document: Vec<u8>,
+        ) -> Result<WebView, String> {
+            let RawWindowHandle::Win32(handle) = parent else {
+                return Err("a web view needs a Win32 window".into());
+            };
+            let parent = HWND(handle.hwnd.get() as *mut c_void);
+            ensure_apartment()?;
+            let proxy = dead_proxy()
+                .and_then(|p| p.local_addr().ok())
+                .map(|a| a.port())
+                .ok_or("the page's dead proxy could not be bound")?;
+            let (tell, events) = async_channel::bounded(super::EVENT_CAPACITY);
+            let shared = Rc::new(Shared {
+                parent,
+                controller: RefCell::default(),
+                view: RefCell::default(),
+                rect: Cell::new(rect),
+                hidden: Cell::new(false),
+                gone: Cell::new(false),
+            });
+
+            let options = CoreWebView2EnvironmentOptions::default();
+            let scheme = CoreWebView2CustomSchemeRegistration::new(SCHEME.to_string());
+            // SAFETY: setters of options made just above, before WebView2
+            // reads them.
+            unsafe {
+                options.set_additional_browser_arguments(browser_arguments(proxy));
+                scheme.set_has_authority_component(true);
+                options.set_scheme_registrations(vec![Some(scheme.into())]);
+            }
+            let options: ICoreWebView2EnvironmentOptions = options.into();
+            let folder = user_data_folder(
+                std::env::var_os("LOCALAPPDATA").as_deref(),
+                &std::env::temp_dir(),
+                std::process::id(),
+            );
+            let folder = HSTRING::from(folder.as_os_str());
+
+            let made = shared.clone();
+            let document = Rc::new(document);
+            let (told, heard) = (tell.clone(), events.clone());
+            let created = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+                move |result, environment| {
+                    let failed = |why: String| send_event(&told, &heard, Event::Failed(why));
+                    let environment = match (result, environment) {
+                        (Ok(()), Some(environment)) => environment,
+                        (Err(err), _) => {
+                            failed(format!("WebView2 did not start: {}", err.message()));
+                            return Ok(());
+                        }
+                        (Ok(()), None) => {
+                            failed("WebView2 did not start".into());
+                            return Ok(());
+                        }
+                    };
+                    if made.gone.get() {
+                        return Ok(());
+                    }
+                    if let Err(why) = controller_for(
+                        &environment,
+                        made.clone(),
+                        cage,
+                        document.clone(),
+                        told.clone(),
+                        heard.clone(),
+                    ) {
+                        failed(why);
+                    }
+                    Ok(())
+                },
+            ));
+            // SAFETY: the loader's call; the handler holds what it needs.
+            unsafe {
+                CreateCoreWebView2EnvironmentWithOptions(
+                    PCWSTR::null(),
+                    &folder,
+                    &options,
+                    &created,
+                )
+            }
+            .map_err(|err| format!("WebView2 did not start: {}", err.message()))?;
+            Ok(WebView { shared, events })
+        }
+
+        /// Stands the view at `rect`, in the window's points from the top
+        /// left of its content: each frame, where its element was laid out.
+        pub fn place(&self, rect: Rect) {
+            self.shared.rect.set(rect);
+            self.shared.place();
+        }
+
+        /// Hides the view while a layer of the window's stands over its
+        /// rectangle, and shows it after. Hiding is not unloading.
+        pub fn hide(&self, hidden: bool) {
+            self.shared.hidden.set(hidden);
+            self.shared.place();
+        }
+
+        /// Gives the keyboard back to the window, where the page holds it:
+        /// the focus is in the view's own window, a child of footplate's.
+        pub fn keys_back(&self) {
+            let parent = self.shared.parent;
+            // SAFETY: the window manager's calls, on the window's thread.
+            unsafe {
+                let focus = GetFocus();
+                if !focus.is_invalid() && focus != parent && IsChild(parent, focus).as_bool() {
+                    let _ = SetFocus(Some(parent));
+                }
+            }
+        }
+
+        /// What the view tells, as it tells it.
+        pub fn events(&self) -> async_channel::Receiver<(Instant, Event)> {
+            self.events.clone()
+        }
+
+        /// What the view has told since it was last asked, each with when.
+        #[cfg(debug_assertions)]
+        pub fn told(&self) -> Vec<(Instant, Event)> {
+            std::iter::from_fn(|| self.events.try_recv().ok()).collect()
+        }
+
+        /// The dead proxy's listener, which the proof accepts on to count
+        /// what reached it.
+        #[cfg(debug_assertions)]
+        pub fn proxy(&self) -> Option<&TcpListener> {
+            dead_proxy()
+        }
+
+        /// Runs `script` in the page and hands what it returned where that
+        /// is text, for the proof alone: in a release build the app never
+        /// reaches into a page (belt 2). None before the view stands.
+        #[cfg(debug_assertions)]
+        pub fn evaluate(&self, script: &str, done: impl Fn(Option<String>) + 'static) {
+            let Some(view) = self.shared.view.borrow().clone() else {
+                done(None);
+                return;
+            };
+            let done = Rc::new(done);
+            let answered = done.clone();
+            let handler = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(
+                move |result, json| {
+                    answered(result.ok().and_then(|()| super::script_text(&json)));
+                    Ok(())
+                },
+            ));
+            // SAFETY: the view's call, on its thread.
+            if unsafe { view.ExecuteScript(&HSTRING::from(script), &handler) }.is_err() {
+                done(None);
+            }
+        }
+
+        /// Posts a person's mouse move at `at`, in the page's points, to the
+        /// window under it, as the pointer coming to rest: for the proof.
+        #[cfg(debug_assertions)]
+        pub fn hover_at(&self, at: (f64, f64)) {
+            use windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
+            self.post(at, &[(WM_MOUSEMOVE, 0)]);
+        }
+
+        /// Posts a person's click at `at`, in the page's points, to the
+        /// window under it, as the system hands a press: for the proof.
+        #[cfg(debug_assertions)]
+        pub fn click_at(&self, at: (f64, f64)) {
+            use windows::Win32::System::SystemServices::MK_LBUTTON;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            };
+            self.post(
+                at,
+                &[
+                    (WM_MOUSEMOVE, 0),
+                    (WM_LBUTTONDOWN, MK_LBUTTON.0 as usize),
+                    (WM_LBUTTONUP, 0),
+                ],
+            );
+        }
+
+        #[cfg(debug_assertions)]
+        fn post(&self, at: (f64, f64), messages: &[(u32, usize)]) {
+            use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+            use windows::Win32::Graphics::Gdi::MapWindowPoints;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CWP_SKIPINVISIBLE, ChildWindowFromPointEx, PostMessageW,
+            };
+            let parent = self.shared.parent;
+            // SAFETY: the window manager's calls, on the window's thread.
+            unsafe {
+                let dpi = GetDpiForWindow(parent);
+                let scale = match dpi {
+                    0 => 1.,
+                    dpi => f64::from(dpi) / 96.,
+                };
+                let rect = self.shared.rect.get();
+                let mut point = POINT {
+                    x: ((rect.x + at.0) * scale).round() as i32,
+                    y: ((rect.y + at.1) * scale).round() as i32,
+                };
+                // The deepest window under the point: the engine's own,
+                // in its process, under the view's.
+                let mut window = parent;
+                loop {
+                    let child = ChildWindowFromPointEx(window, point, CWP_SKIPINVISIBLE);
+                    if child.is_invalid() || child == window {
+                        break;
+                    }
+                    let mut points = [point];
+                    MapWindowPoints(Some(window), Some(child), &mut points);
+                    point = points[0];
+                    window = child;
+                }
+                let spot = ((point.y as u32 & 0xffff) << 16) | (point.x as u32 & 0xffff);
+                for (message, keys) in messages {
+                    let _ =
+                        PostMessageW(Some(window), *message, WPARAM(*keys), LPARAM(spot as isize));
+                }
+            }
+        }
+
+        /// Writes what the view draws to `path` as a PNG, and says whether
+        /// it did: the proof's picture.
+        #[cfg(debug_assertions)]
+        pub fn snapshot(&self, path: &std::path::Path, done: impl Fn(bool) + 'static) {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+            use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+            use windows::Win32::System::Com::{STGM_CREATE, STGM_WRITE};
+            use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+            let Some(view) = self.shared.view.borrow().clone() else {
+                done(false);
+                return;
+            };
+            // SAFETY: the shell's call, for a file of our own.
+            let stream = unsafe {
+                SHCreateStreamOnFileEx(
+                    &HSTRING::from(path.as_os_str()),
+                    (STGM_CREATE | STGM_WRITE).0,
+                    FILE_ATTRIBUTE_NORMAL.0,
+                    true,
+                    None,
+                )
+            };
+            let Ok(stream) = stream else {
+                done(false);
+                return;
+            };
+            let done = Rc::new(done);
+            let answered = done.clone();
+            let kept = stream.clone();
+            let handler =
+                webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                    drop(kept);
+                    answered(result.is_ok());
+                    Ok(())
+                }));
+            // SAFETY: the view's call, on its thread.
+            let asked = unsafe {
+                view.CapturePreview(
+                    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                    &stream,
+                    &handler,
+                )
+            };
+            if asked.is_err() {
+                done(false);
+            }
+        }
+    }
+
+    impl Drop for WebView {
+        fn drop(&mut self) {
+            self.shared.gone.set(true);
+            self.shared.view.borrow_mut().take();
+            if let Some(controller) = self.shared.controller.borrow_mut().take() {
+                // SAFETY: the controller's call, on the thread that made it.
+                let _ = unsafe { controller.Close() };
+            }
+        }
+    }
+
+    /// Asks the environment for the view's controller: InPrivate, in a
+    /// profile of its own (belt 3), over the window.
+    fn controller_for(
+        environment: &ICoreWebView2Environment,
+        shared: Rc<Shared>,
+        cage: Cage,
+        document: Rc<Vec<u8>>,
+        tell: async_channel::Sender<(Instant, Event)>,
+        events: async_channel::Receiver<(Instant, Event)>,
+    ) -> Result<(), String> {
+        let said = |err: windows::core::Error| err.message().to_string();
+        let environment10: ICoreWebView2Environment10 = environment
+            .cast()
+            .map_err(|_| "this WebView2 has no private profile".to_string())?;
+        // SAFETY: the environment's calls, on the thread it answered on.
+        let options =
+            unsafe { environment10.CreateCoreWebView2ControllerOptions() }.map_err(said)?;
+        unsafe {
+            options.SetIsInPrivateModeEnabled(true).map_err(said)?;
+            options
+                .SetProfileName(&HSTRING::from(profile_name()))
+                .map_err(said)?;
+        }
+        let environment = environment.clone();
+        let parent = shared.parent;
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |result, controller| {
+                let controller = match (result, controller) {
+                    (Ok(()), Some(controller)) => controller,
+                    (result, _) => {
+                        let why = result
+                            .err()
+                            .map(|e| e.message().to_string())
+                            .unwrap_or_default();
+                        send_event(
+                            &tell,
+                            &events,
+                            Event::Failed(format!("WebView2 made no view: {why}")),
+                        );
+                        return Ok(());
+                    }
+                };
+                if shared.gone.get() {
+                    // SAFETY: the controller's call, on its thread.
+                    let _ = unsafe { controller.Close() };
+                    return Ok(());
+                }
+                match caged(
+                    &environment,
+                    &controller,
+                    cage,
+                    document.clone(),
+                    &tell,
+                    &events,
+                ) {
+                    Ok(view) => {
+                        *shared.controller.borrow_mut() = Some(controller);
+                        *shared.view.borrow_mut() = Some(view.clone());
+                        shared.place();
+                        // The one load, once the cage stands.
+                        // SAFETY: the view's call, on its thread.
+                        if let Err(err) = unsafe { view.Navigate(&HSTRING::from(PAGE_URL)) } {
+                            send_event(&tell, &events, Event::Failed(err.message().to_string()));
+                        }
+                    }
+                    Err(why) => {
+                        // SAFETY: as above.
+                        let _ = unsafe { controller.Close() };
+                        send_event(&tell, &events, Event::Failed(why));
+                    }
+                }
+                Ok(())
+            },
+        ));
+        // SAFETY: the environment's call; the handler holds what it needs.
+        unsafe { environment10.CreateCoreWebView2ControllerWithOptions(parent, &options, &handler) }
+            .map_err(said)
+    }
+
+    /// Sets the cage on a view WebView2 has made, before anything loads: an
+    /// `Err` where a belt could not be set, and then nothing loads.
+    fn caged(
+        environment: &ICoreWebView2Environment,
+        controller: &ICoreWebView2Controller,
+        cage: Cage,
+        document: Rc<Vec<u8>>,
+        tell: &async_channel::Sender<(Instant, Event)>,
+        events: &async_channel::Receiver<(Instant, Event)>,
+    ) -> Result<ICoreWebView2, String> {
+        let said = |err: windows::core::Error| err.message().to_string();
+        let mut token = 0i64;
+        // SAFETY: the calls of a controller and view WebView2 just made, on
+        // the thread it made them on, before the view loads anything.
+        unsafe {
+            let view = controller.CoreWebView2().map_err(said)?;
+            // Belt 2: no bridge. No web message, no host object, nothing
+            // the page could call into the app with; and no tools, menus,
+            // keys or dialogs of the browser's own over footplate's window.
+            let settings = view.Settings().map_err(said)?;
+            settings.SetIsWebMessageEnabled(false).map_err(said)?;
+            settings.SetAreHostObjectsAllowed(false).map_err(said)?;
+            settings.SetAreDevToolsEnabled(false).map_err(said)?;
+            settings
+                .SetAreDefaultContextMenusEnabled(false)
+                .map_err(said)?;
+            settings
+                .SetAreDefaultScriptDialogsEnabled(false)
+                .map_err(said)?;
+            settings.SetIsStatusBarEnabled(false).map_err(said)?;
+            settings.SetIsZoomControlEnabled(false).map_err(said)?;
+            settings.SetIsBuiltInErrorPageEnabled(false).map_err(said)?;
+            let three: ICoreWebView2Settings3 = settings.cast().map_err(said)?;
+            three
+                .SetAreBrowserAcceleratorKeysEnabled(false)
+                .map_err(said)?;
+            let four: ICoreWebView2Settings4 = settings.cast().map_err(said)?;
+            four.SetIsPasswordAutosaveEnabled(false).map_err(said)?;
+            four.SetIsGeneralAutofillEnabled(false).map_err(said)?;
+            let five: ICoreWebView2Settings5 = settings.cast().map_err(said)?;
+            five.SetIsPinchZoomEnabled(false).map_err(said)?;
+            let six: ICoreWebView2Settings6 = settings.cast().map_err(said)?;
+            six.SetIsSwipeNavigationEnabled(false).map_err(said)?;
+            // SmartScreen asks Microsoft's servers about addresses; the page
+            // loads none.
+            let eight: ICoreWebView2Settings8 = settings.cast().map_err(said)?;
+            eight.SetIsReputationCheckingRequired(false).map_err(said)?;
+            // No file of the person's dropped into the page.
+            let controller4: ICoreWebView2Controller4 = controller.cast().map_err(said)?;
+            controller4.SetAllowExternalDrop(false).map_err(said)?;
+
+            // Belts 1 and 4: every request the view makes is answered here,
+            // by `answer`: the document at the page's address with the
+            // cage's headers, anything else 404 with no body. No load goes
+            // to the network; WebView2 serves the scheme no other way.
+            view.AddWebResourceRequestedFilter(
+                &HSTRING::from("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            )
+            .map_err(said)?;
+            let environment = environment.clone();
+            view.add_WebResourceRequested(
+                &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
+                    let request = args.Request()?;
+                    let mut uri = PWSTR::null();
+                    request.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let said = answer(&cage, &uri, &document);
+                    let body = SHCreateMemStream(Some(said.body));
+                    let response = environment.CreateWebResourceResponse(
+                        body.as_ref(),
+                        i32::from(said.status),
+                        &HSTRING::from(reason(said.status)),
+                        &HSTRING::from(header_block(&said.headers)),
+                    )?;
+                    args.SetResponse(&response)
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+
+            // Belt 6: the navigation rule, as the Mac's delegate has it.
+            let loaded = Rc::new(Cell::new(false));
+            let navigation = cage.navigation;
+            let (told, heard) = (tell.clone(), events.clone());
+            view.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    match navigation(&uri, !loaded.get()) {
+                        Navigation::Load => loaded.set(true),
+                        Navigation::Ask => {
+                            send_event(&told, &heard, Event::Asked(uri));
+                            args.SetCancel(true)?;
+                        }
+                        Navigation::Refuse => args.SetCancel(true)?,
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            // A frame of the page goes nowhere: the policy has none, and
+            // none asks the person.
+            view.add_FrameNavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetCancel(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            // Belt 7: no window of the page's. Handled with none given, so
+            // `window.open` hands back null.
+            view.add_NewWindowRequested(
+                &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetHandled(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            // Belt 8: no camera, microphone, place, notification or other
+            // permission; no screen captured.
+            view.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            if let Ok(view27) = view.cast::<ICoreWebView2_27>() {
+                view27
+                    .add_ScreenCaptureStarting(
+                        &ScreenCaptureStartingEventHandler::create(Box::new(|_, args| {
+                            if let Some(args) = args {
+                                args.SetCancel(true)?;
+                            }
+                            Ok(())
+                        })),
+                        &mut token,
+                    )
+                    .map_err(said)?;
+            }
+            // Belt 9: no download.
+            let view4: ICoreWebView2_4 = view.cast().map_err(said)?;
+            view4
+                .add_DownloadStarting(
+                    &DownloadStartingEventHandler::create(Box::new(|_, args| {
+                        if let Some(args) = args {
+                            args.SetCancel(true)?;
+                            args.SetHandled(true)?;
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )
+                .map_err(said)?;
+            // Never the system's opener: an app's scheme is not launched.
+            let view18: ICoreWebView2_18 = view.cast().map_err(said)?;
+            view18
+                .add_LaunchingExternalUriScheme(
+                    &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
+                        if let Some(args) = args {
+                            args.SetCancel(true)?;
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )
+                .map_err(said)?;
+            // The page's process ended (a page that ran away, a crash).
+            let (told, heard) = (tell.clone(), events.clone());
+            view.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut kind = Default::default();
+                        args.ProcessFailedKind(&mut kind)?;
+                        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                        {
+                            send_event(&told, &heard, Event::Stopped);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            Ok(view)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,7 +1795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_drawn_only_on_a_proved_pair_of_macos_and_webkit() {
+    fn a_page_is_drawn_only_on_an_exact_proved_engine_version() {
         let proved = [
             Proved {
                 macos: "26.5.1",
@@ -996,6 +1837,35 @@ mod tests {
             assert!(web_view_allowed(p.macos, p.webkit));
             assert!(!p.macos.is_empty() && !p.webkit.is_empty() && !p.bead.is_empty());
         }
+        // No runtime has been proved: the list is empty, and it allows none.
+        assert!(PROVED_WEBVIEW2.is_empty());
+        for runtime in ["143.0.3650.80", "131.0.2903.70", "1", ""] {
+            assert!(!webview2_allowed(runtime), "{runtime}");
+            assert!(!runtime_allowed_in(&[], runtime), "{runtime}");
+        }
+        let proved = [ProvedRuntime {
+            webview2: "143.0.3650.80",
+            bead: "footplate-xxxx",
+            stun_datagrams: 0,
+            link_connections: 0,
+        }];
+        for (runtime, drawn) in [
+            ("143.0.3650.80", true),
+            // Edge's next patch, the one before, the same major alone.
+            ("143.0.3650.81", false),
+            ("143.0.3650.79", false),
+            ("143.0.3650", false),
+            ("143", false),
+            ("143.0.3650.80.1", false),
+            (" 143.0.3650.80", false),
+            ("", false),
+        ] {
+            assert_eq!(runtime_allowed_in(&proved, runtime), drawn, "{runtime}");
+        }
+        for p in PROVED_WEBVIEW2 {
+            assert!(webview2_allowed(p.webview2));
+            assert!(!p.webview2.is_empty() && !p.bead.is_empty());
+        }
     }
 
     #[test]
@@ -1003,6 +1873,10 @@ mod tests {
         assert_eq!(
             proved_line("26.5.1", "21623.2.7.11.6", "footplate-rcay", 6, 2),
             r#"    Proved { macos: "26.5.1", webkit: "21623.2.7.11.6", bead: "footplate-rcay", stun_datagrams: 6, link_connections: 2 },"#
+        );
+        assert_eq!(
+            proved_runtime_line("143.0.3650.80", "footplate-q369", 0, 3),
+            r#"    ProvedRuntime { webview2: "143.0.3650.80", bead: "footplate-q369", stun_datagrams: 0, link_connections: 3 },"#
         );
     }
 
@@ -1093,6 +1967,74 @@ mod tests {
             ])
         );
         assert_eq!(Cage::PAGE.rules, PAGE_RULES);
+    }
+
+    /// WebView2's own pieces of the cage, which only Windows calls: the
+    /// browser's arguments, where its files go, how an answer's headers
+    /// and a script's text pass, and where a rectangle stands in pixels.
+    #[test]
+    fn webview2_is_started_and_answered_as_the_cage_says() {
+        // The dead proxy at the port given, no UDP past it, and none of the
+        // engine's own network.
+        let args = browser_arguments(4242);
+        let words: Vec<&str> = args.split(' ').collect();
+        assert_eq!(
+            words,
+            [
+                "--proxy-server=http://127.0.0.1:4242",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--disable-background-networking",
+                "--disable-component-update",
+            ]
+        );
+        let temp = std::path::Path::new("/tmp");
+        assert_eq!(
+            user_data_folder(
+                Some(std::ffi::OsStr::new("/home/jo/AppData/Local")),
+                temp,
+                42
+            ),
+            std::path::Path::new("/home/jo/AppData/Local")
+                .join("footplate")
+                .join("WebView2")
+                .join("process-42")
+        );
+        for none in [None, Some(std::ffi::OsStr::new(""))] {
+            assert_eq!(
+                user_data_folder(none, temp, 42),
+                temp.join("footplate-WebView2").join("process-42")
+            );
+        }
+        assert_ne!(
+            user_data_folder(None, temp, 42),
+            user_data_folder(None, temp, 43)
+        );
+        // The headers as one block, a line each, the cage's first.
+        let said = answer(&Cage::PAGE, PAGE_URL, b"<p>hi</p>");
+        let block = header_block(&said.headers);
+        assert!(block.starts_with(&format!(
+            "Content-Security-Policy: {SCRIPTED_POLICY}\r\nConnection-Allowlist: (response-origin)\r\n"
+        )));
+        assert!(block.ends_with("Content-Type: text/html; charset=utf-8\r\n"));
+        assert_eq!(block.matches("\r\n").count(), said.headers.len());
+        assert_eq!(header_block(&[]), "");
+        assert_eq!((reason(200), reason(404)), ("OK", "Not Found"));
+        // A script's text, and nothing for what is not text.
+        assert_eq!(script_text(r#""function""#).as_deref(), Some("function"));
+        assert_eq!(script_text(r#""{\"x\":1}""#).as_deref(), Some(r#"{"x":1}"#));
+        for not_text in ["null", "1", "{}", "", "undefined"] {
+            assert_eq!(script_text(not_text), None, "{not_text}");
+        }
+        // Points to pixels, rounded, at the window's scale.
+        let rect = Rect {
+            x: 10.,
+            y: 20.5,
+            width: 300.,
+            height: 200.25,
+        };
+        assert_eq!(pixels(rect, 1.), (10, 21, 310, 221));
+        assert_eq!(pixels(rect, 1.5), (15, 31, 465, 331));
+        assert_eq!(pixels(rect, 2.), (20, 41, 620, 442));
     }
 
     #[test]

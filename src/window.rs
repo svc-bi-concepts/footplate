@@ -8643,7 +8643,7 @@ yardr.dev
             a_yard_of_jo(&yard);
             yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
             let held: Rc<dyn Fn() -> pages::Engine> =
-                Rc::new(|| pages::Engine::Held("20622.1.3".to_string()));
+                Rc::new(|| pages::Engine::Held(pages::Held::WebKit("20622.1.3".to_string())));
             let (view, cx) = pages_drawn_by(&yard, held, &mut held_back_test);
             wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
             assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()));
@@ -9239,12 +9239,113 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(5));
     }
 
-    /// On a Mac whose WebKit build is not proved, the pane is as before,
-    /// with the sentence that says why over Open for the yard's operator;
-    /// a window not the operator's has no browser way to the page, and its
-    /// pane says so in Open's place.
+    /// A held-back page keeps Open with the sentence naming the unproved
+    /// engine for the yard's operator, or says why in Open's place for a
+    /// window that is not the operator's. Only an exact listed WebView2
+    /// runtime draws the page; footplate's list is empty.
     #[gpui::test]
-    fn a_mac_held_back_says_why_and_a_reader_has_no_browser_way(cx: &mut TestAppContext) {
+    fn a_page_draws_only_on_a_proved_engine_and_says_why_elsewhere(cx: &mut TestAppContext) {
+        let held: Rc<dyn Fn() -> pages::Engine> =
+            Rc::new(|| pages::Engine::Held(pages::Held::WebKit("20622.1.3".to_string())));
+        held_back_pane(held, cx);
+        assert!(
+            pages::held_back(&pages::Held::WebKit("20622.1.3".into())).starts_with(
+                "This Mac's WebKit (20622.1.3) has not yet been checked to keep a page off the network, so the page opens in your browser."
+            )
+        );
+        assert!(
+            pages::no_fallback(&pages::Held::WebKit("20622.1.3".into()))
+                .contains("only the yard's operator can open a page in a browser")
+        );
+
+        let listed = [crate::webview::ProvedRuntime {
+            webview2: "143.0.3650.80",
+            bead: "footplate-test",
+            stun_datagrams: 0,
+            link_connections: 0,
+        }];
+        // A listed runtime: the view, as on a proved Mac.
+        {
+            let mut test = cx.clone();
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            let page = fetch::sha256(PAGE_HTML);
+            let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+            yard.blob(&page, PAGE_HTML);
+            yard.blob(&image, &png());
+            yard.answer("Pages", &page_rows());
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "pg-new",
+                &page_bead(&page, &image, &file, &[]),
+            );
+            let (proved, seen) = proved_web();
+            let draws = match proved() {
+                pages::Engine::Proved(draws) => draws,
+                _ => unreachable!(),
+            };
+            let web: Rc<dyn Fn() -> pages::Engine> = Rc::new(move || {
+                pages::windows_engine(Some("143.0.3650.80"), &listed, draws.clone())
+            });
+            let (view, cx) = pages_drawn_by(&yard, web, &mut test);
+            wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+            assert_eq!(seen.made.borrow().as_slice(), [PAGE_HTML.to_vec()]);
+            assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Pages);
+            assert!(!drawn(cx, &format!("page held back {page}")));
+        }
+        // An unlisted runtime, beside the listed one, and none at all.
+        for runtime in [Some("143.0.3650.81"), None] {
+            let (proved, _) = proved_web();
+            let draws = match proved() {
+                pages::Engine::Proved(draws) => draws,
+                _ => unreachable!(),
+            };
+            let engine = pages::windows_engine(runtime, &listed, draws);
+            let held = match &engine {
+                pages::Engine::Held(held) => held.clone(),
+                _ => panic!("{runtime:?} drew the page"),
+            };
+            assert_eq!(
+                held,
+                match runtime {
+                    Some(v) => pages::Held::WebView2(v.into()),
+                    None => pages::Held::NoWebView2,
+                }
+            );
+            held_back_pane(Rc::new(move || engine.clone()), cx);
+        }
+        // The list footplate carries allows no runtime.
+        let (proved, _) = proved_web();
+        let pages::Engine::Proved(draws) = proved() else {
+            unreachable!()
+        };
+        assert!(matches!(
+            pages::windows_engine(
+                Some("143.0.3650.80"),
+                crate::webview::PROVED_WEBVIEW2,
+                draws
+            ),
+            pages::Engine::Held(pages::Held::WebView2(_))
+        ));
+        assert_eq!(
+            pages::held_back(&pages::Held::WebView2("143.0.3650.81".into())),
+            "This computer's WebView2 (143.0.3650.81) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it."
+        );
+        assert_eq!(
+            pages::held_back(&pages::Held::NoWebView2),
+            "This computer has no Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in your browser."
+        );
+        assert_eq!(
+            pages::no_fallback(&pages::Held::NoWebView2),
+            "This computer has no Microsoft Edge WebView2 Runtime to draw a page in, and only the yard's operator can open a page in a browser, so it cannot be shown here."
+        );
+    }
+
+    /// The pane where the web view is held back by `web`, for the yard's
+    /// operator and for a window that is not: the sentence over Open, or in
+    /// its place.
+    fn held_back_pane(web: Rc<dyn Fn() -> pages::Engine>, cx: &mut TestAppContext) {
         for operator in ["jo", "mckean"] {
             let mut test = cx.clone();
             let yard = Yard::start();
@@ -9263,9 +9364,7 @@ yardr.dev
                 "pg-new",
                 &page_bead(&page, &image, &file, &[]),
             );
-            let held: Rc<dyn Fn() -> pages::Engine> =
-                Rc::new(|| pages::Engine::Held("20622.1.3".to_string()));
-            let (view, cx) = pages_drawn_by(&yard, held, &mut test);
+            let (view, cx) = pages_drawn_by(&yard, web.clone(), &mut test);
             wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
             assert_eq!(
                 view.read_with(cx, |v, _| v.keys_view()),
@@ -9287,13 +9386,6 @@ yardr.dev
                 }
             }
         }
-        assert!(pages::held_back("20622.1.3").starts_with(
-            "This Mac's WebKit (20622.1.3) has not yet been checked to keep a page off the network, so the page opens in your browser."
-        ));
-        assert!(
-            pages::no_fallback("20622.1.3")
-                .contains("only the yard's operator can open a page in a browser")
-        );
     }
 
     #[gpui::test]

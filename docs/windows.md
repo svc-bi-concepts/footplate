@@ -47,6 +47,15 @@ unless that says otherwise. In WSL2:
 then, in footplate, "add a yard at an address" with that address and the
 code it printed.
 
+**A kept page.** The Pages sheet opens a page in the browser, with a sentence
+over Open that says why: footplate can draw a page in the Microsoft Edge
+WebView2 Runtime, held to the same cage as on a Mac, but only on a runtime
+version the page cage's proof has passed on, and none has been yet (the list,
+`PROVED_WEBVIEW2` in `src/webview.rs`, is empty). Where the computer has no
+WebView2 Runtime the sentence says so; footplate installs none. The proof is
+`scripts/test-page-cage.sh` in Git Bash, and [Building](building.md#the-page-cages-proof)
+says how it runs and where its line goes.
+
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a
 system offers none, and a stage file's save or a repository flow's copy asks

@@ -1339,16 +1339,26 @@ nothing else, hands the address to the browser. Where WebKit ends the page
 (one that ran away, or a crash), "The page stopped." stands in its place with
 **Reload** (`r`), which draws it again.
 
+On Windows the same pane draws the page in the Microsoft Edge WebView2
+Runtime, held to the same cage, but only on a runtime whose full version is on
+a list of its own that the proof was run on. That list is empty: no runtime
+has been proved yet, so on Windows the page opens in the browser, as below.
+
 ### Open in the browser
 
 On Linux, on Windows, and on a Mac whose WebKit build is not on the list, the
 pane is as the rest of this section says, and Open hands the page to the
 browser. On such a Mac a sentence over Open says so: "This Mac's WebKit
 (<build>) has not yet been checked to keep a page off the network, so the page
-opens in your browser. A footplate update may add it.". A window that is not
-the yard's operator's has no way to the page in a browser there, so its
-sentence says that the page cannot be shown here until a footplate update
-adds that build, and no Open stands.
+opens in your browser. A footplate update may add it.". On Windows the
+sentence names the WebView2 runtime ("This computer's WebView2 (<version>) has
+not yet been checked…"), or, where the computer has none, says "This computer
+has no Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in
+your browser.": footplate installs none. A window that is not the yard's
+operator's has no way to the page in a browser there, so its sentence says
+that the page cannot be shown here until a footplate update adds that build or
+runtime (or, with no runtime, that it cannot be shown here), and no Open
+stands.
 
 Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
 and only where the view acts as you: the window reads the view's `/health`

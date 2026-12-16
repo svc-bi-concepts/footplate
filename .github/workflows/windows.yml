@@ -12,6 +12,17 @@ name: windows
 
 on:
   workflow_dispatch:
+    inputs:
+      # The page cage's proof (scripts/test-page-cage.sh) on the runner's
+      # WebView2, after the tests: off unless asked, so a release's run
+      # does not wait on it. What it says is kept with the run whether it
+      # passes or not, and it never fails the run: a pass here is no proof
+      # of a person's runtime, and adds no line to PROVED_WEBVIEW2 by
+      # itself (docs/windows.md).
+      page_cage:
+        description: Run the page cage's proof on the runner's WebView2
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +62,33 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      # Which WebView2 runtime the runner has, as Edge's updater records it,
+      # whatever the proof below comes to.
+      - name: WebView2 runtime
+        if: ${{ !cancelled() && inputs.page_cage }}
+        continue-on-error: true
+        run: |
+          reg query 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' //v pv || echo "no WebView2 runtime recorded for the machine"
+
+      # The debug build above is the one the proof runs, whatever the tests
+      # came to; its output and the web view's picture are kept as the run's
+      # page-cage artifact.
+      - name: Page cage
+        if: ${{ !cancelled() && inputs.page_cage }}
+        continue-on-error: true
+        run: |
+          mkdir -p page-cage
+          sh scripts/test-page-cage.sh "$PWD/page-cage/page-cage.png" 2>&1 | tee page-cage/output.txt
+          exit "${PIPESTATUS[0]}"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && inputs.page_cage }}
+        with:
+          name: page-cage
+          path: page-cage
+          retention-days: 30
+          if-no-files-found: warn
 
   # The Windows zip a release carries. It is built when a release asks for
   # it, or by hand, and never on a push.

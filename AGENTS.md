@@ -493,7 +493,9 @@ The window, its state and the yard:
     `bead_url`, its comments (`comments`: notes with none) and the note box,
     a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
     (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
-    `webview::PROVED_WEBKIT`, `engine_here`), `page_drawn` draws the version's
+    `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`,
+    which is empty, by `windows_engine`, a plain function a test gives its
+    list; `engine_here`), `page_drawn` draws the version's
     page in the web view (design footplate-yk75, 3.5): the head
     (`PAGE_HEAD`, the versions as buttons, as many as `head_versions` fits,
     "older…" past them), the line of an address the page asked to open
@@ -1093,7 +1095,12 @@ Platform surface:
   `answer` (the document at `yardr-page://page/`, anything else 404),
   `ask_ready` (an asked address takes a press after `ASK_HOLD`), and
   `PROVED_WEBKIT` with `web_view_allowed(macos, webkit)`, an exact match of
-  both. Behind `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
+  both; `PROVED_WEBVIEW2` (empty) with `webview2_allowed(runtime)`, an exact
+  match of the WebView2 runtime's full version, and `proved_runtime_line`;
+  and WebView2's pieces (`browser_arguments`: the dead proxy, WebRTC's UDP
+  only through it, no background network; `user_data_folder`,
+  `header_block`, `reason`, `pixels`, `script_text`). Behind
+  `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
   a subview of a raw AppKit handle at a `Rect` in window points (`place`,
   `hide`), with the nine belts (the headers on a real `NSHTTPURLResponse`
   from the `Scheme` handler; no script message handler or user script; a
@@ -1107,8 +1114,17 @@ Platform surface:
   global: the Pages pane holds it (`pages.rs`), and `keys_back` and
   `events` are what it asks of it besides `place` and `hide`. A debug build adds what the
   proof needs (`evaluate`, `hover_at`, `click_at`, `snapshot`,
-  `window_number`, `proxy`).
-- `src/cage_proof.rs` (debug builds on a Mac only): the page cage's proof,
+  `window_number`, `proxy`). Behind `cfg(windows)`, the same `WebView`
+  over WebView2 (webview2-com, its loader linked statically, so no DLL
+  ships): a controller over the window's `HWND` made in an InPrivate profile
+  of its own, `yardr-page` registered as a scheme and every request answered
+  by `answer` through `WebResourceRequested`, web messages, host objects,
+  dev tools, menus, accelerators, autofill and reputation checks off,
+  `NavigationStarting` by the navigation rule, frames' navigations, new
+  windows, downloads, external schemes and screen capture refused,
+  permissions denied, the dead proxy one loopback port for the process;
+  `this_runtime` reads the runtime's version (None where there is none).
+- `src/cage_proof.rs` (debug builds on a Mac or Windows): the page cage's proof,
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
   script-test.html) drawn in `WebView` in a plain gpui window at a
@@ -1121,8 +1137,11 @@ Platform surface:
   passes on every row held and every count zero but the two accepted
   residues (`Residue`: the STUN datagrams and a link's activation's
   connections, recorded and no gate) and prints the line for
-  `PROVED_WEBKIT` with both counts; it shoots the window, or the web view's own picture where
-  the screen cannot be shot.
+  `PROVED_WEBKIT` or `PROVED_WEBVIEW2` with both counts (`Engine` is which);
+  it shoots the window, or the web view's own picture where the screen
+  cannot be shot (on Windows, always that picture). The `windows` job of
+  `.github/workflows/windows.yml` runs it where a run asks (`page_cage`),
+  keeping its output, and never fails on it.
 - `src/log.rs`: what footplate says on stderr, kept as well in a file in the
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain

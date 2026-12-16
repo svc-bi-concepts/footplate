@@ -20,8 +20,8 @@
 mod ansi;
 mod api;
 // The page cage's proof (scripts/test-page-cage.sh), a debug build's on a
-// Mac alone.
-#[cfg(all(debug_assertions, target_os = "macos"))]
+// Mac or on Windows, where the web view is.
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
 mod cage_proof;
 // The voice session's microphone and speaker, behind cfg: the window's
 // button plugs them into the session next, so until it lands only the
@@ -167,9 +167,10 @@ fn main() {
         println!("{}", version_line());
         return;
     }
-    // In a debug build on a Mac, the page cage's proof runs instead of the
-    // window where FOOTPLATE_PAGE_CAGE asks for it, and ends the program.
-    #[cfg(all(debug_assertions, target_os = "macos"))]
+    // In a debug build on a Mac or on Windows, the page cage's proof runs
+    // instead of the window where FOOTPLATE_PAGE_CAGE asks for it, and ends
+    // the program.
+    #[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
     cage_proof::run_if_asked();
     let env = yard::Env::read();
     // In a debug build only, a screenshot state starts a fake yard of its

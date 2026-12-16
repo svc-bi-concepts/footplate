@@ -148,21 +148,70 @@ pub(crate) fn head_versions(pane: f32, rem: f32, count: usize, open: bool) -> (u
         .unwrap_or((most.min(1), count > 1))
 }
 
-/// The sentence over Open on a Mac whose WebKit build is not proved, for
-/// the yard's operator: the page goes to the browser, as before.
-pub(crate) fn held_back(build: &str) -> String {
-    format!(
-        "This Mac's WebKit ({build}) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it."
-    )
+/// What keeps a page out of the web view on this machine, as the pane's
+/// sentence names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// A Mac whose WebKit build (named) is not proved.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    WebKit(String),
+    /// Windows whose WebView2 runtime (its version) is not proved.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    WebView2(String),
+    /// Windows with no WebView2 runtime: footplate installs none.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    NoWebView2,
 }
 
-/// The sentence in Open's place on such a Mac for a window that is not
-/// the operator's: the yard gives a page's browser address to its operator
-/// alone, so nothing here shows the page until that build is proved.
-pub(crate) fn no_fallback(build: &str) -> String {
-    format!(
-        "This Mac's WebKit ({build}) has not yet been checked to keep a page off the network, and only the yard's operator can open a page in a browser, so it cannot be shown here until a footplate update adds it."
-    )
+impl Held {
+    /// What the sentence says of this machine's web view.
+    fn words(&self) -> String {
+        match self {
+            Held::WebKit(build) => format!(
+                "This Mac's WebKit ({build}) has not yet been checked to keep a page off the network"
+            ),
+            Held::WebView2(runtime) => format!(
+                "This computer's WebView2 ({runtime}) has not yet been checked to keep a page off the network"
+            ),
+            Held::NoWebView2 => {
+                "This computer has no Microsoft Edge WebView2 Runtime to draw a page in".into()
+            }
+        }
+    }
+
+    /// Whether a footplate update can lift it: not where there is no
+    /// runtime, which footplate does not install.
+    fn update_may(&self) -> bool {
+        !matches!(self, Held::NoWebView2)
+    }
+}
+
+/// The sentence over Open where the web view is held back, for the yard's
+/// operator: the page goes to the browser, as before.
+pub(crate) fn held_back(held: &Held) -> String {
+    match held.update_may() {
+        true => format!(
+            "{}, so the page opens in your browser. A footplate update may add it.",
+            held.words()
+        ),
+        false => format!("{}, so the page opens in your browser.", held.words()),
+    }
+}
+
+/// The sentence in Open's place there for a window that is not the
+/// operator's: the yard gives a page's browser address to its operator
+/// alone, so nothing here shows the page until the web view is proved.
+pub(crate) fn no_fallback(held: &Held) -> String {
+    match held.update_may() {
+        true => format!(
+            "{}, and only the yard's operator can open a page in a browser, so it cannot be shown here until a footplate update adds it.",
+            held.words()
+        ),
+        false => format!(
+            "{}, and only the yard's operator can open a page in a browser, so it cannot be shown here.",
+            held.words()
+        ),
+    }
 }
 
 /// The fold of the version's words and files in the foot: what it holds.
@@ -197,41 +246,76 @@ pub type Draws = Rc<dyn Fn(&mut Window, Rect, Vec<u8>) -> Result<Box<dyn Drawn>,
 pub enum Engine {
     /// The system's web view, proved to hold the cage: made by this.
     Proved(Draws),
-    /// A Mac whose WebKit build (named) is not proved: the page goes to
-    /// the browser, as where there is none.
-    Held(String),
-    /// No web view here: Linux and Windows.
-    #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+    /// A web view not proved, or none on a system that has one: the page
+    /// goes to the browser, as where there is none, under a sentence.
+    Held(Held),
+    /// No web view here: Linux.
+    #[cfg_attr(all(any(target_os = "macos", windows), not(test)), allow(dead_code))]
     None,
 }
 
+/// What Windows draws with: its WebView2 runtime's version (None where it
+/// has none) against `proved`, and where that holds the view `draws` makes.
+/// A plain function, so that a test gives the list.
+#[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
+pub fn windows_engine(
+    runtime: Option<&str>,
+    proved: &[crate::webview::ProvedRuntime],
+    draws: Draws,
+) -> Engine {
+    match runtime {
+        None => Engine::Held(Held::NoWebView2),
+        Some(runtime) if crate::webview::runtime_allowed_in(proved, runtime) => {
+            Engine::Proved(draws)
+        }
+        Some(runtime) => Engine::Held(Held::WebView2(runtime.to_string())),
+    }
+}
+
 /// This machine's: on a Mac its macOS and WebKit build against
-/// `PROVED_WEBKIT`, elsewhere none.
+/// `PROVED_WEBKIT`, on Windows its WebView2 runtime against
+/// `PROVED_WEBVIEW2`, elsewhere none.
 #[cfg_attr(test, allow(dead_code))]
 pub fn engine_here() -> Engine {
     #[cfg(target_os = "macos")]
     {
-        use raw_window_handle::HasWindowHandle as _;
         let (macos, webkit) = crate::webview::this_mac();
         match crate::webview::web_view_allowed(&macos, &webkit) {
-            true => Engine::Proved(Rc::new(|window, rect, document| {
-                let handle = window.window_handle().map_err(|err| err.to_string())?;
-                let view = crate::webview::WebView::new(
-                    handle.as_raw(),
-                    rect,
-                    crate::webview::Cage::PAGE,
-                    document,
-                )?;
-                Ok(Box::new(view) as Box<dyn Drawn>)
-            })),
-            false => Engine::Held(webkit),
+            true => Engine::Proved(system_draws()),
+            false => Engine::Held(Held::WebKit(webkit)),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let runtime = crate::webview::this_runtime();
+        windows_engine(
+            runtime.as_deref(),
+            crate::webview::PROVED_WEBVIEW2,
+            system_draws(),
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     Engine::None
 }
 
-#[cfg(target_os = "macos")]
+/// The system's web view over the window, under the kept page's cage.
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(test, allow(dead_code))]
+fn system_draws() -> Draws {
+    use raw_window_handle::HasWindowHandle as _;
+    Rc::new(|window, rect, document| {
+        let handle = window.window_handle().map_err(|err| err.to_string())?;
+        let view = crate::webview::WebView::new(
+            handle.as_raw(),
+            rect,
+            crate::webview::Cage::PAGE,
+            document,
+        )?;
+        Ok(Box::new(view) as Box<dyn Drawn>)
+    })
+}
+
+#[cfg(any(target_os = "macos", windows))]
 impl Drawn for crate::webview::WebView {
     fn place(&self, rect: Rect) {
         crate::webview::WebView::place(self, rect)
@@ -1863,7 +1947,7 @@ impl Footplate {
     ) -> Div {
         let hash = file.hash.clone();
         let build = match engine {
-            Engine::Held(build) if host.is_none() => Some(build.as_str()),
+            Engine::Held(held) if host.is_none() => Some(held),
             _ => None,
         };
         let operator = self.model.as_ref().is_some_and(Model::is_operator);

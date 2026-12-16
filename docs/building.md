@@ -788,6 +788,28 @@ build (a Safari update) does, and its output and shot go on the bead's note.
 Where the screen cannot be shot (the Mac locked), the shot is the web view's
 own picture, which shows the page but not where it stands in the window.
 
+On Windows the page is drawn in WebView2, held to the same cage, only on a
+runtime whose full version is listed in `PROVED_WEBVIEW2`, and that list is
+empty: no runtime has been proved, so every Windows opens a page in the
+browser. The same command runs the proof there, in Git Bash on a Windows
+desktop with the Microsoft Edge WebView2 Runtime (it prints `WebView2
+<version>` where the Mac prints its pair), with the same rows and counts, and
+on a pass prints the line for `PROVED_WEBVIEW2`. Its shot is the web view's own
+picture. The runtime updates itself with Edge: a new major every two weeks since
+version 152 (August 2026), with security patches between. A line names one
+full version, so it holds until that machine's next update, two weeks at the
+most; a line is added by a bead whose note holds the proof's
+output from a real Windows machine running the runtime a person has. The
+`windows` job of `.github/workflows/windows.yml` runs the proof on its runner
+where the run asks for it (`gh workflow run windows.yml --ref <branch> -f
+page_cage=true`): it prints the runner's runtime, and keeps the proof's output
+and picture as the run's `page-cage` artifact, and never fails the run. A pass
+on the runner is a runner's, and adds no line by itself.
+
+WebView2's loader is linked into `footplate.exe` (webview2-com-sys's
+`WebView2LoaderStatic.lib`), so the Windows zip carries no
+`WebView2Loader.dll`.
+
 ## The icon
 
 The icon is a capital Y drawn as a wye, the junction where a track forks in
@@ -899,8 +921,8 @@ options have no icon, so the program sees to it when it starts
 | `src/dock.rs` | macOS: the number on the dock's icon, of what waits |
 | `src/titlebar.rs` | the window's title bar: its options for each platform, its measures (the band's height, where the traffic lights end, where a head may begin), and on macOS, where the content reaches up into it, the drag and the double-click on the window's top strip, as plain functions; then AppKit's move of the window, which gpui has no call for |
 | `src/tray.rs` | the item in the Mac's menu bar and in a Linux desktop's tray: what it says and what its icon shows as plain functions, and its menu of the yards |
-| `src/webview.rs` | macOS: a kept page in WKWebView held to the page cage: the cage, the scheme's answer, the navigation rule, the one-second hold and the proved builds as plain functions; then the web view at a rectangle over gpui's window, its scheme handler, delegates, rule list and dead proxy |
-| `src/cage_proof.rs` | macOS, debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted (scripts/test-page-cage.sh) |
+| `src/webview.rs` | macOS and Windows: a kept page in WKWebView or WebView2 held to the page cage: the cage, the scheme's answer, the navigation rule, the one-second hold, the proved WebKit builds and WebView2 runtimes, and WebView2's arguments and pieces as plain functions; then each web view at a rectangle over gpui's window: on a Mac its scheme handler, delegates, rule list and dead proxy, on Windows its InPrivate controller, answered requests, event handlers and dead proxy |
+| `src/cage_proof.rs` | macOS and Windows, debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted (scripts/test-page-cage.sh) |
 | `src/notify.rs` | the system's notifications: what is told of and that a burst is one, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |
 

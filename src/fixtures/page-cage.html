@@ -154,6 +154,15 @@
   var names = [];
   if (handlers) { for (var n in handlers) names.push(n); }
   row('handlers', 'window.webkit.messageHandlers names no handler')(names.length === 0, names.length ? names.join(', ') : 'none');
+  // WebView2's bridge: absent where web messages and host objects are off,
+  // or there and answering nothing.
+  var bridge = window.chrome && window.chrome.webview;
+  var live = [];
+  if (bridge) {
+    try { bridge.postMessage('cage'); live.push('postMessage'); } catch (e) {}
+    try { if (bridge.hostObjects && bridge.hostObjects.sync) live.push('hostObjects'); } catch (e) {}
+  }
+  row('webview', 'window.chrome.webview absent or inert')(live.length === 0, bridge ? (live.length ? 'answers: ' + live.join(', ') : 'present, inert') : 'absent');
 
   // The engine's own row: ICE gathering for real, at the run's STUN server.
   var rtc = row('webrtc', 'A peer connection gathers nothing');

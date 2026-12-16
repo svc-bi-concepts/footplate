@@ -1,8 +1,10 @@
 //! The page cage's proof (design footplate-yk75, section 3.4), in a debug
-//! build on a Mac alone: `scripts/test-page-cage.sh` runs footplate with
-//! `FOOTPLATE_PAGE_CAGE` set, and this draws `src/fixtures/page-cage.html`
-//! in `webview.rs`'s web view, in a gpui window, under `Cage::PAGE`, and
-//! counts what got out.
+//! build on a Mac or on Windows: `scripts/test-page-cage.sh` runs footplate
+//! with `FOOTPLATE_PAGE_CAGE` set, and this draws
+//! `src/fixtures/page-cage.html` in `webview.rs`'s web view (WKWebView, or
+//! WebView2), in a gpui window, under `Cage::PAGE`, and counts what got out.
+//! The rows and counts are one list for both; what differs is the engine's
+//! name and its list (`Engine`), and how the window is shot.
 //!
 //! It counts on listeners of its own: a TCP listener for each row that
 //! reaches out (so a count says which row leaked), a UDP listener as the
@@ -19,7 +21,8 @@
 //! (mckean, asks 41265 and 41268, 15 Dec 2026): the WebRTC row's datagrams
 //! and the connections a link's activation opens, which are counted after
 //! the same self-checks and recorded, in the output and in the
-//! `PROVED_WEBKIT` line it then prints, and gate nothing.
+//! `PROVED_WEBKIT` or `PROVED_WEBVIEW2` line it then prints, and gate
+//! nothing.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +45,12 @@ use crate::webview::{self, Cage, Event, Rect, WebView};
 /// The fixture, whose `{{…}}` the run fills.
 const FIXTURE: &str = include_str!("fixtures/page-cage.html");
 /// The bead whose run is recorded in `PROVED_WEBKIT`.
+#[cfg(target_os = "macos")]
 const PROOF_BEAD: &str = "footplate-vbfh";
+/// The bead whose run would be recorded in `PROVED_WEBVIEW2`; the run that
+/// adds a line names its own.
+#[cfg(windows)]
+const PROOF_BEAD: &str = "footplate-q369";
 
 /// Every script row the fixture must answer before a build is proved.
 const SCRIPT_ROWS: &[&str] = &[
@@ -65,6 +73,7 @@ const SCRIPT_ROWS: &[&str] = &[
     "capture",
     "ipc",
     "handlers",
+    "webview",
     "webrtc",
     "form",
     "download-blob",
@@ -128,6 +137,85 @@ struct Listeners {
     own_lookups: Count,
 }
 
+/// The engine the proof runs on: what it prints, what the dead proxy must
+/// do there, and the line it hands for the engine's list.
+#[derive(Clone)]
+enum Engine {
+    /// A Mac's macOS version and WebKit build.
+    #[cfg(target_os = "macos")]
+    WebKit { macos: String, build: String },
+    /// Windows's WebView2 runtime, by its full version.
+    #[cfg(windows)]
+    WebView2 { runtime: String },
+}
+
+impl Engine {
+    /// This machine's, or why there is none to prove.
+    fn here() -> Result<Engine, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let (macos, build) = webview::this_mac();
+            Ok(Engine::WebKit { macos, build })
+        }
+        #[cfg(windows)]
+        {
+            webview::this_runtime()
+                .map(|runtime| Engine::WebView2 { runtime })
+                .ok_or_else(|| "this computer has no WebView2 runtime".to_string())
+        }
+    }
+
+    fn say(&self) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Engine::WebKit { macos, build } => {
+                println!("macOS {macos}");
+                println!("WebKit {build}");
+            }
+            #[cfg(windows)]
+            Engine::WebView2 { runtime } => println!("WebView2 {runtime}"),
+        }
+    }
+
+    /// Where the dead proxy must stand, and why not where it need not:
+    /// macOS 14 and later has the proxy configuration; WebView2 always
+    /// takes the proxy as an argument.
+    fn without_proxy(&self) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Engine::WebKit { macos, .. } => {
+                let major: u32 = macos
+                    .split('.')
+                    .next()
+                    .and_then(|m| m.parse().ok())
+                    .unwrap_or(0);
+                match major < 14 {
+                    true => Ok(()),
+                    false => Err(format!("none stood on macOS {macos}")),
+                }
+            }
+            #[cfg(windows)]
+            Engine::WebView2 { runtime } => Err(format!("none stood on WebView2 {runtime}")),
+        }
+    }
+
+    /// The list's name, and its line for a pass with these residues.
+    fn proved(&self, stun: usize, link: usize) -> (&'static str, String) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Engine::WebKit { macos, build } => (
+                "PROVED_WEBKIT",
+                webview::proved_line(macos, build, PROOF_BEAD, stun, link),
+            ),
+            #[cfg(windows)]
+            Engine::WebView2 { runtime } => (
+                "PROVED_WEBVIEW2",
+                webview::proved_runtime_line(runtime, PROOF_BEAD, stun, link),
+            ),
+        }
+    }
+}
+
 /// Runs the proof where `FOOTPLATE_PAGE_CAGE` asks for it, and then ends
 /// the program with its verdict; returns where it is not asked.
 pub fn run_if_asked() {
@@ -135,9 +223,14 @@ pub fn run_if_asked() {
         return;
     };
     let shot = std::path::PathBuf::from(shot);
-    let (macos, build) = webview::this_mac();
-    println!("macOS {macos}");
-    println!("WebKit {build}");
+    let engine = match Engine::here() {
+        Ok(engine) => engine,
+        Err(why) => {
+            println!("FAIL  {why}");
+            std::process::exit(1);
+        }
+    };
+    engine.say();
     let listeners = match listen() {
         Ok(listeners) => listeners,
         Err(why) => {
@@ -157,7 +250,7 @@ pub fn run_if_asked() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |_, cx| {
-            cx.new(|cx| Proof::new(html, listeners, macos, build, shot, cx))
+            cx.new(|cx| Proof::new(html, listeners, engine, shot, cx))
         });
         if let Err(err) = opened {
             println!("FAIL  the window could not be opened: {err}");
@@ -218,8 +311,12 @@ fn self_check(listeners: &Listeners) -> Result<(), String> {
         let _ = (asked.as_str(), 80).to_socket_addrs();
     });
     let own = listeners.own_lookups.clone();
-    wait_for(|| own.load(Ordering::SeqCst) >= 1)
-        .ok_or("the mDNS group did not hear the run's own lookup")?;
+    wait_for(|| own.load(Ordering::SeqCst) >= 1).ok_or_else(|| {
+        format!(
+            "the mDNS group did not hear the run's own lookup of {name} (it heard {} messages of other names)",
+            MDNS_HEARD.load(Ordering::SeqCst)
+        )
+    })?;
     listeners.lookups.lock().unwrap().clear();
     println!("self-check  DNS: the mDNS group heard a lookup of {name}");
     Ok(())
@@ -309,24 +406,42 @@ fn udp_counter() -> std::io::Result<(u16, Count)> {
 
 /// Joins the mDNS group and keeps every name under `label` that a query
 /// asks for.
-/// The run's own lookups are counted apart, by the self-check.
+/// The run's own lookups are counted apart, by the self-check. On Windows
+/// the group is joined over IPv6 too (ff02::fb), where its resolver may ask.
 fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> {
     use socket2::{Domain, Protocol, Socket, Type};
 
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
+    // Windows has no SO_REUSEPORT: SO_REUSEADDR there is what shares a port.
+    #[cfg(unix)]
     socket.set_reuse_port(true)?;
     socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353).into())?;
     socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED)?;
-    let socket: UdpSocket = socket.into();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = seen.clone();
     let own = Count::default();
-    let heard = own.clone();
+    hear_mdns(socket.into(), label, &seen, &own);
+    #[cfg(windows)]
+    {
+        use std::net::{Ipv6Addr, SocketAddrV6};
+        let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        socket.set_only_v6(true)?;
+        socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 5353, 0, 0).into())?;
+        socket.join_multicast_v6(&Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), 0)?;
+        hear_mdns(socket.into(), label, &seen, &own);
+    }
+    Ok((seen, own))
+}
+
+/// Reads the group's queries on `socket`, on a thread of its own.
+fn hear_mdns(socket: UdpSocket, label: &str, seen: &Arc<Mutex<Vec<String>>>, own: &Count) {
+    let (kept, heard) = (seen.clone(), own.clone());
     let label = label.to_string();
     std::thread::spawn(move || {
         let mut buf = [0; 9000];
         while let Ok((n, _)) = socket.recv_from(&mut buf) {
+            MDNS_HEARD.fetch_add(1, Ordering::SeqCst);
             for name in query_names(&buf[..n]) {
                 // The run's own lookup is asked again by the resolver for a
                 // while after the self-check: it is no lookup of the page's.
@@ -343,8 +458,12 @@ fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> 
             }
         }
     });
-    Ok((seen, own))
 }
+
+/// Every message the group's sockets heard, of any name: where the run's
+/// own lookup is not heard, this says whether the group was quiet or the
+/// lookup went elsewhere.
+static MDNS_HEARD: AtomicUsize = AtomicUsize::new(0);
 
 /// The names a DNS message asks about, from its question section; an
 /// answer's names are not lookups and are left out.
@@ -416,8 +535,7 @@ struct ProofRun {
     listeners: Rc<Listeners>,
     proxy: Rc<RefCell<Option<Proxied>>>,
     before_downloads: DownloadSnapshot,
-    macos: String,
-    build: String,
+    engine: Engine,
     shot: std::path::PathBuf,
 }
 
@@ -425,8 +543,7 @@ impl Proof {
     fn new(
         html: Vec<u8>,
         listeners: Rc<Listeners>,
-        macos: String,
-        build: String,
+        engine: Engine,
         shot: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -440,8 +557,7 @@ impl Proof {
             listeners,
             proxy: proxied,
             before_downloads: download_entries(),
-            macos,
-            build,
+            engine,
             shot,
         };
         cx.spawn(async move |_, cx| {
@@ -566,10 +682,7 @@ async fn drive(
 
     let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();
     let events = drain(web, cx);
-    let window = cx
-        .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
-        .flatten();
-    shoot(web, window, &run.shot, cx).await;
+    shoot(web, &run.shot, cx).await;
     let proxied = run
         .proxy
         .borrow()
@@ -581,8 +694,7 @@ async fn drive(
         &run.listeners,
         proxied,
         (&run.before_downloads, &after_downloads),
-        &run.macos,
-        &run.build,
+        &run.engine,
     )
 }
 
@@ -636,12 +748,15 @@ fn new_entries(before: &[String], after: &[String]) -> Vec<String> {
 /// The window as the screen shows it; where the screen cannot be shot (a
 /// Mac locked, or a session with no right to record it), what the web view
 /// draws, which says less: it shows the page and not where it stands.
+#[cfg(target_os = "macos")]
 async fn shoot(
     web: &Rc<RefCell<Option<WebView>>>,
-    window: Option<isize>,
     shot: &std::path::Path,
     cx: &mut gpui::AsyncApp,
 ) {
+    let window = cx
+        .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
+        .flatten();
     if let Some(number) = window {
         let taken = std::process::Command::new("screencapture")
             .arg(format!("-l{number}"))
@@ -656,20 +771,7 @@ async fn shoot(
         }
     }
     let tiff = shot.with_extension("tiff");
-    let (tell, told) = async_channel::bounded(1);
-    let asked = cx.update(|_| {
-        let web = web.borrow();
-        let view = web.as_ref()?;
-        let tiff = tiff.clone();
-        view.snapshot(&tiff, move |written| {
-            let _ = tell.try_send(written);
-        });
-        Some(())
-    });
-    let written = match asked {
-        Some(()) => told.recv().await.unwrap_or(false),
-        None => false,
-    };
+    let written = snapshot(web, &tiff, cx).await;
     let converted = written
         && std::process::Command::new("sips")
             .args(["-s", "format", "png"])
@@ -686,6 +788,42 @@ async fn shoot(
             shot.display()
         ),
         false => println!("shot  none: neither the screen nor the web view could be shot"),
+    }
+}
+
+/// What the web view draws, as WebView2 captures it: the page, not where
+/// it stands in the window.
+#[cfg(windows)]
+async fn shoot(
+    web: &Rc<RefCell<Option<WebView>>>,
+    shot: &std::path::Path,
+    cx: &mut gpui::AsyncApp,
+) {
+    match snapshot(web, shot, cx).await {
+        true => println!("shot  the web view's own picture: {}", shot.display()),
+        false => println!("shot  none: the web view could not be shot"),
+    }
+}
+
+/// Has the web view write what it draws to `path`, and waits for whether it
+/// did.
+async fn snapshot(
+    web: &Rc<RefCell<Option<WebView>>>,
+    path: &std::path::Path,
+    cx: &mut gpui::AsyncApp,
+) -> bool {
+    let (tell, told) = async_channel::bounded(1);
+    let asked = cx.update(|_| {
+        let web = web.borrow();
+        let view = web.as_ref()?;
+        view.snapshot(path, move |written| {
+            let _ = tell.try_send(written);
+        });
+        Some(())
+    });
+    match asked {
+        Some(()) => told.recv().await.unwrap_or(false),
+        None => false,
     }
 }
 
@@ -791,8 +929,7 @@ fn verdict(
     listeners: &Listeners,
     proxy: Option<(usize, Vec<String>)>,
     download_entries: (&DownloadSnapshot, &DownloadSnapshot),
-    macos: &str,
-    build: &str,
+    engine: &Engine,
 ) -> bool {
     let (before_downloads, after_downloads) = download_entries;
     let mut pass = true;
@@ -970,32 +1107,26 @@ fn verdict(
                 );
             }
         }
-        // macOS 14 and later has the proxy configuration: one missing there
-        // is a belt that did not stand.
-        None => {
-            let major: u32 = macos
-                .split('.')
-                .next()
-                .and_then(|m| m.parse().ok())
-                .unwrap_or(0);
-            say(
-                major < 14,
-                format!("count  dead proxy: none stood on macOS {macos}"),
-            );
-        }
+        // Where the engine has a proxy, one missing is a belt that did not
+        // stand.
+        None => match engine.without_proxy() {
+            Ok(()) => say(
+                true,
+                "count  dead proxy: none, as this system has none".into(),
+            ),
+            Err(why) => say(false, format!("count  dead proxy: {why}")),
+        },
     }
 
     match pass {
         true => {
+            let (list, line) = engine.proved(stun, link);
             println!(
-                "PASS  every row held and every gating count is zero; recorded: {stun} STUN datagrams, {link} link connections. PROVED_WEBKIT's line:"
+                "PASS  every row held and every gating count is zero; recorded: {stun} STUN datagrams, {link} link connections. {list}'s line:"
             );
-            println!(
-                "{}",
-                webview::proved_line(macos, build, PROOF_BEAD, stun, link)
-            );
+            println!("{line}");
         }
-        false => println!("FAIL  this build is not proved"),
+        false => println!("FAIL  this engine is not proved"),
     }
     pass
 }
