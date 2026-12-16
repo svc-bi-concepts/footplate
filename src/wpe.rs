@@ -94,16 +94,342 @@ pub const PROVED_WPE: &[ProvedWpe] = &[
 ];
 
 /// Whether a page is drawn on the build of `hash`: an exact match against
-/// `proved`. No hash is no build, and matches nothing. The list is a
-/// parameter, so that a second source (a pass kept on this machine) can
-/// stand beside the compiled one.
-pub fn wpe_allowed(proved: &[ProvedWpe], hash: Option<&str>) -> bool {
-    hash.is_some_and(|hash| !hash.is_empty() && proved.iter().any(|p| p.build == hash))
+/// the compiled list `proved`, or against a pass this machine's own proof
+/// kept (`kept`) under the proof that runs now (`proof`, `proof_hash`). No
+/// hash is no build, and matches nothing; a kept pass of another proof
+/// matches nothing either, so a footplate whose proof changed proves again.
+pub fn wpe_allowed(proved: &[ProvedWpe], kept: &[Kept], proof: &str, hash: Option<&str>) -> bool {
+    hash.is_some_and(|hash| {
+        !hash.is_empty()
+            && (proved.iter().any(|p| p.build == hash)
+                || kept
+                    .iter()
+                    .any(|k| k.build == hash && !proof.is_empty() && k.proof == proof))
+    })
+}
+
+/// The fixture the Linux proof draws, and the layout check it compiles:
+/// both part of what a kept pass was proved by (`proof_hash`).
+pub(crate) const PROOF_FIXTURE: &str = include_str!("fixtures/page-cage.html");
+pub(crate) const LAYOUT_CHECK: &str = include_str!("../scripts/page-layout.c");
+
+/// The proof's own code and the cage's: a change to a rule, a count or a
+/// belt proves again, as a change to the fixture does.
+const PROOF_CODE: [&str; 5] = [
+    include_str!("cage_proof.rs"),
+    include_str!("cage_proof/linux.rs"),
+    include_str!("netns.rs"),
+    include_str!("wpe.rs"),
+    include_str!("webview.rs"),
+];
+
+/// What a kept pass was proved by: a SHA-256 over the fixture, the layout
+/// check, the proof's code and the cage's and footplate's version, each hashed apart as
+/// `build_hash` hashes files. A footplate with new rows or a new version
+/// names another proof, and its kept passes of the old match nothing.
+pub fn proof_hash_of(fixture: &str, layout: &str, code: &[&str], version: &str) -> String {
+    let mut whole = Sha256::new();
+    for part in [fixture, layout].into_iter().chain(code.iter().copied()) {
+        whole.update(Sha256::digest(part.as_bytes()));
+    }
+    whole.update(Sha256::digest(version.as_bytes()));
+    hex(&whole.finalize())
+}
+
+/// This footplate's proof, by `proof_hash_of`, made once a run.
+pub fn proof_hash() -> String {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        proof_hash_of(
+            PROOF_FIXTURE,
+            LAYOUT_CHECK,
+            &PROOF_CODE,
+            env!("CARGO_PKG_VERSION"),
+        )
+    })
+    .clone()
+}
+
+/// A pass of the Linux proof that this machine ran itself and kept (the
+/// file `KEPT_FILE`), beside the compiled `PROVED_WPE`: what a
+/// `ProvedWpe` line keeps, with the proof it passed and the day, and no
+/// bead. A cache, not a wall: a page cannot write it, having no file access
+/// in the cage, but anything already running as the person could.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// `build_hash` of the build's files.
+    pub build: String,
+    /// `proof_hash` of the proof that passed.
+    pub proof: String,
+    /// The day it passed, `YYYY-MM-DD`, for a person to read.
+    pub date: String,
+    pub link_connections: u32,
+    pub link_proxy_connects: u32,
+    /// The system and the package versions, as the proof read them.
+    pub label: String,
+}
+
+/// The kept passes' file, in footplate's folder of the person's state
+/// (where the log is: `$XDG_STATE_HOME/footplate`, else
+/// `~/.local/state/footplate`).
+pub const KEPT_FILE: &str = "proved-wpe";
+
+/// What a kept line starts with: the file's format, so that a later one is
+/// not misread as this.
+const KEPT_FORMAT: &str = "wpe1";
+
+/// Whether `text` is a SHA-256 as `hex` writes one.
+fn is_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `text` is a day as `YYYY-MM-DD`.
+fn is_day(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(at, c)| at == 4 || at == 7 || c.is_ascii_digit())
+}
+
+/// A kept pass as one line of the file, tab-separated, with no newline.
+/// The label's tabs and line breaks, which a package manager does not
+/// write, are spaces.
+pub fn kept_line(kept: &Kept) -> String {
+    let label: String = kept
+        .label
+        .chars()
+        .map(|c| match c.is_control() {
+            true => ' ',
+            false => c,
+        })
+        .collect();
+    format!(
+        "{KEPT_FORMAT}\t{}\t{}\t{}\t{}\t{}\t{label}",
+        kept.build, kept.proof, kept.date, kept.link_connections, kept.link_proxy_connects
+    )
+}
+
+/// A line of the file as a kept pass: None for any line that does not
+/// parse whole, which then never counts as a pass.
+pub fn kept_parse(line: &str) -> Option<Kept> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [format, build, proof, date, link, proxy, label] = fields.as_slice() else {
+        return None;
+    };
+    let digits = |text: &str| -> Option<u32> {
+        (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| text.parse().ok())
+            .flatten()
+    };
+    (*format == KEPT_FORMAT
+        && is_hash(build)
+        && is_hash(proof)
+        && is_day(date)
+        && !label.trim().is_empty()
+        && !label.chars().any(char::is_control))
+    .then_some(())?;
+    Some(Kept {
+        build: build.to_string(),
+        proof: proof.to_string(),
+        date: date.to_string(),
+        link_connections: digits(link)?,
+        link_proxy_connects: digits(proxy)?,
+        label: label.to_string(),
+    })
+}
+
+/// Every line of the file's `text` that parses, in its order.
+pub fn kept_read(text: &str) -> Vec<Kept> {
+    text.lines().filter_map(kept_parse).collect()
+}
+
+/// The passes kept in `folder`'s file; none where it cannot be read.
+pub fn kept_in(folder: &Path) -> Vec<Kept> {
+    std::fs::read_to_string(folder.join(KEPT_FILE))
+        .map(|text| kept_read(&text))
+        .unwrap_or_default()
+}
+
+/// Keeps `kept` in `folder`'s file, after a pass alone: the lines that
+/// parse stay, but for one of the same build and proof, which this takes
+/// the place of, and a line that does not parse goes. Written whole to a
+/// file beside it and moved over it, so that a reader sees the file before
+/// or after and never half of it.
+pub fn keep(folder: &Path, kept: &Kept) -> std::io::Result<()> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(folder)?;
+    let mut lines: Vec<Kept> = kept_in(folder)
+        .into_iter()
+        .filter(|k| !(k.build == kept.build && k.proof == kept.proof))
+        .collect();
+    lines.push(kept.clone());
+    let text: String = lines.iter().map(|k| kept_line(k) + "\n").collect();
+    let beside = folder.join(format!(".{KEPT_FILE}.{}", std::process::id()));
+    let written = (|| {
+        // The person's alone, whatever the umask: whoever can write it can
+        // grant a build a pass.
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        let mut file = open.open(&beside)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&beside, folder.join(KEPT_FILE))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
+/// What a person's state folder of footplate is, where the log and the
+/// kept passes are: the log's folder.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn state_folder() -> Option<PathBuf> {
+    crate::log::file().and_then(|file| file.parent().map(Path::to_path_buf))
+}
+
+/// What was read of what the proof needs on this system before it is
+/// started: the kernel's switches for a user namespace, the TUN device,
+/// and the compiler and headers of the layout check.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProofRead {
+    /// `/proc/sys/kernel/unprivileged_userns_clone`, where the kernel has
+    /// it (Debian's and Arch's zen patch): `0` refuses a user namespace to
+    /// anyone but root.
+    pub userns_clone: Option<String>,
+    /// `/proc/sys/user/max_user_namespaces`: `0` allows none.
+    pub max_user_namespaces: Option<String>,
+    /// `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` (Ubuntu
+    /// 24.04 and later): `1` gives a program with no profile of its own a
+    /// user namespace with no capabilities in it, where no TUN device can
+    /// be made.
+    pub apparmor_userns: Option<String>,
+    /// `/dev/net/tun`.
+    pub tun: Tun,
+    /// Whether `cc` answers.
+    pub compiler: bool,
+    /// Whether `pkg-config` knows `wpe-platform-2.0`, the headers the
+    /// layout check is compiled against.
+    pub headers: bool,
+}
+
+/// `/dev/net/tun`, as the person can use it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tun {
+    #[default]
+    Missing,
+    /// There, and not both readable and writable by the person (`0600` and
+    /// root's).
+    Closed,
+    Open,
+}
+
+/// Why the proof cannot run on this system, as read before it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    UsernsOff,
+    AppArmorUserns,
+    NoTun,
+    TunClosed,
+    NoCompiler,
+    NoHeaders,
+}
+
+/// What keeps the proof from running, from what was read: the kernel's
+/// switches first, then the device, then the layout check's tools. None
+/// where nothing read does; the run may still fail.
+pub fn proof_blocked(read: &ProofRead) -> Option<Blocked> {
+    let is = |value: &Option<String>, want: &str| value.as_deref().map(str::trim) == Some(want);
+    if is(&read.userns_clone, "0") || is(&read.max_user_namespaces, "0") {
+        return Some(Blocked::UsernsOff);
+    }
+    if is(&read.apparmor_userns, "1") {
+        return Some(Blocked::AppArmorUserns);
+    }
+    match read.tun {
+        Tun::Missing => return Some(Blocked::NoTun),
+        Tun::Closed => return Some(Blocked::TunClosed),
+        Tun::Open => {}
+    }
+    if !read.compiler {
+        return Some(Blocked::NoCompiler);
+    }
+    if !read.headers {
+        return Some(Blocked::NoHeaders);
+    }
+    None
+}
+
+impl Blocked {
+    /// Why, in the words that follow "footplate could not check this
+    /// system's WebKit build (WPE 2.54.6): ".
+    pub fn words(self) -> &'static str {
+        match self {
+            Blocked::UsernsOff => {
+                "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)"
+            }
+            Blocked::AppArmorUserns => {
+                "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)"
+            }
+            Blocked::NoTun => "this system has no /dev/net/tun",
+            Blocked::TunClosed => "/dev/net/tun is not open to you",
+            Blocked::NoCompiler => "the check needs a C compiler (cc), and none answered",
+            Blocked::NoHeaders => {
+                "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them"
+            }
+        }
+    }
+}
+
+/// How a proof footplate ran on this system ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProofEnd {
+    /// It passed, and the pass is kept: read again, it lets the build draw.
+    Passed,
+    /// It could not run here, as read before it started.
+    Blocked(Blocked),
+    /// It ran and did not pass, or ended otherwise: why, in footplate's
+    /// words.
+    Failed(String),
+}
+
+/// What the proof says as its last word on a failure, so that the window
+/// can say why: `why  <line>`.
+pub const PROOF_WHY: &str = "why  ";
+
+/// How a proof run as a child ended, from what became of it: a pass where
+/// it exited 0 in time, else the last `PROOF_WHY` line it said, else how it
+/// ended.
+pub fn proof_ended(run: &ChildRun) -> ProofEnd {
+    if run.passed() {
+        return ProofEnd::Passed;
+    }
+    if run.timed_out {
+        return ProofEnd::Failed("the check ran past its deadline and was stopped".into());
+    }
+    let said = run
+        .tail
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_prefix(PROOF_WHY))
+        .map(|why| why.trim().to_string())
+        .filter(|why| !why.is_empty());
+    ProofEnd::Failed(match (said, run.status, run.signal) {
+        (Some(why), _, _) => why,
+        (None, Some(status), _) => format!("the check ended with exit status {status}"),
+        (None, None, Some(signal)) => format!("the check was ended by signal {signal}"),
+        (None, None, None) => "the check ended with no word".into(),
+    })
 }
 
 /// The line the Linux proof prints for `PROVED_WPE` once it passed, ready
 /// to paste.
-#[cfg_attr(not(all(debug_assertions, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn proved_wpe_line(
     build: &str,
     label: &str,
@@ -871,6 +1197,197 @@ pub fn sandbox_failed() -> bool {
         let _ = line;
         !run.is_ok_and(|run| run.passed())
     })
+}
+
+/// The flag that runs the Linux page cage's proof in place of the window
+/// (`cage_proof`): `footplate --page-proof [--keep <folder>] [<shot.png>]`.
+/// `scripts/test-page-cage-linux.sh` starts it, and so does a run on a
+/// build that is neither on `PROVED_WPE` nor kept (`proof_here`), with
+/// `--keep` naming the folder a pass is kept in.
+pub const PAGE_PROOF: &str = "--page-proof";
+
+/// The flag that prints the sizes and offsets of footplate's copies of
+/// WPE's structs (`page::layout`), for the proof's layout check.
+pub const PAGE_LAYOUT: &str = "--page-layout";
+
+/// How long the proof may take before it counts as failed: it compiles the
+/// layout check, draws the fixture, drives its links and waits for what is
+/// late, about a minute on a laptop.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const PROOF_DEADLINE: Duration = Duration::from_secs(300);
+
+/// How long each preflight tool may take to answer before the proof says
+/// it cannot run. These checks happen before the proof child is started.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const PROOF_TOOL_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Where the proof footplate runs on this system stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Proving {
+    Running,
+    Ended(ProofEnd),
+}
+
+/// What this system has for the proof, read as `proof_blocked` takes it.
+#[cfg(target_os = "linux")]
+pub fn proof_read() -> ProofRead {
+    let sysctl = |path: &str| std::fs::read_to_string(path).ok();
+    let tun = match std::path::Path::new("/dev/net/tun").exists() {
+        false => Tun::Missing,
+        // SAFETY: a C path; access asks with the real ids, which are the
+        // person's.
+        true => match unsafe { libc::access(c"/dev/net/tun".as_ptr(), libc::R_OK | libc::W_OK) } {
+            0 => Tun::Open,
+            _ => Tun::Closed,
+        },
+    };
+    ProofRead {
+        userns_clone: sysctl("/proc/sys/kernel/unprivileged_userns_clone"),
+        max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
+        apparmor_userns: sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
+        tun,
+        compiler: tool_answers(Path::new("cc"), &["--version"], PROOF_TOOL_DEADLINE),
+        headers: tool_answers(
+            Path::new("pkg-config"),
+            &["--exists", "wpe-platform-2.0"],
+            PROOF_TOOL_DEADLINE,
+        ),
+    }
+}
+
+/// Whether a tool answers successfully within `deadline`, in a child that
+/// cannot hold footplate's proof thread open (`run_child`).
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn tool_answers(program: &Path, args: &[&str], deadline: Duration) -> bool {
+    run_child(program, args, deadline).is_ok_and(|run| run.passed())
+}
+
+/// The proof on this system, run once a run: the first call starts it on a
+/// thread of its own (what can block it read first, then `footplate
+/// --page-proof --keep <state folder>` as a child, by `run_child`, with
+/// `PROOF_DEADLINE`), and every call says where it stands. Nothing of a
+/// failure is kept: a later run tries again. The log keeps a line of how it
+/// ended.
+#[cfg(target_os = "linux")]
+pub fn proof_here() -> Proving {
+    use std::sync::Mutex;
+    static STANDS: Mutex<Option<Proving>> = Mutex::new(None);
+    let mut stands = STANDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(stands) = stands.as_ref() {
+        return stands.clone();
+    }
+    *stands = Some(Proving::Running);
+    let started = std::thread::Builder::new()
+        .name("footplate proof".into())
+        .spawn(|| {
+            let ended = prove();
+            let line = match &ended {
+                ProofEnd::Passed => "the page cage's proof passed on this system's WebKit build, and the pass is kept".to_string(),
+                ProofEnd::Blocked(why) => format!("the page cage's proof could not run: {}", why.words()),
+                ProofEnd::Failed(why) => format!("the page cage's proof did not pass: {why}"),
+            };
+            #[cfg(not(test))]
+            crate::log::say(
+                |text| eprintln!("{text}"),
+                crate::log::file().as_deref(),
+                &line,
+            );
+            #[cfg(test)]
+            let _ = line;
+            *STANDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Proving::Ended(ended));
+        });
+    if let Err(err) = started {
+        let ended = Proving::Ended(ProofEnd::Failed(format!("the check did not start: {err}")));
+        *stands = Some(ended.clone());
+        return ended;
+    }
+    Proving::Running
+}
+
+/// As the program starts, on the thread that reads what the system has
+/// (`main`): where a page would draw but for the build not being proved,
+/// the proof is started (`proof_here`), so that it has usually ended before
+/// the Pages sheet asks; where the build passed here before, the log says
+/// so. Nothing where WPE is missing, can draw nothing, or is on the list.
+#[cfg(target_os = "linux")]
+pub fn prove_if_unproved() {
+    let Some(found) = here() else { return };
+    let Some(hash) = found.hash.as_deref() else {
+        return;
+    };
+    if !found.platform || found.sandbox_off || found.inspector {
+        return;
+    }
+    if wpe_allowed(PROVED_WPE, &[], "", Some(hash)) {
+        return;
+    }
+    let folder = state_folder();
+    let proof = proof_hash();
+    let kept = folder.as_deref().map(kept_in).unwrap_or_default();
+    match kept.iter().find(|k| k.build == hash && k.proof == proof) {
+        Some(pass) => {
+            #[cfg(not(test))]
+            crate::log::say(
+                |text| eprintln!("{text}"),
+                crate::log::file().as_deref(),
+                &format!(
+                    "the page cage's proof passed on this WebKit build on {}, kept in {}: no proof runs",
+                    pass.date,
+                    folder.unwrap_or_default().join(KEPT_FILE).display()
+                ),
+            );
+            #[cfg(test)]
+            let _ = pass;
+        }
+        None => {
+            proof_here();
+        }
+    }
+}
+
+/// Runs the proof as a child and says how it ended. A pass counts only
+/// where the child kept it and the file, read again here, lets this build
+/// draw under this proof: the build's hash is the one this process read.
+#[cfg(target_os = "linux")]
+fn prove() -> ProofEnd {
+    if let Some(why) = proof_blocked(&proof_read()) {
+        return ProofEnd::Blocked(why);
+    }
+    let Some(folder) = state_folder() else {
+        return ProofEnd::Failed("there is no folder to keep a pass in (HOME is not set)".into());
+    };
+    let Some(folder_text) = folder.to_str() else {
+        return ProofEnd::Failed(format!(
+            "{} is not a path footplate can pass on",
+            folder.display()
+        ));
+    };
+    let run = std::env::current_exe()
+        .and_then(|exe| run_child(&exe, &[PAGE_PROOF, "--keep", folder_text], PROOF_DEADLINE));
+    let run = match run {
+        Ok(run) => run,
+        Err(err) => return ProofEnd::Failed(format!("the check did not start: {err}")),
+    };
+    #[cfg(not(test))]
+    crate::log::say(
+        |text| eprintln!("{text}"),
+        crate::log::file().as_deref(),
+        &run.line("the page cage's proof"),
+    );
+    match proof_ended(&run) {
+        ProofEnd::Passed => {
+            let hash = here().and_then(|found| found.hash.as_deref());
+            match wpe_allowed(&[], &kept_in(&folder), &proof_hash(), hash) {
+                true => ProofEnd::Passed,
+                false => ProofEnd::Failed(format!(
+                    "the check passed, but {} holds no pass for this build",
+                    folder.join(KEPT_FILE).display()
+                )),
+            }
+        }
+        ended => ended,
+    }
 }
 
 /// What this system has, read once a run: None where WPE is not there.
@@ -2018,14 +2535,11 @@ pub mod page {
 
     /// Belt 9: any download the session starts is cancelled.
     unsafe extern "C" fn on_download_started(_: Ptr, download: Ptr, data: Ptr) {
+        probe::download_started(id_of(data), download);
         #[cfg(debug_assertions)]
-        let kept = {
-            let id = id_of(data);
-            probe::download_started(id, download);
-            probe::breaks().download_kept
-        };
+        let kept = probe::breaks().download_kept;
         #[cfg(not(debug_assertions))]
-        let (kept, _) = (false, data);
+        let kept = false;
         if kept {
             return;
         }
@@ -2505,7 +3019,6 @@ pub mod page {
         Open(u64, Box<Opening>),
         Ask(u64, Ask),
         Close(u64),
-        #[cfg(debug_assertions)]
         Probe(u64, probe::Probe),
     }
 
@@ -2603,7 +3116,6 @@ pub mod page {
                     }
                     Order::Ask(id, order) => ask(api, id, order),
                     Order::Close(id) => close(api, id),
-                    #[cfg(debug_assertions)]
                     Order::Probe(id, asked) => probe::answer(api, id, asked),
                 }
             }
@@ -2684,17 +3196,36 @@ pub mod page {
         }
     }
 
-    /// What a debug build's proof asks of a page view, and the switches that
-    /// take a belt off for a run that must then fail (`scripts/test-page-cage-linux.sh`).
-    /// None of it is in a release build: footplate evaluates no script in a
-    /// page and posts no input of its own there.
-    #[cfg(debug_assertions)]
+    /// What the proof asks of a page view (`cage_proof`), and in a debug
+    /// build the switches that take a belt off for a run that must then
+    /// fail (`scripts/test-page-cage-linux.sh`). Every build carries the
+    /// asks, since footplate runs the proof itself on a build not proved
+    /// (`proof_here`); they are answered only in a process started as the
+    /// proof (`set_proving`), so a window's page thread evaluates no script
+    /// in a page, posts no input of its own there and counts no download.
+    /// The switches are in no release build.
     pub mod probe {
         use super::*;
+        #[cfg(debug_assertions)]
         use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::mpsc::Sender;
 
+        /// Whether this process is the proof's.
+        static PROVING: AtomicBool = AtomicBool::new(false);
+
+        /// Marks this process as the proof's, before any view is opened:
+        /// only then are its asks answered.
+        pub fn set_proving() {
+            PROVING.store(true, Ordering::SeqCst);
+        }
+
+        pub(super) fn proving() -> bool {
+            PROVING.load(Ordering::SeqCst)
+        }
+
         /// Belts a run takes off, to show that the proof fails without them.
+        #[cfg(debug_assertions)]
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct Breaks {
             /// The dead proxy is bound and counted, and not set on the
@@ -2708,6 +3239,7 @@ pub mod page {
             pub download_kept: bool,
         }
 
+        #[cfg(debug_assertions)]
         static BREAKS: Mutex<Breaks> = Mutex::new(Breaks {
             proxy_off: false,
             download_policy_off: false,
@@ -2715,10 +3247,12 @@ pub mod page {
         });
 
         /// Takes the belts `breaks` names off the views opened after.
+        #[cfg(debug_assertions)]
         pub fn set_breaks(breaks: Breaks) {
             *BREAKS.lock().unwrap_or_else(|e| e.into_inner()) = breaks;
         }
 
+        #[cfg(debug_assertions)]
         pub(super) fn breaks() -> Breaks {
             *BREAKS.lock().unwrap_or_else(|e| e.into_inner())
         }
@@ -2748,7 +3282,12 @@ pub mod page {
             DOWNLOADS.with(|d| add(d.borrow_mut().entry(id).or_default()));
         }
 
+        /// Counts a download the view's session started, in the proof's
+        /// process alone.
         pub(super) fn download_started(id: u64, download: Ptr) {
+            if !proving() {
+                return;
+            }
             count(id, |d| d.started += 1);
             if let Ok(api) = api() {
                 // SAFETY: the download of `download-started`, whose two
@@ -2771,6 +3310,7 @@ pub mod page {
         /// Where the `download-policy` break is on, a navigation to a
         /// download's address is handed to WebKit as a download; true where
         /// it was.
+        #[cfg(debug_assertions)]
         pub(super) fn downloaded(decision: Ptr, policy: Policy, url: &str) -> bool {
             let download = breaks().download_policy_off
                 && policy == Policy::Navigation
@@ -2820,6 +3360,7 @@ pub mod page {
                 unsafe extern "C" fn(Ptr, Ptr, *mut *mut GError) -> Ptr,
             jsc_value_to_string: unsafe extern "C" fn(Ptr) -> *mut c_char,
             g_free: unsafe extern "C" fn(Ptr),
+            #[cfg(debug_assertions)]
             webkit_policy_decision_download: unsafe extern "C" fn(Ptr),
         }
 
@@ -2853,6 +3394,7 @@ pub mod page {
                             )?,
                             jsc_value_to_string: take(l, c"jsc_value_to_string")?,
                             g_free: take(l, c"g_free")?,
+                            #[cfg(debug_assertions)]
                             webkit_policy_decision_download: take(
                                 l,
                                 c"webkit_policy_decision_download",
@@ -2863,7 +3405,12 @@ pub mod page {
                 .as_ref()
         }
 
+        /// Answers an ask in the proof's process; elsewhere drops it, and
+        /// its reply with it.
         pub(super) fn answer(api: &Api, id: u64, probe: Probe) {
+            if !proving() {
+                return;
+            }
             let hosted = hosted(id);
             match probe {
                 Probe::Evaluate(script, reply) => {
@@ -3158,12 +3705,12 @@ pub mod page {
         0
     }
 
-    /// A debug build's `footplate --page-layout`: the sizes and offsets of
-    /// footplate's copies of GObject's and WPE's structs, and GObject's own
-    /// sizes of WPE's types, one per line, in the order and words
+    /// `footplate --page-layout`: the sizes and offsets of footplate's
+    /// copies of GObject's and WPE's structs, and GObject's own sizes of
+    /// WPE's types, one per line, in the order and words
     /// `scripts/page-layout.c` prints them from the installed headers. The
-    /// Linux proof's script compares the two, and fails where they differ.
-    #[cfg(debug_assertions)]
+    /// Linux proof compares the two (`cage_proof`), and fails where they
+    /// differ.
     pub fn layout() -> Result<String, String> {
         use std::mem::{offset_of, size_of};
         let api = api()?;
@@ -3379,7 +3926,7 @@ mod tests {
             link_connections: 1,
             link_proxy_connects: 1,
         }];
-        assert!(wpe_allowed(&listed, Some(build)));
+        assert!(wpe_allowed(&listed, &[], "", Some(build)));
         // One digit off, at either end or in the middle, is another build.
         let off = |at: usize| {
             let mut digits = build.as_bytes().to_vec();
@@ -3387,7 +3934,7 @@ mod tests {
             String::from_utf8(digits).unwrap()
         };
         for at in [0, 31, 63] {
-            assert!(!wpe_allowed(&listed, Some(&off(at))), "digit {at}");
+            assert!(!wpe_allowed(&listed, &[], "", Some(&off(at))), "digit {at}");
         }
         let upper = build.to_uppercase();
         for hash in [
@@ -3397,13 +3944,319 @@ mod tests {
             Some(""),
             None,
         ] {
-            assert!(!wpe_allowed(&listed, hash), "{hash:?}");
+            assert!(!wpe_allowed(&listed, &[], "", hash), "{hash:?}");
         }
-        assert!(!wpe_allowed(&[], Some(build)));
+        assert!(!wpe_allowed(&[], &[], "", Some(build)));
         for proved in PROVED_WPE {
             assert_eq!(proved.build.len(), 64, "{proved:?}");
-            assert!(wpe_allowed(PROVED_WPE, Some(proved.build)));
+            assert!(wpe_allowed(PROVED_WPE, &[], "", Some(proved.build)));
         }
+
+        // Beside the seed, a pass this machine kept: its build under the
+        // proof that runs now, and no other build or proof.
+        let proof = proof_hash();
+        let other = "1".repeat(64);
+        let kept = [kept_pass(&other, &proof)];
+        assert!(wpe_allowed(&listed, &kept, &proof, Some(&other)));
+        assert!(wpe_allowed(&[], &kept, &proof, Some(&other)));
+        assert!(wpe_allowed(&listed, &kept, &proof, Some(build)));
+        assert!(wpe_allowed(
+            PROVED_WPE,
+            &kept,
+            &proof,
+            Some(PROVED_WPE[0].build)
+        ));
+        assert!(!wpe_allowed(&listed, &kept, &proof, Some(&off(5))));
+        assert!(!wpe_allowed(&listed, &kept, &"2".repeat(64), Some(&other)));
+        assert!(!wpe_allowed(&listed, &kept, "", Some(&other)));
+        assert!(!wpe_allowed(&listed, &kept, &proof, None));
+        assert!(!wpe_allowed(&listed, &kept, &proof, Some("")));
+    }
+
+    fn kept_pass(build: &str, proof: &str) -> Kept {
+        Kept {
+            build: build.to_string(),
+            proof: proof.to_string(),
+            date: "2026-12-16".into(),
+            link_connections: 0,
+            link_proxy_connects: 5,
+            label: "arch x86_64: wpewebkit 2.54.6-1, libsoup3 3.8.2-1".into(),
+        }
+    }
+
+    #[test]
+    fn a_pass_is_kept_and_read_back_and_nothing_else_counts() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = folder.path().join("footplate");
+        let proof = proof_hash();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        assert_eq!(kept_in(&state), vec![]);
+        keep(&state, &kept_pass(&a, &proof)).unwrap();
+        assert_eq!(kept_in(&state), vec![kept_pass(&a, &proof)]);
+        assert!(wpe_allowed(&[], &kept_in(&state), &proof, Some(&a)));
+        // Another build, or this build under another proof, is not kept.
+        assert!(!wpe_allowed(&[], &kept_in(&state), &proof, Some(&b)));
+        let older = "c".repeat(64);
+        assert!(!wpe_allowed(&[], &kept_in(&state), &older, Some(&a)));
+
+        // A second pass joins the first; the same build and proof again
+        // takes its place; nothing is left beside the file.
+        keep(&state, &kept_pass(&b, &proof)).unwrap();
+        let mut again = kept_pass(&a, &proof);
+        again.date = "2026-12-17".into();
+        keep(&state, &again).unwrap();
+        assert_eq!(kept_in(&state), vec![kept_pass(&b, &proof), again.clone()]);
+        let names: Vec<_> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from(KEPT_FILE)]);
+        // The person's alone, whatever the umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(state.join(KEPT_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // A broken line matches nothing, and the next pass drops it.
+        let file = state.join(KEPT_FILE);
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        let broken = kept_line(&kept_pass(&"d".repeat(64), &proof)).replace("\t5\t", "\tfive\t");
+        text.push_str(&broken);
+        text.push('\n');
+        std::fs::write(&file, &text).unwrap();
+        assert!(!wpe_allowed(
+            &[],
+            &kept_in(&state),
+            &proof,
+            Some(&"d".repeat(64))
+        ));
+        keep(&state, &kept_pass(&b, &proof)).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("five"));
+    }
+
+    #[test]
+    fn a_kept_line_parses_whole_or_not_at_all() {
+        let proof = "e".repeat(64);
+        let pass = kept_pass(&"f".repeat(64), &proof);
+        let line = kept_line(&pass);
+        assert_eq!(
+            line,
+            format!(
+                "wpe1\t{}\t{proof}\t2026-12-16\t0\t5\tarch x86_64: wpewebkit 2.54.6-1, libsoup3 3.8.2-1",
+                "f".repeat(64)
+            )
+        );
+        assert_eq!(kept_parse(&line), Some(pass.clone()));
+        // A label's tab or line break would split it: each is a space.
+        let mut tabbed = pass.clone();
+        tabbed.label = "arch\tx86_64\n".into();
+        assert_eq!(
+            kept_parse(&kept_line(&tabbed)).unwrap().label,
+            "arch x86_64 "
+        );
+        let field = |at: usize, to: &str| {
+            let mut fields: Vec<String> = line.split('\t').map(str::to_string).collect();
+            fields[at] = to.to_string();
+            fields.join("\t")
+        };
+        for broken in [
+            String::new(),
+            "wpe1".into(),
+            field(0, "wpe2"),
+            field(1, &"F".repeat(64)),
+            field(1, &"f".repeat(63)),
+            field(1, &format!("{}g", "f".repeat(63))),
+            field(2, ""),
+            field(3, "2026-12-1"),
+            field(3, "2026/12/16"),
+            field(3, "yesterday!"),
+            field(4, "-1"),
+            field(4, ""),
+            field(5, "4294967296"),
+            field(5, "+5"),
+            field(6, ""),
+            field(6, "   "),
+            format!("{line}\textra"),
+            line.replacen('\t', " ", 1),
+            line[..line.len() - 3].to_string() + "\u{7}",
+        ] {
+            assert_eq!(kept_parse(&broken), None, "{broken:?}");
+        }
+        assert_eq!(
+            kept_read(&format!("garbage\n{line}\n\n{}\n", field(0, "x"))),
+            vec![pass]
+        );
+    }
+
+    #[test]
+    fn a_proof_is_named_by_every_part_of_it() {
+        let whole = proof_hash_of("fixture", "layout", &["a", "b"], "0.30.0");
+        assert_eq!(whole.len(), 64);
+        assert_eq!(
+            whole,
+            proof_hash_of("fixture", "layout", &["a", "b"], "0.30.0")
+        );
+        for other in [
+            proof_hash_of("fixture!", "layout", &["a", "b"], "0.30.0"),
+            proof_hash_of("fixture", "layout!", &["a", "b"], "0.30.0"),
+            proof_hash_of("fixture", "layout", &["a", "c"], "0.30.0"),
+            proof_hash_of("fixture", "layout", &["a"], "0.30.0"),
+            proof_hash_of("fixture", "layout", &["a", "b"], "0.30.1"),
+            // An edge moved between two parts is another proof.
+            proof_hash_of("fixturel", "ayout", &["a", "b"], "0.30.0"),
+        ] {
+            assert_ne!(whole, other);
+        }
+        assert_eq!(proof_hash(), proof_hash());
+    }
+
+    #[test]
+    fn what_keeps_the_proof_from_running_is_read_in_order() {
+        let open = ProofRead {
+            userns_clone: Some("1\n".into()),
+            max_user_namespaces: Some("63429\n".into()),
+            apparmor_userns: Some("0\n".into()),
+            tun: Tun::Open,
+            compiler: true,
+            headers: true,
+        };
+        let with = |change: &dyn Fn(&mut ProofRead)| {
+            let mut read = open.clone();
+            change(&mut read);
+            proof_blocked(&read)
+        };
+        let table: [(&str, Option<Blocked>); 12] = [
+            ("all there", with(&|_| {})),
+            // The three expected to fail (read, not measured).
+            ("tun 0600", with(&|r| r.tun = Tun::Closed)),
+            (
+                "userns_clone 0",
+                with(&|r| r.userns_clone = Some("0\n".into())),
+            ),
+            (
+                "apparmor 1",
+                with(&|r| r.apparmor_userns = Some("1\n".into())),
+            ),
+            ("no tun", with(&|r| r.tun = Tun::Missing)),
+            (
+                "no namespaces",
+                with(&|r| r.max_user_namespaces = Some("0".into())),
+            ),
+            ("no cc", with(&|r| r.compiler = false)),
+            ("no headers", with(&|r| r.headers = false)),
+            // A kernel with neither switch is no refusal.
+            (
+                "no switches",
+                with(&|r| {
+                    r.userns_clone = None;
+                    r.apparmor_userns = None;
+                }),
+            ),
+            // The kernel first, then the device, then the tools.
+            (
+                "kernel and tun",
+                with(&|r| {
+                    r.userns_clone = Some("0".into());
+                    r.tun = Tun::Closed;
+                    r.compiler = false;
+                }),
+            ),
+            (
+                "apparmor and tun",
+                with(&|r| {
+                    r.apparmor_userns = Some("1".into());
+                    r.tun = Tun::Missing;
+                }),
+            ),
+            (
+                "tun and cc",
+                with(&|r| {
+                    r.tun = Tun::Closed;
+                    r.headers = false;
+                }),
+            ),
+        ];
+        let want = [
+            None,
+            Some(Blocked::TunClosed),
+            Some(Blocked::UsernsOff),
+            Some(Blocked::AppArmorUserns),
+            Some(Blocked::NoTun),
+            Some(Blocked::UsernsOff),
+            Some(Blocked::NoCompiler),
+            Some(Blocked::NoHeaders),
+            None,
+            Some(Blocked::UsernsOff),
+            Some(Blocked::AppArmorUserns),
+            Some(Blocked::TunClosed),
+        ];
+        for ((case, got), want) in table.into_iter().zip(want) {
+            assert_eq!(got, want, "{case}");
+        }
+        // One sentence each, and each says what was read.
+        for (blocked, says) in [
+            (Blocked::TunClosed, "/dev/net/tun is not open to you"),
+            (Blocked::UsernsOff, "kernel.unprivileged_userns_clone"),
+            (
+                Blocked::AppArmorUserns,
+                "kernel.apparmor_restrict_unprivileged_userns is 1",
+            ),
+            (Blocked::NoTun, "no /dev/net/tun"),
+            (Blocked::NoCompiler, "C compiler (cc)"),
+            (Blocked::NoHeaders, "wpe-platform-2.0"),
+        ] {
+            assert!(blocked.words().contains(says), "{blocked:?}");
+        }
+    }
+
+    #[test]
+    fn a_proof_s_end_is_read_from_what_became_of_it() {
+        let run =
+            |status: Option<i32>, signal: Option<i32>, timed_out: bool, tail: &[&str]| ChildRun {
+                status,
+                signal,
+                timed_out,
+                tail: tail.iter().map(|l| l.to_string()).collect(),
+            };
+        assert_eq!(
+            proof_ended(&run(Some(0), None, false, &["kept  x"])),
+            ProofEnd::Passed
+        );
+        let failed = |why: &str| ProofEnd::Failed(why.into());
+        assert_eq!(
+            proof_ended(&run(
+                Some(1),
+                None,
+                false,
+                &[
+                    "FAIL  count  sink: 2 packets",
+                    "why  count  sink: 2 packets bound off the machine",
+                    "(WebKit) a late word"
+                ]
+            )),
+            failed("count  sink: 2 packets bound off the machine")
+        );
+        assert_eq!(
+            proof_ended(&run(Some(1), None, false, &["no word of why"])),
+            failed("the check ended with exit status 1")
+        );
+        assert_eq!(
+            proof_ended(&run(None, Some(6), false, &[])),
+            failed("the check was ended by signal 6")
+        );
+        assert_eq!(
+            proof_ended(&run(Some(0), None, true, &["why  late"])),
+            failed("the check ran past its deadline and was stopped")
+        );
+        assert_eq!(
+            proof_ended(&run(Some(1), None, false, &["why    "])),
+            failed("the check ended with exit status 1")
+        );
     }
 
     #[test]
@@ -3855,6 +4708,19 @@ mod tests {
         .unwrap();
         assert!(ran.timed_out, "{ran:?}");
         assert!(!ran.passed());
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        // Preflight tools such as cc and pkg-config use the same bounded
+        // child path, so a wrapper that hangs cannot leave the pane checking.
+        let start = std::time::Instant::now();
+        assert!(!tool_answers(
+            sh,
+            &["-c", "sleep 30"],
+            Duration::from_millis(300)
+        ));
         assert!(
             start.elapsed() < Duration::from_secs(10),
             "{:?}",

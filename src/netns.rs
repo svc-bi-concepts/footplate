@@ -7,15 +7,18 @@
 //! one thread: a user namespace that maps the person's own uid and gid to
 //! themselves, a network namespace with loopback up, and a mount namespace
 //! where `/etc/resolv.conf` names 127.0.0.1, where the proof counts every
-//! lookup, and where the sockets of the system's resolving daemons
-//! (systemd-resolved, avahi, nscd) are hidden, since they would resolve
-//! outside it. The process keeps the namespace's capabilities, so it can set
+//! lookup, where `/etc/nsswitch.conf` resolves a host by the hosts file and
+//! that resolver alone (`hosts: files dns`), and where the sockets of the
+//! system's resolving daemons (systemd-resolved, avahi, nscd) are hidden,
+//! since they would resolve outside it: a network namespace does not cut a
+//! unix socket on the file system, and nss-resolve, ahead of `dns` on a
+//! systemd system, asks resolved over one. The process keeps the namespace's capabilities, so it can set
 //! up the TUN device; the programs WebKit starts lose them, and bubblewrap
 //! runs as the person. `Sink::open` makes the TUN device the default route
 //! for IPv4 and IPv6 and counts what comes out of it on a thread of its own.
 //!
-//! The proof calls this itself, in a debug build, so that a later bead can
-//! run the same proof from footplate with no script around it. The rules
+//! The proof calls this itself, in every Linux build: the script starts it,
+//! and so does footplate on a build not proved. The rules
 //! (what a packet is to, which are the kernel's own) are plain functions,
 //! tested on any system; what calls the system is Linux's.
 
@@ -113,6 +116,38 @@ const SINK_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0233, 0, 0, 0, 0, 0, 1);
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const RESOLV_CONF: &str = "nameserver 127.0.0.1\noptions attempts:1 timeout:1\n";
 
+/// The line that resolves a host inside the namespace: the hosts file,
+/// then the resolver of `RESOLV_CONF`. No `resolve`, `mdns` or
+/// `myhostname`, each of which answers outside the namespace's resolver.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const HOSTS_LINE: &str = "hosts: files dns";
+
+/// The system's `nsswitch.conf` (`text`, empty where it has none) with its
+/// `hosts:` line made `HOSTS_LINE`, or that line added where it has none;
+/// every other database as the system has it, so that the person's name
+/// and groups still resolve.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn nsswitch(text: &str) -> String {
+    let mut out = String::new();
+    let mut hosts = false;
+    for line in text.lines() {
+        match line.trim_start().starts_with("hosts:") {
+            true if !hosts => {
+                hosts = true;
+                out.push_str(HOSTS_LINE);
+            }
+            true => continue,
+            false => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    if !hosts {
+        out.push_str(HOSTS_LINE);
+        out.push('\n');
+    }
+    out
+}
+
 /// The folders a system's resolving daemons answer on: a name asked of them
 /// would be resolved outside the namespace, so each is hidden under an
 /// empty one, and the system's resolver falls back to the file.
@@ -138,7 +173,8 @@ mod system {
 
     /// Enters a user, network and mount namespace of the process's own, with
     /// loopback up, the resolver file of `folder` bound over
-    /// `/etc/resolv.conf` and the resolving daemons' folders hidden. The
+    /// `/etc/resolv.conf`, an `nsswitch.conf` that asks it alone for a host
+    /// bound over the system's, and the resolving daemons' folders hidden. The
     /// process must have one thread: the kernel refuses a user namespace to
     /// any other.
     pub fn enter(folder: &Path) -> Result<(), String> {
@@ -175,6 +211,16 @@ mod system {
         let resolv = folder.join("resolv.conf");
         std::fs::write(&resolv, RESOLV_CONF).map_err(|e| format!("{}: {e}", resolv.display()))?;
         bind(&resolv, Path::new("/etc/resolv.conf"))?;
+        let system = Path::new("/etc/nsswitch.conf");
+        let switch = folder.join("nsswitch.conf");
+        let text = std::fs::read_to_string(system).unwrap_or_default();
+        std::fs::write(&switch, nsswitch(&text))
+            .map_err(|e| format!("{}: {e}", switch.display()))?;
+        // A system with none resolves as glibc does by default, `files dns`
+        // for a host, and has no file to bind over.
+        if system.exists() {
+            bind(&switch, system)?;
+        }
         let empty = folder.join("hidden");
         std::fs::create_dir_all(&empty).map_err(|e| format!("{}: {e}", empty.display()))?;
         for hidden in HIDDEN {
@@ -462,6 +508,27 @@ mod tests {
         assert_eq!(packet_target(&[]), None);
         assert_eq!(packet_target(&[0x45, 0, 0]), None);
         assert_eq!(packet_target(&[0x10; 40]), None);
+    }
+
+    #[test]
+    fn a_host_is_resolved_by_the_hosts_file_and_the_namespace_s_resolver_alone() {
+        // The case the probe on footplate-0w6v read on Arch.
+        let arch = "passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\nhosts: mymachines resolve [!UNAVAIL=return] files myhostname dns\nnetworks: files\n";
+        assert_eq!(
+            nsswitch(arch),
+            "passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\nhosts: files dns\nnetworks: files\n"
+        );
+        // Debian's, with mdns ahead of dns, and a second hosts line.
+        assert_eq!(
+            nsswitch("hosts:          files mdns4_minimal [NOTFOUND=return] dns\n  hosts: dns\n"),
+            "hosts: files dns\n"
+        );
+        // None, or no hosts line: the line is added.
+        assert_eq!(nsswitch(""), "hosts: files dns\n");
+        assert_eq!(
+            nsswitch("passwd: files\n"),
+            "passwd: files\nhosts: files dns\n"
+        );
     }
 
     #[test]

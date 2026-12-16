@@ -41,7 +41,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(debug_assertions)]
 use gpui::EntityInputHandler;
@@ -156,6 +156,9 @@ pub(crate) fn head_versions(pane: f32, rem: f32, count: usize, open: bool) -> (u
         .unwrap_or((most.min(1), count > 1))
 }
 
+/// How often the pane asks again where a build being checked stands.
+const RECHECK: Duration = Duration::from_secs(1);
+
 /// What keeps a page out of the web view on this machine, as the pane's
 /// sentence names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +192,16 @@ pub enum Held {
     /// Linux where a variable turns WebKit's remote inspector on.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     InspectorOn,
+    /// Linux whose WPE build (its version) is neither on the list nor kept,
+    /// while footplate's own proof of it runs (`wpe::proof_here`).
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    Checking(String),
+    /// Linux where that proof could not run, as read before it started.
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    CheckBlocked(String, crate::wpe::Blocked),
+    /// Linux where that proof ran and did not pass, and why.
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    CheckFailed(String, String),
 }
 
 impl Held {
@@ -216,6 +229,16 @@ impl Held {
             Held::InspectorOn => {
                 "WebKit's remote inspector is turned on where footplate runs".into()
             }
+            Held::Checking(version) => format!(
+                "footplate is checking that this system's WebKit build (WPE {version}) keeps a page off the network"
+            ),
+            Held::CheckBlocked(version, why) => format!(
+                "footplate could not check this system's WebKit build (WPE {version}): {}",
+                why.words()
+            ),
+            Held::CheckFailed(version, why) => format!(
+                "This system's WebKit build (WPE {version}) did not pass footplate's check to keep a page off the network ({why})"
+            ),
         }
     }
 
@@ -229,6 +252,12 @@ impl Held {
 /// The sentence over Open where the web view is held back, for the yard's
 /// operator: the page goes to the browser, as before.
 pub(crate) fn held_back(held: &Held) -> String {
+    if let Held::Checking(_) = held {
+        return format!(
+            "{}; until it has, the page opens in your browser.",
+            held.words()
+        );
+    }
     match held.update_may() {
         true => format!(
             "{}, so the page opens in your browser. A footplate update may add it.",
@@ -242,6 +271,12 @@ pub(crate) fn held_back(held: &Held) -> String {
 /// operator's: the yard gives a page's browser address to its operator
 /// alone, so nothing here shows the page until the web view is proved.
 pub(crate) fn no_fallback(held: &Held) -> String {
+    if let Held::Checking(_) = held {
+        return format!(
+            "{}, and only the yard's operator can open a page in a browser, so it cannot be shown here until the check passes.",
+            held.words()
+        );
+    }
     match held.update_may() {
         true => format!(
             "{}, and only the yard's operator can open a page in a browser, so it cannot be shown here until a footplate update adds it.",
@@ -319,6 +354,14 @@ pub enum Engine {
     None,
 }
 
+impl Engine {
+    /// Whether it stands for the run: all but a build being checked, which
+    /// is asked again until its check ends.
+    pub fn settled(&self) -> bool {
+        !matches!(self, Engine::Held(Held::Checking(_)))
+    }
+}
+
 /// What Windows draws with: its WebView2 runtime's version (None where it
 /// has none) against `proved`, and where that holds the view `draws` makes.
 /// A plain function, so that a test gives the list.
@@ -339,14 +382,18 @@ pub fn windows_engine(
 
 /// What keeps Linux's page out of the pane, from what `wpe` read of the
 /// system (`found`, None where there is no WPE), whether WebKit's sandbox
-/// check failed, and the builds `proved`: None where nothing does. In the
-/// order a person can act on: what is missing, then the sandbox, then the
-/// proof. A plain function, so that a test gives each.
+/// check failed, the builds `proved` on the compiled list, and those
+/// `kept` by this machine's own proof under the proof that runs now
+/// (`proof`): None where nothing does. In the order a person can act on:
+/// what is missing, then the sandbox, then the proof. A plain function, so
+/// that a test gives each.
 #[cfg_attr(all(not(target_os = "linux"), not(test)), allow(dead_code))]
 pub fn linux_held(
     found: Option<&crate::wpe::Found>,
     sandbox_failed: bool,
     proved: &[crate::wpe::ProvedWpe],
+    kept: &[crate::wpe::Kept],
+    proof: &str,
 ) -> Option<Held> {
     let Some(found) = found else {
         return Some(Held::NoWpe);
@@ -363,9 +410,32 @@ pub fn linux_held(
     if sandbox_failed {
         return Some(Held::SandboxFailed);
     }
-    match crate::wpe::wpe_allowed(proved, found.hash.as_deref()) {
+    match crate::wpe::wpe_allowed(proved, kept, proof, found.hash.as_deref()) {
         true => None,
         false => Some(Held::Wpe(found.version.clone())),
+    }
+}
+
+/// What the pane says of a build `linux_held` found not proved, by where
+/// footplate's own proof of it stands: being checked, could not be checked
+/// and why, or failed and why. A pass is None: the caller reads the kept
+/// passes again, and only they let the build draw. A build with no hash is
+/// no build to prove, and stays `Held::Wpe`.
+#[cfg_attr(all(not(target_os = "linux"), not(test)), allow(dead_code))]
+pub fn proving_held(version: &str, hashed: bool, proving: &crate::wpe::Proving) -> Option<Held> {
+    use crate::wpe::{ProofEnd, Proving};
+    if !hashed {
+        return Some(Held::Wpe(version.to_string()));
+    }
+    match proving {
+        Proving::Running => Some(Held::Checking(version.to_string())),
+        Proving::Ended(ProofEnd::Passed) => None,
+        Proving::Ended(ProofEnd::Blocked(why)) => {
+            Some(Held::CheckBlocked(version.to_string(), *why))
+        }
+        Proving::Ended(ProofEnd::Failed(why)) => {
+            Some(Held::CheckFailed(version.to_string(), why.clone()))
+        }
     }
 }
 
@@ -395,12 +465,35 @@ pub fn engine_here() -> Engine {
     // The sandbox check runs in a child once a run, and only where a page
     // would otherwise draw (wpe::sandbox_failed): WebKit aborts the process
     // where its sandbox cannot start, so nothing draws before it passed.
+    //
+    // A build neither on PROVED_WPE nor kept is proved here, once a run, in
+    // a child (wpe::proof_here): while it runs the pane says so, and the
+    // engine is asked again (`Engine::settled`); a pass counts once the kept
+    // file, read again, lets the build draw.
     #[cfg(target_os = "linux")]
     {
-        let found = crate::wpe::here();
-        let held = linux_held(found, false, crate::wpe::PROVED_WPE)
-            .or_else(|| linux_held(found, crate::wpe::sandbox_failed(), crate::wpe::PROVED_WPE));
-        match held {
+        use crate::wpe;
+        let found = wpe::here();
+        let proof = wpe::proof_hash();
+        let kept = || {
+            wpe::state_folder()
+                .map(|f| wpe::kept_in(&f))
+                .unwrap_or_default()
+        };
+        let held = |kept: &[wpe::Kept]| {
+            linux_held(found, false, wpe::PROVED_WPE, kept, &proof)
+                .or_else(|| linux_held(found, wpe::sandbox_failed(), wpe::PROVED_WPE, kept, &proof))
+        };
+        let mut stands = held(&kept());
+        if let (Some(Held::Wpe(version)), Some(found)) = (&stands, found)
+            && found.hash.is_some()
+        {
+            stands = match proving_held(version, true, &wpe::proof_here()) {
+                Some(held) => Some(held),
+                None => held(&kept()),
+            };
+        }
+        match stands {
             Some(held) => Engine::Held(held),
             None => Engine::Proved(linux_draws()),
         }
@@ -664,6 +757,9 @@ pub(crate) struct Pages {
     pub(crate) comments_open: bool,
     pub(crate) files_open: bool,
     pub(crate) versions_open: bool,
+    /// A redraw is waited for while the build is being checked, so that the
+    /// pane follows the check's end (`RECHECK`).
+    pub(crate) rechecking: bool,
     /// How far the preedit shot has posed its page: the keys given to it,
     /// then the text in progress handed in. A debug build's alone.
     #[cfg(debug_assertions)]
@@ -1069,7 +1165,20 @@ impl Footplate {
             let _ = window.drop_image(image);
         }
         self.pages.window_hidden = !window.is_visible();
-        if !matches!((self.means.web)(), Engine::Proved(_)) {
+        let engine = (self.means.web)();
+        if !engine.settled() && self.pages_shown() && !self.pages.rechecking {
+            self.pages.rechecking = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RECHECK).await;
+                this.update(cx, |view, cx| {
+                    view.pages.rechecking = false;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        if !matches!(engine, Engine::Proved(_)) {
             return;
         }
         let chosen = self.page_file().map(|(key, _)| key);
@@ -2494,13 +2603,31 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
         .collect()
 }
 
+/// What the Pages shots of Linux's own check pose the engine as, on any
+/// system: the build being checked, or a check that could not run because
+/// `/dev/net/tun` is not open. None for any other shot. A debug build's
+/// alone.
+#[cfg(all(debug_assertions, not(test)))]
+pub(crate) fn shot_engine() -> Option<Engine> {
+    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
+        Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
+            "2.54.6".into(),
+            crate::wpe::Blocked::TunClosed,
+        ))),
+        _ => None,
+    }
+}
+
 /// The user the Pages shots pose the web view as acting as: the shot's
 /// window user, or another where the shot is of Open held. None for any
 /// other shot, and where no shot runs.
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages" | "pages-preedit") => Some("jo".to_string()),
+        Ok("pages" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
+            Some("jo".to_string())
+        }
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }
@@ -2635,8 +2762,9 @@ mod tests {
                 format!("WebKit's sandbox is turned off where footplate runs, {operator_only}."),
             ),
         ];
+        let proof = "e".repeat(64);
         for (found, failed, held, operator, other) in rows {
-            let got = linux_held(found, failed, &proved);
+            let got = linux_held(found, failed, &proved, &[], &proof);
             assert_eq!(got, held, "{found:?} {failed}");
             let held = got.unwrap();
             assert_eq!(held_back(&held), operator);
@@ -2644,11 +2772,100 @@ mod tests {
         }
         // A proved build is held by nothing; the list footplate carries
         // proves none.
-        assert_eq!(linux_held(Some(&arch), false, &proved), None);
+        assert_eq!(linux_held(Some(&arch), false, &proved, &[], &proof), None);
         assert_eq!(
-            linux_held(Some(&arch), false, crate::wpe::PROVED_WPE),
+            linux_held(Some(&arch), false, crate::wpe::PROVED_WPE, &[], &proof),
             Some(Held::Wpe("2.54.5".into()))
         );
+        // A pass this machine kept lets its build draw, under the proof that
+        // runs now alone; the sandbox and the rest are still said first.
+        let kept = [crate::wpe::Kept {
+            build: "ef56".into(),
+            proof: proof.clone(),
+            date: "2026-12-16".into(),
+            link_connections: 0,
+            link_proxy_connects: 5,
+            label: "arch x86_64: wpewebkit 2.54.6-1".into(),
+        }];
+        assert_eq!(
+            linux_held(Some(&rebuilt), false, &proved, &kept, &proof),
+            None
+        );
+        assert_eq!(
+            linux_held(Some(&rebuilt), false, &proved, &kept, &"f".repeat(64)),
+            Some(Held::Wpe("2.54.6".into()))
+        );
+        assert_eq!(
+            linux_held(Some(&rebuilt), true, &proved, &kept, &proof),
+            Some(Held::SandboxFailed)
+        );
+        assert_eq!(
+            linux_held(Some(&unhashed), false, &proved, &kept, &proof),
+            Some(Held::Wpe("2.54.6".into()))
+        );
+    }
+
+    #[test]
+    fn linux_says_where_its_own_check_of_a_build_stands() {
+        use crate::wpe::{Blocked, ProofEnd, Proving};
+        let operator_only =
+            "and only the yard's operator can open a page in a browser, so it cannot be shown here";
+        let could_not = "footplate could not check this system's WebKit build (WPE 2.54.6)";
+        // (where the check stands, held, the operator's sentence, another
+        // window's).
+        let rows: Vec<(Proving, Option<Held>, String, String)> = vec![
+            (
+                Proving::Running,
+                Some(Held::Checking("2.54.6".into())),
+                "footplate is checking that this system's WebKit build (WPE 2.54.6) keeps a page off the network; until it has, the page opens in your browser.".into(),
+                format!("footplate is checking that this system's WebKit build (WPE 2.54.6) keeps a page off the network, {operator_only} until the check passes."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Blocked(Blocked::TunClosed)),
+                Some(Held::CheckBlocked("2.54.6".into(), Blocked::TunClosed)),
+                format!("{could_not}: /dev/net/tun is not open to you, so the page opens in your browser."),
+                format!("{could_not}: /dev/net/tun is not open to you, {operator_only}."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Blocked(Blocked::UsernsOff)),
+                Some(Held::CheckBlocked("2.54.6".into(), Blocked::UsernsOff)),
+                format!("{could_not}: the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0), so the page opens in your browser."),
+                format!("{could_not}: the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0), {operator_only}."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Blocked(Blocked::AppArmorUserns)),
+                Some(Held::CheckBlocked("2.54.6".into(), Blocked::AppArmorUserns)),
+                format!("{could_not}: AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1), so the page opens in your browser."),
+                format!("{could_not}: AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1), {operator_only}."),
+            ),
+            (
+                Proving::Ended(ProofEnd::Failed("count  sink: 2 packets bound off the machine".into())),
+                Some(Held::CheckFailed("2.54.6".into(), "count  sink: 2 packets bound off the machine".into())),
+                "This system's WebKit build (WPE 2.54.6) did not pass footplate's check to keep a page off the network (count  sink: 2 packets bound off the machine), so the page opens in your browser.".into(),
+                format!("This system's WebKit build (WPE 2.54.6) did not pass footplate's check to keep a page off the network (count  sink: 2 packets bound off the machine), {operator_only}."),
+            ),
+        ];
+        for (proving, held, operator, other) in rows {
+            let got = proving_held("2.54.6", true, &proving);
+            assert_eq!(got, held, "{proving:?}");
+            let held = got.unwrap();
+            assert_eq!(held_back(&held), operator);
+            assert_eq!(no_fallback(&held), other);
+        }
+        // A pass leaves it to the kept file, read again; a build with no
+        // hash has nothing to prove.
+        assert_eq!(
+            proving_held("2.54.6", true, &Proving::Ended(ProofEnd::Passed)),
+            None
+        );
+        assert_eq!(
+            proving_held("2.54.6", false, &Proving::Running),
+            Some(Held::Wpe("2.54.6".into()))
+        );
+        // A build being checked is asked again; any other answer stands.
+        assert!(!Engine::Held(Held::Checking("2.54.6".into())).settled());
+        assert!(Engine::Held(Held::CheckFailed("2.54.6".into(), "x".into())).settled());
+        assert!(Engine::None.settled());
     }
 
     #[test]

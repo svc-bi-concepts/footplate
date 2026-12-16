@@ -5,14 +5,18 @@
 # does the work itself (src/cage_proof/linux.rs, src/netns.rs): it enters a
 # user, network and mount namespace of its own, makes a TUN device the
 # default route of both families and counts every packet bound off the
-# machine, answers every lookup on 127.0.0.1:53, and hears each counter's
-# control first. This runs it, after the layout check: scripts/page-layout.c
-# compiled against the installed WPE headers must print what `footplate
-# --page-layout` prints of footplate's copies. No root; the gate does not run
-# it; a new WPE WebKit, libsoup, GLib, bubblewrap or xdg-dbus-proxy build
-# does (docs/building.md).
+# machine, answers every lookup on 127.0.0.1:53, hears each counter's
+# control first, and runs the layout check: scripts/page-layout.c compiled
+# against the installed WPE headers must print what `footplate
+# --page-layout` prints of footplate's copies. This starts it as `footplate
+# --page-proof`, the flag footplate itself runs on a build not proved (it
+# then keeps a pass; this keeps none). No root; the gate does not run it; a
+# new WPE WebKit, libsoup, GLib, bubblewrap or xdg-dbus-proxy build does
+# (docs/building.md).
 #
 #   scripts/test-page-cage-linux.sh [shot.png]
+#
+# PAGE_CAGE_PROFILE=release runs a release build: the proof is the same.
 #
 # On Linux it needs WPE WebKit 2.54 with its headers, bubblewrap, a C
 # compiler, pkg-config, /dev/net/tun and unprivileged user namespaces. On a
@@ -55,6 +59,7 @@ Darwin)
     docker exec "$name" sh -c "mkdir -p $target_dir && chown shot:shot $target_dir"
     status=0
     docker exec -u shot -e FOOTPLATE_PAGE_CAGE_BREAK="${FOOTPLATE_PAGE_CAGE_BREAK:-}" \
+        -e PAGE_CAGE_PROFILE="${PAGE_CAGE_PROFILE:-}" \
         "$name" sh /src/scripts/test-page-cage-linux.sh /tmp/page-cage.png || status=$?
     if [ -z "$shot" ]; then
         shot=$(mktemp -d)/page-cage.png
@@ -74,23 +79,20 @@ if [ -z "$shot" ]; then
     shot=$(mktemp -d)/page-cage.png
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
-program=${CARGO_TARGET_DIR:-target}/debug/footplate
-cargo build --locked --quiet
-
-# The layout check: footplate's #[repr(C)] copies against the headers.
-work=$(mktemp -d)
-cc scripts/page-layout.c $(pkg-config --cflags --libs wpe-platform-2.0) -o "$work/page-layout"
-"$work/page-layout" >"$work/headers.txt"
-"$program" --page-layout >"$work/footplate.txt"
-if ! diff "$work/headers.txt" "$work/footplate.txt"; then
-    echo "test-page-cage-linux: FAIL: footplate's copies of WPE's structs differ from the installed headers (above: < headers, > footplate)" >&2
-    exit 1
-fi
-echo "layout  $(wc -l <"$work/headers.txt" | tr -d ' ') sizes and offsets match the installed headers"
+case "${PAGE_CAGE_PROFILE:-debug}" in
+release)
+    program=${CARGO_TARGET_DIR:-target}/release/footplate
+    cargo build --locked --quiet --release
+    ;;
+*)
+    program=${CARGO_TARGET_DIR:-target}/debug/footplate
+    cargo build --locked --quiet
+    ;;
+esac
 
 # A run that hangs is ended, and fails.
 status=0
-FOOTPLATE_PAGE_CAGE_LINUX="$shot" timeout 300 "$program" || status=$?
+timeout 300 "$program" --page-proof "$shot" || status=$?
 if [ -s "$shot" ]; then
     echo "shot: $shot"
 fi

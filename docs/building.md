@@ -480,7 +480,10 @@ version of the three is yd-hqz1's script test, drawn running in the pane's
 web view, `pages-preedit` (that page with a text field as its current
 version, on Linux where WPE is proved: the page holds the keys and an input
 method's text in progress, `nǐhǎo`, stands in the field underlined, its
-last syllable as the part selected),
+last syllable as the part selected), `pages-checking` and
+`pages-check-failed` (the `pages` page with the engine posed, on any system,
+as Linux's while footplate checks its WPE build, and where the check could not
+run because `/dev/net/tun` is not open: the sentence over Open),
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
@@ -861,26 +864,38 @@ libsoup, GLib, bubblewrap or xdg-dbus-proxy build is proved with:
 
     scripts/test-page-cage-linux.sh [shot.png]
 
-It needs no window, no root and no network. It first compiles
-`scripts/page-layout.c` against the installed WPE headers and fails where it
-prints anything other than `footplate --page-layout` (the sizes and offsets of
-footplate's copies of WPE's structs, the instance sizes read through
-`g_type_query`). Then the debug footplate, with `FOOTPLATE_PAGE_CAGE_LINUX`,
-enters a user, network and mount namespace of its own (`src/netns.rs`): a TUN
-device is the default route of IPv4 and IPv6 and counts every packet bound off
-the machine (but the kernel's own router solicitations to `ff02::/16`),
-`resolv.conf` names `127.0.0.1`, where footplate answers and counts every
-lookup, and `HOME`, `XDG_DOWNLOAD_DIR` and the rest point into a temporary
-folder. Each counter hears a control of the run's own first, the sink a TCP
+It needs no window, no root and no network. It runs `footplate
+--page-proof <shot>`, of the debug build (`PAGE_CAGE_PROFILE=release` runs
+the release build's, which carries the same proof), and the proof does the
+rest itself, the same way whoever starts it: footplate on a build not on the
+list starts it too, in a release, and keeps a pass (docs/window.md, "A page
+drawn in the window, on Linux"). It enters a user, network and mount
+namespace of its own (`src/netns.rs`): a TUN device is the default route of
+IPv4 and IPv6 and counts every packet bound off the machine (but the kernel's
+own router solicitations to `ff02::/16`), `resolv.conf` names `127.0.0.1`,
+where footplate answers and counts every lookup, `nsswitch.conf` resolves a
+host by `files dns` alone (no `resolve`, `mdns` or `myhostname`, which answer
+outside it; the folders of systemd-resolved's, avahi's and nscd's sockets
+are hidden as well), and `HOME`, `XDG_DOWNLOAD_DIR` and the rest point into a
+temporary folder. It compiles `scripts/page-layout.c` (carried in footplate)
+with `cc` against the installed WPE headers (`pkg-config --cflags --libs
+wpe-platform-2.0`) and fails where it prints anything other than `footplate
+--page-layout` (the sizes and offsets of footplate's copies of WPE's structs,
+the instance sizes read through `g_type_query`); with no compiler or no
+headers it fails too, and never passes with the check skipped. Each counter hears a control of the run's own first, the sink a TCP
 attempt to `192.0.2.1` and `2001:db8::1`. It draws the same fixture in the WPE
 view (`src/cage_proof/linux.rs`), its script rows read by
 `webkit_web_view_evaluate_javascript` and its links pressed by posted pointer
-events, both debug-only, and passes on the same rows, with no download started
+events, both answered only in a process started as the proof, and passes on
+the same rows, with no download started
 or file written. WebRTC reaches nothing on Linux, so a STUN datagram gates
 there. A link's residue is printed as two counts, at the link rows' listeners
 and at the dead proxy, which on WebKitGTK's network process are the `CONNECT`
 lines and the empty connections a link opens. It prints the line for
-`PROVED_WPE`.
+`PROVED_WPE`. With `--keep <folder>`, which footplate passes and the script
+does not, a pass is kept there as a line of `proved-wpe` (written whole to a
+file beside it and moved over it); any end but a pass says why on its last
+line, `why  <line>`, which the pane shows.
 
 On a Mac the script runs itself in a `debian:sid` container
 (`PAGE_CAGE_IMAGE` names another) with bubblewrap's profile and
@@ -891,8 +906,8 @@ in a container of the image asked, Arch's by default:
     gh workflow run linux.yml --ref <branch> -f page_cage=archlinux:latest
 
 It keeps the output and the shot as the run's `page-cage-linux` artifact.
-`FOOTPLATE_PAGE_CAGE_BREAK` (the job's `page_cage_breaks`) takes belts off to
-show the proof failing without them: `proxy` (the lookups and packets reach
+`FOOTPLATE_PAGE_CAGE_BREAK` (the job's `page_cage_breaks`), a debug build's
+alone, takes belts off to show the proof failing without them: `proxy` (the lookups and packets reach
 the resolver and the sink), `route` (the sink's control is not heard),
 `download-policy` (served with no CSP, `decide-policy` hands a download to
 WebKit, and `download-started` cancels it: the download rows hold, the

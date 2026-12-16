@@ -19,11 +19,13 @@
 
 mod ansi;
 mod api;
-// The page cage's proof (scripts/test-page-cage.sh, and on Linux
-// scripts/test-page-cage-linux.sh), a debug build's, where a web view is.
-#[cfg(all(
-    debug_assertions,
-    any(target_os = "macos", windows, target_os = "linux")
+// The page cage's proof: a debug build's on a Mac or Windows
+// (scripts/test-page-cage.sh); every build's on Linux, where footplate runs
+// it itself on a WPE build not on PROVED_WPE (wpe::proof_here), and
+// scripts/test-page-cage-linux.sh starts the same flag.
+#[cfg(any(
+    all(debug_assertions, any(target_os = "macos", windows)),
+    target_os = "linux"
 ))]
 mod cage_proof;
 // The voice session's microphone and speaker, behind cfg: the window's
@@ -44,8 +46,9 @@ mod log;
 mod markdown;
 mod model;
 // The Linux proof's namespace, whose every route ends at a counting sink:
-// a debug build's, and its rules are tested on any system.
-#[cfg(any(test, all(debug_assertions, target_os = "linux")))]
+// every Linux build's, as the proof is, and its rules are tested on any
+// system.
+#[cfg(any(test, target_os = "linux"))]
 mod netns;
 mod notify;
 mod pake;
@@ -190,14 +193,19 @@ fn main() {
         if args.first().map(String::as_str) == Some(wpe::PAGE_CHECK) {
             std::process::exit(wpe::page::check());
         }
+        // The Linux proof: it enters a namespace of its own, which the
+        // kernel refuses a program with more than one thread, so it comes
+        // before any is started, and ends the program with its verdict.
+        if args.first().map(String::as_str) == Some(wpe::PAGE_PROOF) {
+            std::process::exit(cage_proof::run_from(&args[1..]));
+        }
         #[cfg(debug_assertions)]
         if args.first().map(String::as_str) == Some("--page-draw") {
             std::process::exit(wpe::page::draw(&args[1..]));
         }
         // The Linux proof's layout check compares this with what the
-        // installed headers say (scripts/page-layout.c).
-        #[cfg(debug_assertions)]
-        if args.first().map(String::as_str) == Some("--page-layout") {
+        // installed headers say (scripts/page-layout.c), in a child.
+        if args.first().map(String::as_str) == Some(wpe::PAGE_LAYOUT) {
             match wpe::page::layout() {
                 Ok(lines) => print!("{lines}"),
                 Err(why) => {
@@ -207,11 +215,6 @@ fn main() {
             }
             return;
         }
-        // The Linux proof, where FOOTPLATE_PAGE_CAGE_LINUX asks for it: it
-        // enters a namespace of its own, which the kernel refuses a program
-        // with more than one thread, so it comes before any is started.
-        #[cfg(debug_assertions)]
-        cage_proof::run_if_asked();
     }
     // In a debug build on a Mac or on Windows, the page cage's proof runs
     // instead of the window where FOOTPLATE_PAGE_CAGE asks for it, and ends
@@ -220,10 +223,12 @@ fn main() {
     cage_proof::run_if_asked();
     // What the system has for drawing a kept page is read on a thread of
     // its own as the program starts: the hash reads some hundred MB of
-    // WebKit's files, which the window's first frame should not wait on.
+    // WebKit's files, which the window's first frame should not wait on. A
+    // build not proved is then proved, once a run, in a child of its own.
     #[cfg(target_os = "linux")]
     std::thread::spawn(|| {
         wpe::here();
+        wpe::prove_if_unproved();
     });
     let env = yard::Env::read();
     // In a debug build only, a screenshot state starts a fake yard of its

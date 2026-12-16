@@ -244,6 +244,8 @@ pub const STATES: &[&str] = &[
     "pages-held",
     "pages-edge",
     "pages-preedit",
+    "pages-checking",
+    "pages-check-failed",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -2666,7 +2668,12 @@ fn populate(yard: &Yard, state: &str) {
     // place of the script test, where an input method's text stands.
     if matches!(
         state,
-        "pages" | "pages-held" | "pages-edge" | "pages-preedit"
+        "pages"
+            | "pages-held"
+            | "pages-edge"
+            | "pages-preedit"
+            | "pages-checking"
+            | "pages-check-failed"
     ) {
         let html = shot_page_html(state);
         yard.blob(IMAGE_HASH, IMAGE);
@@ -2702,6 +2709,8 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-held"
         | "pages-edge"
         | "pages-preedit"
+        | "pages-checking"
+        | "pages-check-failed"
         | "settings"
         | "settings-appearance"
         | "settings-yards"
@@ -7170,6 +7179,8 @@ mod tests {
                 | "pages-held"
                 | "pages-edge"
                 | "pages-preedit"
+                | "pages-checking"
+                | "pages-check-failed"
                 | "settings"
                 | "settings-appearance"
                 | "settings-yards"

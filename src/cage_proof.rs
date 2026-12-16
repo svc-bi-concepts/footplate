@@ -1,13 +1,14 @@
 //! The page cage's proof (design footplate-yk75, section 3.4, and
-//! footplate-fpfs, section 3.5), in a debug build: it draws
-//! `src/fixtures/page-cage.html` under `Cage::PAGE` and counts what got out.
-//! On a Mac or on Windows, `scripts/test-page-cage.sh` runs footplate with
+//! footplate-fpfs, section 3.5): it draws `src/fixtures/page-cage.html`
+//! under `Cage::PAGE` and counts what got out. On a Mac or on Windows, a
+//! debug build's: `scripts/test-page-cage.sh` runs footplate with
 //! `FOOTPLATE_PAGE_CAGE` set, and the page is drawn in `webview.rs`'s web
 //! view (WKWebView, or WebView2) in a gpui window (`window`). On Linux,
-//! `scripts/test-page-cage-linux.sh` runs it with `FOOTPLATE_PAGE_CAGE_LINUX`
-//! set, and the page is drawn by `wpe.rs`'s page view, with no window, in a
-//! namespace whose every route ends at a counting sink (`linux`,
-//! `netns.rs`). The rows, the counts and the verdict are one for every
+//! every build's: `footplate --page-proof` runs it, which
+//! `scripts/test-page-cage-linux.sh` starts and so does footplate itself on
+//! a build not proved (`wpe::proof_here`), and the page is drawn by
+//! `wpe.rs`'s page view, with no window, in a namespace whose every route
+//! ends at a counting sink (`linux`, `netns.rs`). The rows, the counts and the verdict are one for every
 //! engine; what differs is the engine's name and its list (`Engine`), where
 //! lookups are heard, and how the page is shot.
 //!
@@ -41,8 +42,9 @@ use std::time::{Duration, Instant};
 
 use crate::webview;
 
-/// The fixture, whose `{{…}}` the run fills.
-const FIXTURE: &str = include_str!("fixtures/page-cage.html");
+/// The fixture, whose `{{…}}` the run fills: one text, which a kept pass
+/// is keyed on too (`wpe::proof_hash`).
+const FIXTURE: &str = crate::wpe::PROOF_FIXTURE;
 /// The bead whose run is recorded in `PROVED_WEBKIT`.
 #[cfg(target_os = "macos")]
 const PROOF_BEAD: &str = "footplate-vbfh";
@@ -295,11 +297,11 @@ impl Engine {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
 pub use window::run_if_asked;
 
 #[cfg(target_os = "linux")]
-pub use linux::run_if_asked;
+pub use linux::run_from;
 
 /// Starts a TCP listener for each row and the UDP listener, and checks that
 /// each hears. Lookups are the caller's.
@@ -750,6 +752,18 @@ impl Verdict {
     }
 }
 
+impl Verdict {
+    /// Why it did not pass, in one line: its first failing line.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn why(&self) -> String {
+        self.lines
+            .iter()
+            .find(|(mark, _)| *mark == Mark::Fail)
+            .map(|(_, line)| line.clone())
+            .unwrap_or_else(|| "this engine is not proved".into())
+    }
+}
+
 /// The verdict's lines as they are said, and whether every gate held.
 struct Said {
     lines: Vec<(Mark, String)>,
@@ -999,7 +1013,7 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
 }
 
 /// The run in a gpui window, on a Mac or on Windows.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
 mod window {
     use super::*;
     use std::cell::RefCell;

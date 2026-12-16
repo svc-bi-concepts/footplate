@@ -1346,9 +1346,10 @@ has been proved yet, so on Windows the page opens in the browser, as below.
 
 ### A page drawn in the window, on Linux
 
-On Linux whose WPE WebKit build is on Linux's list (below), and once WebKit
-has shown, in a check footplate runs once as it starts, that it can start its
-sandbox, the same pane draws the page, held to the same cage (design
+On Linux whose WPE WebKit build is on Linux's list (below), or has passed
+footplate's own check on this machine (below), and once WebKit has shown, in a
+check footplate runs once as it starts, that it can start its sandbox, the
+same pane draws the page, held to the same cage (design
 footplate-fpfs). Its head, its asked line with its one-second hold, its foot
 and "The page stopped." with **Reload** are the Mac's. What differs is how it
 is drawn: WebKit paints the page into memory on a thread of footplate's own,
@@ -1430,13 +1431,46 @@ does not draw, the sentence says which of these holds, the first that does:
 | `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set where footplate runs | "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser." |
 | `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER` set where footplate runs | "WebKit's remote inspector is turned on where footplate runs, so the page opens in your browser." |
 | WebKit's sandbox could not start | "WebKit could not start its sandbox on this system, so the page opens in your browser." |
-| A build not on the list, or one whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
+| A build whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
+| A build not on the list, while footplate checks it | "footplate is checking that this system's WebKit build (WPE <version>) keeps a page off the network; until it has, the page opens in your browser." |
+| The check cannot run here | "footplate could not check this system's WebKit build (WPE <version>): <why>, so the page opens in your browser.", where why is one of: "the kernel allows no user namespace (kernel.unprivileged_userns_clone or user.max_user_namespaces is 0)", "AppArmor gives footplate no user namespace it can use (kernel.apparmor_restrict_unprivileged_userns is 1)" (Ubuntu 24.04 and later), "this system has no /dev/net/tun", "/dev/net/tun is not open to you", "the check needs a C compiler (cc), and none answered", "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them" |
+| The check ran and did not pass | "This system's WebKit build (WPE <version>) did not pass footplate's check to keep a page off the network (<the check's first failing line>), so the page opens in your browser." |
+
+**footplate's own check.** Arch updates its packages as they come, and a new
+`wpewebkit`, `libsoup3`, `glib2`, `bubblewrap` or `xdg-dbus-proxy` build is a
+build the list does not name. Where the build is neither on the list nor
+already passed here, footplate runs the page cage's proof on it itself, once a
+run, in a process of its own (`footplate --page-proof`), as it starts: the
+same proof, fixture, counts and
+layout check that `scripts/test-page-cage-linux.sh` runs (docs/building.md),
+in a user, network and mount namespace of its own whose every route ends at a
+counter. It takes about a minute; until it ends, the pane says the build is
+being checked and Open stands, and the log says how it ended. Where the build
+passed here before, the log says that instead, and no check runs. It needs what the proof needs: unprivileged
+user namespaces, `/dev/net/tun` open to you, a C compiler and WPE's headers
+(Arch's `wpewebkit` has them; Debian's are `libwpewebkit-2.0-dev`). A check
+that cannot run or does not pass is said in the pane and in footplate's log,
+and nothing of it is kept: the next run of footplate checks again.
+
+A pass is kept in `proved-wpe` in footplate's state folder
+(`$XDG_STATE_HOME/footplate`, else `~/.local/state/footplate`, beside the
+log), one line for each build: the format (`wpe1`), the build's hash, the hash
+of the check that passed (its fixture, its layout check, its code, the code
+of the cage it checks and footplate's version), the day, the link's residue at its listeners and at the
+dead proxy, and the packages. From then on the page draws on that build with
+no check, until footplate's version or the check changes, when it checks
+again. A line that does not parse counts for nothing. The kept pass is a cache,
+not a wall: a page cannot write it, having no file access in the cage, but
+anything already running as you could. To take passes back, remove
+`proved-wpe` from that state folder, or remove the build's line in it; the
+next run checks the build again. With the default folder, remove it with
+`rm ~/.local/state/footplate/proved-wpe`.
 
 A window that is not the yard's
 operator's has no way to the page in a browser there, so its sentence says
 that the page cannot be shown here until a footplate update adds that build or
-runtime (or, where an update would not, that it cannot be shown here), and no
-Open stands.
+runtime, or until the check passes while footplate checks it (or, where
+neither would, that it cannot be shown here), and no Open stands.
 
 Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
 and only where the view acts as you: the window reads the view's `/health`

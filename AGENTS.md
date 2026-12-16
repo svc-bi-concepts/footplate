@@ -496,6 +496,11 @@ The window, its state and the yard:
     `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`,
     which is empty, by `windows_engine`, a plain function a test gives its
     list; `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,
+    the compiled list and the passes kept on this machine, and for a build
+    on neither by `proving_held` over `wpe::proof_here` (`Held::Checking`
+    while the proof runs, which `Engine::settled` says `Means::web` must ask
+    again and `sync_page_view` redraws for every `RECHECK`;
+    `Held::CheckBlocked` or `CheckFailed` after),
     `Engine::Proved(linux_draws)` where it holds none: `painted.rs`'s
     `Painted` over a `wpe::page::PageView`), `page_drawn` draws the version's
     page in the web view (design footplate-yk75, 3.5): the head
@@ -1169,9 +1174,25 @@ Platform surface:
   built to start, `built_path`), none where a file cannot be read; the log
   keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
   list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
-  bead and the link's two residue counts, which `proved_wpe_line` prints),
-  and `window/pages.rs`'s `linux_held`
-  turns what was read into the pane's sentence (`Held`'s Linux rows). The
+  bead and the link's two residue counts, which `proved_wpe_line` prints)
+  and the passes this machine's own proof kept (`Kept`, the same with the
+  proof it passed, `proof_hash`: the fixture, `scripts/page-layout.c`, the
+  proof's and the cage's code (`PROOF_CODE`) and the version, and the day) under the proof that runs now.
+  The kept passes are `KEPT_FILE` (`proved-wpe`) in the log's folder
+  (`state_folder`), one `kept_line` each, `kept_parse` taking a line whole or
+  not at all, written by `keep` to a file beside it and moved over it. A
+  build on neither is proved by `proof_here`, which `prove_if_unproved`
+  starts on `main`'s thread after `here` (or logs the kept pass), once a run
+  on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
+  switches, `/dev/net/tun`, `cc`, the `wpe-platform-2.0` headers),
+  `proof_blocked` says the first that is missing (`Blocked`, its `words`),
+  else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
+  child by `run_child` with `PROOF_DEADLINE`, `proof_ended` reads how it
+  ended (its last `PROOF_WHY` line where it did not pass), and a pass counts
+  only once the file, read again, lets this process's hash draw; the log
+  keeps a line of it, and no failure is kept. `window/pages.rs`'s
+  `linux_held` and `proving_held`
+  turn what was read into the pane's sentence (`Held`'s Linux rows). The
   rules are plain functions tested on any system; the reads are behind
   `cfg(target_os = "linux")`. It also holds the page thread (`page`, design
   sections 3.2, 3.3 and 3.5): one thread for every WPE call of the process
@@ -1222,19 +1243,23 @@ Platform surface:
   where a page would otherwise draw) through `run_child`: a program, its
   flags and a deadline, in a process group of its own, answered as a
   `ChildRun` (exit status, signal, whether it timed out, its last lines),
-  which a proof run on this machine is to take as well. A debug build's
+  which the proof run on this machine takes as well. A debug build's
   `footplate --page-draw <html> <png> <scale>` runs that check, then draws
-  the file at 1280 by 800 and writes the last frame as a PNG, and
-  `footplate --page-layout` (`page::layout`) prints the sizes and offsets of
-  the copied structs and the instance sizes `g_type_query` reads, which
-  `scripts/page-layout.c` prints from the installed headers. A debug build's
-  `page::probe` is what the proof asks of a view: `evaluate`, posted pointer
-  events (`pointer`), the dead proxy's listener and the downloads' counts,
-  and `Breaks`, belts the proof takes off. The input's rules are plain
+  the file at 1280 by 800 and writes the last frame as a PNG, and every
+  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) prints
+  the sizes and offsets of the copied structs and the instance sizes
+  `g_type_query` reads, which `scripts/page-layout.c` prints from the
+  installed headers. `page::probe` is what the proof asks of a view:
+  `evaluate`, posted pointer events (`pointer`), the dead proxy's listener
+  and the downloads' counts, in every build and answered only in a process
+  the proof marked (`set_proving`), so a window's page thread evaluates no
+  script and posts no input of its own; and, a debug build's alone,
+  `Breaks`, belts the proof takes off. The input's rules are plain
   functions: `Input`, the `MODIFIER_*` and `BUTTON_*` of `WPEEvent.h`,
   `keysym` (gpui's key name and character to an XKB keysym by `NAMED_KEYS`)
   and `scroll` (gpui's pixels and lines to WPE's deltas).
-- `src/cage_proof.rs` (debug builds): the page cage's proof,
+- `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
+  build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
   script-test.html) drawn in `WebView` in a plain gpui window at a
@@ -1256,20 +1281,28 @@ Platform surface:
   and the verdict (`Seen`, `Verdict`) are shared by every engine; on Linux
   (`Engine::Wpe`) a STUN datagram gates and a link's residue is two counts,
   at the link rows' listeners and at the dead proxy, which the line for
-  `PROVED_WPE` carries. `src/cage_proof/linux.rs` is Linux's run, by
-  `scripts/test-page-cage-linux.sh` through `FOOTPLATE_PAGE_CAGE_LINUX`,
-  started in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
+  `PROVED_WPE` carries. `src/cage_proof/linux.rs` is Linux's run, `footplate
+  --page-proof [--keep <folder>] [<shot>]` (`run_from`, `proof_args`), which
+  `scripts/test-page-cage-linux.sh` starts and so does `wpe::proof_here`,
+  answered in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
   the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
-  resolver on `127.0.0.1:53` counting every lookup, each control heard, then
+  resolver on `127.0.0.1:53` counting every lookup, each control heard, the
+  layout check (`layout_check`, `layout_matches`: `wpe::LAYOUT_CHECK`
+  compiled by `cc` against `pkg-config`'s flags, against `footplate
+  --page-layout`, each a child; no compiler or headers is no pass), then
   `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and its
-  links by posted pointer events, the packages' versions (`packages`) and the
-  PNG of its last frame. `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
+  links by posted pointer events, the packages' versions (`packages`) and,
+  where named, the PNG of its last frame. A pass with `--keep` is kept there
+  (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and the verdict's first
+  failing line (`Verdict::why`) or the error last. A debug build's
+  `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
   (`proxy`, `route`, `download-policy`, `download`) to show it fail.
   `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
   container of the image a run names (`page_cage`, Arch's for x86_64).
-- `src/netns.rs` (Linux debug builds, and tests): the namespace the Linux
+- `src/netns.rs` (Linux builds, and tests): the namespace the Linux
   proof runs in (`enter`: user, network and mount, `lo` up, `resolv.conf`
-  naming `127.0.0.1`, the system's resolvers' sockets hidden) and its sink
+  naming `127.0.0.1`, `nsswitch.conf`'s `hosts:` made `HOSTS_LINE`, `files
+  dns`, by `nsswitch`, the system's resolvers' sockets hidden) and its sink
   (`Sink`: a TUN device the default route of both families, which reads and
   counts each packet by where it was bound, `packet_target`, and never
   answers), with the control address the sink must count (`CONTROL`).
