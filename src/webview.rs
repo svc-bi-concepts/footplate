@@ -1082,7 +1082,7 @@ mod win {
         static APARTMENT: Result<ComApartment, String> = {
             // SAFETY: WebView2 requires the host window's thread to be STA.
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-                .map(|()| ComApartment)
+                .map(|| ComApartment)
                 .map_err(|err| format!("WebView2 needs a single-threaded COM apartment: {}", err.message()))
         };
     }
