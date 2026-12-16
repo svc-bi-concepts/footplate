@@ -298,6 +298,18 @@ pub enum Event {
     Asked(String),
     /// The pointer's shape over the page, by its CSS name.
     Cursor(String),
+    /// The page copied this text while a copy key the person pressed was
+    /// being handled (`CopyWatch`): the window puts it on the system's
+    /// clipboard. Nothing else the page copies is told.
+    Copied(String),
+    /// Where the page's caret stands, in the page's logical pixels: the
+    /// input method's candidates stand by it.
+    Caret {
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    },
     /// WebKit ended the page's process (a page that ran away, a crash).
     Stopped,
     /// The cage could not be set up, so nothing was loaded.
@@ -358,8 +370,138 @@ pub enum Input {
     /// Text an input method or a compose sequence committed with no key of
     /// its own, handed to the page's input method context.
     Text(String),
+    /// An input method's text in progress, shown in the page's field
+    /// until it is committed or let go (empty).
+    Preedit(Preedit),
+    /// The system clipboard's text, or none, put in the page's own
+    /// clipboard just before a paste key goes to it (`ClipKey::Paste`).
+    Clipboard(Option<String>),
     /// The page took the keys (true) or lost them.
     Focus(bool),
+}
+
+/// An input method's text in progress as WPE's input method context hands
+/// it to WebKit: its offsets in characters (code points), as WPE's own
+/// contexts count them; the underlines over the part the input method
+/// marks (none underlines it all, as WebKit draws it); the cursor's place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Preedit {
+    pub text: String,
+    pub underlines: Vec<(u32, u32)>,
+    pub cursor: u32,
+}
+
+/// The signals the input method context emits, in order, as its text in
+/// progress goes from `before` (some text stood) to `after`: started as it
+/// begins, changed for each change, finished as it is let go of, as WebKit
+/// reads them (`InputMethodFilter`).
+pub fn preedit_signals(before: bool, after: bool) -> &'static [&'static std::ffi::CStr] {
+    match (before, after) {
+        (false, false) => &[],
+        (false, true) => &[c"preedit-started", c"preedit-changed"],
+        (true, true) => &[c"preedit-changed"],
+        (true, false) => &[c"preedit-changed", c"preedit-finished"],
+    }
+}
+
+/// What a key does with the clipboard, in WebKit's own table for WPE
+/// (`WebEditorClientWPE.cpp`): a cut writes it as a copy does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKey {
+    Copy,
+    Paste,
+}
+
+/// The clipboard's part in a key, by its keysym and its `MODIFIER_*`:
+/// `ctrl+c`, `ctrl+Insert`, `ctrl+x` and `shift+Delete` copy (or cut),
+/// `ctrl+v`, `ctrl+shift+v` and `shift+Insert` paste, a letter in either
+/// case; anything else, or another modifier held, does neither.
+pub fn clip_key(keysym: u32, modifiers: u32) -> Option<ClipKey> {
+    const C: u32 = 0x63;
+    const V: u32 = 0x76;
+    const X: u32 = 0x78;
+    const INSERT: u32 = 0xff63;
+    const DELETE: u32 = 0xffff;
+    const CTRL: u32 = MODIFIER_CONTROL;
+    const SHIFT: u32 = MODIFIER_SHIFT;
+    const CTRL_SHIFT: u32 = MODIFIER_CONTROL | MODIFIER_SHIFT;
+    let held = modifiers & (MODIFIER_CONTROL | MODIFIER_SHIFT | MODIFIER_ALT | MODIFIER_META);
+    let key = match keysym {
+        upper @ 0x41..=0x5a => upper + 0x20,
+        key => key,
+    };
+    match (key, held) {
+        (C | X | INSERT, CTRL) | (DELETE, SHIFT) => Some(ClipKey::Copy),
+        (V, CTRL | CTRL_SHIFT) | (INSERT, SHIFT) => Some(ClipKey::Paste),
+        _ => None,
+    }
+}
+
+/// How long after a copy key went to the page its copy still reaches the
+/// system's clipboard. WebKit says nothing when a key has been handled, so
+/// "while it was handled" is this bound: long enough for a busy page to
+/// answer its key, short enough that a script's later copy is not taken
+/// for the person's.
+pub const COPY_HOLD: Duration = Duration::from_secs(1);
+
+/// The copy rule (design footplate-fpfs, 3.4): a change of the page's
+/// clipboard goes to the system's only where its change count moved while
+/// a copy key footplate forwarded was being handled. A script's own copy
+/// at any other time (`execCommand('copy')` from a timer) reaches nothing.
+#[derive(Debug, Default)]
+pub struct CopyWatch {
+    armed: Option<Armed>,
+}
+
+/// A copy key forwarded: to which view, at which change count, when.
+#[derive(Debug)]
+struct Armed {
+    view: u64,
+    count: i64,
+    at: std::time::Instant,
+}
+
+impl CopyWatch {
+    /// A key went down in `view`, forwarded to it while the clipboard's
+    /// change count was `count`: a copy key arms the watch, any other key
+    /// ends what the one before it armed.
+    pub fn key_down(
+        &mut self,
+        view: u64,
+        keysym: u32,
+        modifiers: u32,
+        count: i64,
+        now: std::time::Instant,
+    ) {
+        self.armed = (clip_key(keysym, modifiers) == Some(ClipKey::Copy)).then_some(Armed {
+            view,
+            count,
+            at: now,
+        });
+    }
+
+    /// footplate fills the page's clipboard itself (a paste): that change
+    /// is the system's own text, and nothing armed before it carries it.
+    pub fn disarm(&mut self) {
+        self.armed = None;
+    }
+
+    /// The clipboard changed to `count`, holding text (`text`) or not: the
+    /// view whose copy key this answers, where it does. The first change
+    /// with text is carried and ends the watch; one with none (a copy that
+    /// clears before it writes) leaves it armed; a change after the hold
+    /// ends it, carrying nothing.
+    pub fn changed(&mut self, count: i64, text: bool, now: std::time::Instant) -> Option<u64> {
+        let armed = self.armed.take()?;
+        if count <= armed.count || now.saturating_duration_since(armed.at) > COPY_HOLD {
+            return None;
+        }
+        if !text {
+            self.armed = Some(armed);
+            return None;
+        }
+        Some(armed.view)
+    }
 }
 
 // WPEEvent.h's modifiers and buttons.
@@ -952,13 +1094,14 @@ pub mod page {
     #[allow(dead_code)]
     pub(super) struct WpeInputMethodContextClass {
         parent_class: GObjectClass,
-        get_preedit_string: Slot,
+        get_preedit_string:
+            Option<unsafe extern "C" fn(Ptr, *mut *mut c_char, *mut Ptr, *mut c_uint)>,
         filter_key_event: Slot,
         focus_in: Slot,
-        focus_out: Slot,
-        set_cursor_area: Slot,
+        focus_out: Option<unsafe extern "C" fn(Ptr)>,
+        set_cursor_area: Option<unsafe extern "C" fn(Ptr, c_int, c_int, c_int, c_int)>,
         set_surrounding: Slot,
-        reset: Slot,
+        reset: Option<unsafe extern "C" fn(Ptr)>,
         padding: [Ptr; 8],
     }
 
@@ -1053,6 +1196,8 @@ pub mod page {
         g_error_free: fn(*mut GError);
         g_quark_from_static_string: fn(*const c_char) -> u32;
         g_set_error_literal: fn(*mut *mut GError, u32, c_int, *const c_char);
+        g_strdup: fn(*const c_char) -> *mut c_char;
+        g_list_append: fn(Ptr, Ptr) -> Ptr;
         // GObject
         g_type_register_static: fn(GType, *const c_char, *const GTypeInfo, c_uint) -> GType;
         g_type_query: fn(GType, *mut GTypeQuery);
@@ -1073,6 +1218,13 @@ pub mod page {
         wpe_display_connect: fn(Ptr, *mut *mut GError) -> c_int;
         wpe_keymap_xkb_new: fn() -> Ptr;
         wpe_clipboard_new: fn(Ptr) -> Ptr;
+        wpe_clipboard_get_change_count: fn(Ptr) -> i64;
+        wpe_clipboard_get_content: fn(Ptr) -> Ptr;
+        wpe_clipboard_set_content: fn(Ptr, Ptr);
+        wpe_clipboard_content_new: fn() -> Ptr;
+        wpe_clipboard_content_set_text: fn(Ptr, *const c_char);
+        wpe_clipboard_content_get_text: fn(Ptr) -> *const c_char;
+        wpe_clipboard_content_unref: fn(Ptr);
         wpe_buffer_get_width: fn(Ptr) -> c_int;
         wpe_buffer_get_height: fn(Ptr) -> c_int;
         wpe_buffer_shm_get_format: fn(Ptr) -> c_uint;
@@ -1088,6 +1240,7 @@ pub mod page {
         wpe_toplevel_scale_changed: fn(Ptr, f64);
         wpe_toplevel_state_changed: fn(Ptr, c_uint);
         wpe_input_method_context_get_type: fn() -> GType;
+        wpe_input_method_underline_new: fn(c_uint, c_uint) -> Ptr;
         wpe_event_pointer_move_new: fn(c_uint, Ptr, c_uint, u32, c_uint, f64, f64, f64, f64) -> Ptr;
         wpe_event_pointer_button_new: fn(c_uint, Ptr, c_uint, u32, c_uint, c_uint, f64, f64, c_uint) -> Ptr;
         wpe_event_scroll_new: fn(Ptr, c_uint, u32, c_uint, f64, f64, c_int, c_int, f64, f64) -> Ptr;
@@ -1296,10 +1449,18 @@ pub mod page {
 
     unsafe extern "C" fn toplevel_class_init(_: Ptr, _: Ptr) {}
 
-    /// The input method context sets none of its class's functions: WPE
-    /// asks each only where it is set, so a key is never filtered, and the
-    /// context's one use is its `committed` signal (`commit`).
-    unsafe extern "C" fn input_class_init(_: Ptr, _: Ptr) {}
+    /// The input method context filters no key (WPE asks a function only
+    /// where it is set, and `filter_key_event` is not): what it does is
+    /// hand WebKit text committed (`commit`) and the text in progress
+    /// (`preedit`), and tell the pane where the caret stands.
+    unsafe extern "C" fn input_class_init(class: Ptr, _: Ptr) {
+        // SAFETY: as for the display's.
+        let class = unsafe { &mut *(class as *mut WpeInputMethodContextClass) };
+        class.get_preedit_string = Some(input_get_preedit_string);
+        class.focus_out = Some(input_let_go);
+        class.reset = Some(input_let_go);
+        class.set_cursor_area = Some(input_set_cursor_area);
+    }
 
     /// The display has no system behind it: it connects to nothing.
     unsafe extern "C" fn display_connect(_: Ptr, _: *mut *mut GError) -> c_int {
@@ -1342,19 +1503,109 @@ pub mod page {
         })
     }
 
-    /// A clipboard of the display's alone: nothing of the system's is
-    /// carried in or out of it (copy and paste are L5's).
+    /// A clipboard of the display's alone, which WebKit reads and writes.
+    /// What reaches the system's is a copy the person asked for
+    /// (`on_clipboard_changed`), and what comes in is the system's text as
+    /// a paste key goes to the page (`fill`).
     unsafe extern "C" fn display_get_clipboard(display: Ptr) -> Ptr {
         let Ok(api) = api() else {
             return std::ptr::null_mut();
         };
+        clipboard(api, display)
+    }
+
+    /// The display's clipboard, made the first time it is asked for and
+    /// watched from then on.
+    fn clipboard(api: &Api, display: Ptr) -> Ptr {
         CLIPBOARD.with(|clipboard| {
-            if clipboard.get().is_null() {
-                // SAFETY: the display WPE asked for it with.
-                clipboard.set(unsafe { (api.wpe_clipboard_new)(display) });
+            if clipboard.get().is_null() && !display.is_null() {
+                // SAFETY: the display footplate made, and the clipboard made
+                // over it, which the thread keeps.
+                unsafe {
+                    let made = (api.wpe_clipboard_new)(display);
+                    if !made.is_null() {
+                        connect(
+                            api,
+                            made,
+                            c"notify::change-count",
+                            on_clipboard_changed as Ptr,
+                            0,
+                        );
+                    }
+                    clipboard.set(made);
+                }
             }
             clipboard.get()
         })
+    }
+
+    thread_local! {
+        /// The copy rule, over every view of the thread: one clipboard is
+        /// the display's.
+        static COPY: RefCell<super::CopyWatch> = RefCell::new(super::CopyWatch::default());
+    }
+
+    /// The clipboard's change count now, or none where there is no
+    /// clipboard yet.
+    fn change_count(api: &Api) -> i64 {
+        let clipboard = clipboard(api, DISPLAY.with(Cell::get));
+        match clipboard.is_null() {
+            true => 0,
+            // SAFETY: the thread's clipboard.
+            false => unsafe { (api.wpe_clipboard_get_change_count)(clipboard) },
+        }
+    }
+
+    /// The page's clipboard changed: its text goes to the system's only
+    /// where the copy rule says a copy key the person pressed asked for it.
+    unsafe extern "C" fn on_clipboard_changed(clipboard: Ptr, _: Ptr, _: Ptr) {
+        let Ok(api) = api() else { return };
+        // SAFETY: the clipboard this handler was connected on, and its
+        // content and text, read in the call.
+        let (count, copied) = unsafe {
+            let count = (api.wpe_clipboard_get_change_count)(clipboard);
+            let content = (api.wpe_clipboard_get_content)(clipboard);
+            let copied = match content.is_null() {
+                true => None,
+                false => Some((api.wpe_clipboard_content_get_text)(content))
+                    .filter(|text| !text.is_null())
+                    .map(text),
+            };
+            (count, copied)
+        };
+        let has_text = copied.as_deref().is_some_and(|text| !text.is_empty());
+        let carried =
+            COPY.with(|watch| watch.borrow_mut().changed(count, has_text, Instant::now()));
+        if let (Some(id), Some(copied)) = (carried, copied)
+            && let Some(hosted) = hosted(id)
+        {
+            hosted.tell(Event::Copied(copied));
+        }
+    }
+
+    /// Puts the system's text, or none, in the page's clipboard, just
+    /// before a paste key goes to the page. The change is footplate's own,
+    /// so the copy rule carries none of it.
+    fn fill(api: &Api, text: Option<&str>) {
+        let clipboard = clipboard(api, DISPLAY.with(Cell::get));
+        if clipboard.is_null() {
+            return;
+        }
+        COPY.with(|watch| watch.borrow_mut().disarm());
+        let text = text.and_then(|text| CString::new(text).ok());
+        // SAFETY: the thread's clipboard, and content made, filled, handed
+        // to it (which keeps its own reference) and let go.
+        unsafe {
+            match text {
+                Some(text) => {
+                    let content = (api.wpe_clipboard_content_new)();
+                    (api.wpe_clipboard_content_set_text)(content, text.as_ptr());
+                    (api.wpe_clipboard_set_content)(clipboard, content);
+                    (api.wpe_clipboard_content_unref)(content);
+                }
+                None => (api.wpe_clipboard_set_content)(clipboard, std::ptr::null_mut()),
+            }
+        }
     }
 
     thread_local! {
@@ -1391,18 +1642,117 @@ pub mod page {
         context
     }
 
-    /// Hands `text` to the page as an input method's commit.
+    thread_local! {
+        /// Each context's text in progress, by the context: what
+        /// `get_preedit_string` hands WebKit. A context with none has no
+        /// entry.
+        static PREEDIT: RefCell<HashMap<usize, super::Preedit>> = RefCell::new(HashMap::new());
+    }
+
+    fn context_of(view: Ptr) -> Option<Ptr> {
+        INPUT.with(|input| input.borrow().get(&(view as usize)).map(|c| *c as Ptr))
+    }
+
+    /// Hands `text` to the page as an input method's commit, which takes
+    /// the place of any text in progress.
     fn commit(api: &Api, view: Ptr, text: &str) {
-        let Some(context) = INPUT.with(|input| input.borrow().get(&(view as usize)).copied())
-        else {
+        let Some(context) = context_of(view) else {
             return;
         };
         let Ok(text) = CString::new(text) else { return };
+        let composing = PREEDIT.with(|kept| kept.borrow_mut().remove(&(context as usize)));
         // SAFETY: the view's live context (its entry goes before the web
         // view that holds it), and the signal's one string argument.
         unsafe {
-            (api.g_signal_emit_by_name)(context as Ptr, c"committed".as_ptr(), text.as_ptr())
+            (api.g_signal_emit_by_name)(context, c"committed".as_ptr(), text.as_ptr());
+            if composing.is_some() {
+                (api.g_signal_emit_by_name)(context, c"preedit-finished".as_ptr());
+            }
+        }
+    }
+
+    /// Stands `preedit` as the page's text in progress, or lets it go
+    /// where it is empty, with WebKit's signals for each change.
+    fn preedit(api: &Api, view: Ptr, preedit: super::Preedit) {
+        let Some(context) = context_of(view) else {
+            return;
         };
+        let after = !preedit.text.is_empty();
+        let before = PREEDIT.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            let before = kept.contains_key(&(context as usize));
+            match after {
+                true => kept.insert(context as usize, preedit),
+                false => kept.remove(&(context as usize)),
+            };
+            before
+        });
+        for signal in super::preedit_signals(before, after) {
+            // SAFETY: the view's live context, and a signal of no argument.
+            unsafe { (api.g_signal_emit_by_name)(context, signal.as_ptr()) };
+        }
+    }
+
+    /// The context's text in progress, as WebKit asks for it: each out
+    /// value WebKit's own to free, the text and its underlines from GLib's
+    /// allocator.
+    unsafe extern "C" fn input_get_preedit_string(
+        context: Ptr,
+        text: *mut *mut c_char,
+        underlines: *mut Ptr,
+        cursor: *mut c_uint,
+    ) {
+        let Ok(api) = api() else { return };
+        let kept = PREEDIT.with(|kept| kept.borrow().get(&(context as usize)).cloned());
+        let kept = kept.unwrap_or_default();
+        // SAFETY: WebKit's out values, each written only where it passed
+        // one; the strings and the list made by GLib for it to free.
+        unsafe {
+            if !text.is_null() {
+                let words = CString::new(kept.text).unwrap_or_default();
+                *text = (api.g_strdup)(words.as_ptr());
+            }
+            if !underlines.is_null() {
+                let mut list: Ptr = std::ptr::null_mut();
+                for (start, end) in kept.underlines {
+                    list =
+                        (api.g_list_append)(list, (api.wpe_input_method_underline_new)(start, end));
+                }
+                *underlines = list;
+            }
+            if !cursor.is_null() {
+                *cursor = kept.cursor;
+            }
+        }
+    }
+
+    /// WebKit let go of the composition (a press in the page, the focus
+    /// gone): the text in progress goes with it.
+    unsafe extern "C" fn input_let_go(context: Ptr) {
+        PREEDIT.with(|kept| kept.borrow_mut().remove(&(context as usize)));
+    }
+
+    /// Where WebKit says the caret stands, told to the pane.
+    unsafe extern "C" fn input_set_cursor_area(
+        context: Ptr,
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+    ) {
+        let view = INPUT.with(|input| {
+            (input.borrow().iter())
+                .find(|(_, kept)| **kept == context as usize)
+                .map(|(view, _)| *view as Ptr)
+        });
+        if let Some(hosted) = view.and_then(hosted_by_view) {
+            hosted.tell(Event::Caret {
+                x,
+                y,
+                width,
+                height,
+            });
+        }
     }
 
     /// One page view on the thread: what WebKit made for it, and what its
@@ -1941,7 +2291,11 @@ pub mod page {
         let Some(hosted) = HOSTED.with(|map| map.borrow_mut().remove(&id)) else {
             return;
         };
-        INPUT.with(|input| input.borrow_mut().remove(&(hosted.view as usize)));
+        if let Some(context) =
+            INPUT.with(|input| input.borrow_mut().remove(&(hosted.view as usize)))
+        {
+            PREEDIT.with(|kept| kept.borrow_mut().remove(&context));
+        }
         // SAFETY: each object is the hosted view's own reference.
         unsafe {
             let pending = hosted.pending.replace(std::ptr::null_mut());
@@ -1980,7 +2334,26 @@ pub mod page {
                 }
                 Ask::Shown(true) => (api.wpe_view_map)(hosted.view),
                 Ask::Shown(false) => (api.wpe_view_unmap)(hosted.view),
-                Ask::Input(input) => post(api, hosted.view, input),
+                Ask::Input(input) => {
+                    if let super::Input::Key {
+                        down: true,
+                        keysym,
+                        modifiers,
+                    } = input
+                    {
+                        let count = change_count(api);
+                        COPY.with(|watch| {
+                            watch.borrow_mut().key_down(
+                                id,
+                                keysym,
+                                modifiers,
+                                count,
+                                Instant::now(),
+                            )
+                        });
+                    }
+                    post(api, hosted.view, input)
+                }
                 Ask::Dark(dark) => {
                     let settings = (api.wpe_display_get_settings)(DISPLAY.with(Cell::get));
                     let mut error: *mut GError = std::ptr::null_mut();
@@ -2110,6 +2483,8 @@ pub mod page {
                     keysym,
                 )),
                 Input::Text(text) => commit(api, view, &text),
+                Input::Preedit(text) => preedit(api, view, text),
+                Input::Clipboard(text) => fill(api, text.as_deref()),
                 Input::Focus(true) => (api.wpe_view_focus_in)(view),
                 Input::Focus(false) => (api.wpe_view_focus_out)(view),
             }
@@ -2742,6 +3117,7 @@ pub mod page {
                 }
                 Some(Event::Asked(url)) => println!("asked: {url}"),
                 Some(Event::Cursor(name)) => println!("cursor: {name}"),
+                Some(Event::Copied(_) | Event::Caret { .. }) => {}
                 Some(Event::Stopped) => {
                     eprintln!("footplate: WebKit's web process stopped");
                     return 1;
@@ -3177,6 +3553,94 @@ mod tests {
         assert_eq!(scroll(false, 0., 3.), (0., 1., false));
         assert_eq!(button_modifier(BUTTON_SECONDARY), MODIFIER_BUTTON3);
         assert_eq!(button_modifier(8), 0);
+    }
+
+    /// The keys WebKit copies, cuts and pastes on, by its own table, and
+    /// none with another modifier held: a button held is no modifier.
+    #[test]
+    fn the_clipboard_s_keys_are_webkit_s() {
+        const CTRL: u32 = MODIFIER_CONTROL;
+        const SHIFT: u32 = MODIFIER_SHIFT;
+        for (keysym, modifiers, clip) in [
+            (0x63, CTRL, Some(ClipKey::Copy)),
+            (0x43, CTRL, Some(ClipKey::Copy)),
+            (0x63, CTRL | MODIFIER_BUTTON1, Some(ClipKey::Copy)),
+            (0x78, CTRL, Some(ClipKey::Copy)),
+            (0xff63, CTRL, Some(ClipKey::Copy)),
+            (0xffff, SHIFT, Some(ClipKey::Copy)),
+            (0x76, CTRL, Some(ClipKey::Paste)),
+            (0x56, CTRL | SHIFT, Some(ClipKey::Paste)),
+            (0xff63, SHIFT, Some(ClipKey::Paste)),
+            (0x63, 0, None),
+            (0x63, CTRL | SHIFT, None),
+            (0x63, CTRL | MODIFIER_ALT, None),
+            (0x63, MODIFIER_META, None),
+            (0x78, CTRL | SHIFT, None),
+            (0x76, CTRL | MODIFIER_ALT, None),
+            (0xffff, 0, None),
+            (0xff63, 0, None),
+            (0x61, CTRL, None),
+        ] {
+            assert_eq!(
+                clip_key(keysym, modifiers),
+                clip,
+                "{keysym:#x} {modifiers:#b}"
+            );
+        }
+    }
+
+    /// A change of the page's clipboard is carried only while a copy key
+    /// it was handed is handled: not before one, not after another key,
+    /// not past the hold, not twice, and not footplate's own fill; a
+    /// change with no text waits for the one with text.
+    #[test]
+    fn only_a_copy_the_person_s_key_asked_for_is_carried() {
+        const CTRL: u32 = MODIFIER_CONTROL;
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut watch = CopyWatch::default();
+        // A script's copy with no key: nothing.
+        assert_eq!(watch.changed(1, true, at(0)), None);
+        // The copy key, then the page's write: carried to its view, once.
+        watch.key_down(7, 0x63, CTRL, 1, at(10));
+        assert_eq!(watch.changed(2, true, at(30)), Some(7));
+        assert_eq!(watch.changed(3, true, at(40)), None);
+        // A cut is a copy; a clear before the write waits for the write.
+        watch.key_down(7, 0x78, CTRL, 3, at(50));
+        assert_eq!(watch.changed(4, false, at(60)), None);
+        assert_eq!(watch.changed(5, true, at(70)), Some(7));
+        // Past the hold, the change is a script's.
+        watch.key_down(7, 0x63, CTRL, 5, at(100));
+        let late = 100 + COPY_HOLD.as_millis() as u64 + 1;
+        assert_eq!(watch.changed(6, true, at(late)), None);
+        assert_eq!(watch.changed(7, true, at(late + 1)), None);
+        // Another key after the copy key ends what it armed.
+        watch.key_down(7, 0x63, CTRL, 7, at(2000));
+        watch.key_down(7, 0x61, 0, 7, at(2010));
+        assert_eq!(watch.changed(8, true, at(2020)), None);
+        // footplate's own fill for a paste is never carried.
+        watch.key_down(7, 0x63, CTRL, 8, at(3000));
+        watch.disarm();
+        assert_eq!(watch.changed(9, true, at(3010)), None);
+        // A count that did not move carries nothing.
+        watch.key_down(7, 0x63, CTRL, 9, at(4000));
+        assert_eq!(watch.changed(9, true, at(4010)), None);
+    }
+
+    /// WebKit hears a composition begin, change and end in its signals'
+    /// order.
+    #[test]
+    fn the_text_in_progress_is_told_in_webkit_s_signals() {
+        assert!(preedit_signals(false, false).is_empty());
+        assert_eq!(
+            preedit_signals(false, true),
+            [c"preedit-started", c"preedit-changed"]
+        );
+        assert_eq!(preedit_signals(true, true), [c"preedit-changed"]);
+        assert_eq!(
+            preedit_signals(true, false),
+            [c"preedit-changed", c"preedit-finished"]
+        );
     }
 
     #[test]

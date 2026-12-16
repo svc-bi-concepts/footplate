@@ -43,6 +43,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(debug_assertions)]
+use gpui::EntityInputHandler;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
     ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
@@ -288,6 +290,11 @@ pub trait Drawn {
     fn input(&self, _input: crate::wpe::Input) {}
     /// The pointer's shape over it, where the window sets it.
     fn cursor(&self) -> Option<CursorStyle> {
+        None
+    }
+    /// Where its caret stands, in its own logical pixels, where the window
+    /// places an input method's candidates: a native view places its own.
+    fn caret(&self) -> Option<Bounds<Pixels>> {
         None
     }
 }
@@ -657,6 +664,10 @@ pub(crate) struct Pages {
     pub(crate) comments_open: bool,
     pub(crate) files_open: bool,
     pub(crate) versions_open: bool,
+    /// How far the preedit shot has posed its page: the keys given to it,
+    /// then the text in progress handed in. A debug build's alone.
+    #[cfg(debug_assertions)]
+    pub(crate) shot_posed: u8,
 }
 
 impl Footplate {
@@ -727,7 +738,7 @@ impl Footplate {
                 cx.on_blur(&focus, window, told(false)),
             ];
             let web = self.pages.web.clone();
-            self.pages.text = Some(cx.new(|_| PageText { web }));
+            self.pages.text = Some(cx.new(|_| PageText { web, marked: None }));
             self.pages.focus = Some(focus);
         }
         if !self.pages.open || self.pages.comment.is_some() {
@@ -1089,6 +1100,8 @@ impl Footplate {
         if start_hold {
             self.page_asked_timer(cx);
         }
+        #[cfg(debug_assertions)]
+        self.shot_preedit(window, cx);
         self.pages.hidden = self.page_hidden();
         let mut web = self.pages.web.borrow_mut();
         let Some(live) = web.as_mut() else {
@@ -1111,6 +1124,39 @@ impl Footplate {
                 }
             })
             .detach();
+        }
+    }
+
+    /// The preedit shot poses what a person typing through an input method
+    /// leaves: the painted page given the keys, as a press in it gives them,
+    /// then, once the page has said where its field's caret stands, a text
+    /// in progress handed to the page's input handler as gpui hands it, its
+    /// last syllable the part the input method selects. Once. A debug
+    /// build's alone.
+    #[cfg(debug_assertions)]
+    fn shot_preedit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok("pages-preedit") {
+            return;
+        }
+        let (painted, caret) = match self.pages.web.borrow().as_ref() {
+            Some(Live { view: Ok(view), .. }) => (view.painted(), view.caret().is_some()),
+            _ => return,
+        };
+        let (Some(focus), Some(text)) = (self.pages.focus.clone(), self.pages.text.clone()) else {
+            return;
+        };
+        match self.pages.shot_posed {
+            0 if painted => {
+                window.focus(&focus, cx);
+                self.pages.shot_posed = 1;
+            }
+            1 if caret => {
+                text.update(cx, |text, cx| {
+                    text.replace_and_mark_text_in_range(None, "nǐhǎo", Some(2..5), window, cx)
+                });
+                self.pages.shot_posed = 2;
+            }
+            _ => {}
         }
     }
 
@@ -1905,11 +1951,25 @@ impl Footplate {
             .relative()
             .when_some(focus.clone(), |element, focus| element.track_focus(&focus))
             // Footplate's own bindings answer first; what is left goes to
-            // the page, and no further.
+            // the page, and no further. A paste key takes the system
+            // clipboard's text into the page's own clipboard just before it,
+            // and only then: the page reads none at any other time.
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                if let Some(input) = super::painted::key(&event.keystroke, true)
-                    && painted(&down, input)
+                let Some(input) = super::painted::key(&event.keystroke, true) else {
+                    return;
+                };
+                let painting = (down.borrow().as_ref())
+                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()));
+                if let crate::wpe::Input::Key {
+                    keysym, modifiers, ..
+                } = input
+                    && painting
+                    && crate::wpe::clip_key(keysym, modifiers) == Some(crate::wpe::ClipKey::Paste)
                 {
+                    let text = cx.read_from_clipboard().and_then(|item| item.text());
+                    painted(&down, crate::wpe::Input::Clipboard(text));
+                }
+                if painted(&down, input) {
                     cx.stop_propagation();
                 }
             })
@@ -2440,7 +2500,7 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages") => Some("jo".to_string()),
+        Ok("pages" | "pages-preedit") => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }

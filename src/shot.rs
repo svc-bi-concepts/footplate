@@ -243,6 +243,7 @@ pub const STATES: &[&str] = &[
     "pages",
     "pages-held",
     "pages-edge",
+    "pages-preedit",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -469,7 +470,7 @@ fn shot_page_rows(state: &str) -> String {
 
 /// The page the Pages shots show: two versions and a comment, published
 /// from a bead.
-fn shot_page() -> String {
+fn shot_page(page: &[u8]) -> String {
     let html = |hash: &str, bytes: u64| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": bytes, "name": "index.html"});
     json!({"result": {
         "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
@@ -482,7 +483,7 @@ fn shot_page() -> String {
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
              "at": "2026-12-10T16:05:00Z", "files": [
-                html(&crate::fetch::sha256(SCRIPT_TEST), SCRIPT_TEST.len() as u64),
+                html(&crate::fetch::sha256(page), page.len() as u64),
                 {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
                 {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
              ]}
@@ -495,6 +496,19 @@ fn shot_page() -> String {
 /// a kept page whose script says what its host lets it do, which draws in
 /// the web view on a Mac whose WebKit is proved.
 const SCRIPT_TEST: &[u8] = include_bytes!("fixtures/script-test.html");
+
+/// The current version's page in the preedit shot: a text field that takes
+/// the keys as it loads, where the window poses an input method's text in
+/// progress (`Footplate::shot_preedit`).
+const PAGE_FIELD: &[u8] = include_bytes!("fixtures/page-field.html");
+
+/// The current version's page the Pages state `state` shows.
+fn shot_page_html(state: &str) -> &'static [u8] {
+    match state {
+        "pages-preedit" => PAGE_FIELD,
+        _ => SCRIPT_TEST,
+    }
+}
 
 /// The image in the `page`, `mail`, `image` and `image-menu` states, and its
 /// hash: the yard serves the bytes, and the note or the mail names them.
@@ -2648,11 +2662,17 @@ fn populate(yard: &Yard, state: &str) {
     // The view is taken as acting as jo, or as another user where Open is
     // held (`pages::shot_view_as`). Through the edge the shown page has its
     // host, where Open goes.
-    if matches!(state, "pages" | "pages-held" | "pages-edge") {
+    // The preedit shot's current version is a page with a text field in
+    // place of the script test, where an input method's text stands.
+    if matches!(
+        state,
+        "pages" | "pages-held" | "pages-edge" | "pages-preedit"
+    ) {
+        let html = shot_page_html(state);
         yard.blob(IMAGE_HASH, IMAGE);
-        yard.blob(&crate::fetch::sha256(SCRIPT_TEST), SCRIPT_TEST);
+        yard.blob(&crate::fetch::sha256(html), html);
         yard.answer("Pages", &shot_page_rows(state));
-        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page());
+        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -2681,6 +2701,7 @@ fn populate(yard: &Yard, state: &str) {
         | "pages"
         | "pages-held"
         | "pages-edge"
+        | "pages-preedit"
         | "settings"
         | "settings-appearance"
         | "settings-yards"
@@ -7148,6 +7169,7 @@ mod tests {
                 | "pages"
                 | "pages-held"
                 | "pages-edge"
+                | "pages-preedit"
                 | "settings"
                 | "settings-appearance"
                 | "settings-yards"

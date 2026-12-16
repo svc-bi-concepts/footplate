@@ -81,6 +81,8 @@ struct State {
     owed: bool,
     /// The pointer's shape over the page, by its CSS name.
     cursor: Option<String>,
+    /// Where the page's caret stands, in its own logical pixels.
+    caret: Option<Bounds<Pixels>>,
     /// The size last told to the page.
     size: Option<wpe::Size>,
     /// Whether the page was last told it is in view.
@@ -141,6 +143,24 @@ impl<S: Source + 'static> Painted<S> {
                     }
                     wpe::Event::Cursor(name) => {
                         kept.borrow_mut().cursor = Some(name);
+                        None
+                    }
+                    // The page thread tells a copy only where the person's
+                    // copy key asked for it (`wpe::CopyWatch`).
+                    wpe::Event::Copied(text) => {
+                        let item = gpui::ClipboardItem::new_string(text);
+                        if cx.update(|_, cx| cx.write_to_clipboard(item)).is_err() {
+                            break;
+                        }
+                        None
+                    }
+                    wpe::Event::Caret {
+                        x,
+                        y,
+                        width,
+                        height,
+                    } => {
+                        kept.borrow_mut().caret = Some(caret_bounds(x, y, width, height));
                         None
                     }
                     wpe::Event::Asked(address) => Some(Event::Asked(address)),
@@ -253,6 +273,60 @@ impl<S: Source> Drawn for Painted<S> {
 
     fn cursor(&self) -> Option<CursorStyle> {
         Some(cursor_style(self.state.borrow().cursor.as_deref()))
+    }
+
+    fn caret(&self) -> Option<Bounds<Pixels>> {
+        self.state.borrow().caret
+    }
+}
+
+/// The caret WebKit tells, as bounds in the page's own logical pixels; a
+/// caret of no width is given one, so that it has somewhere to stand.
+pub(crate) fn caret_bounds(x: i32, y: i32, width: i32, height: i32) -> Bounds<Pixels> {
+    Bounds::new(
+        gpui::point(px(x as f32), px(y as f32)),
+        size(px(width.max(1) as f32), px(height.max(0) as f32)),
+    )
+}
+
+/// An input method's text in progress, as gpui hands it (its selection in
+/// UTF-16 units of `text`), in WPE's terms: offsets in characters, as WPE's
+/// own input method contexts count them; the selected part underlined, and
+/// no underline where none is selected, which WebKit draws as the whole
+/// text underlined; the cursor at the selection's start, or the text's end
+/// where gpui gives none, as WPE's own Wayland context puts it.
+pub(crate) fn preedit(text: &str, selected: Option<Range<usize>>) -> wpe::Preedit {
+    // The character a UTF-16 offset falls in or after, counted from the
+    // start; past the end is the end.
+    let characters = |utf16: usize| {
+        let mut units = 0;
+        let mut count = 0;
+        for c in text.chars() {
+            if units >= utf16 {
+                break;
+            }
+            units += c.len_utf16();
+            count += 1;
+        }
+        count as u32
+    };
+    let end = text.chars().count() as u32;
+    let (cursor, underlines) = match selected {
+        Some(range) => {
+            let (start, stop) = (range.start.min(range.end), range.start.max(range.end));
+            let (start, stop) = (characters(start), characters(stop));
+            let underlines = match start < stop {
+                true => vec![(start, stop)],
+                false => Vec::new(),
+            };
+            (start, underlines)
+        }
+        None => (end, Vec::new()),
+    };
+    wpe::Preedit {
+        text: text.to_string(),
+        underlines,
+        cursor,
     }
 }
 
@@ -368,11 +442,39 @@ pub(crate) fn key(keystroke: &Keystroke, down: bool) -> Option<wpe::Input> {
 }
 
 /// The page's text input, as gpui's input handler: what an input method
-/// or a compose sequence commits with no key of its own goes to the page's
-/// input method context. It reads no text out of the page, and pastes
-/// nothing (paste is a later bead's).
+/// or a compose sequence commits with no key of its own, and the text in
+/// progress before that, go to the page's input method context, and the
+/// input method's candidates stand by the page's caret. It reads no text
+/// out of the page: the composition is the only text it knows, and the
+/// clipboard reaches the page by its paste key alone.
 pub(crate) struct PageText {
     pub(crate) web: Rc<RefCell<Option<Live>>>,
+    /// The input method's text in progress, as gpui handed it.
+    pub(crate) marked: Option<String>,
+}
+
+impl PageText {
+    /// Hands `input` to the page, where one is painted.
+    fn tell(&self, input: wpe::Input) {
+        if let Some(Live { view: Ok(view), .. }) = self.web.borrow().as_ref()
+            && view.painted()
+        {
+            view.input(input);
+        }
+    }
+
+    /// The text in progress, its length in UTF-16 units.
+    fn marked_len(&self) -> Option<usize> {
+        (self.marked.as_ref()).map(|text| text.encode_utf16().count())
+    }
+
+    /// The page's caret, in the page's own logical pixels.
+    fn caret(&self) -> Option<Bounds<Pixels>> {
+        match self.web.borrow().as_ref() {
+            Some(Live { view: Ok(view), .. }) => view.caret(),
+            _ => None,
+        }
+    }
 }
 
 impl EntityInputHandler for PageText {
@@ -386,23 +488,40 @@ impl EntityInputHandler for PageText {
         None
     }
 
+    /// The caret at the end of the text in progress, where the page has
+    /// told where its caret is: what places the candidates.
     fn selected_text_range(
         &mut self,
         _: bool,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        None
+        self.caret()?;
+        let at = self.marked_len().unwrap_or(0);
+        Some(UTF16Selection {
+            range: at..at,
+            reversed: false,
+        })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        self.marked_len().map(|len| 0..len)
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    /// The text in progress stays as it stands: it is committed.
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(text) = self.marked.take() {
+            match text.is_empty() {
+                true => self.tell(wpe::Input::Preedit(wpe::Preedit::default())),
+                false => self.tell(wpe::Input::Text(text)),
+            }
+        }
+    }
 
     fn paste(&mut self, _: gpui::ClipboardItem, _: &mut Window, _: &mut Context<Self>) {}
 
+    /// Text committed; or, where gpui hands nothing over the text in
+    /// progress (the input method let it go), that text let go of.
     fn replace_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
@@ -410,34 +529,42 @@ impl EntityInputHandler for PageText {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        if text.is_empty() {
-            return;
-        }
-        if let Some(Live { view: Ok(view), .. }) = self.web.borrow().as_ref() {
-            view.input(wpe::Input::Text(text.to_string()));
+        let composing = self.marked.take().is_some();
+        match text.is_empty() {
+            false => self.tell(wpe::Input::Text(text.to_string())),
+            true if composing => self.tell(wpe::Input::Preedit(wpe::Preedit::default())),
+            true => {}
         }
     }
 
-    /// An input method's text in progress is not drawn: it shows when it is
-    /// committed (a later bead's).
+    /// The input method's text in progress, shown in the page's field
+    /// with the part it selects underlined, until it is committed.
     fn replace_and_mark_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
-        _: &str,
-        _: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
+        if text.is_empty() && self.marked.is_none() {
+            return;
+        }
+        self.marked = (!text.is_empty()).then(|| text.to_string());
+        self.tell(wpe::Input::Preedit(preedit(text, selected)));
     }
 
+    /// The page's caret, in the window: where an input method stands its
+    /// candidates.
     fn bounds_for_range(
         &mut self,
         _: Range<usize>,
-        _: Bounds<Pixels>,
+        element: Bounds<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        None
+        let caret = self.caret()?;
+        Some(Bounds::new(element.origin + caret.origin, caret.size))
     }
 
     fn character_index_for_point(
@@ -546,5 +673,39 @@ mod tests {
             })
         );
         assert_eq!(sym(stroke("ctrl-shift-p")), Some(0x70));
+    }
+
+    /// gpui's text in progress, counted in UTF-16, is WPE's in characters:
+    /// the part selected underlined and the cursor at its start, or no
+    /// underline and the cursor at the end where nothing is selected.
+    #[test]
+    fn the_text_in_progress_is_counted_in_characters() {
+        let at = |text: &str, selected: Option<Range<usize>>, underlines: &[(u32, u32)], cursor| {
+            assert_eq!(
+                preedit(text, selected.clone()),
+                wpe::Preedit {
+                    text: text.into(),
+                    underlines: underlines.to_vec(),
+                    cursor
+                },
+                "{text} {selected:?}"
+            );
+        };
+        at("にほん", None, &[], 3);
+        at("にほん", Some(1..3), &[(1, 3)], 1);
+        at("にほん", Some(2..2), &[], 2);
+        // A selection made backwards is the same part.
+        at("にほん", Some(Range { start: 3, end: 1 }), &[(1, 3)], 1);
+        // An emoji is two UTF-16 units and one character.
+        at("😀ab", Some(2..3), &[(1, 2)], 1);
+        at("😀ab", Some(1..1), &[], 1);
+        // Past the end is the end.
+        at("ab", Some(1..9), &[(1, 2)], 1);
+        at("", None, &[], 0);
+        // A caret of no width is given one.
+        assert_eq!(
+            caret_bounds(10, 20, 0, 16),
+            Bounds::new(point(px(10.), px(20.)), size(px(1.), px(16.)))
+        );
     }
 }

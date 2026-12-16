@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Reply to the week</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 sans-serif; margin: 24px; }
+  label { display: block; margin-bottom: 6px; }
+  input { font: 20px sans-serif; padding: 6px 8px; width: 22em; }
+</style>
+</head>
+<body>
+<h1>Reply to the week</h1>
+<label for="reply">Your reply</label>
+<input id="reply" value="Landing times: " autofocus>
+<p>An input method's text in progress stands in the field, underlined, until it is committed.</p>
+<script>
+  const field = document.getElementById("reply");
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+</script>
+</body>
+</html>

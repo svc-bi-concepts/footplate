@@ -8875,6 +8875,10 @@ yardr.dev
         tell: RefCell<Option<async_channel::Sender<crate::wpe::Event>>>,
         trace: Rc<RefCell<painted::Trace>>,
         retired: Rc<RefCell<Vec<std::sync::Arc<gpui::RenderImage>>>>,
+        /// The page's own clipboard, as the page thread keeps it: its
+        /// change count and the copy rule over it.
+        copies: Cell<i64>,
+        watch: RefCell<crate::wpe::CopyWatch>,
     }
 
     struct SourceStandIn(Rc<PaintSeen>);
@@ -8893,6 +8897,24 @@ yardr.dev
                 .push(crate::wpe::Ask::Shown(shown));
         }
         fn input(&self, input: crate::wpe::Input) {
+            match input {
+                crate::wpe::Input::Key {
+                    down: true,
+                    keysym,
+                    modifiers,
+                } => self.0.watch.borrow_mut().key_down(
+                    1,
+                    keysym,
+                    modifiers,
+                    self.0.copies.get(),
+                    std::time::Instant::now(),
+                ),
+                crate::wpe::Input::Clipboard(_) => {
+                    self.0.watch.borrow_mut().disarm();
+                    self.0.copies.set(self.0.copies.get() + 1);
+                }
+                _ => {}
+            }
             self.0
                 .asked
                 .borrow_mut()
@@ -8909,6 +8931,21 @@ yardr.dev
                 .expect("a page is painted")
                 .try_send(event)
                 .unwrap();
+        }
+
+        /// The page puts `text` in its own clipboard, as WebKit does on a
+        /// copy, a cut or a script's `execCommand('copy')`: the page
+        /// thread tells it only where the copy rule carries it.
+        fn page_copies(&self, text: &str) {
+            self.copies.set(self.copies.get() + 1);
+            let carried = self.watch.borrow_mut().changed(
+                self.copies.get(),
+                !text.is_empty(),
+                std::time::Instant::now(),
+            );
+            if carried.is_some() {
+                self.tell(crate::wpe::Event::Copied(text.into()));
+            }
         }
 
         fn count(&self, ask: &crate::wpe::Ask) -> usize {
@@ -9139,6 +9176,121 @@ yardr.dev
             })
         });
         assert!(seen.inputs().contains(&Input::Text("日本".into())));
+        // An input method's text in progress goes as it changes, the part
+        // it selects underlined, counted in characters; the page's caret
+        // places its candidates; let go of, it goes; committed, it is text.
+        let mark = |cx: &mut VisualTestContext, words: &str, selected| {
+            cx.update(|window, cx| {
+                text.update(cx, |text, cx| {
+                    gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                        text, None, words, selected, window, cx,
+                    )
+                })
+            })
+        };
+        mark(cx, "にほ", Some(1..2));
+        assert_eq!(
+            seen.inputs().last(),
+            Some(&Input::Preedit(crate::wpe::Preedit {
+                text: "にほ".into(),
+                underlines: vec![(1, 2)],
+                cursor: 1,
+            }))
+        );
+        seen.tell(crate::wpe::Event::Caret {
+            x: 30,
+            y: 40,
+            width: 0,
+            height: 16,
+        });
+        cx.run_until_parked();
+        let candidates = cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                let marked = gpui::EntityInputHandler::marked_text_range(text, window, cx);
+                let caret = gpui::EntityInputHandler::bounds_for_range(text, 2..2, at, window, cx);
+                (marked, caret)
+            })
+        });
+        assert_eq!(
+            candidates,
+            (
+                Some(0..2),
+                Some(gpui::Bounds::new(
+                    at.origin + gpui::point(px(30.), px(40.)),
+                    gpui::size(px(1.), px(16.))
+                ))
+            )
+        );
+        // The input method let it go: gpui hands nothing over it.
+        cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(text, Some(0..2), "", window, cx)
+            })
+        });
+        assert_eq!(
+            seen.inputs().last(),
+            Some(&Input::Preedit(crate::wpe::Preedit::default()))
+        );
+        mark(cx, "に", None);
+        cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(text, None, "二", window, cx)
+            })
+        });
+        assert_eq!(seen.inputs().last(), Some(&Input::Text("二".into())));
+        let marked = cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                gpui::EntityInputHandler::marked_text_range(text, window, cx)
+            })
+        });
+        assert_eq!(marked, None);
+        // The copy key copies out of the page: what the page puts in its
+        // clipboard while that key is handled reaches the system's. A
+        // script's copy at any other time, before it or after, reaches
+        // nothing.
+        let system = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        };
+        seen.page_copies("a script's, before");
+        cx.run_until_parked();
+        assert_eq!(system(cx), None);
+        cx.simulate_keystrokes("ctrl-c");
+        assert!(seen.inputs().contains(&Input::Key {
+            down: true,
+            keysym: 0x63,
+            modifiers: crate::wpe::MODIFIER_CONTROL,
+        }));
+        seen.page_copies("ran");
+        wait(cx, "the copy on the system's clipboard", |cx| {
+            system(cx).as_deref() == Some("ran")
+        });
+        seen.page_copies("a script's, after");
+        cx.run_until_parked();
+        assert_eq!(system(cx).as_deref(), Some("ran"));
+        // The paste key puts the system clipboard's text in the page's own
+        // just before the key, and no other key reads it.
+        cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into())));
+        let before = seen.inputs().len();
+        cx.simulate_keystrokes("a ctrl-v");
+        let pasted: Vec<_> = (seen.inputs().into_iter().skip(before))
+            .filter(|input| !matches!(input, Input::Key { down: false, .. }))
+            .collect();
+        assert_eq!(
+            pasted,
+            [
+                Input::Key {
+                    down: true,
+                    keysym: 0x61,
+                    modifiers: 0
+                },
+                Input::Clipboard(Some("pasted".into())),
+                Input::Key {
+                    down: true,
+                    keysym: 0x76,
+                    modifiers: crate::wpe::MODIFIER_CONTROL
+                },
+            ]
+        );
         // The pointer's shape is the page's, mapped to the window's.
         seen.tell(crate::wpe::Event::Cursor("pointer".into()));
         cx.run_until_parked();

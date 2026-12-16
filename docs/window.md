@@ -1381,13 +1381,28 @@ What you do in the page goes to it:
   holds them. A press
   anywhere outside the page takes them back.
 - **Text an input method commits** with no key of its own goes into the
-  page's text field.
+  page's text field, and **the text it shows while you compose** stands in
+  the field as you compose it, underlined (the part the input method
+  selects underlined on its own), until it is committed or let go. The input
+  method's candidates stand by the page's caret.
+- **Copy and cut** (`ctrl+c`, `ctrl+Insert`, `ctrl+x`, `shift+Delete`):
+  what the page copies while it handles that key, up to a second after it,
+  goes to the system's clipboard, as text. The page's own copy at any other
+  time (a script's `execCommand('copy')` from a timer or as it loads, or one
+  after another key) stays in the page and never reaches the system's
+  clipboard.
+- **Paste** (`ctrl+v`, `ctrl+shift+v`, `shift+Insert`): just before the
+  key goes to the page, the system clipboard's text is put in the page's
+  own clipboard, so the page pastes it. The page reads the system's
+  clipboard at no other time: a script that asks to read the clipboard is
+  refused, as every permission a page asks for is.
 
-Left out for now: copy and paste between the page and the system (a page's
-own copy stays in the page), the text an input method shows while you
-compose (it appears once committed), the page's `event.code` (gpui gives no
-hardware key, so a page that reads it sees none), WebKit's context menu (a
-right press shows none), and dragging into or out of the page.
+Left out for now: anything but text on the clipboard (an image or a page's
+formatting is not carried either way), the page's `event.code` (gpui gives
+no hardware key, so a page that reads it sees none), the text around the
+caret that some input methods read, WebKit's context menu (a right press
+shows none, so there is no Copy or Paste in a menu), and dragging into or
+out of the page.
 
 ### Open in the browser
 

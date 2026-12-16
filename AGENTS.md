@@ -542,9 +542,17 @@ The window, its state and the yard:
     of the one before (`drop_image`; the last when it goes, through
     `pages::retired_images`), draws it at its own size from the top left over
     the pane's ground (`frame_bounds`) and says it drawn, but not while it is
-    unmapped. `PageText` is the input handler committed text goes through.
+    unmapped. Its task also writes a page's `Copied` text to the system's
+    clipboard (the page thread tells only what the copy rule carries,
+    `wpe::CopyWatch`) and keeps the page's `Caret`. `PageText` is the input
+    handler committed text and an input method's text in progress
+    (`Input::Preedit`, made by `preedit`) go through, and which places the
+    input method's candidates at the caret (`Drawn::caret`). A paste key
+    (`wpe::clip_key`) going down in `pages.rs`'s page element sends the
+    system clipboard's text first (`Input::Clipboard`).
     The mappings are plain functions tested with no screen: `cursor_style`,
-    `button`, `modifiers`, `page_point`, `key` (over `wpe::keysym`).
+    `button`, `modifiers`, `page_point`, `key` (over `wpe::keysym`),
+    `preedit`, `caret_bounds`.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the Providers page of the Agents view
@@ -1179,10 +1187,16 @@ Platform surface:
   size of a parent's class differs (the instance takes the parent's size as
   GObject says it, since WebKit's is past its header's); the display answers
   `connect`, `create_view`, `get_keymap`, `get_clipboard` and
-  `create_input_method_context` (the subclass, which sets no function of its
-  class, so WPE filters no key with it; its `committed` signal is how text
-  reaches the page, `commit`), the view `render_buffer` and
-  `set_cursor_from_name`. A
+  `create_input_method_context` (the subclass, which sets no
+  `filter_key_event`, so WPE filters no key with it; its `committed` signal is
+  how text reaches the page, `commit`, and its `preedit-*` signals with
+  `get_preedit_string` the text in progress, `preedit`, `preedit_signals`;
+  `set_cursor_area` tells the pane the caret), the view `render_buffer` and
+  `set_cursor_from_name`. The display's `WPEClipboard` is watched
+  (`notify::change-count`): a change reaches the system's clipboard as
+  `Event::Copied` only where the copy rule (`CopyWatch`, armed by a copy key
+  of `clip_key` forwarded, for `COPY_HOLD`) carries it, and a paste key's
+  `Input::Clipboard` fills it (`fill`). A
   `PageView` (the pane's handle) opens a page under a `Cage` and holds an
   id; dropping it closes the view. In go a size, a frame drawn, shown or
   not, and `Input` (`Ask`), which `post` makes WPE's events of (the press

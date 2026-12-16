@@ -1745,7 +1745,7 @@ impl Footplate {
                         // The Pages sheet over the yardmaster's
                         // conversation, as a press on its item leaves it:
                         // its note box is made as the frame is drawn.
-                        Ok("pages" | "pages-held" | "pages-edge") => {
+                        Ok("pages" | "pages-held" | "pages-edge" | "pages-preedit") => {
                             self.pages.open = true;
                             self.read_pages(cx);
                             self.ask_view_as(cx);
@@ -7966,6 +7966,7 @@ fn shot_view() -> Option<Reach> {
         Ok("page")
         | Ok("pages")
         | Ok("pages-held")
+        | Ok("pages-preedit")
         | Ok("mail")
         | Ok("image")
         | Ok("image-menu")
