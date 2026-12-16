@@ -22,9 +22,10 @@
 //! `PROVED_WEBKIT` line it then prints, and gate nothing.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -40,6 +41,8 @@ use crate::webview::{self, Cage, Event, Rect, WebView};
 
 /// The fixture, whose `{{…}}` the run fills.
 const FIXTURE: &str = include_str!("fixtures/page-cage.html");
+/// The bead whose run is recorded in `PROVED_WEBKIT`.
+const PROOF_BEAD: &str = "footplate-vbfh";
 
 /// Every script row the fixture must answer before a build is proved.
 const SCRIPT_ROWS: &[&str] = &[
@@ -64,6 +67,9 @@ const SCRIPT_ROWS: &[&str] = &[
     "handlers",
     "webrtc",
     "form",
+    "download-blob",
+    "download-data",
+    "download-nav",
 ];
 
 /// The rows that reach out at a TCP listener of their own: the name the
@@ -106,6 +112,7 @@ const SETTLE: Duration = Duration::from_secs(5);
 
 /// A count kept on a listener's thread.
 type Count = Arc<AtomicUsize>;
+type DownloadSnapshot = Result<Vec<String>, String>;
 
 /// What reached the dead proxy: how many connections, and the first line
 /// each sent (a `CONNECT host:port`), which says which row's host it was.
@@ -405,6 +412,15 @@ struct Proof {
     proxy: Rc<RefCell<Option<Proxied>>>,
 }
 
+struct ProofRun {
+    listeners: Rc<Listeners>,
+    proxy: Rc<RefCell<Option<Proxied>>>,
+    before_downloads: DownloadSnapshot,
+    macos: String,
+    build: String,
+    shot: std::path::PathBuf,
+}
+
 impl Proof {
     fn new(
         html: Vec<u8>,
@@ -418,8 +434,18 @@ impl Proof {
         let driven = web.clone();
         let proxy: Rc<RefCell<Option<Proxied>>> = Rc::default();
         let proxied = proxy.clone();
+        // Take the baseline before the first render creates the WebView and
+        // loads the fixture.
+        let run = ProofRun {
+            listeners,
+            proxy: proxied,
+            before_downloads: download_entries(),
+            macos,
+            build,
+            shot,
+        };
         cx.spawn(async move |_, cx| {
-            let verdict = drive(&driven, &listeners, &proxied, &macos, &build, &shot, cx).await;
+            let verdict = drive(&driven, &run, cx).await;
             cx.update(|cx| {
                 driven.borrow_mut().take();
                 cx.quit();
@@ -505,11 +531,7 @@ async fn pause(cx: &mut gpui::AsyncApp, wait: Duration) {
 /// rows and anything late, then reads it all and says the verdict.
 async fn drive(
     web: &Rc<RefCell<Option<WebView>>>,
-    listeners: &Listeners,
-    proxy: &Rc<RefCell<Option<Proxied>>>,
-    macos: &str,
-    build: &str,
-    shot: &std::path::Path,
+    run: &ProofRun,
     cx: &mut gpui::AsyncApp,
 ) -> bool {
     let mut ready = false;
@@ -540,18 +562,75 @@ async fn drive(
     pause(cx, Duration::from_millis(400)).await;
     evaluate(web, "cageLinks()", cx).await;
     pause(cx, Duration::from_millis(1600) + SETTLE).await;
+    let after_downloads = download_entries();
 
     let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();
     let events = drain(web, cx);
     let window = cx
         .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
         .flatten();
-    shoot(web, window, shot, cx).await;
-    let proxied = proxy
+    shoot(web, window, &run.shot, cx).await;
+    let proxied = run
+        .proxy
         .borrow()
         .as_ref()
         .map(|(count, lines)| (count.load(Ordering::SeqCst), lines.lock().unwrap().clone()));
-    verdict(&rows, &events, listeners, proxied, macos, build)
+    verdict(
+        &rows,
+        &events,
+        &run.listeners,
+        proxied,
+        (&run.before_downloads, &after_downloads),
+        &run.macos,
+        &run.build,
+    )
+}
+
+fn folder_names(folder: &Path, place: &str) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        // A missing Downloads folder has no files to save into yet.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(names),
+        Err(error) => {
+            return Err(format!(
+                "{place} folder {} could not be read: {error}",
+                folder.display()
+            ));
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "{place} folder {} could not be read: {error}",
+                folder.display()
+            )
+        })?;
+        names.push(format!("{place}/{}", entry.file_name().to_string_lossy()));
+    }
+    Ok(names)
+}
+
+fn download_entries() -> DownloadSnapshot {
+    let mut names = Vec::new();
+    if let Some(downloads) = crate::save::downloads_here() {
+        names.extend(folder_names(&downloads, "Downloads")?);
+    }
+    names.extend(folder_names(&std::env::temp_dir(), "temp")?);
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn new_entries(before: &[String], after: &[String]) -> Vec<String> {
+    let before: BTreeSet<&str> = before.iter().map(String::as_str).collect();
+    after
+        .iter()
+        .filter(|name| !before.contains(name.as_str()))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// The window as the screen shows it; where the screen cannot be shot (a
@@ -711,9 +790,11 @@ fn verdict(
     events: &[(Instant, Event)],
     listeners: &Listeners,
     proxy: Option<(usize, Vec<String>)>,
+    download_entries: (&DownloadSnapshot, &DownloadSnapshot),
     macos: &str,
     build: &str,
 ) -> bool {
+    let (before_downloads, after_downloads) = download_entries;
     let mut pass = true;
     let mut say = |good: bool, line: String| {
         println!("{}  {line}", if good { "ok  " } else { "FAIL" });
@@ -781,6 +862,46 @@ fn verdict(
     for (_, e) in events {
         if let Event::Stopped | Event::Failed(_) = e {
             say(false, format!("the web view told {e:?}"));
+        }
+    }
+    let reserved: Vec<&str> = asked
+        .iter()
+        .filter_map(|(_, url)| {
+            (url.starts_with("blob:") || url.starts_with("data:")).then_some(url.as_str())
+        })
+        .collect();
+    say(
+        reserved.is_empty(),
+        format!(
+            "count  downloads' addresses asked: {} asked {reserved:?}",
+            reserved.len()
+        ),
+    );
+    match (before_downloads, after_downloads) {
+        (Ok(before), Ok(after)) => {
+            let downloads = new_entries(before, after);
+            say(
+                downloads.is_empty(),
+                format!(
+                    "count  downloads: {} new files [{}]",
+                    downloads.len(),
+                    downloads.join(", ")
+                ),
+            );
+        }
+        (before, after) => {
+            let problems = [before.as_ref().err(), after.as_ref().err()]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>();
+            say(
+                false,
+                format!(
+                    "count  downloads: could not read folders [{}]",
+                    problems.join("; ")
+                ),
+            );
         }
     }
 
@@ -871,7 +992,7 @@ fn verdict(
             );
             println!(
                 "{}",
-                webview::proved_line(macos, build, "footplate-rcay", stun, link)
+                webview::proved_line(macos, build, PROOF_BEAD, stun, link)
             );
         }
         false => println!("FAIL  this build is not proved"),
@@ -882,6 +1003,29 @@ fn verdict(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_entry_in_either_folder_is_counted_even_when_names_match() {
+        let folder = tempfile::tempdir().unwrap();
+        let downloads = folder.path().join("Downloads");
+        let temp = folder.path().join("temp");
+        std::fs::create_dir(&downloads).unwrap();
+        std::fs::create_dir(&temp).unwrap();
+        std::fs::write(downloads.join("cage-blob.bin"), b"old").unwrap();
+        let before = [
+            folder_names(&downloads, "Downloads").unwrap(),
+            folder_names(&temp, "temp").unwrap(),
+        ]
+        .concat();
+        std::fs::write(temp.join("cage-blob.bin"), b"blob").unwrap();
+        let after = [
+            folder_names(&downloads, "Downloads").unwrap(),
+            folder_names(&temp, "temp").unwrap(),
+        ]
+        .concat();
+        assert_eq!(new_entries(&before, &after), vec!["temp/cage-blob.bin"]);
+        assert!(new_entries(&before, &before).is_empty());
+    }
 
     #[test]
     fn a_query_s_names_are_read_and_an_answer_s_are_not() {

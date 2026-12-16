@@ -198,7 +198,7 @@ pub struct Proved {
 pub const PROVED_WEBKIT: &[Proved] = &[Proved {
     macos: "26.5.1",
     webkit: "21624.2.5.11.4",
-    bead: "footplate-rcay",
+    bead: "footplate-vbfh",
     stun_datagrams: 6,
     link_connections: 3,
 }];
