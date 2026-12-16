@@ -1412,7 +1412,8 @@ Setup, release and tests:
   not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo
   build` and `cargo test` on Windows, and builds the release's Windows zip
   there; `.github/workflows/linux.yml` runs the two on Debian 13. Neither
-  runs on a push: `docs/building.md` has the command that starts one.
+  runs on a push: `docs/building.md` has the command that starts one and
+  `.yardr/depot.md` says when a run is due.
 
 ## Do not touch
 

@@ -124,19 +124,24 @@ added here is added there before the release is cut.
 
 A builder on a Linux bead starts a run of the build and the tests on its
 branch with `gh workflow run linux.yml --ref yard/<bead>`, then follows it with
-`gh run watch`. The job runs in a `debian:13` container on an `ubuntu-latest`
-runner: it installs the packages that `scripts/linux-container.sh` installs for
-the release, and the Rust toolchain pinned by `rust-toolchain.toml`, then runs `cargo build --locked`
-and `cargo test --locked`. Like the Windows run below, it runs on no push and
-builds gpui's whole tree each time. It leaves no artifact.
+`gh run watch`. Push the branch first (the depot's rules allow `yard/<bead>` for
+this run, nothing else), and run it again on the last commit after any later
+commit, a reviewer's too. The job runs in a `debian:13` container on an
+`ubuntu-latest` runner: it installs the packages that
+`scripts/linux-container.sh` installs for the release, and the Rust toolchain
+pinned by `rust-toolchain.toml`, then runs `cargo build --locked` and
+`cargo test --locked`. Like the Windows run below, it runs on no push and builds
+gpui's whole tree each time. It leaves no artifact.
 
 The Windows zip is not built on the Mac. A release build of gpui compiles its
 shaders with `fxc.exe` of the Windows SDK, which a Mac does not have. The
 `release` job of `.github/workflows/windows.yml` builds the zip on a
 `windows-latest` runner instead, when a release asks, or by hand: the workflow
 runs on no push. A builder on a Windows bead starts a run on its branch with
-`gh workflow run windows.yml --ref yard/<bead>`. It runs `cargo build
---release`, zips `footplate.exe`, README.md, LICENSE and NOTICE as
+`gh workflow run windows.yml --ref yard/<bead>`. Push the branch first (the
+depot's rules allow `yard/<bead>` for this run, nothing else), and run it again
+on the last commit after any later commit, a reviewer's too. It runs
+`cargo build --release`, zips `footplate.exe`, README.md, LICENSE and NOTICE as
 `footplate_<version>_windows_amd64.zip`, unpacks that zip and checks that its
 `footplate.exe --version` says Cargo.toml's version, read through a pipe, then
 runs it once more with nothing capturing it, so that the log has the line, and

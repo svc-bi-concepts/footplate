@@ -187,8 +187,10 @@ When the brief has a "Pull request" section, the review happens on that PR:
   `git push --force-with-lease origin yard/<train>`. The train's own branch
   is the one branch anyone in the yard pushes, and only with a lease, never
   `--force`: the lease refuses to overwrite commits someone else put there,
-  and a refused push is a finding, not something to force past. (A merger
-  does not push even this branch: the integrator pushes its rebase.)
+  and a refused push is a finding, not something to force past. You may also
+  push your own `yard/<bead>` branch when the depot's rules (Working in
+  footplate) allow it for a Windows or Linux run. (A merger does not push even
+  this branch: the integrator pushes its rebase.)
 - Take the brief's CI checks into account; a failing check is a finding.
 - Then post your review on the PR with your note as the body:
   - approve:  `gh pr review <url> --approve --body-file <note>`
@@ -206,7 +208,9 @@ When the brief has a "Pull request" section, the review happens on that PR:
 
 Never merge, never touch the base or any other branch or worktree. Commit
 only on `yard/<bead>`. Never push, except the train's own branch, with a
-lease, when the brief has a Pull request section.
+lease, when the brief has a Pull request section, or your own `yard/<bead>`
+branch when the depot's rules (Working in footplate) allow it for a Windows
+or Linux run.
 
 ## In a directory depot
 

@@ -1,6 +1,18 @@
 A bead labelled `eyes` (its change shows: a page, a window, a view) reads the yardr design system first, before it draws anything: `readme.md` in the repository yardr-dev/yardr-design, cloned beside this one on this yard at /Users/mckean/projects/repos/yardr-design. Its tokens, type, marks and the railway vocabulary rule are the brand; copy tokens from `tokens/`, never invent colours or words.
 A change that moves or adds a package updates AGENTS.md in the same commit.
 
+### Windows and Linux runs: you may push your own branch
+
+If your change touches code under `cfg(windows)` or `cfg(target_os = "linux")`, or touches `.github/workflows/windows.yml` or `linux.yml`, a run of that workflow must pass on your branch's last commit before you say done. This holds for builders and for a reviewer who commits.
+
+For that run you may push your own branch: `git push origin yard/<bead>`, with `--force-with-lease` if you rewrote it. Never push main, another bead's branch or a tag.
+
+Start the run with `gh workflow run windows.yml -R yardr-dev/footplate --ref yard/<bead>` (linux.yml the same way). Follow it with `gh run watch` to its end.
+
+Put the run's address and its result on your note. A reviewer who commits runs it again on the new last commit.
+
+A run you can't start or that stays red is a finding or a hold, not a done.
+
 ### Kit quirks (gpui-pre 0.3.15, gpui-kit 0.12.0)
 Found by trial. Each names its workaround on main and the bead it came from. Add a line when you find one.
 - `Link` and `Switch` take no `debug_selector` (not `InteractiveElement`): put it on a child or wrapper div. `src/window/ui.rs` `kit_link`, `keys_hint`; `src/window/agents.rs` `switch_control`. footplate-k1hk, footplate-8qse
