@@ -53,7 +53,7 @@ jobs:
     # The image has no git: the checkout is downloaded as an archive, which is
     # all the build and the tests need of it.
     container:
-      image: debian:13
+      image: mirror.gcr.io/library/debian:13
       options: --init
     timeout-minutes: 60
     steps:

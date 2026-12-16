@@ -36,7 +36,7 @@ jobs:
     # setup). The ref guard above is only an accident guard.
     environment: aur
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container: mirror.gcr.io/library/archlinux:base-devel
     timeout-minutes: 30
     steps:
       - name: Install tools
