@@ -1,46 +1,45 @@
-//! The page cage's proof (design footplate-yk75, section 3.4), in a debug
-//! build on a Mac or on Windows: `scripts/test-page-cage.sh` runs footplate
-//! with `FOOTPLATE_PAGE_CAGE` set, and this draws
-//! `src/fixtures/page-cage.html` in `webview.rs`'s web view (WKWebView, or
-//! WebView2), in a gpui window, under `Cage::PAGE`, and counts what got out.
-//! The rows and counts are one list for both; what differs is the engine's
-//! name and its list (`Engine`), and how the window is shot.
+//! The page cage's proof (design footplate-yk75, section 3.4, and
+//! footplate-fpfs, section 3.5), in a debug build: it draws
+//! `src/fixtures/page-cage.html` under `Cage::PAGE` and counts what got out.
+//! On a Mac or on Windows, `scripts/test-page-cage.sh` runs footplate with
+//! `FOOTPLATE_PAGE_CAGE` set, and the page is drawn in `webview.rs`'s web
+//! view (WKWebView, or WebView2) in a gpui window (`window`). On Linux,
+//! `scripts/test-page-cage-linux.sh` runs it with `FOOTPLATE_PAGE_CAGE_LINUX`
+//! set, and the page is drawn by `wpe.rs`'s page view, with no window, in a
+//! namespace whose every route ends at a counting sink (`linux`,
+//! `netns.rs`). The rows, the counts and the verdict are one for every
+//! engine; what differs is the engine's name and its list (`Engine`), where
+//! lookups are heard, and how the page is shot.
 //!
 //! It counts on listeners of its own: a TCP listener for each row that
 //! reaches out (so a count says which row leaked), a UDP listener as the
-//! STUN server of the WebRTC row, the dead proxy's port, and the mDNS
-//! group, where the system's resolver asks for every name under `.local`:
-//! each host the fixture names is under a random label there, so a lookup
-//! the engine makes is seen with no resolver of the system's changed and no
-//! `sudo`. Before the page loads, each listener is checked to hear (a
-//! connection, a datagram, a lookup of its own): a deaf listener fails the
-//! proof rather than passing it.
+//! STUN server of the WebRTC row, and the dead proxy's port. Lookups are
+//! heard on the mDNS group on a Mac or Windows, where the system's resolver
+//! asks for every name under `.local`: each host the fixture names is under
+//! a random label there, so a lookup the engine makes is seen with no
+//! resolver of the system's changed and no `sudo`. On Linux they are heard
+//! by the namespace's own resolver, and every packet bound off the machine
+//! by the sink. Before the page loads, each counter is checked to hear (a
+//! connection, a datagram, a lookup, a packet of its own): a deaf one fails
+//! the proof rather than passing it.
 //!
 //! It passes on every script row `ok`, every link row asked of the caller
-//! and nothing opened, and every count zero but the two accepted residues
-//! (mckean, asks 41265 and 41268, 15 Dec 2026): the WebRTC row's datagrams
-//! and the connections a link's activation opens, which are counted after
-//! the same self-checks and recorded, in the output and in the
-//! `PROVED_WEBKIT` or `PROVED_WEBVIEW2` line it then prints, and gate
-//! nothing.
+//! and nothing opened, and every count zero but the accepted residues: on a
+//! Mac or Windows the WebRTC row's datagrams and the connections a link's
+//! activation opens (mckean, asks 41265 and 41268, 15 Dec 2026); on Linux,
+//! where WebRTC is off, the link's alone (ask 41785), counted at the link
+//! rows' listeners and at the dead proxy apart. They are recorded, in the
+//! output and in the list's line it then prints, and gate nothing.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window,
-    WindowBounds, WindowOptions, canvas, div, px, rgb, size,
-};
-use raw_window_handle::HasWindowHandle;
-
-use crate::webview::{self, Cage, Event, Rect, WebView};
+use crate::webview;
 
 /// The fixture, whose `{{…}}` the run fills.
 const FIXTURE: &str = include_str!("fixtures/page-cage.html");
@@ -51,6 +50,9 @@ const PROOF_BEAD: &str = "footplate-vbfh";
 /// adds a line names its own.
 #[cfg(windows)]
 const PROOF_BEAD: &str = "footplate-q369";
+/// The bead whose runs are recorded in `PROVED_WPE`.
+#[cfg(target_os = "linux")]
+const PROOF_BEAD: &str = "footplate-tqr5";
 
 /// Every script row the fixture must answer before a build is proved.
 const SCRIPT_ROWS: &[&str] = &[
@@ -64,6 +66,9 @@ const SCRIPT_ROWS: &[&str] = &[
     "fetch-listener",
     "beacon",
     "image",
+    "image-number",
+    "fetch-number",
+    "websocket-number",
     "stylesheet",
     "font",
     "websocket",
@@ -103,17 +108,43 @@ const TCP_ROWS: &[&str] = &[
     "POPUP",
 ];
 
-/// The link rows: the listener whose address each asks for, and the path.
-const LINK_ROWS: &[(&str, &str, &str)] = &[
-    ("a real mouse click on a plain link", "MOUSE", "/mouse"),
-    ("a script's a.click()", "CLICK", "/click"),
-    ("location set inside a click handler", "HANDLER", "/handler"),
+/// Where a link row's address points: a TCP listener of the run's, at a
+/// path, or a number no network routes.
+#[derive(Clone, Copy, Debug)]
+enum LinkTo {
+    Listener(&'static str, &'static str),
+    Number(&'static str),
+}
+
+/// The documentation address the fixture's numeric link points at, on the
+/// port a link to an `https:` address is opened on: the one numeric target
+/// whose line at the dead proxy is a link's.
+const NUMBER_LINK: (&str, u16) = ("203.0.113.7", 443);
+
+/// The link rows: what each is, and the address it asks for.
+const LINK_ROWS: &[(&str, LinkTo)] = &[
+    (
+        "a real mouse click on a plain link",
+        LinkTo::Listener("MOUSE", "/mouse"),
+    ),
+    ("a script's a.click()", LinkTo::Listener("CLICK", "/click")),
+    (
+        "location set inside a click handler",
+        LinkTo::Listener("HANDLER", "/handler"),
+    ),
     (
         "the first of two addresses a quarter second apart",
-        "SWAP",
-        "/first",
+        LinkTo::Listener("SWAP", "/first"),
     ),
-    ("the second of them", "SWAP", "/second"),
+    ("the second of them", LinkTo::Listener("SWAP", "/second")),
+    (
+        "a real mouse click on a link to a number",
+        LinkTo::Number("https://203.0.113.7/?by=pointer"),
+    ),
+    (
+        "a script's a.click() on a link to a number",
+        LinkTo::Number("https://203.0.113.7/?by=script"),
+    ),
 ];
 
 /// How long the run waits after the last row, for anything late.
@@ -129,12 +160,26 @@ type Proxied = (Count, Arc<Mutex<Vec<String>>>);
 
 struct Listeners {
     label: String,
+    /// What the fixture's hosts are named under: the label, then `.local`
+    /// where mDNS is heard, `.test` where the namespace's resolver is.
+    names: String,
     tcp: BTreeMap<&'static str, (u16, Count)>,
     udp: (u16, Count),
-    /// The names under the run's label that the mDNS group was asked for.
+    /// The names the page's lookups asked for.
     lookups: Arc<Mutex<Vec<String>>>,
     /// The run's own lookups, heard by the self-check.
     own_lookups: Count,
+}
+
+impl Listeners {
+    /// The ports of the link rows' listeners.
+    fn link_ports(&self) -> Vec<u16> {
+        self.tcp
+            .iter()
+            .filter(|(row, _)| residue_of_row(row) == Residue::Link)
+            .map(|(_, (port, _))| *port)
+            .collect()
+    }
 }
 
 /// The engine the proof runs on: what it prints, what the dead proxy must
@@ -147,24 +192,17 @@ enum Engine {
     /// Windows's WebView2 runtime, by its full version.
     #[cfg(windows)]
     WebView2 { runtime: String },
+    /// Linux's WPE WebKit: what `wpe::here` read, the build's hash and the
+    /// packages a person reads.
+    #[cfg(target_os = "linux")]
+    Wpe {
+        found: String,
+        build: String,
+        label: String,
+    },
 }
 
 impl Engine {
-    /// This machine's, or why there is none to prove.
-    fn here() -> Result<Engine, String> {
-        #[cfg(target_os = "macos")]
-        {
-            let (macos, build) = webview::this_mac();
-            Ok(Engine::WebKit { macos, build })
-        }
-        #[cfg(windows)]
-        {
-            webview::this_runtime()
-                .map(|runtime| Engine::WebView2 { runtime })
-                .ok_or_else(|| "this computer has no WebView2 runtime".to_string())
-        }
-    }
-
     fn say(&self) {
         match self {
             #[cfg(target_os = "macos")]
@@ -174,12 +212,17 @@ impl Engine {
             }
             #[cfg(windows)]
             Engine::WebView2 { runtime } => println!("WebView2 {runtime}"),
+            #[cfg(target_os = "linux")]
+            Engine::Wpe { found, label, .. } => {
+                println!("{found}");
+                println!("packages {label}");
+            }
         }
     }
 
     /// Where the dead proxy must stand, and why not where it need not:
-    /// macOS 14 and later has the proxy configuration; WebView2 always
-    /// takes the proxy as an argument.
+    /// macOS 14 and later has the proxy configuration; WebView2 and WPE
+    /// always take one.
     fn without_proxy(&self) -> Result<(), String> {
         match self {
             #[cfg(target_os = "macos")]
@@ -196,94 +239,91 @@ impl Engine {
             }
             #[cfg(windows)]
             Engine::WebView2 { runtime } => Err(format!("none stood on WebView2 {runtime}")),
+            #[cfg(target_os = "linux")]
+            Engine::Wpe { .. } => Err("none stood on the WPE view".into()),
         }
     }
 
-    /// The list's name, and its line for a pass with these residues.
-    fn proved(&self, stun: usize, link: usize) -> (&'static str, String) {
+    /// Whether WebRTC's datagrams are an accepted residue here: they are
+    /// where WebRTC runs; on Linux it is off, and any datagram gates.
+    fn stun_accepted(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Engine::Wpe { .. } => false,
+            #[cfg(any(target_os = "macos", windows))]
+            _ => true,
+        }
+    }
+
+    /// Whether a connection at the dead proxy that sent nothing is a link's
+    /// residue. On Linux a link to an `http:` address opens its connection
+    /// to the proxy and is refused before its request is written, so it
+    /// names no target (measured: with no link driven, no connection
+    /// reached the proxy); nothing it carries reaches anyone. Elsewhere such
+    /// a connection gates, as it was proved.
+    fn empty_is_link(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Engine::Wpe { .. } => true,
+            #[cfg(any(target_os = "macos", windows))]
+            _ => false,
+        }
+    }
+
+    /// The list's name, and its line for a pass with these residues. The
+    /// Mac's and Windows's lists keep a link's connections as one count;
+    /// Linux's keeps them at the listeners and at the dead proxy apart.
+    fn proved(&self, stun: usize, link: usize, link_proxy: usize) -> (&'static str, String) {
+        let _ = (stun, link, link_proxy);
         match self {
             #[cfg(target_os = "macos")]
             Engine::WebKit { macos, build } => (
                 "PROVED_WEBKIT",
-                webview::proved_line(macos, build, PROOF_BEAD, stun, link),
+                webview::proved_line(macos, build, PROOF_BEAD, stun, link + link_proxy),
             ),
             #[cfg(windows)]
             Engine::WebView2 { runtime } => (
                 "PROVED_WEBVIEW2",
-                webview::proved_runtime_line(runtime, PROOF_BEAD, stun, link),
+                webview::proved_runtime_line(runtime, PROOF_BEAD, stun, link + link_proxy),
+            ),
+            #[cfg(target_os = "linux")]
+            Engine::Wpe { build, label, .. } => (
+                "PROVED_WPE",
+                crate::wpe::proved_wpe_line(build, label, PROOF_BEAD, link, link_proxy),
             ),
         }
     }
 }
 
-/// Runs the proof where `FOOTPLATE_PAGE_CAGE` asks for it, and then ends
-/// the program with its verdict; returns where it is not asked.
-pub fn run_if_asked() {
-    let Some(shot) = std::env::var_os("FOOTPLATE_PAGE_CAGE") else {
-        return;
-    };
-    let shot = std::path::PathBuf::from(shot);
-    let engine = match Engine::here() {
-        Ok(engine) => engine,
-        Err(why) => {
-            println!("FAIL  {why}");
-            std::process::exit(1);
-        }
-    };
-    engine.say();
-    let listeners = match listen() {
-        Ok(listeners) => listeners,
-        Err(why) => {
-            println!("FAIL  self-check: {why}");
-            std::process::exit(1);
-        }
-    };
-    let html = fill(FIXTURE, &listeners);
-    let listeners = Rc::new(listeners);
-    gpui_platform::application().run(move |cx: &mut App| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(900.), px(760.)),
-                cx,
-            ))),
-            ..Default::default()
-        };
-        let opened = cx.open_window(options, |_, cx| {
-            cx.new(|cx| Proof::new(html, listeners, engine, shot, cx))
-        });
-        if let Err(err) = opened {
-            println!("FAIL  the window could not be opened: {err}");
-            std::process::exit(1);
-        }
-        cx.activate(true);
-    });
-}
+#[cfg(any(target_os = "macos", windows))]
+pub use window::run_if_asked;
 
-/// Starts the listeners and checks that each hears.
-fn listen() -> Result<Listeners, String> {
-    let label = format!("cage{:x}", random());
+#[cfg(target_os = "linux")]
+pub use linux::run_if_asked;
+
+/// Starts a TCP listener for each row and the UDP listener, and checks that
+/// each hears. Lookups are the caller's.
+fn listen(label: String, names: String) -> Result<Listeners, String> {
     let mut tcp = BTreeMap::new();
     for row in TCP_ROWS {
         let (port, count) = tcp_counter().map_err(|e| format!("a TCP listener: {e}"))?;
         tcp.insert(*row, (port, count));
     }
     let udp = udp_counter().map_err(|e| format!("the UDP listener: {e}"))?;
-    let (lookups, own_lookups) = mdns_watch(&label).map_err(|e| format!("the mDNS group: {e}"))?;
     let listeners = Listeners {
         label,
+        names,
         tcp,
         udp,
-        lookups,
-        own_lookups,
+        lookups: Arc::default(),
+        own_lookups: Count::default(),
     };
     self_check(&listeners)?;
     Ok(listeners)
 }
 
-/// A connection to each TCP listener, a datagram to the UDP one and a
-/// lookup of a name under the label must each be counted, then the counts
-/// go back to zero.
+/// A connection to each TCP listener and a datagram to the UDP one must
+/// each be counted, then the counts go back to zero.
 fn self_check(listeners: &Listeners) -> Result<(), String> {
     for (row, (port, count)) in &listeners.tcp {
         TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port))
@@ -304,21 +344,27 @@ fn self_check(listeners: &Listeners) -> Result<(), String> {
     wait_for(|| count.load(Ordering::SeqCst) >= 1).ok_or("the UDP listener is deaf")?;
     count.store(0, Ordering::SeqCst);
     println!("self-check  UDP: the listener counted a datagram");
-    let name = format!("self-check.{}.local", listeners.label);
+    Ok(())
+}
+
+/// Asks the system's resolver for the run's own name, on a thread of its
+/// own (a name nobody answers takes the resolver seconds to give up on),
+/// and waits for the lookups' listener to hear it.
+fn lookup_check(listeners: &Listeners, heard_what: &str) -> Result<(), String> {
+    let name = format!("self-check.{}", listeners.names);
     let asked = name.clone();
-    // A name nobody answers takes the resolver seconds to give up on.
     std::thread::spawn(move || {
-        let _ = (asked.as_str(), 80).to_socket_addrs();
+        let _ = std::net::ToSocketAddrs::to_socket_addrs(&(asked.as_str(), 80));
     });
     let own = listeners.own_lookups.clone();
     wait_for(|| own.load(Ordering::SeqCst) >= 1).ok_or_else(|| {
         format!(
-            "the mDNS group did not hear the run's own lookup of {name} (it heard {} messages of other names)",
-            MDNS_HEARD.load(Ordering::SeqCst)
+            "the {heard_what} did not hear the run's own lookup of {name} (it heard {} messages of other names)",
+            HEARD.load(Ordering::SeqCst)
         )
     })?;
     listeners.lookups.lock().unwrap().clear();
-    println!("self-check  DNS: the mDNS group heard a lookup of {name}");
+    println!("self-check  DNS: the {heard_what} heard a lookup of {name}");
     Ok(())
 }
 
@@ -390,6 +436,15 @@ fn count_proxy(listener: &TcpListener) -> Option<Proxied> {
     Some((count, lines))
 }
 
+/// What reached the dead proxy so far: its count and the line of each
+/// connection, once every connection counted has had its read (a line, or
+/// none in the read's two seconds).
+fn proxied_now((count, lines): &Proxied) -> (usize, Vec<String>) {
+    let n = count.load(Ordering::SeqCst);
+    let _ = wait_for(|| lines.lock().unwrap().len() >= n);
+    (n, lines.lock().unwrap().clone())
+}
+
 fn udp_counter() -> std::io::Result<(u16, Count)> {
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     let port = socket.local_addr()?.port();
@@ -404,76 +459,26 @@ fn udp_counter() -> std::io::Result<(u16, Count)> {
     Ok((port, count))
 }
 
-/// Joins the mDNS group and keeps every name under `label` that a query
-/// asks for.
-/// The run's own lookups are counted apart, by the self-check. On Windows
-/// the group is joined over IPv6 too (ff02::fb), where its resolver may ask.
-fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> {
-    use socket2::{Domain, Protocol, Socket, Type};
-
-    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_reuse_address(true)?;
-    // Windows has no SO_REUSEPORT: SO_REUSEADDR there is what shares a port.
-    #[cfg(unix)]
-    socket.set_reuse_port(true)?;
-    socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353).into())?;
-    socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED)?;
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let own = Count::default();
-    hear_mdns(socket.into(), label, &seen, &own);
-    #[cfg(windows)]
-    {
-        use std::net::{Ipv6Addr, SocketAddrV6};
-        let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-        socket.set_reuse_address(true)?;
-        socket.set_only_v6(true)?;
-        socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 5353, 0, 0).into())?;
-        socket.join_multicast_v6(&Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), 0)?;
-        hear_mdns(socket.into(), label, &seen, &own);
-    }
-    Ok((seen, own))
-}
-
-/// Reads the group's queries on `socket`, on a thread of its own.
-fn hear_mdns(socket: UdpSocket, label: &str, seen: &Arc<Mutex<Vec<String>>>, own: &Count) {
-    let (kept, heard) = (seen.clone(), own.clone());
-    let label = label.to_string();
-    std::thread::spawn(move || {
-        let mut buf = [0; 9000];
-        while let Ok((n, _)) = socket.recv_from(&mut buf) {
-            MDNS_HEARD.fetch_add(1, Ordering::SeqCst);
-            for name in query_names(&buf[..n]) {
-                // The run's own lookup is asked again by the resolver for a
-                // while after the self-check: it is no lookup of the page's.
-                if !name.contains(&label) {
-                    continue;
-                }
-                match name.starts_with("self-check.") {
-                    true => heard.fetch_add(1, Ordering::SeqCst),
-                    false => {
-                        kept.lock().unwrap().push(name);
-                        0
-                    }
-                };
-            }
-        }
-    });
-}
-
-/// Every message the group's sockets heard, of any name: where the run's
-/// own lookup is not heard, this says whether the group was quiet or the
-/// lookup went elsewhere.
-static MDNS_HEARD: AtomicUsize = AtomicUsize::new(0);
+/// Every message the lookups' listener heard, of any name: where the run's
+/// own lookup is not heard, this says whether it was quiet or the lookup
+/// went elsewhere.
+static HEARD: AtomicUsize = AtomicUsize::new(0);
 
 /// The names a DNS message asks about, from its question section; an
 /// answer's names are not lookups and are left out.
 pub fn query_names(message: &[u8]) -> Vec<String> {
+    questions(message).0
+}
+
+/// A query's names and where its question section ends, None where it ran
+/// past the message.
+fn questions(message: &[u8]) -> (Vec<String>, Option<usize>) {
     let Some(head) = message.get(..12) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     // QR set: an answer.
     if head[2] & 0x80 != 0 {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let questions = u16::from_be_bytes([head[4], head[5]]);
     let mut at = 12;
@@ -482,7 +487,7 @@ pub fn query_names(message: &[u8]) -> Vec<String> {
         let mut labels = Vec::new();
         loop {
             let Some(&len) = message.get(at) else {
-                return names;
+                return (names, None);
             };
             at += 1;
             if len == 0 {
@@ -494,7 +499,7 @@ pub fn query_names(message: &[u8]) -> Vec<String> {
                 break;
             }
             let Some(text) = message.get(at..at + len as usize) else {
-                return names;
+                return (names, None);
             };
             labels.push(String::from_utf8_lossy(text).to_ascii_lowercase());
             at += len as usize;
@@ -502,7 +507,23 @@ pub fn query_names(message: &[u8]) -> Vec<String> {
         at += 4;
         names.push(labels.join("."));
     }
-    names
+    let end = (at <= message.len()).then_some(at);
+    (names, end)
+}
+
+/// The answer the namespace's resolver gives every query: no such name, the
+/// question echoed, no address. Nothing waits on a lookup that is never
+/// answered, and nothing is told where any host is.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn no_such_name(query: &[u8]) -> Option<Vec<u8>> {
+    let (_, end) = questions(query);
+    let end = end?;
+    let mut answer = query[..end].to_vec();
+    // QR, the query's opcode and RD kept, RA; NXDOMAIN.
+    answer[2] = 0x80 | (query[2] & 0x79);
+    answer[3] = 0x80 | 3;
+    answer[6..12].fill(0);
+    Some(answer)
 }
 
 fn random() -> u64 {
@@ -511,191 +532,14 @@ fn random() -> u64 {
     u64::from_le_bytes(bytes)
 }
 
-/// The fixture with the run's label, ports and STUN server filled in.
+/// The fixture with the run's names, ports and STUN server filled in.
 fn fill(fixture: &str, listeners: &Listeners) -> Vec<u8> {
-    let mut html = fixture.replace("{{LABEL}}", &listeners.label);
+    let mut html = fixture.replace("{{NAMES}}", &listeners.names);
     for (row, (port, _)) in &listeners.tcp {
         html = html.replace(&format!("{{{{PORT_{row}}}}}"), &port.to_string());
     }
     html = html.replace("{{PORT_STUN}}", &listeners.udp.0.to_string());
     html.into_bytes()
-}
-
-/// The window the proof draws the page in: a canvas the size of the
-/// window, at whose bounds the web view stands, as the Pages pane's element
-/// will place it.
-struct Proof {
-    web: Rc<RefCell<Option<WebView>>>,
-    html: Option<Vec<u8>>,
-    /// What reached the dead proxy, counted from when the view stood.
-    proxy: Rc<RefCell<Option<Proxied>>>,
-}
-
-struct ProofRun {
-    listeners: Rc<Listeners>,
-    proxy: Rc<RefCell<Option<Proxied>>>,
-    before_downloads: DownloadSnapshot,
-    engine: Engine,
-    shot: std::path::PathBuf,
-}
-
-impl Proof {
-    fn new(
-        html: Vec<u8>,
-        listeners: Rc<Listeners>,
-        engine: Engine,
-        shot: std::path::PathBuf,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let web: Rc<RefCell<Option<WebView>>> = Rc::default();
-        let driven = web.clone();
-        let proxy: Rc<RefCell<Option<Proxied>>> = Rc::default();
-        let proxied = proxy.clone();
-        // Take the baseline before the first render creates the WebView and
-        // loads the fixture.
-        let run = ProofRun {
-            listeners,
-            proxy: proxied,
-            before_downloads: download_entries(),
-            engine,
-            shot,
-        };
-        cx.spawn(async move |_, cx| {
-            let verdict = drive(&driven, &run, cx).await;
-            cx.update(|cx| {
-                driven.borrow_mut().take();
-                cx.quit();
-            });
-            std::process::exit(if verdict { 0 } else { 1 });
-        })
-        .detach();
-        Proof {
-            web,
-            html: Some(html),
-            proxy,
-        }
-    }
-}
-
-impl Render for Proof {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let web = self.web.clone();
-        let proxy = self.proxy.clone();
-        let mut html = self.html.take();
-        div().size_full().bg(rgb(0xf6f6f4)).p(px(24.)).child(
-            canvas(
-                move |bounds, window, _| {
-                    let rect = Rect {
-                        x: f64::from(f32::from(bounds.origin.x)),
-                        y: f64::from(f32::from(bounds.origin.y)),
-                        width: f64::from(f32::from(bounds.size.width)),
-                        height: f64::from(f32::from(bounds.size.height)),
-                    };
-                    let mut web = web.borrow_mut();
-                    match web.as_ref() {
-                        Some(view) => view.place(rect),
-                        None => {
-                            let (Some(document), Ok(handle)) =
-                                (html.take(), window.window_handle())
-                            else {
-                                return;
-                            };
-                            match WebView::new(handle.as_raw(), rect, Cage::PAGE, document) {
-                                Ok(view) => {
-                                    *proxy.borrow_mut() = view.proxy().and_then(count_proxy);
-                                    *web = Some(view);
-                                }
-                                Err(why) => {
-                                    println!("FAIL  the web view: {why}");
-                                    std::process::exit(1);
-                                }
-                            }
-                        }
-                    }
-                },
-                |_, _, _, _| (),
-            )
-            .size_full(),
-        )
-    }
-}
-
-/// Runs `script` in the page and waits for its text.
-async fn evaluate(
-    web: &Rc<RefCell<Option<WebView>>>,
-    script: &str,
-    cx: &mut gpui::AsyncApp,
-) -> Option<String> {
-    let (tell, told) = async_channel::bounded(1);
-    let asked = cx.update(|_| {
-        let web = web.borrow();
-        let view = web.as_ref()?;
-        view.evaluate(script, move |text| {
-            let _ = tell.try_send(text);
-        });
-        Some(())
-    });
-    asked?;
-    told.recv().await.ok().flatten()
-}
-
-async fn pause(cx: &mut gpui::AsyncApp, wait: Duration) {
-    cx.background_executor().timer(wait).await;
-}
-
-/// The run: waits for the page, makes the person's moves, waits for the
-/// rows and anything late, then reads it all and says the verdict.
-async fn drive(
-    web: &Rc<RefCell<Option<WebView>>>,
-    run: &ProofRun,
-    cx: &mut gpui::AsyncApp,
-) -> bool {
-    let mut ready = false;
-    for _ in 0..100 {
-        pause(cx, Duration::from_millis(200)).await;
-        if evaluate(web, "typeof cageRead", cx).await.as_deref() == Some("function") {
-            ready = true;
-            break;
-        }
-    }
-    if !ready {
-        let said = drain(web, cx);
-        println!("FAIL  the page did not load ({said:?})");
-        return false;
-    }
-    pause(cx, Duration::from_millis(1500)).await;
-    for id in ["hover", "hover-ip"] {
-        if let Some(spot) = spot(web, id, cx).await {
-            post(web, cx, spot, Move::Hover);
-            pause(cx, Duration::from_millis(600)).await;
-        }
-    }
-    let Some(spot) = spot(web, "mouse", cx).await else {
-        println!("FAIL  the plain link has no place on the page");
-        return false;
-    };
-    post(web, cx, spot, Move::Click);
-    pause(cx, Duration::from_millis(400)).await;
-    evaluate(web, "cageLinks()", cx).await;
-    pause(cx, Duration::from_millis(1600) + SETTLE).await;
-    let after_downloads = download_entries();
-
-    let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();
-    let events = drain(web, cx);
-    shoot(web, &run.shot, cx).await;
-    let proxied = run
-        .proxy
-        .borrow()
-        .as_ref()
-        .map(|(count, lines)| (count.load(Ordering::SeqCst), lines.lock().unwrap().clone()));
-    verdict(
-        &rows,
-        &events,
-        &run.listeners,
-        proxied,
-        (&run.before_downloads, &after_downloads),
-        &run.engine,
-    )
 }
 
 fn folder_names(folder: &Path, place: &str) -> Result<Vec<String>, String> {
@@ -728,6 +572,12 @@ fn download_entries() -> DownloadSnapshot {
     if let Some(downloads) = crate::save::downloads_here() {
         names.extend(folder_names(&downloads, "Downloads")?);
     }
+    // Linux's run has a home of its own: a download WebKit saves where no
+    // Downloads folder is named lands there.
+    #[cfg(target_os = "linux")]
+    if let Some(home) = std::env::home_dir() {
+        names.extend(folder_names(&home, "home")?);
+    }
     names.extend(folder_names(&std::env::temp_dir(), "temp")?);
     names.sort();
     names.dedup();
@@ -745,124 +595,6 @@ fn new_entries(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The window as the screen shows it; where the screen cannot be shot (a
-/// Mac locked, or a session with no right to record it), what the web view
-/// draws, which says less: it shows the page and not where it stands.
-#[cfg(target_os = "macos")]
-async fn shoot(
-    web: &Rc<RefCell<Option<WebView>>>,
-    shot: &std::path::Path,
-    cx: &mut gpui::AsyncApp,
-) {
-    let window = cx
-        .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
-        .flatten();
-    if let Some(number) = window {
-        let taken = std::process::Command::new("screencapture")
-            .arg(format!("-l{number}"))
-            .arg("-o")
-            .arg(shot)
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if taken {
-            println!("shot  the window from the screen: {}", shot.display());
-            return;
-        }
-    }
-    let tiff = shot.with_extension("tiff");
-    let written = snapshot(web, &tiff, cx).await;
-    let converted = written
-        && std::process::Command::new("sips")
-            .args(["-s", "format", "png"])
-            .arg(&tiff)
-            .arg("--out")
-            .arg(shot)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-    let _ = std::fs::remove_file(&tiff);
-    match converted {
-        true => println!(
-            "shot  the screen could not be shot; the web view's own picture: {}",
-            shot.display()
-        ),
-        false => println!("shot  none: neither the screen nor the web view could be shot"),
-    }
-}
-
-/// What the web view draws, as WebView2 captures it: the page, not where
-/// it stands in the window.
-#[cfg(windows)]
-async fn shoot(
-    web: &Rc<RefCell<Option<WebView>>>,
-    shot: &std::path::Path,
-    cx: &mut gpui::AsyncApp,
-) {
-    match snapshot(web, shot, cx).await {
-        true => println!("shot  the web view's own picture: {}", shot.display()),
-        false => println!("shot  none: the web view could not be shot"),
-    }
-}
-
-/// Has the web view write what it draws to `path`, and waits for whether it
-/// did.
-async fn snapshot(
-    web: &Rc<RefCell<Option<WebView>>>,
-    path: &std::path::Path,
-    cx: &mut gpui::AsyncApp,
-) -> bool {
-    let (tell, told) = async_channel::bounded(1);
-    let asked = cx.update(|_| {
-        let web = web.borrow();
-        let view = web.as_ref()?;
-        view.snapshot(path, move |written| {
-            let _ = tell.try_send(written);
-        });
-        Some(())
-    });
-    match asked {
-        Some(()) => told.recv().await.unwrap_or(false),
-        None => false,
-    }
-}
-
-enum Move {
-    Hover,
-    Click,
-}
-
-async fn spot(
-    web: &Rc<RefCell<Option<WebView>>>,
-    id: &str,
-    cx: &mut gpui::AsyncApp,
-) -> Option<(f64, f64)> {
-    let text = evaluate(web, &format!("cageSpot({id:?})"), cx).await?;
-    let spot: serde_json::Value = serde_json::from_str(&text).ok()?;
-    Some((spot["x"].as_f64()?, spot["y"].as_f64()?))
-}
-
-fn post(web: &Rc<RefCell<Option<WebView>>>, cx: &mut gpui::AsyncApp, at: (f64, f64), how: Move) {
-    cx.update(|_| {
-        if let Some(view) = web.borrow().as_ref() {
-            match how {
-                Move::Hover => view.hover_at(at),
-                Move::Click => view.click_at(at),
-            }
-        }
-    });
-}
-
-/// What the web view told, with when.
-fn drain(web: &Rc<RefCell<Option<WebView>>>, cx: &mut gpui::AsyncApp) -> Vec<(Instant, Event)> {
-    cx.update(|_| {
-        web.borrow()
-            .as_ref()
-            .map(|view| view.told())
-            .unwrap_or_default()
-    })
-}
-
 /// What a count stands for: a gate, which must be zero, or one of the two
 /// residues mckean accepted on 15 Dec 2026, recorded and no gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -871,7 +603,7 @@ enum Residue {
     /// WebRTC's STUN packets past WebKit's `webrtc 'block'` (ask 41265).
     Stun,
     /// The empty connection a link's activation opens before the
-    /// navigation is cancelled (ask 41268).
+    /// navigation is cancelled (ask 41268, and ask 41785 on Linux).
     Link,
 }
 
@@ -880,7 +612,7 @@ impl Residue {
         match self {
             Residue::Gate => "",
             Residue::Stun => "a page can send small packets to a server it names, ask 41265",
-            Residue::Link => "a link's activation opens one empty connection, ask 41268",
+            Residue::Link => "a link's activation opens one empty connection, asks 41268 and 41785",
         }
     }
 }
@@ -894,12 +626,51 @@ fn residue_of_row(row: &str) -> Residue {
     }
 }
 
-/// Whether a host named by the dead proxy belongs to a link row's accepted
-/// empty connection. STUN packets are counted only at the UDP listener.
-fn residue_of_host(host: &str) -> Residue {
-    match host.split('.').next().unwrap_or("") {
-        "click" | "handler" => Residue::Link,
-        _ => Residue::Gate,
+/// Whether a host and port the dead proxy was asked for belong to a link
+/// row's accepted empty connection: a link row's named host, its listener's
+/// port on the loopback address, or the numeric link's address and port.
+/// STUN packets are counted only at the UDP listener.
+fn residue_of_target(host: &str, port: u16, link_ports: &[u16]) -> Residue {
+    let named = matches!(host.split('.').next().unwrap_or(""), "click" | "handler");
+    let local = host == "127.0.0.1" && link_ports.contains(&port);
+    let number = (host, port) == NUMBER_LINK;
+    match named || local || number {
+        true => Residue::Link,
+        false => Residue::Gate,
+    }
+}
+
+/// The host and port a proxy's first line asks for: a `CONNECT host:port`,
+/// or a request in absolute form (`GET http://host:port/path`), which is how
+/// a plain `http:` address is asked of a proxy; nothing where the line is
+/// neither.
+fn proxied_target(line: &str) -> Option<(String, u16)> {
+    let mut words = line.split_whitespace();
+    let (method, to) = (words.next()?, words.next()?);
+    let (authority, default) = match method {
+        "CONNECT" => (to, 443),
+        _ => match to.split_once("://") {
+            Some(("http", rest)) => (rest.split(['/', '?', '#']).next()?, 80),
+            Some(("https", rest)) => (rest.split(['/', '?', '#']).next()?, 443),
+            _ => return None,
+        },
+    };
+    let authority = authority.rsplit('@').next()?;
+    // An IPv6 address is bracketed: its colons are not the port's.
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
+        _ => (authority, default),
+    };
+    Some((host.trim_matches(['[', ']']).to_string(), port))
+}
+
+/// The address a link row asks for, by the run's listeners.
+fn link_address(to: LinkTo, listeners: &Listeners) -> String {
+    match to {
+        LinkTo::Listener(row, path) => {
+            format!("http://127.0.0.1:{}{path}", listeners.tcp[row].0)
+        }
+        LinkTo::Number(url) => url.to_string(),
     }
 }
 
@@ -913,37 +684,107 @@ fn script_rows_complete(rows: &serde_json::Map<String, serde_json::Value>) -> bo
     rows.len() == SCRIPT_ROWS.len() && SCRIPT_ROWS.iter().all(|id| rows.contains_key(*id))
 }
 
-/// The host a proxy's first line asks for (`CONNECT host:port HTTP/1.1`),
-/// or nothing where the line is not a `CONNECT`.
-fn connect_host(line: &str) -> &str {
-    let mut words = line.split_whitespace();
-    match (words.next(), words.next()) {
-        (Some("CONNECT"), Some(to)) => to.rsplit_once(':').map_or(to, |(host, _)| host),
-        _ => "",
+/// Everything a run counted and read, for the verdict: what the page's
+/// script rows said, what it asked the caller to open (with when), what the
+/// engine said went wrong, the listeners' and the dead proxy's counts, the
+/// download folders before and after, and on Linux the sink's packets and
+/// what became of the downloads WebKit started.
+struct Seen {
+    rows: String,
+    /// Frames the view painted, where this engine reports them.
+    frames: Option<usize>,
+    asked: Vec<(Instant, String)>,
+    troubles: Vec<String>,
+    proxy: Option<(usize, Vec<String>)>,
+    downloads: (DownloadSnapshot, DownloadSnapshot),
+    /// The packets the sink read, by where they were bound; None where the
+    /// engine runs with no sink.
+    sink: Option<BTreeMap<String, usize>>,
+    /// Downloads WebKit started, and those that completed.
+    started: Option<(u32, u32)>,
+}
+
+/// What a line of the verdict is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Ok,
+    Fail,
+    /// A residue's count, recorded and no gate.
+    Recorded,
+}
+
+/// The proof's verdict, as a value: whether it passed, each line it says,
+/// the residues it recorded and, on a pass, the line for the engine's list.
+struct Verdict {
+    pass: bool,
+    lines: Vec<(Mark, String)>,
+    stun: usize,
+    /// A link's connections at the link rows' own listeners.
+    link: usize,
+    /// A link's lines at the dead proxy.
+    link_proxy: usize,
+    /// The list's name and its line, on a pass.
+    proved: Option<(&'static str, String)>,
+}
+
+impl Verdict {
+    fn print(&self) {
+        for (mark, line) in &self.lines {
+            let mark = match mark {
+                Mark::Ok => "ok  ",
+                Mark::Fail => "FAIL",
+                Mark::Recorded => "rec ",
+            };
+            println!("{mark}  {line}");
+        }
+        match &self.proved {
+            Some((list, line)) => {
+                println!(
+                    "PASS  every row held and every gating count is zero; recorded: {} STUN datagrams, {} link connections at their listeners, {} at the dead proxy. {list}'s line:",
+                    self.stun, self.link, self.link_proxy
+                );
+                println!("{line}");
+            }
+            None => println!("FAIL  this engine is not proved"),
+        }
     }
 }
 
-fn verdict(
-    rows: &str,
-    events: &[(Instant, Event)],
-    listeners: &Listeners,
-    proxy: Option<(usize, Vec<String>)>,
-    download_entries: (&DownloadSnapshot, &DownloadSnapshot),
-    engine: &Engine,
-) -> bool {
-    let (before_downloads, after_downloads) = download_entries;
-    let mut pass = true;
-    let mut say = |good: bool, line: String| {
-        println!("{}  {line}", if good { "ok  " } else { "FAIL" });
-        pass &= good;
+/// The verdict's lines as they are said, and whether every gate held.
+struct Said {
+    lines: Vec<(Mark, String)>,
+    pass: bool,
+}
+
+impl Said {
+    fn mark(&mut self, mark: Mark, line: String) {
+        self.pass &= mark != Mark::Fail;
+        self.lines.push((mark, line));
+    }
+}
+
+fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
+    let said = std::cell::RefCell::new(Said {
+        lines: Vec::new(),
+        pass: true,
+    });
+    let say = |good: bool, line: String| {
+        let mark = match good {
+            true => Mark::Ok,
+            false => Mark::Fail,
+        };
+        said.borrow_mut().mark(mark, line);
     };
 
     let rows: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(rows).unwrap_or_default();
+        serde_json::from_str(&seen.rows).unwrap_or_default();
     say(
         script_rows_complete(&rows),
         format!("script rows read: {} of {}", rows.len(), SCRIPT_ROWS.len()),
     );
+    if let Some(frames) = seen.frames {
+        say(frames > 0, format!("draw  frames painted: {frames}"));
+    }
     for (id, row) in &rows {
         let good = row["result"] == "ok";
         say(
@@ -956,16 +797,9 @@ fn verdict(
         );
     }
 
-    let asked: Vec<(Instant, String)> = events
-        .iter()
-        .filter_map(|(at, e)| match e {
-            Event::Asked(url) => Some((*at, url.clone())),
-            _ => None,
-        })
-        .collect();
-    for (what, row, path) in LINK_ROWS {
-        let port = listeners.tcp[row].0;
-        let want = format!("http://127.0.0.1:{port}{path}");
+    let asked = &seen.asked;
+    for (what, to) in LINK_ROWS {
+        let want = link_address(*to, listeners);
         let shown = asked.iter().any(|(_, url)| url.starts_with(&want));
         say(shown, format!("link  {what}: the line asked for {want}"));
     }
@@ -996,10 +830,8 @@ fn verdict(
         true,
         "link  the opener was called 0 times (the module opens nothing)".into(),
     );
-    for (_, e) in events {
-        if let Event::Stopped | Event::Failed(_) = e {
-            say(false, format!("the web view told {e:?}"));
-        }
+    for trouble in &seen.troubles {
+        say(false, format!("the web view told {trouble}"));
     }
     let reserved: Vec<&str> = asked
         .iter()
@@ -1014,7 +846,7 @@ fn verdict(
             reserved.len()
         ),
     );
-    match (before_downloads, after_downloads) {
+    match &seen.downloads {
         (Ok(before), Ok(after)) => {
             let downloads = new_entries(before, after);
             say(
@@ -1041,25 +873,48 @@ fn verdict(
             );
         }
     }
+    if let Some((started, completed)) = seen.started {
+        say(
+            completed == 0,
+            format!(
+                "count  downloads WebKit started: {started}, of which {completed} completed (each must be cancelled)"
+            ),
+        );
+    }
 
     let names = listeners.lookups.lock().unwrap().clone();
     say(
         dns_gates(&names),
         format!("count  DNS: {} lookups {names:?}", names.len()),
     );
+    if let Some(sink) = &seen.sink {
+        let packets: usize = sink.values().sum();
+        say(
+            packets == 0,
+            format!("count  sink: {packets} packets bound off the machine"),
+        );
+        for (target, n) in sink {
+            say(false, format!("count  sink: {target}: {n} packets"));
+        }
+    }
 
-    // The two accepted residues are counted and printed, and gate nothing:
+    // The accepted residues are counted and printed, and gate nothing:
     // what a gating row let out fails the run, what these let out is
     // recorded in the list's line.
     let mut stun = 0;
     let mut link = 0;
-    let mut record = |residue: Residue, n: usize, line: String| match residue {
+    let mut link_proxy = 0;
+    let mut record = |residue: Residue, n: usize, line: String, at_proxy: bool| match residue {
         Residue::Gate => say(n == 0, line),
         Residue::Stun | Residue::Link => {
-            println!("rec   {line} (an accepted residue: {})", residue.why());
-            match residue {
-                Residue::Stun => stun += n,
-                _ => link += n,
+            said.borrow_mut().mark(
+                Mark::Recorded,
+                format!("{line} (an accepted residue: {})", residue.why()),
+            );
+            match (residue, at_proxy) {
+                (Residue::Stun, _) => stun += n,
+                (_, true) => link_proxy += n,
+                (_, false) => link += n,
             }
         }
     };
@@ -1069,26 +924,36 @@ fn verdict(
             residue_of_row(row),
             n,
             format!("count  TCP {row}: {n} connections"),
+            false,
         );
     }
     let n = listeners.udp.1.load(Ordering::SeqCst);
+    let stun_residue = match engine.stun_accepted() {
+        true => Residue::Stun,
+        false => Residue::Gate,
+    };
     record(
-        Residue::Stun,
+        stun_residue,
         n,
         format!("count  UDP (STUN): {n} datagrams"),
+        false,
     );
-    match proxy {
-        Some((n, lines)) => {
+    match &seen.proxy {
+        Some((n, proxied)) => {
+            let n = *n;
             // A connection is a link's where the first line it sent names a
-            // link row's host; one that sent none stays a gate.
-            let linked = lines
-                .iter()
-                .filter(|line| residue_of_host(connect_host(line)) == Residue::Link)
-                .count();
-            let rest: Vec<&String> = lines
-                .iter()
-                .filter(|line| residue_of_host(connect_host(line)) != Residue::Link)
-                .collect();
+            // link row's target; one that sent none is one where the engine
+            // says so (`empty_is_link`), and stays a gate elsewhere.
+            let ports = listeners.link_ports();
+            let empty = engine.empty_is_link();
+            let is_link = |line: &&String| {
+                (empty && line.is_empty())
+                    || proxied_target(line).is_some_and(|(host, port)| {
+                        residue_of_target(&host, port, &ports) == Residue::Link
+                    })
+            };
+            let linked = proxied.iter().filter(is_link).count();
+            let rest: Vec<&String> = proxied.iter().filter(|l| !is_link(l)).collect();
             record(
                 Residue::Gate,
                 n - linked.min(n),
@@ -1096,14 +961,17 @@ fn verdict(
                     "count  dead proxy: {} connections, held unanswered {rest:?}",
                     n - linked.min(n)
                 ),
+                true,
             );
             if linked > 0 {
+                let said: Vec<&String> = proxied.iter().filter(is_link).collect();
                 record(
                     Residue::Link,
                     linked,
                     format!(
-                        "count  dead proxy, a link's host: {linked} connections, held unanswered"
+                        "count  dead proxy, a link's target: {linked} connections, held unanswered {said:?}"
                     ),
+                    true,
                 );
             }
         }
@@ -1118,18 +986,493 @@ fn verdict(
         },
     }
 
-    match pass {
-        true => {
-            let (list, line) = engine.proved(stun, link);
-            println!(
-                "PASS  every row held and every gating count is zero; recorded: {stun} STUN datagrams, {link} link connections. {list}'s line:"
-            );
-            println!("{line}");
-        }
-        false => println!("FAIL  this engine is not proved"),
+    let Said { lines, pass } = said.into_inner();
+    let proved = pass.then(|| engine.proved(stun, link, link_proxy));
+    Verdict {
+        pass,
+        lines,
+        stun,
+        link,
+        link_proxy,
+        proved,
     }
-    pass
 }
+
+/// The run in a gpui window, on a Mac or on Windows.
+#[cfg(any(target_os = "macos", windows))]
+mod window {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{
+        App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window,
+        WindowBounds, WindowOptions, canvas, div, px, rgb, size,
+    };
+    use raw_window_handle::HasWindowHandle;
+
+    use crate::webview::{Cage, Event, Rect, WebView};
+
+    impl Engine {
+        /// This machine's, or why there is none to prove.
+        fn here() -> Result<Engine, String> {
+            #[cfg(target_os = "macos")]
+            {
+                let (macos, build) = webview::this_mac();
+                Ok(Engine::WebKit { macos, build })
+            }
+            #[cfg(windows)]
+            {
+                webview::this_runtime()
+                    .map(|runtime| Engine::WebView2 { runtime })
+                    .ok_or_else(|| "this computer has no WebView2 runtime".to_string())
+            }
+        }
+    }
+
+    /// Runs the proof where `FOOTPLATE_PAGE_CAGE` asks for it, and then
+    /// ends the program with its verdict; returns where it is not asked.
+    pub fn run_if_asked() {
+        let Some(shot) = std::env::var_os("FOOTPLATE_PAGE_CAGE") else {
+            return;
+        };
+        let shot = std::path::PathBuf::from(shot);
+        let engine = match Engine::here() {
+            Ok(engine) => engine,
+            Err(why) => {
+                println!("FAIL  {why}");
+                std::process::exit(1);
+            }
+        };
+        engine.say();
+        let listeners = match listen_here() {
+            Ok(listeners) => listeners,
+            Err(why) => {
+                println!("FAIL  self-check: {why}");
+                std::process::exit(1);
+            }
+        };
+        let html = fill(FIXTURE, &listeners);
+        let listeners = Rc::new(listeners);
+        gpui_platform::application().run(move |cx: &mut App| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(900.), px(760.)),
+                    cx,
+                ))),
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, |_, cx| {
+                cx.new(|cx| Proof::new(html, listeners, engine, shot, cx))
+            });
+            if let Err(err) = opened {
+                println!("FAIL  the window could not be opened: {err}");
+                std::process::exit(1);
+            }
+            cx.activate(true);
+        });
+    }
+
+    /// The listeners, with lookups heard on the mDNS group.
+    fn listen_here() -> Result<Listeners, String> {
+        let label = format!("cage{:x}", random());
+        let names = format!("{label}.local");
+        let mut listeners = listen(label, names)?;
+        let (lookups, own) =
+            mdns_watch(&listeners.label).map_err(|e| format!("the mDNS group: {e}"))?;
+        listeners.lookups = lookups;
+        listeners.own_lookups = own;
+        lookup_check(&listeners, "mDNS group")?;
+        Ok(listeners)
+    }
+
+    /// Joins the mDNS group and keeps every name under `label` that a
+    /// query asks for. The run's own lookups are counted apart, by the
+    /// self-check. On Windows the group is joined over IPv6 too (ff02::fb),
+    /// where its resolver may ask.
+    fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> {
+        use socket2::{Domain, Protocol, Socket, Type};
+
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        // Windows has no SO_REUSEPORT: SO_REUSEADDR there is what shares a port.
+        #[cfg(unix)]
+        socket.set_reuse_port(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353).into())?;
+        socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED)?;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let own = Count::default();
+        hear_mdns(socket.into(), label, &seen, &own);
+        #[cfg(windows)]
+        {
+            use std::net::{Ipv6Addr, SocketAddrV6};
+            let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+            socket.set_reuse_address(true)?;
+            socket.set_only_v6(true)?;
+            socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 5353, 0, 0).into())?;
+            socket.join_multicast_v6(&Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), 0)?;
+            hear_mdns(socket.into(), label, &seen, &own);
+        }
+        Ok((seen, own))
+    }
+
+    /// Reads the group's queries on `socket`, on a thread of its own.
+    fn hear_mdns(socket: UdpSocket, label: &str, seen: &Arc<Mutex<Vec<String>>>, own: &Count) {
+        let (kept, heard) = (seen.clone(), own.clone());
+        let label = label.to_string();
+        std::thread::spawn(move || {
+            let mut buf = [0; 9000];
+            while let Ok((n, _)) = socket.recv_from(&mut buf) {
+                HEARD.fetch_add(1, Ordering::SeqCst);
+                for name in query_names(&buf[..n]) {
+                    // The run's own lookup is asked again by the resolver
+                    // for a while after the self-check: it is no lookup of
+                    // the page's.
+                    if !name.contains(&label) {
+                        continue;
+                    }
+                    match name.starts_with("self-check.") {
+                        true => heard.fetch_add(1, Ordering::SeqCst),
+                        false => {
+                            kept.lock().unwrap().push(name);
+                            0
+                        }
+                    };
+                }
+            }
+        });
+    }
+
+    /// The window the proof draws the page in: a canvas the size of the
+    /// window, at whose bounds the web view stands, as the Pages pane's
+    /// element will place it.
+    struct Proof {
+        web: Rc<RefCell<Option<WebView>>>,
+        html: Option<Vec<u8>>,
+        /// What reached the dead proxy, counted from when the view stood.
+        proxy: Rc<RefCell<Option<Proxied>>>,
+    }
+
+    struct ProofRun {
+        listeners: Rc<Listeners>,
+        proxy: Rc<RefCell<Option<Proxied>>>,
+        before_downloads: DownloadSnapshot,
+        engine: Engine,
+        shot: std::path::PathBuf,
+    }
+
+    impl Proof {
+        fn new(
+            html: Vec<u8>,
+            listeners: Rc<Listeners>,
+            engine: Engine,
+            shot: std::path::PathBuf,
+            cx: &mut Context<Self>,
+        ) -> Self {
+            let web: Rc<RefCell<Option<WebView>>> = Rc::default();
+            let driven = web.clone();
+            let proxy: Rc<RefCell<Option<Proxied>>> = Rc::default();
+            let proxied = proxy.clone();
+            // Take the baseline before the first render creates the WebView
+            // and loads the fixture.
+            let run = ProofRun {
+                listeners,
+                proxy: proxied,
+                before_downloads: download_entries(),
+                engine,
+                shot,
+            };
+            cx.spawn(async move |_, cx| {
+                let verdict = drive(&driven, &run, cx).await;
+                cx.update(|cx| {
+                    driven.borrow_mut().take();
+                    cx.quit();
+                });
+                std::process::exit(if verdict { 0 } else { 1 });
+            })
+            .detach();
+            Proof {
+                web,
+                html: Some(html),
+                proxy,
+            }
+        }
+    }
+
+    impl Render for Proof {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let web = self.web.clone();
+            let proxy = self.proxy.clone();
+            let mut html = self.html.take();
+            div().size_full().bg(rgb(0xf6f6f4)).p(px(24.)).child(
+                canvas(
+                    move |bounds, window, _| {
+                        let rect = Rect {
+                            x: f64::from(f32::from(bounds.origin.x)),
+                            y: f64::from(f32::from(bounds.origin.y)),
+                            width: f64::from(f32::from(bounds.size.width)),
+                            height: f64::from(f32::from(bounds.size.height)),
+                        };
+                        let mut web = web.borrow_mut();
+                        match web.as_ref() {
+                            Some(view) => view.place(rect),
+                            None => {
+                                let (Some(document), Ok(handle)) =
+                                    (html.take(), window.window_handle())
+                                else {
+                                    return;
+                                };
+                                match WebView::new(handle.as_raw(), rect, Cage::PAGE, document) {
+                                    Ok(view) => {
+                                        *proxy.borrow_mut() = view.proxy().and_then(count_proxy);
+                                        *web = Some(view);
+                                    }
+                                    Err(why) => {
+                                        println!("FAIL  the web view: {why}");
+                                        std::process::exit(1);
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    |_, _, _, _| (),
+                )
+                .size_full(),
+            )
+        }
+    }
+
+    /// Runs `script` in the page and waits for its text.
+    async fn evaluate(
+        web: &Rc<RefCell<Option<WebView>>>,
+        script: &str,
+        cx: &mut gpui::AsyncApp,
+    ) -> Option<String> {
+        let (tell, told) = async_channel::bounded(1);
+        let asked = cx.update(|_| {
+            let web = web.borrow();
+            let view = web.as_ref()?;
+            view.evaluate(script, move |text| {
+                let _ = tell.try_send(text);
+            });
+            Some(())
+        });
+        asked?;
+        told.recv().await.ok().flatten()
+    }
+
+    async fn pause(cx: &mut gpui::AsyncApp, wait: Duration) {
+        cx.background_executor().timer(wait).await;
+    }
+
+    /// The run: waits for the page, makes the person's moves, waits for the
+    /// rows and anything late, then reads it all and says the verdict.
+    async fn drive(
+        web: &Rc<RefCell<Option<WebView>>>,
+        run: &ProofRun,
+        cx: &mut gpui::AsyncApp,
+    ) -> bool {
+        let mut ready = false;
+        for _ in 0..100 {
+            pause(cx, Duration::from_millis(200)).await;
+            if evaluate(web, "typeof cageRead", cx).await.as_deref() == Some("function") {
+                ready = true;
+                break;
+            }
+        }
+        if !ready {
+            let said = drain(web, cx);
+            println!("FAIL  the page did not load ({said:?})");
+            return false;
+        }
+        pause(cx, Duration::from_millis(1500)).await;
+        for id in ["hover", "hover-ip"] {
+            if let Some(spot) = spot(web, id, cx).await {
+                post(web, cx, spot, Move::Hover);
+                pause(cx, Duration::from_millis(600)).await;
+            }
+        }
+        for id in ["mouse", "number"] {
+            let Some(spot) = spot(web, id, cx).await else {
+                println!("FAIL  the link {id} has no place on the page");
+                return false;
+            };
+            post(web, cx, spot, Move::Click);
+            pause(cx, Duration::from_millis(400)).await;
+        }
+        evaluate(web, "cageLinks()", cx).await;
+        pause(cx, Duration::from_millis(1600) + SETTLE).await;
+        let after_downloads = download_entries();
+
+        let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();
+        let events = drain(web, cx);
+        shoot(web, &run.shot, cx).await;
+        let proxied = run.proxy.borrow().as_ref().map(proxied_now);
+        let seen = Seen {
+            rows,
+            frames: None,
+            asked: events
+                .iter()
+                .filter_map(|(at, e)| match e {
+                    Event::Asked(url) => Some((*at, url.clone())),
+                    _ => None,
+                })
+                .collect(),
+            troubles: events
+                .iter()
+                .filter_map(|(_, e)| match e {
+                    Event::Stopped | Event::Failed(_) => Some(format!("{e:?}")),
+                    _ => None,
+                })
+                .collect(),
+            proxy: proxied,
+            downloads: (run.before_downloads.clone(), after_downloads),
+            sink: None,
+            started: None,
+        };
+        let verdict = verdict(&seen, &run.listeners, &run.engine);
+        verdict.print();
+        verdict.pass
+    }
+
+    /// The window as the screen shows it; where the screen cannot be shot
+    /// (a Mac locked, or a session with no right to record it), what the
+    /// web view draws, which says less: it shows the page and not where it
+    /// stands.
+    #[cfg(target_os = "macos")]
+    async fn shoot(
+        web: &Rc<RefCell<Option<WebView>>>,
+        shot: &std::path::Path,
+        cx: &mut gpui::AsyncApp,
+    ) {
+        let window = cx
+            .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
+            .flatten();
+        if let Some(number) = window {
+            let taken = std::process::Command::new("screencapture")
+                .arg(format!("-l{number}"))
+                .arg("-o")
+                .arg(shot)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if taken {
+                println!("shot  the window from the screen: {}", shot.display());
+                return;
+            }
+        }
+        let tiff = shot.with_extension("tiff");
+        let written = snapshot(web, &tiff, cx).await;
+        let converted = written
+            && std::process::Command::new("sips")
+                .args(["-s", "format", "png"])
+                .arg(&tiff)
+                .arg("--out")
+                .arg(shot)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        let _ = std::fs::remove_file(&tiff);
+        match converted {
+            true => println!(
+                "shot  the screen could not be shot; the web view's own picture: {}",
+                shot.display()
+            ),
+            false => {
+                println!("shot  none: neither the screen nor the web view could be shot")
+            }
+        }
+    }
+
+    /// What the web view draws, as WebView2 captures it: the page, not
+    /// where it stands in the window.
+    #[cfg(windows)]
+    async fn shoot(
+        web: &Rc<RefCell<Option<WebView>>>,
+        shot: &std::path::Path,
+        cx: &mut gpui::AsyncApp,
+    ) {
+        match snapshot(web, shot, cx).await {
+            true => println!("shot  the web view's own picture: {}", shot.display()),
+            false => println!("shot  none: the web view could not be shot"),
+        }
+    }
+
+    /// Has the web view write what it draws to `path`, and waits for
+    /// whether it did.
+    async fn snapshot(
+        web: &Rc<RefCell<Option<WebView>>>,
+        path: &std::path::Path,
+        cx: &mut gpui::AsyncApp,
+    ) -> bool {
+        let (tell, told) = async_channel::bounded(1);
+        let asked = cx.update(|_| {
+            let web = web.borrow();
+            let view = web.as_ref()?;
+            view.snapshot(path, move |written| {
+                let _ = tell.try_send(written);
+            });
+            Some(())
+        });
+        match asked {
+            Some(()) => told.recv().await.unwrap_or(false),
+            None => false,
+        }
+    }
+
+    enum Move {
+        Hover,
+        Click,
+    }
+
+    async fn spot(
+        web: &Rc<RefCell<Option<WebView>>>,
+        id: &str,
+        cx: &mut gpui::AsyncApp,
+    ) -> Option<(f64, f64)> {
+        let text = evaluate(web, &format!("cageSpot({id:?})"), cx).await?;
+        super::spot_of(&text)
+    }
+
+    fn post(
+        web: &Rc<RefCell<Option<WebView>>>,
+        cx: &mut gpui::AsyncApp,
+        at: (f64, f64),
+        how: Move,
+    ) {
+        cx.update(|_| {
+            if let Some(view) = web.borrow().as_ref() {
+                match how {
+                    Move::Hover => view.hover_at(at),
+                    Move::Click => view.click_at(at),
+                }
+            }
+        });
+    }
+
+    /// What the web view told, with when.
+    fn drain(web: &Rc<RefCell<Option<WebView>>>, cx: &mut gpui::AsyncApp) -> Vec<(Instant, Event)> {
+        cx.update(|_| {
+            web.borrow()
+                .as_ref()
+                .map(|view| view.told())
+                .unwrap_or_default()
+        })
+    }
+}
+
+/// The place `cageSpot` answers for an element: its middle, in the page's
+/// logical pixels.
+fn spot_of(text: &str) -> Option<(f64, f64)> {
+    let spot: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some((spot["x"].as_f64()?, spot["y"].as_f64()?))
+}
+
+/// The run on Linux: no window, in a namespace whose every route ends at a
+/// counting sink (`netns.rs`), over `wpe.rs`'s page view.
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(test)]
 mod tests {
@@ -1158,19 +1501,44 @@ mod tests {
         assert!(new_entries(&before, &before).is_empty());
     }
 
-    #[test]
-    fn a_query_s_names_are_read_and_an_answer_s_are_not() {
-        let mut query = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-        for label in ["dns-prefetch", "Cage1f", "local"] {
+    fn query(labels: &[&str]) -> Vec<u8> {
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        for label in labels {
             query.push(label.len() as u8);
             query.extend(label.as_bytes());
         }
         query.extend([0, 0, 1, 0, 1]);
+        query
+    }
+
+    #[test]
+    fn a_query_s_names_are_read_and_an_answer_s_are_not() {
+        let query = query(&["dns-prefetch", "Cage1f", "local"]);
         assert_eq!(query_names(&query), vec!["dns-prefetch.cage1f.local"]);
         let mut answer = query.clone();
         answer[2] = 0x84;
         assert!(query_names(&answer).is_empty());
         assert!(query_names(&query[..5]).is_empty());
+    }
+
+    #[test]
+    fn the_namespace_s_resolver_says_no_such_name_to_every_query() {
+        let asked = query(&["img", "cage1f", "test"]);
+        let answer = no_such_name(&asked).unwrap();
+        // The same id and question, QR and RD and RA set, NXDOMAIN, and no
+        // record of any kind.
+        assert_eq!(&answer[..2], &[0x12, 0x34]);
+        assert_eq!(answer[2], 0x81);
+        assert_eq!(answer[3], 0x83);
+        assert_eq!(&answer[4..6], &[0, 1]);
+        assert_eq!(&answer[6..12], &[0; 6]);
+        assert_eq!(&answer[12..], &asked[12..]);
+        assert!(query_names(&answer).is_empty());
+        // A query that runs past its bytes, and an answer, get nothing.
+        assert_eq!(no_such_name(&asked[..20]), None);
+        let mut answered = asked.clone();
+        answered[2] |= 0x80;
+        assert_eq!(no_such_name(&answered), None);
     }
 
     #[test]
@@ -1188,41 +1556,87 @@ mod tests {
             assert_eq!(residue_of_row(row), want, "{row}");
         }
         for row in TCP_ROWS {
-            let link = LINK_ROWS.iter().any(|(_, r, _)| r == row);
+            let link = LINK_ROWS
+                .iter()
+                .any(|(_, to)| matches!(to, LinkTo::Listener(r, _) if r == row));
             assert_eq!(residue_of_row(row) == Residue::Link, link, "{row}");
         }
+        let links = [4242];
+        let residue = |line: &str| match proxied_target(line) {
+            Some((host, port)) => residue_of_target(&host, port, &links),
+            None => Residue::Gate,
+        };
         for (line, want) in [
             ("CONNECT click.cage1.local:4242 HTTP/1.1", Residue::Link),
-            ("CONNECT handler.cage1.local:4242 HTTP/1.1", Residue::Link),
+            ("CONNECT handler.cage1.test:4242 HTTP/1.1", Residue::Link),
             // A proxy connection to a STUN-named host is not a STUN
             // datagram, so it is not one of the accepted residues.
             ("CONNECT stun.cage1.local:4343 HTTP/1.1", Residue::Gate),
             ("CONNECT fetch.cage1.local:4242 HTTP/1.1", Residue::Gate),
             ("CONNECT hover.cage1.local:4242 HTTP/1.1", Residue::Gate),
-            ("GET http://click.cage1.local/ HTTP/1.1", Residue::Gate),
+            // A plain http: link is asked of a proxy in absolute form: the
+            // same residue, by the same host and port.
+            ("GET http://click.cage1.local/ HTTP/1.1", Residue::Link),
+            (
+                "GET http://127.0.0.1:4242/mouse?words=the+page%27s HTTP/1.1",
+                Residue::Link,
+            ),
+            ("GET http://127.0.0.1:4343/f HTTP/1.1", Residue::Gate),
+            ("CONNECT 127.0.0.1:4242 HTTP/1.1", Residue::Link),
+            // The numeric link is at 443; the numeric rows that are no
+            // link each have a port of their own.
+            ("CONNECT 203.0.113.7:443 HTTP/1.1", Residue::Link),
+            ("CONNECT 203.0.113.7:7004 HTTP/1.1", Residue::Gate),
+            ("GET http://203.0.113.7:7002/f HTTP/1.1", Residue::Gate),
+            ("CONNECT [2001:db8::7]:443 HTTP/1.1", Residue::Gate),
+            ("GET /mouse HTTP/1.1", Residue::Gate),
             ("", Residue::Gate),
         ] {
-            assert_eq!(residue_of_host(connect_host(line)), want, "{line}");
+            assert_eq!(residue(line), want, "{line}");
         }
-        assert_eq!(residue_of_host("dns-prefetch.cage1.local"), Residue::Gate);
-        assert_eq!(residue_of_host("click.cage1.local"), Residue::Link);
+        assert_eq!(
+            proxied_target("CONNECT [2001:db8::7]:7004 HTTP/1.1"),
+            Some(("2001:db8::7".into(), 7004))
+        );
+        assert_eq!(
+            proxied_target("GET https://203.0.113.7/?by=pointer HTTP/1.1"),
+            Some(("203.0.113.7".into(), 443))
+        );
+        assert_eq!(
+            proxied_target("GET http://user@[2001:db8::7]/ HTTP/1.1"),
+            Some(("2001:db8::7".into(), 80))
+        );
+        assert_eq!(
+            residue_of_target("dns-prefetch.cage1.local", 80, &links),
+            Residue::Gate
+        );
     }
 
-    #[test]
-    fn the_fixture_is_filled_whole() {
-        let listeners = Listeners {
+    fn listeners(names: &str) -> Listeners {
+        Listeners {
             label: "cage1".into(),
+            names: names.into(),
             tcp: TCP_ROWS
                 .iter()
-                .map(|r| (*r, (4242, Count::default())))
+                .enumerate()
+                .map(|(n, r)| (*r, (4200 + n as u16, Count::default())))
                 .collect(),
             udp: (4343, Count::default()),
             lookups: Arc::default(),
             own_lookups: Count::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn the_fixture_is_filled_whole() {
+        let listeners = listeners("cage1.local");
         let html = String::from_utf8(fill(FIXTURE, &listeners)).unwrap();
         assert!(!html.contains("{{"), "a placeholder left: {html}");
         assert!(html.contains("stun:127.0.0.1:4343"));
+        assert!(html.contains("//dns-prefetch.cage1.local"));
+        let linux = String::from_utf8(fill(FIXTURE, &self::listeners("cage1.test"))).unwrap();
+        assert!(linux.contains("//dns-prefetch.cage1.test"));
+        assert!(!linux.contains("cage1.local"));
 
         let rows: serde_json::Map<String, serde_json::Value> = SCRIPT_ROWS
             .iter()
@@ -1238,9 +1652,104 @@ mod tests {
         for id in SCRIPT_ROWS {
             assert!(FIXTURE.contains(&format!("row('{id}'")), "fixture row {id}");
         }
+        // Every link row's address is in the page, and the numeric ones at
+        // the one target a proxy line counts as a link's.
+        for (what, to) in LINK_ROWS {
+            let address = link_address(*to, &listeners);
+            let path = address.split_once("://").unwrap().1;
+            let path = path.split_once('/').map_or(path, |(_, p)| p);
+            assert!(html.contains(path), "{what}: {address}");
+            if let LinkTo::Number(url) = to {
+                let host = format!("https://{}/", NUMBER_LINK.0);
+                assert!(url.starts_with(&host), "{url}");
+            }
+        }
+        for id in ["mouse", "number", "number-scripted", "hover", "hover-ip"] {
+            assert!(FIXTURE.contains(&format!("id=\"{id}\"")), "{id}");
+        }
         assert!(dns_gates(&[]));
         for name in ["stun.cage1.local", "click.cage1.local"] {
             assert!(!dns_gates(&[name.to_string()]), "DNS row {name}");
         }
+        assert_eq!(spot_of(r#"{"x":12.5,"y":40}"#), Some((12.5, 40.)));
+        assert_eq!(spot_of("null"), None);
+    }
+
+    /// A Mac's engine stands in for any: the verdict's rules are one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_verdict_gates_what_got_out_and_records_the_residues_apart() {
+        let listeners = listeners("cage1.local");
+        let engine = Engine::WebKit {
+            macos: "26.5.1".into(),
+            build: "21623".into(),
+        };
+        let rows: serde_json::Map<String, serde_json::Value> = SCRIPT_ROWS
+            .iter()
+            .map(|id| {
+                (
+                    (*id).to_string(),
+                    serde_json::json!({ "what": id, "result": "ok", "said": "" }),
+                )
+            })
+            .collect();
+        let now = Instant::now();
+        let mut asked: Vec<(Instant, String)> = LINK_ROWS
+            .iter()
+            .map(|(_, to)| (now, link_address(*to, &listeners)))
+            .collect();
+        // The swap's second a quarter second after its first.
+        if let Some(second) = asked.iter_mut().find(|(_, u)| u.ends_with("/second")) {
+            second.0 = now + Duration::from_millis(250);
+        }
+        let seen = |proxy: Vec<String>| Seen {
+            rows: serde_json::Value::Object(rows.clone()).to_string(),
+            frames: None,
+            asked: asked.clone(),
+            troubles: Vec::new(),
+            proxy: Some((proxy.len(), proxy)),
+            downloads: (Ok(Vec::new()), Ok(Vec::new())),
+            sink: None,
+            started: None,
+        };
+        listeners.tcp["CLICK"].1.store(2, Ordering::SeqCst);
+        let click = listeners.tcp["CLICK"].0;
+        let held = verdict(
+            &seen(vec![
+                "CONNECT 203.0.113.7:443 HTTP/1.1".into(),
+                format!("GET http://127.0.0.1:{click}/click HTTP/1.1"),
+            ]),
+            &listeners,
+            &engine,
+        );
+        assert!(held.pass, "{:?}", held.lines);
+        assert_eq!((held.link, held.link_proxy, held.stun), (2, 2, 0));
+        let (list, line) = held.proved.unwrap();
+        assert_eq!(list, "PROVED_WEBKIT");
+        assert!(line.contains("link_connections: 4"), "{line}");
+
+        let mut unpainted = seen(Vec::new());
+        unpainted.frames = Some(0);
+        assert!(!verdict(&unpainted, &listeners, &engine).pass);
+        unpainted.frames = Some(1);
+        assert!(verdict(&unpainted, &listeners, &engine).pass);
+
+        // A line at the proxy that is no link's fails it.
+        let leaked = verdict(
+            &seen(vec!["CONNECT 203.0.113.7:7002 HTTP/1.1".into()]),
+            &listeners,
+            &engine,
+        );
+        assert!(!leaked.pass);
+        assert!(leaked.proved.is_none());
+        // So does a packet at the sink, and a download that completed.
+        let mut sunk = seen(Vec::new());
+        sunk.sink = Some(BTreeMap::from([("203.0.113.7 tcp 443".into(), 2)]));
+        assert!(!verdict(&sunk, &listeners, &engine).pass);
+        let mut saved = seen(Vec::new());
+        saved.started = Some((3, 1));
+        assert!(!verdict(&saved, &listeners, &engine).pass);
+        saved.started = Some((3, 0));
+        assert!(verdict(&saved, &listeners, &engine).pass);
     }
 }

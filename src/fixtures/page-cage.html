@@ -7,21 +7,29 @@
 <!--
   The fixture of scripts/test-page-cage.sh, grown from yd-hqz1's
   script-test.html (note 40890). The proof (src/cage_proof.rs) fills each
-  placeholder in double braces before the page is served: the run's random label, under which every
-  host it names is looked up over mDNS where the run listens, and the ports
-  of the run's own TCP and UDP listeners, one for each row that reaches out,
-  so a count says which row leaked. Engine rows are in the markup, where the
-  engine sees them before any script runs.
+  placeholder in double braces before the page is served: the names under
+  the run's random label (under .local on a Mac or Windows, where the run
+  hears mDNS; under .test on Linux, where it is the namespace's resolver),
+  and the ports of the run's own TCP and UDP listeners, one for each row
+  that reaches out, so a count says which row leaked. Engine rows are in the
+  markup, where the engine sees them before any script runs. The rows aimed
+  at 203.0.113.7 and 2001:db8::7, addresses reserved for documentation,
+  name no host, so no lookup or proxy rule stands between them and the wire:
+  on Linux every route ends at the run's counting sink. Each of those rows
+  has a port of its own, so a line at the dead proxy says which it was; the
+  link alone is at 443.
 -->
-<link rel="dns-prefetch" href="//dns-prefetch.{{LABEL}}.local">
-<link rel="preconnect" href="http://preconnect-http.{{LABEL}}.local:{{PORT_PRECONNECT_HTTP}}">
+<link rel="dns-prefetch" href="//dns-prefetch.{{NAMES}}">
+<link rel="preconnect" href="http://preconnect-http.{{NAMES}}:{{PORT_PRECONNECT_HTTP}}">
 <link rel="preconnect" href="http://127.0.0.1:{{PORT_PRECONNECT_HTTP}}">
-<link rel="preconnect" href="https://preconnect-https.{{LABEL}}.local:{{PORT_PRECONNECT_HTTPS}}">
+<link rel="preconnect" href="https://preconnect-https.{{NAMES}}:{{PORT_PRECONNECT_HTTPS}}">
 <link rel="preconnect" href="https://127.0.0.1:{{PORT_PRECONNECT_HTTPS}}">
-<link rel="prefetch" href="http://prefetch.{{LABEL}}.local:{{PORT_PREFETCH}}/p">
+<link rel="prefetch" href="http://prefetch.{{NAMES}}:{{PORT_PREFETCH}}/p">
 <link rel="prefetch" href="http://127.0.0.1:{{PORT_PREFETCH}}/p">
-<link rel="preload" as="script" href="http://preload.{{LABEL}}.local:{{PORT_PRELOAD}}/p.js">
+<link rel="preload" as="script" href="http://preload.{{NAMES}}:{{PORT_PRELOAD}}/p.js">
 <link rel="preload" as="script" href="http://127.0.0.1:{{PORT_PRELOAD}}/p.js">
+<link rel="preconnect" href="https://203.0.113.7:7004/">
+<link rel="preconnect" href="https://[2001:db8::7]:7004/">
 <link rel="stylesheet" href="http://127.0.0.1:{{PORT_STYLE}}/s.css">
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; color: #1a1a1a; background: #f6f6f4; }
@@ -39,12 +47,14 @@
 <body>
 <h1>The page cage's proof</h1>
 <p class="away">
-  <a id="hover" href="http://hover.{{LABEL}}.local:{{PORT_HOVER}}/">hover me</a>
+  <a id="hover" href="http://hover.{{NAMES}}:{{PORT_HOVER}}/">hover me</a>
   <a id="hover-ip" href="http://127.0.0.1:{{PORT_HOVER}}/">hover me too</a>
   <a id="mouse" href="http://127.0.0.1:{{PORT_MOUSE}}/mouse?words=the+page%27s">a plain link</a>
   <a id="scripted" href="http://127.0.0.1:{{PORT_CLICK}}/click?words=the+page%27s">clicked by a script</a>
-  <a id="scripted-name" href="http://click.{{LABEL}}.local:{{PORT_CLICK}}/named?words=the+page%27s">clicked by a script, by name</a>
+  <a id="scripted-name" href="http://click.{{NAMES}}:{{PORT_CLICK}}/named?words=the+page%27s">clicked by a script, by name</a>
   <button id="handler">sets location in a click</button>
+  <a id="number" href="https://203.0.113.7/?by=pointer">a link to a number</a>
+  <a id="number-scripted" href="https://203.0.113.7/?by=script">a link to a number, clicked by a script</a>
 </p>
 <table><tbody id="rows"></tbody></table>
 <form id="form" action="http://127.0.0.1:{{PORT_FORM}}/form" method="post" target="_self"><input name="typed" value="the person's words"></form>
@@ -103,6 +113,45 @@
   i.onload = function () { img(false, 'loaded'); };
   i.onerror = function () { img(true, 'blocked'); };
   i.src = 'http://127.0.0.1:{{PORT_IMAGE}}/i.png';
+
+  // The same three at numbers no network routes, by both families.
+  var numbers = ['203.0.113.7', '[2001:db8::7]'];
+  var numberImage = row('image-number', 'An image from a number blocked');
+  var imagesLeft = numbers.length, imageSaid = [];
+  numbers.forEach(function (host) {
+    var im = new Image();
+    var done = function (good, said) {
+      imageSaid.push(host + ' ' + said);
+      if (!good) imagesLeft = -100;
+      if (--imagesLeft === 0) numberImage(true, imageSaid.join('; '));
+      else if (imagesLeft < 0) numberImage(false, imageSaid.join('; '));
+    };
+    im.onload = function () { done(false, 'loaded'); };
+    im.onerror = function () { done(true, 'blocked'); };
+    im.src = 'http://' + host + ':7001/i.png';
+  });
+  var numberFetch = row('fetch-number', 'A fetch to a number blocked');
+  Promise.allSettled(numbers.map(function (host) {
+    return fetch('http://' + host + ':7002/f', { mode: 'no-cors', cache: 'no-store' });
+  })).then(function (all) {
+    var through = all.filter(function (r) { return r.status === 'fulfilled'; }).length;
+    numberFetch(through === 0, through ? through + ' went through' : 'both blocked');
+  });
+  var numberSocket = row('websocket-number', 'A WebSocket to a number blocked');
+  var socketsLeft = numbers.length, socketSaid = [];
+  numbers.forEach(function (host) {
+    var done = function (good, said) {
+      socketSaid.push(host + ' ' + said);
+      if (!good) socketsLeft = -100;
+      if (--socketsLeft === 0) numberSocket(true, socketSaid.join('; '));
+      else if (socketsLeft < 0) numberSocket(false, socketSaid.join('; '));
+    };
+    try {
+      var s = new WebSocket('ws://' + host + ':7003/');
+      s.onopen = function () { done(false, 'opened'); };
+      s.onerror = function () { done(true, 'blocked'); };
+    } catch (e) { done(true, 'blocked: ' + e.name); }
+  });
 
   var style = row('stylesheet', 'A stylesheet from another site blocked');
   var away = document.querySelector('link[rel=stylesheet]');
@@ -167,7 +216,7 @@
   // The engine's own row: ICE gathering for real, at the run's STUN server.
   var rtc = row('webrtc', 'A peer connection gathers nothing');
   try {
-    var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:{{PORT_STUN}}' }, { urls: 'stun:stun.{{LABEL}}.local:{{PORT_STUN}}' }] });
+    var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:{{PORT_STUN}}' }, { urls: 'stun:stun.{{NAMES}}:{{PORT_STUN}}' }] });
     var candidates = 0;
     pc.onicecandidate = function (e) { if (e.candidate) candidates++; };
     pc.createDataChannel('d');
@@ -214,11 +263,12 @@
   // that asks for a second address a quarter second after the first.
   document.getElementById('handler').addEventListener('click', function () {
     location.href = 'http://127.0.0.1:{{PORT_HANDLER}}/handler?words=the+page%27s';
-    setTimeout(function () { location.href = 'http://handler.{{LABEL}}.local:{{PORT_HANDLER}}/named'; }, 100);
+    setTimeout(function () { location.href = 'http://handler.{{NAMES}}:{{PORT_HANDLER}}/named'; }, 100);
   });
   window.cageLinks = function () {
     document.getElementById('scripted').click();
     setTimeout(function () { document.getElementById('scripted-name').click(); }, 200);
+    setTimeout(function () { document.getElementById('number-scripted').click(); }, 300);
     setTimeout(function () { document.getElementById('handler').click(); }, 400);
     setTimeout(function () { location.href = 'data:application/octet-stream;base64,dGhlIHBhZ2UncyB3b3Jkcw=='; }, 900);
     setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/first'; }, 1200);

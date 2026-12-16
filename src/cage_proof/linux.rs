@@ -1,0 +1,535 @@
+//! The page cage's proof on Linux (design footplate-fpfs, section 3.5):
+//! `scripts/test-page-cage-linux.sh` runs a debug footplate with
+//! `FOOTPLATE_PAGE_CAGE_LINUX` naming where the page's last frame goes.
+//! Before any thread starts, the run takes a home and folders of its own in
+//! a temporary directory and enters a namespace whose every route ends at a
+//! counting sink (`netns.rs`), with a resolver of its own on 127.0.0.1. It
+//! hears every counter's control, opens `wpe.rs`'s page view over the
+//! fixture under `Cage::PAGE` with no window, reads the script rows with
+//! `evaluate`, drives the links with posted pointer events, and says the
+//! shared verdict.
+//!
+//! `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off, comma-separated, so that a
+//! run shows what the proof sees without them: `proxy` (the dead proxy is
+//! not set on the session), `route` (the sink is not the route),
+//! `download-policy` (the page is served with no `Content-Security-Policy`,
+//! whose sandbox forbids downloads, and `decide-policy` hands a download's
+//! address to WebKit as a download, which `download-started` still cancels)
+//! and `download` (that, and `download-started` cancels nothing). Each
+//! fails it; `download-policy`'s download rows hold, and `download`'s do
+//! not.
+
+use super::*;
+use crate::netns::{self, Sink};
+use crate::wpe::page::PageView;
+use crate::wpe::page::probe::{self, Breaks, Pointer};
+use crate::wpe::{self, Event, Frame, Size};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
+
+/// The cage's headers with no `Content-Security-Policy`: where a download
+/// break is asked, no sandbox stops a download before `download-started`.
+static HEADERS_UNSANDBOXED: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        webview::SCRIPTED_HEADERS
+            .iter()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("content-security-policy"))
+            .copied()
+            .collect()
+    });
+
+/// The belts a run takes off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Asked {
+    breaks: Breaks,
+    route_off: bool,
+}
+
+fn asked(words: &str) -> Result<Asked, String> {
+    let mut asked = Asked::default();
+    for word in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        match word {
+            "proxy" => asked.breaks.proxy_off = true,
+            "download-policy" => asked.breaks.download_policy_off = true,
+            "download" => {
+                asked.breaks.download_policy_off = true;
+                asked.breaks.download_kept = true;
+            }
+            "route" => asked.route_off = true,
+            other => return Err(format!("FOOTPLATE_PAGE_CAGE_BREAK: no such belt {other}")),
+        }
+    }
+    Ok(asked)
+}
+
+/// Runs the proof where `FOOTPLATE_PAGE_CAGE_LINUX` asks for it, and then
+/// ends the program with its verdict; returns where it is not asked. It
+/// must be called while the program has one thread.
+pub fn run_if_asked() {
+    let Some(shot) = std::env::var_os("FOOTPLATE_PAGE_CAGE_LINUX") else {
+        return;
+    };
+    let code = match run(PathBuf::from(shot)) {
+        Ok(verdict) => {
+            verdict.print();
+            match verdict.pass {
+                true => 0,
+                false => 1,
+            }
+        }
+        Err(why) => {
+            println!("FAIL  {why}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+/// The run's own folders: a home with a Downloads folder that its
+/// `user-dirs.dirs` names, the other XDG folders, and a temporary folder.
+fn folders() -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let root = std::env::temp_dir().join(format!("footplate-cage-{:x}", random()));
+    let made = |path: &Path| {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let home = root.join("home");
+    let downloads = home.join("Downloads");
+    let config = home.join(".config");
+    for folder in [
+        &downloads,
+        &config,
+        &home.join(".cache"),
+        &home.join(".local/share"),
+        &home.join(".local/state"),
+        &root.join("runtime"),
+        &root.join("tmp"),
+        &root.join("net"),
+    ] {
+        made(folder)?;
+    }
+    // GLib names the Downloads folder by this file, not by the variable.
+    std::fs::write(
+        config.join("user-dirs.dirs"),
+        "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n",
+    )
+    .map_err(|e| format!("user-dirs.dirs: {e}"))?;
+    let set: [(&str, std::ffi::OsString); 8] = [
+        ("HOME", home.clone().into()),
+        ("XDG_DOWNLOAD_DIR", downloads.into()),
+        ("XDG_CONFIG_HOME", config.into()),
+        ("XDG_CACHE_HOME", home.join(".cache").into()),
+        ("XDG_DATA_HOME", home.join(".local/share").into()),
+        ("XDG_STATE_HOME", home.join(".local/state").into()),
+        ("XDG_RUNTIME_DIR", root.join("runtime").into()),
+        ("TMPDIR", root.join("tmp").into()),
+    ];
+    for (name, value) in set {
+        // SAFETY: the program has one thread yet: nothing reads the
+        // environment while it changes.
+        unsafe { std::env::set_var(name, value) };
+    }
+    Ok(root)
+}
+
+/// The packages a person reads of this system's build, from its package
+/// manager; not matched.
+fn packages() -> String {
+    let arch = std::env::consts::ARCH;
+    let os = wpe::here().map(|f| f.os.clone()).unwrap_or_default();
+    let read = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let packages = read(
+        "pacman",
+        &[
+            "-Q",
+            "wpewebkit",
+            "libsoup3",
+            "glib2",
+            "bubblewrap",
+            "xdg-dbus-proxy",
+        ],
+    )
+    .or_else(|| {
+        read(
+            "dpkg-query",
+            &[
+                "-W",
+                "-f",
+                "${Package} ${Version}\\n",
+                "libwpewebkit-2.0-1",
+                "libsoup-3.0-0",
+                "libglib2.0-0t64",
+                "bubblewrap",
+                "xdg-dbus-proxy",
+            ],
+        )
+    })
+    .unwrap_or_default();
+    package_label(&os, arch, &packages)
+}
+
+/// `os arch: name version, …` from a package manager's lines of a name and
+/// a version each.
+fn package_label(os: &str, arch: &str, packages: &str) -> String {
+    let listed: Vec<String> = packages
+        .lines()
+        .filter_map(|line| {
+            let (name, version) = line.trim().split_once(' ')?;
+            Some(format!("{name} {}", version.trim()))
+        })
+        .collect();
+    let os = match os {
+        "" => "linux",
+        os => os,
+    };
+    match listed.is_empty() {
+        true => format!("{os} {arch}: packages not read"),
+        false => format!("{os} {arch}: {}", listed.join(", ")),
+    }
+}
+
+/// The namespace's resolver: every query on 127.0.0.1:53, by UDP or TCP,
+/// is counted and told no such name. The run's own lookup is counted apart.
+fn resolve(listeners: &Listeners) -> Result<(), String> {
+    let udp = UdpSocket::bind("127.0.0.1:53").map_err(|e| format!("the resolver: {e}"))?;
+    let tcp = TcpListener::bind("127.0.0.1:53").map_err(|e| format!("the resolver: {e}"))?;
+    let (kept, own) = (listeners.lookups.clone(), listeners.own_lookups.clone());
+    let label = listeners.label.clone();
+    let hear = move |message: &[u8]| {
+        HEARD.fetch_add(1, Ordering::SeqCst);
+        for name in query_names(message) {
+            match name.starts_with("self-check.") && name.contains(&label) {
+                true => {
+                    own.fetch_add(1, Ordering::SeqCst);
+                }
+                // Any other name is the page's: under the run's label or
+                // not, a lookup leaves the page.
+                false => kept.lock().unwrap().push(name),
+            }
+        }
+    };
+    let heard = hear.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok((n, from)) = udp.recv_from(&mut buf) {
+            heard(&buf[..n]);
+            if let Some(answer) = no_such_name(&buf[..n]) {
+                let _ = udp.send_to(&answer, from);
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        for stream in tcp.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0; 4096];
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let n = stream.read(&mut buf).unwrap_or(0);
+            // A TCP query is its length, then the message.
+            match buf.get(2..n) {
+                Some(message) => hear(message),
+                None => hear(&[]),
+            }
+        }
+    });
+    Ok(())
+}
+
+/// The sink's control: a TCP attempt of the run's own to a documentation
+/// address of each family, which the sink must count.
+fn sink_check(sink: &Sink) -> Result<(), String> {
+    let v6: Ipv6Addr = "2001:db8::1".parse().expect("an address");
+    for to in [IpAddr::V4(netns::CONTROL), IpAddr::V6(v6)] {
+        // Given up on well before TCP sends its first retry, a second
+        // after: a socket closed while it waits sends nothing more.
+        let attempt = std::thread::spawn(move || {
+            let _ = TcpStream::connect_timeout(&SocketAddr::new(to, 9), Duration::from_millis(300));
+        });
+        let heard = wait_for(|| sink.counted().keys().any(|t| t.to == to && t.protocol == 6));
+        let _ = attempt.join();
+        heard.ok_or_else(|| {
+            format!(
+                "the sink did not count the run's own attempt to {to}: it is not the route, so a page's packet would go uncounted"
+            )
+        })?;
+        println!("self-check  sink: counted the run's own attempt to {to}");
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    sink.clear();
+    Ok(())
+}
+
+/// A page view the run drives, and what it told, with when.
+struct Driven {
+    view: PageView,
+    told: Vec<(Instant, Event)>,
+    last: Option<Frame>,
+    frames: usize,
+}
+
+impl Driven {
+    /// Takes what the view tells for `wait`, answering each frame drawn.
+    fn pump(&mut self, wait: Duration) {
+        let until = Instant::now() + wait;
+        loop {
+            while let Ok(event) = self.view.events.try_recv() {
+                match event {
+                    Event::Frame(frame) => {
+                        self.frames += 1;
+                        self.last = Some(frame);
+                        self.view.drawn();
+                    }
+                    event => self.told.push((Instant::now(), event)),
+                }
+            }
+            if Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn evaluate(&mut self, script: &str) -> Option<String> {
+        let reply = self.view.evaluate(script);
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            match reply.try_recv() {
+                Ok(text) => return text,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.pump(Duration::from_millis(10)),
+            }
+        }
+        None
+    }
+
+    fn spot(&mut self, id: &str) -> Option<(f64, f64)> {
+        spot_of(&self.evaluate(&format!("cageSpot({id:?})"))?)
+    }
+
+    fn ask<T>(&mut self, reply: std::sync::mpsc::Receiver<T>) -> Option<T> {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if let Ok(answer) = reply.try_recv() {
+                return Some(answer);
+            }
+            self.pump(Duration::from_millis(10));
+        }
+        None
+    }
+}
+
+fn run(shot: PathBuf) -> Result<Verdict, String> {
+    let asked = asked(&std::env::var("FOOTPLATE_PAGE_CAGE_BREAK").unwrap_or_default())?;
+    // Before any thread: the environment and the namespace both need the
+    // program to have one.
+    let root = folders()?;
+    netns::enter(&root.join("net")).map_err(|why| format!("the namespace: {why}"))?;
+    println!(
+        "folders  {} (home, Downloads, XDG folders, temp)",
+        root.display()
+    );
+    if asked != Asked::default() {
+        println!("breaks  {asked:?}");
+    }
+    let sink = Sink::open(!asked.route_off).map_err(|why| format!("the sink: {why}"))?;
+    let label = format!("cage{:x}", random());
+    let names = format!("{label}.test");
+    let listeners = listen(label, names).map_err(|why| format!("self-check: {why}"))?;
+    resolve(&listeners)?;
+    lookup_check(&listeners, "namespace's resolver").map_err(|why| format!("self-check: {why}"))?;
+    sink_check(&sink).map_err(|why| format!("self-check: {why}"))?;
+
+    let found = wpe::here().ok_or_else(|| wpe::found_line(None))?;
+    let Some(build) = found
+        .hash
+        .clone()
+        .filter(|_| found.platform && !found.sandbox_off)
+    else {
+        return Err(format!(
+            "this system draws no page: {}",
+            wpe::found_line(Some(found))
+        ));
+    };
+    let engine = Engine::Wpe {
+        found: wpe::found_line(Some(found)),
+        build,
+        label: packages(),
+    };
+    engine.say();
+    // The page check, as a run makes it: in a child, in this namespace.
+    if wpe::sandbox_failed() {
+        return Err("the page check failed: WebKit could not start its sandbox here".into());
+    }
+    println!("self-check  the page check passed in a child");
+
+    probe::set_breaks(asked.breaks);
+    let before = download_entries();
+    let html = fill(FIXTURE, &listeners);
+    let size = Size {
+        width: 900,
+        height: 760,
+        scale: 1.,
+    };
+    let cage = match asked.breaks.download_policy_off {
+        true => webview::Cage {
+            headers: HEADERS_UNSANDBOXED.as_slice(),
+            ..webview::Cage::PAGE
+        },
+        false => webview::Cage::PAGE,
+    };
+    let view = PageView::open(cage, html, size)?;
+    let mut driven = Driven {
+        view,
+        told: Vec::new(),
+        last: None,
+        frames: 0,
+    };
+    let proxy = driven.view.proxy();
+    let proxy = driven
+        .ask(proxy)
+        .flatten()
+        .as_ref()
+        .and_then(count_proxy)
+        .ok_or("the dead proxy could not be counted")?;
+
+    let mut ready = false;
+    for _ in 0..100 {
+        driven.pump(Duration::from_millis(200));
+        if driven.evaluate("typeof cageRead").as_deref() == Some("function") {
+            ready = true;
+            break;
+        }
+    }
+    if !ready {
+        return Err(format!(
+            "the page did not load ({} frames; it told {:?})",
+            driven.frames, driven.told
+        ));
+    }
+    driven.pump(Duration::from_millis(1500));
+    for id in ["hover", "hover-ip"] {
+        if let Some((x, y)) = driven.spot(id) {
+            driven.view.pointer(Pointer::Hover, x, y);
+            driven.pump(Duration::from_millis(600));
+        }
+    }
+    for id in ["mouse", "number"] {
+        let (x, y) = driven
+            .spot(id)
+            .ok_or(format!("the link {id} has no place on the page"))?;
+        driven.view.pointer(Pointer::Click, x, y);
+        driven.pump(Duration::from_millis(400));
+    }
+    driven.evaluate("cageLinks()");
+    driven.pump(Duration::from_millis(1600) + SETTLE);
+    let after = download_entries();
+    let rows = driven.evaluate("cageRead()").unwrap_or_default();
+    let downloads = driven.view.downloads();
+    let downloads = driven.ask(downloads).unwrap_or_default();
+    shoot(driven.last.as_ref(), &shot);
+    let seen = Seen {
+        rows,
+        frames: Some(driven.frames),
+        asked: driven
+            .told
+            .iter()
+            .filter_map(|(at, e)| match e {
+                Event::Asked(url) => Some((*at, url.clone())),
+                _ => None,
+            })
+            .collect(),
+        troubles: driven
+            .told
+            .iter()
+            .filter_map(|(_, e)| match e {
+                Event::Stopped | Event::Failed(_) => Some(format!("{e:?}")),
+                _ => None,
+            })
+            .collect(),
+        proxy: Some(proxied_now(&proxy)),
+        downloads: (before, after),
+        sink: Some(
+            sink.counted()
+                .iter()
+                .map(|(target, n)| (target.to_string(), *n))
+                .collect(),
+        ),
+        started: Some((downloads.started, downloads.completed())),
+    };
+    let verdict = verdict(&seen, &listeners, &engine);
+    drop(driven);
+    // A pass leaves nothing behind; a failure leaves its folders to read.
+    if verdict.pass {
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    Ok(verdict)
+}
+
+/// The page's last frame as a PNG, at `shot`.
+fn shoot(frame: Option<&Frame>, shot: &Path) {
+    let Some(frame) = frame else {
+        println!("shot  none: the page painted no frame");
+        return;
+    };
+    let rgba: Vec<u8> = frame
+        .bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|[b, g, r, a]| [*r, *g, *b, *a])
+        .collect();
+    let written =
+        image::RgbaImage::from_raw(frame.width, frame.height, rgba).map(|image| image.save(shot));
+    match written {
+        Some(Ok(())) => println!(
+            "shot  the page's last frame, {}x{}: {}",
+            frame.width,
+            frame.height,
+            shot.display()
+        ),
+        Some(Err(err)) => println!("shot  none: {}: {err}", shot.display()),
+        None => println!("shot  none: the frame's bytes do not fill it"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_takes_off_the_belts_it_names_and_no_other() {
+        assert_eq!(asked(""), Ok(Asked::default()));
+        let all = asked("proxy, download,route").unwrap();
+        assert!(all.breaks.proxy_off && all.route_off);
+        assert!(all.breaks.download_policy_off && all.breaks.download_kept);
+        let policy = asked("download-policy").unwrap().breaks;
+        assert!(policy.download_policy_off && !policy.download_kept);
+        assert!(asked("proxy,sandbox").is_err());
+    }
+
+    #[test]
+    fn the_label_names_the_packages_as_their_manager_says() {
+        assert_eq!(
+            package_label(
+                "arch",
+                "x86_64",
+                "wpewebkit 2.54.5-2\nlibsoup3 3.8.2-1\nglib2 2.90.2-1\nbubblewrap 0.13.1-1\nxdg-dbus-proxy 0.1.6-1\n"
+            ),
+            "arch x86_64: wpewebkit 2.54.5-2, libsoup3 3.8.2-1, glib2 2.90.2-1, bubblewrap 0.13.1-1, xdg-dbus-proxy 0.1.6-1"
+        );
+        assert_eq!(
+            package_label("", "aarch64", ""),
+            "linux aarch64: packages not read"
+        );
+    }
+}

@@ -178,6 +178,9 @@ pub enum Held {
     /// Linux where `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     SandboxOff,
+    /// Linux where a variable turns WebKit's remote inspector on.
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    InspectorOn,
 }
 
 impl Held {
@@ -202,6 +205,9 @@ impl Held {
             ),
             Held::SandboxFailed => "WebKit could not start its sandbox on this system".into(),
             Held::SandboxOff => "WebKit's sandbox is turned off where footplate runs".into(),
+            Held::InspectorOn => {
+                "WebKit's remote inspector is turned on where footplate runs".into()
+            }
         }
     }
 
@@ -318,6 +324,9 @@ pub fn linux_held(
     }
     if found.sandbox_off {
         return Some(Held::SandboxOff);
+    }
+    if found.inspector {
+        return Some(Held::InspectorOn);
     }
     if sandbox_failed {
         return Some(Held::SandboxFailed);
@@ -2160,15 +2169,18 @@ mod tests {
     fn linux_says_in_one_sentence_why_the_page_opens_in_the_browser() {
         use crate::wpe::{Found, ProvedWpe};
         let proved = [ProvedWpe {
-            hash: "ab12",
+            build: "ab12",
             label: "arch wpewebkit 2.54.5-2",
             bead: "footplate-tqr5",
+            link_connections: 0,
+            link_proxy_connects: 0,
         }];
         let arch = Found {
             version: "2.54.5".into(),
             platform: true,
             os: "arch".into(),
             sandbox_off: false,
+            inspector: false,
             hash: Some("ab12".into()),
         };
         let debian = Found {
@@ -2189,6 +2201,10 @@ mod tests {
         };
         let unsandboxed = Found {
             sandbox_off: true,
+            ..arch.clone()
+        };
+        let inspected = Found {
+            inspector: true,
             ..arch.clone()
         };
         let mut old_unsandboxed = unsandboxed.clone();
@@ -2249,6 +2265,13 @@ mod tests {
                 Some(Held::SandboxOff),
                 "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser.".into(),
                 format!("WebKit's sandbox is turned off where footplate runs, {operator_only}."),
+            ),
+            (
+                Some(&inspected),
+                false,
+                Some(Held::InspectorOn),
+                "WebKit's remote inspector is turned on where footplate runs, so the page opens in your browser.".into(),
+                format!("WebKit's remote inspector is turned on where footplate runs, {operator_only}."),
             ),
             // The variable is said before a check, which it would pass.
             (

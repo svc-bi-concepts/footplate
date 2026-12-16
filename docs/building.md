@@ -791,7 +791,8 @@ refuses unprivileged user namespaces, so before WebKit starts in a run,
 footplate runs itself as a child with `footplate --page-check`, once a run:
 it paints an empty document under the page cage and exits 0 at its first
 frame, 2 where this system has nothing to draw with (no WPE, no
-WPEPlatform, or `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set), and
+WPEPlatform, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set, or WebKit's
+remote inspector turned on), and
 otherwise 1 or WebKit's abort (134). A failed check is the Pages pane's
 "WebKit could not start its sandbox on this system" sentence. It can be run
 by hand the same way, and says why it failed on stderr:
@@ -849,6 +850,56 @@ where the run asks for it (`gh workflow run windows.yml --ref <branch> -f
 page_cage=true`): it prints the runner's runtime, and keeps the proof's output
 and picture as the run's `page-cage` artifact, and never fails the run. A pass
 on the runner is a runner's, and adds no line by itself.
+
+On Linux the page is painted by the system's WPE WebKit (`src/wpe.rs`), and a
+build is named by the hash of the files that carry the cage, which
+`PROVED_WPE` lists with the packages they came from. A new WPE WebKit,
+libsoup, GLib, bubblewrap or xdg-dbus-proxy build is proved with:
+
+    scripts/test-page-cage-linux.sh [shot.png]
+
+It needs no window, no root and no network. It first compiles
+`scripts/page-layout.c` against the installed WPE headers and fails where it
+prints anything other than `footplate --page-layout` (the sizes and offsets of
+footplate's copies of WPE's structs, the instance sizes read through
+`g_type_query`). Then the debug footplate, with `FOOTPLATE_PAGE_CAGE_LINUX`,
+enters a user, network and mount namespace of its own (`src/netns.rs`): a TUN
+device is the default route of IPv4 and IPv6 and counts every packet bound off
+the machine (but the kernel's own router solicitations to `ff02::/16`),
+`resolv.conf` names `127.0.0.1`, where footplate answers and counts every
+lookup, and `HOME`, `XDG_DOWNLOAD_DIR` and the rest point into a temporary
+folder. Each counter hears a control of the run's own first, the sink a TCP
+attempt to `192.0.2.1` and `2001:db8::1`. It draws the same fixture in the WPE
+view (`src/cage_proof/linux.rs`), its script rows read by
+`webkit_web_view_evaluate_javascript` and its links pressed by posted pointer
+events, both debug-only, and passes on the same rows, with no download started
+or file written. WebRTC reaches nothing on Linux, so a STUN datagram gates
+there. A link's residue is printed as two counts, at the link rows' listeners
+and at the dead proxy, which on WebKitGTK's network process are the `CONNECT`
+lines and the empty connections a link opens. It prints the line for
+`PROVED_WPE`.
+
+On a Mac the script runs itself in a `debian:sid` container
+(`PAGE_CAGE_IMAGE` names another) with bubblewrap's profile and
+`/dev/net/tun`, and copies the shot out; that proves sid's aarch64 build. An
+x86_64 build is proved by the `page-cage` job of `.github/workflows/linux.yml`,
+in a container of the image asked, Arch's by default:
+
+    gh workflow run linux.yml --ref <branch> -f page_cage=archlinux:latest
+
+It keeps the output and the shot as the run's `page-cage-linux` artifact.
+`FOOTPLATE_PAGE_CAGE_BREAK` (the job's `page_cage_breaks`) takes belts off to
+show the proof failing without them: `proxy` (the lookups and packets reach
+the resolver and the sink), `route` (the sink's control is not heard),
+`download-policy` (served with no CSP, `decide-policy` hands a download to
+WebKit, and `download-started` cancels it: the download rows hold, the
+engine is not proved) and `download` (nothing cancels it: files land and the
+download rows fail).
+
+WebKit's remote inspector (`WEBKIT_INSPECTOR_HTTP_SERVER`, measured
+listening on its port, or `WEBKIT_INSPECTOR_SERVER`) is refused as the
+sandbox's variable is: with either set, no view opens and the Pages pane says
+so.
 
 WebView2's loader is linked into `footplate.exe` (webview2-com-sys's
 `WebView2LoaderStatic.lib`), so the Windows zip carries no
@@ -967,7 +1018,9 @@ options have no icon, so the program sees to it when it starts
 | `src/tray.rs` | the item in the Mac's menu bar and in a Linux desktop's tray: what it says and what its icon shows as plain functions, and its menu of the yards |
 | `src/webview.rs` | macOS and Windows: a kept page in WKWebView or WebView2 held to the page cage: the cage, the scheme's answer, the navigation rule, the one-second hold, the proved WebKit builds and WebView2 runtimes, and WebView2's arguments and pieces as plain functions; then each web view at a rectangle over gpui's window: on a Mac its scheme handler, delegates, rule list and dead proxy, on Windows its InPrivate controller, answered requests, event handlers and dead proxy |
 | `src/wpe.rs` | Linux: the system's WPE WebKit, opened at run time by `dlopen`: what it is (version, WPEPlatform, the build's hash) and the page thread that paints a kept page into memory under the page cage through a display, view and toplevel of footplate's own, frames out as bytes; `--page-check`, run as a child (`run_child`) before WebKit starts in footplate's own process; the rules (the frame's copy, the policy decision, where the rules compile, the hash) as plain functions |
-| `src/cage_proof.rs` | macOS and Windows, debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted (scripts/test-page-cage.sh) |
+| `src/cage_proof.rs` | debug builds: the page cage's proof, the fixture drawn in the web view and every lookup, connection and datagram counted, and the verdict; on macOS and Windows in a gpui window (scripts/test-page-cage.sh) |
+| `src/cage_proof/linux.rs` | Linux, debug builds: the proof in WPE with no window, in a namespace of its own, with its resolver, folders and breaks (scripts/test-page-cage-linux.sh) |
+| `src/netns.rs` | Linux, debug builds: the namespace the proof runs in, its TUN sink counting each packet by where it was bound |
 | `src/notify.rs` | the system's notifications: what is told of and that a burst is one, as plain functions; then macOS's notification center and Linux's `notify-send` |
 | `src/fake.rs` | a yard for the tests: a unix socket in a temp dir (what a test starts with, except on Windows, which has no socket), or a TCP port of this machine with tokens and a pairing (what a test starts with on Windows), that answers the documented JSON; a stand-in edge in front of it with the login flow, which can turn a path away as the yard's web gateway does, and with member sessions: it opens a member's pairing as the router would and refuses the code in any other session; and a stand-in for PostHog's capture, which keeps each request whole |
 

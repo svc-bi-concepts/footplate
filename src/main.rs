@@ -19,9 +19,12 @@
 
 mod ansi;
 mod api;
-// The page cage's proof (scripts/test-page-cage.sh), a debug build's on a
-// Mac or on Windows, where the web view is.
-#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+// The page cage's proof (scripts/test-page-cage.sh, and on Linux
+// scripts/test-page-cage-linux.sh), a debug build's, where a web view is.
+#[cfg(all(
+    debug_assertions,
+    any(target_os = "macos", windows, target_os = "linux")
+))]
 mod cage_proof;
 // The voice session's microphone and speaker, behind cfg: the window's
 // button plugs them into the session next, so until it lands only the
@@ -40,6 +43,10 @@ mod fetch;
 mod log;
 mod markdown;
 mod model;
+// The Linux proof's namespace, whose every route ends at a counting sink:
+// a debug build's, and its rules are tested on any system.
+#[cfg(any(test, all(debug_assertions, target_os = "linux")))]
+mod netns;
 mod notify;
 mod pake;
 mod save;
@@ -187,6 +194,24 @@ fn main() {
         if args.first().map(String::as_str) == Some("--page-draw") {
             std::process::exit(wpe::page::draw(&args[1..]));
         }
+        // The Linux proof's layout check compares this with what the
+        // installed headers say (scripts/page-layout.c).
+        #[cfg(debug_assertions)]
+        if args.first().map(String::as_str) == Some("--page-layout") {
+            match wpe::page::layout() {
+                Ok(lines) => print!("{lines}"),
+                Err(why) => {
+                    eprintln!("footplate: {why}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        // The Linux proof, where FOOTPLATE_PAGE_CAGE_LINUX asks for it: it
+        // enters a namespace of its own, which the kernel refuses a program
+        // with more than one thread, so it comes before any is started.
+        #[cfg(debug_assertions)]
+        cage_proof::run_if_asked();
     }
     // In a debug build on a Mac or on Windows, the page cage's proof runs
     // instead of the window where FOOTPLATE_PAGE_CAGE asks for it, and ends

@@ -4,17 +4,29 @@
 # code is never compiled; this is that try. A run builds gpui's whole tree and
 # costs Actions minutes, so it runs by hand and on no push, as windows.yml
 # does. A builder on a Linux bead starts a run on its branch: gh workflow run
-# linux.yml --ref yard/<bead>.
+# linux.yml --ref yard/<bead>. With page_cage naming an image, the run is the
+# Linux page cage's proof instead of the build and tests:
+#
+#   gh workflow run linux.yml --ref <branch> -f page_cage=archlinux:latest [-f page_cage_breaks=proxy]
 name: linux
 
 on:
   workflow_dispatch:
+    inputs:
+      page_cage:
+        description: Run the page cage's proof in this image (archlinux:latest, or a Debian with WPE 2.54 such as debian:sid) instead of the build and tests
+        type: string
+        default: ""
+      page_cage_breaks:
+        description: Belts the proof takes off, to see it fail (FOOTPLATE_PAGE_CAGE_BREAK)
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-${{ github.ref }}
+  group: linux-${{ github.ref }}-${{ inputs.page_cage }}
   cancel-in-progress: true
 
 env:
@@ -30,6 +42,7 @@ defaults:
 
 jobs:
   linux:
+    if: ${{ inputs.page_cage == '' }}
     runs-on: ubuntu-latest
     # The release is built in debian:13, in a container linux_provision starts
     # with --init, so this is too. The runner's own has tail as PID 1, which
@@ -74,3 +87,84 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+  # The page cage's proof (scripts/test-page-cage-linux.sh) in the image
+  # page_cage names, on x86_64, which the yard's Mac cannot run with
+  # WebKit's sandbox on: emulation cannot start bubblewrap. It proves the
+  # builds of PROVED_WPE in src/wpe.rs, the seed list (ask 41788): a pass
+  # prints the line to add there, and the run keeps what it said. The proof
+  # enters user namespaces, which Ubuntu's runner refuses an unconfined
+  # program until its AppArmor restriction is lifted; it runs in a container
+  # of the image, started with the profile bubblewrap needs and the TUN
+  # device, as a plain user.
+  page-cage:
+    if: ${{ inputs.page_cage != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The image is the dispatcher's to name: the token stays out of the
+      # checkout it is handed.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: User namespaces
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Proof
+        env:
+          IMAGE: ${{ inputs.page_cage }}
+          BREAKS: ${{ inputs.page_cage_breaks }}
+        run: |
+          mkdir -p out
+          docker run --rm --init \
+            --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
+            --security-opt apparmor=unconfined --device /dev/net/tun \
+            -v "$PWD:/src:ro" -v "$PWD/out:/out" \
+            -e FOOTPLATE_PAGE_CAGE_BREAK="$BREAKS" \
+            "$IMAGE" sh -euc '
+              . /etc/os-release
+              case "$ID" in
+              arch)
+                pacman -Syu --noconfirm --needed base-devel curl pkgconf \
+                  wpewebkit bubblewrap xdg-dbus-proxy \
+                  fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland \
+                  libxcb libx11 vulkan-icd-loader vulkan-headers alsa-lib >/tmp/install.log 2>&1 \
+                  || { tail -n 30 /tmp/install.log; exit 1; }
+                pacman -Q wpewebkit libsoup3 glib2 bubblewrap xdg-dbus-proxy
+                ;;
+              debian)
+                apt-get update -qq
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+                  build-essential curl ca-certificates pkg-config \
+                  libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+                  libwayland-dev libxcb1-dev libx11-dev libvulkan-dev libasound2-dev \
+                  libwpewebkit-2.0-1 libwpewebkit-2.0-dev bubblewrap xdg-dbus-proxy >/tmp/install.log 2>&1 \
+                  || { tail -n 30 /tmp/install.log; exit 1; }
+                ;;
+              *) echo "no packages known for $ID"; exit 2 ;;
+              esac
+              useradd -m proof
+              chown proof /out
+              # The checkout is read-only: the build goes to the user'"'"'s
+              # own target, and rustup installs the toolchain
+              # rust-toolchain.toml pins on the first cargo call.
+              # The breaks go in as a variable, never into the script text.
+              runuser -u proof -- env FOOTPLATE_PAGE_CAGE_BREAK="$FOOTPLATE_PAGE_CAGE_BREAK" sh -euc "
+                cd \$HOME
+                curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none -q
+                cp -R /src checkout
+                cd checkout
+                CARGO_TARGET_DIR=\$HOME/target sh scripts/test-page-cage-linux.sh /out/page-cage.png
+              "
+            ' 2>&1 | tee out/page-cage.txt
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-cage-linux
+          path: out/

@@ -23,7 +23,7 @@ the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
 in `security_paths`, the paths whose change always has the security review,
 and `.github/` the Windows jobs (build and test, which the gate does not try,
 and the release's Windows zip), the Linux job (build and test, which the gate
-does not try either) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
+does not try either, or the Linux page cage proof where a run asks) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
 packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
 throwaway programs that try a provider or a dependency before the product
@@ -1131,12 +1131,15 @@ Platform surface:
   system without it starts as before), read once a run by `here` on a
   thread `main` starts: its version, whether WPEPlatform is there, `ID` of
   `/etc/os-release`, whether `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is
-  set, and `build_hash`, a SHA-256 over the files that carry the cage as the
+  set, whether a variable turns WebKit's remote inspector on
+  (`INSPECTOR_VARIABLES`, `inspector_on`), and `build_hash`, a SHA-256 over the files that carry the cage as the
   loader resolved them (`hashed_paths`: WebKit, its processes and injected
   bundle, libsoup, libgio, and the `bwrap` and `xdg-dbus-proxy` WebKit was
   built to start, `built_path`), none where a file cannot be read; the log
   keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
-  list given (`PROVED_WPE`, empty), and `window/pages.rs`'s `linux_held`
+  list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
+  bead and the link's two residue counts, which `proved_wpe_line` prints),
+  and `window/pages.rs`'s `linux_held`
   turns what was read into the pane's sentence (`Held`'s Linux rows). The
   rules are plain functions tested on any system; the reads are behind
   `cfg(target_os = "linux")`. It also holds the page thread (`page`, design
@@ -1168,7 +1171,7 @@ Platform surface:
   accepted on), `decide-policy` by `decide` over `webview::navigation`, no
   `create`, permissions denied, the file chooser cancelled, fullscreen
   refused, WebRTC and media off, downloads cancelled; no view opens where
-  WebKit's sandbox is turned off. WebKit aborts the process where its
+  WebKit's sandbox is turned off or its remote inspector on. WebKit aborts the process where its
   sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
   `page::check`, answered first in `src/main.rs`) paints an empty document
   under the cage and exits 0 at its first frame, and a run starts it as a
@@ -1178,9 +1181,15 @@ Platform surface:
   `ChildRun` (exit status, signal, whether it timed out, its last lines),
   which a proof run on this machine is to take as well. A debug build's
   `footplate --page-draw <html> <png> <scale>` runs that check, then draws
-  the file at 1280 by 800 and writes the last frame as a PNG. Nothing draws
-  in the pane yet (L4).
-- `src/cage_proof.rs` (debug builds on a Mac or Windows): the page cage's proof,
+  the file at 1280 by 800 and writes the last frame as a PNG, and
+  `footplate --page-layout` (`page::layout`) prints the sizes and offsets of
+  the copied structs and the instance sizes `g_type_query` reads, which
+  `scripts/page-layout.c` prints from the installed headers. A debug build's
+  `page::probe` is what the proof asks of a view: `evaluate`, posted pointer
+  events (`pointer`), the dead proxy's listener and the downloads' counts,
+  and `Breaks`, belts the proof takes off. Nothing draws in the pane yet
+  (L4).
+- `src/cage_proof.rs` (debug builds): the page cage's proof,
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
   script-test.html) drawn in `WebView` in a plain gpui window at a
@@ -1197,7 +1206,28 @@ Platform surface:
   it shoots the window, or the web view's own picture where the screen
   cannot be shot (on Windows, always that picture). The `windows` job of
   `.github/workflows/windows.yml` runs it where a run asks (`page_cage`),
-  keeping its output, and never fails on it.
+  keeping its output, and never fails on it. The rows, the residues, the
+  resolver's answer (`no_such_name`), the proxy's lines (`proxied_target`)
+  and the verdict (`Seen`, `Verdict`) are shared by every engine; on Linux
+  (`Engine::Wpe`) a STUN datagram gates and a link's residue is two counts,
+  at the link rows' listeners and at the dead proxy, which the line for
+  `PROVED_WPE` carries. `src/cage_proof/linux.rs` is Linux's run, by
+  `scripts/test-page-cage-linux.sh` through `FOOTPLATE_PAGE_CAGE_LINUX`,
+  started in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
+  the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
+  resolver on `127.0.0.1:53` counting every lookup, each control heard, then
+  `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and its
+  links by posted pointer events, the packages' versions (`packages`) and the
+  PNG of its last frame. `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
+  (`proxy`, `route`, `download-policy`, `download`) to show it fail.
+  `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
+  container of the image a run names (`page_cage`, Arch's for x86_64).
+- `src/netns.rs` (Linux debug builds, and tests): the namespace the Linux
+  proof runs in (`enter`: user, network and mount, `lo` up, `resolv.conf`
+  naming `127.0.0.1`, the system's resolvers' sockets hidden) and its sink
+  (`Sink`: a TUN device the default route of both families, which reads and
+  counts each packet by where it was bound, `packet_target`, and never
+  answers), with the control address the sink must count (`CONTROL`).
 - `src/log.rs`: what footplate says on stderr, kept as well in a file in the
   platform's log directory, with the time, where an app started by the
   Finder or launchd has no stderr to find it on; the path rules as plain
@@ -1274,6 +1304,8 @@ Setup, release and tests:
   the listener says to a caller that is not the operator.
 - `src/fixtures/`: `shot-page.png`, the terminal screens and
   `page-cage.html`, the page cage proof's fixture.
+- `scripts/page-layout.c`: the layout check the Linux proof compiles against
+  the installed WPE headers, printing what `footplate --page-layout` prints.
 
 ## Where to start
 
