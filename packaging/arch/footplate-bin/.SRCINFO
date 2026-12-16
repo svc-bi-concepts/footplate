@@ -20,6 +20,7 @@ pkgbase = footplate-bin
 	depends = alsa-lib
 	depends = hicolor-icon-theme
 	optdepends = polkit: unlock a weighty approval with your password
+	optdepends = wpewebkit: draw kept pages inside the Pages pane
 	provides = footplate
 	conflicts = footplate
 	options = !debug

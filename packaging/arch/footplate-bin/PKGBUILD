@@ -21,7 +21,10 @@ license=('LicenseRef-FSL-1.1-ALv2')
 depends=(gcc-libs glibc fontconfig freetype2 libxkbcommon libxkbcommon-x11
          libx11 libxcb wayland vulkan-icd-loader vulkan-driver alsa-lib
          hicolor-icon-theme)
-optdepends=('polkit: unlock a weighty approval with your password')
+# WPE WebKit is opened at run time, never linked: without it a kept page
+# opens in the browser, as before.
+optdepends=('polkit: unlock a weighty approval with your password'
+            'wpewebkit: draw kept pages inside the Pages pane')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 # A release binary: no debug split package from its symbols.

@@ -495,7 +495,8 @@ The window, its state and the yard:
     (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
     `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`,
     which is empty, by `windows_engine`, a plain function a test gives its
-    list; `engine_here`), `page_drawn` draws the version's
+    list; `engine_here`; Linux answers `Engine::Held` by `linux_held` over
+    `src/wpe.rs`'s read, with nothing to draw on yet), `page_drawn` draws the version's
     page in the web view (design footplate-yk75, 3.5): the head
     (`PAGE_HEAD`, the versions as buttons, as many as `head_versions` fits,
     "older…" past them), the line of an address the page asked to open
@@ -1124,6 +1125,21 @@ Platform surface:
   windows, downloads, external schemes and screen capture refused,
   permissions denied, the dead proxy one loopback port for the process;
   `this_runtime` reads the runtime's version (None where there is none).
+- `src/wpe.rs`: what a Linux system has for drawing a kept page (design
+  footplate-fpfs): the system's WPE WebKit, opened at run time by `dlopen`
+  through libc (`libWPEWebKit-2.0.so.1`; nothing linked or bundled, and a
+  system without it starts as before), read once a run by `here` on a
+  thread `main` starts: its version, whether WPEPlatform is there, `ID` of
+  `/etc/os-release`, whether `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is
+  set, and `build_hash`, a SHA-256 over the files that carry the cage as the
+  loader resolved them (`hashed_paths`: WebKit, its processes and injected
+  bundle, libsoup, libgio, and the `bwrap` and `xdg-dbus-proxy` WebKit was
+  built to start, `built_path`), none where a file cannot be read; the log
+  keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
+  list given (`PROVED_WPE`, empty), and `window/pages.rs`'s `linux_held`
+  turns what was read into the pane's sentence (`Held`'s Linux rows). The
+  rules are plain functions tested on any system; the reads are behind
+  `cfg(target_os = "linux")`. Nothing draws yet.
 - `src/cage_proof.rs` (debug builds on a Mac or Windows): the page cage's proof,
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
   `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's

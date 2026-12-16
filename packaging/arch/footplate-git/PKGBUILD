@@ -21,7 +21,10 @@ depends=(gcc-libs glibc fontconfig freetype2 libxkbcommon libxkbcommon-x11
          libx11 libxcb wayland vulkan-icd-loader vulkan-driver alsa-lib
          hicolor-icon-theme)
 makedepends=(git cargo pkgconf)
-optdepends=('polkit: unlock a weighty approval with your password')
+# WPE WebKit is opened at run time, never linked: without it a kept page
+# opens in the browser, as before.
+optdepends=('polkit: unlock a weighty approval with your password'
+            'wpewebkit: draw kept pages inside the Pages pane')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 # No LTO: with it the ring crate's C code is compiled to GCC bitcode

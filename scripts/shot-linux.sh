@@ -384,12 +384,14 @@ trap 'exit 1' HUP INT TERM
 # the shot wants the compositor's (sway, grim, seatd), Vulkan's (the
 # loader, the software driver, vulkaninfo to say which driver answers) and
 # fonts, so the window's words are drawn as words and not as boxes: one
-# for text, and one for emoji, which mail and reactions carry.
+# for text, and one for emoji, which mail and reactions carry. Debian 13's
+# WPE WebKit too, which has no WPEPlatform: the Pages shots show the sentence
+# a Linux system with WPE says over Open, as `src/wpe.rs` reads it.
 platform=""
 cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="sway grim seatd vulkaninfo dbus-run-session"
-extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji"
+extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji libwpewebkit-2.0-1"
 linux_provision "$name"
 echo "shot-linux.sh: container $name, volumes $cargo_vol $target_vol" >&2
 

@@ -73,6 +73,11 @@ mod voice;
 #[cfg_attr(not(test), allow(dead_code))]
 mod webview;
 mod window;
+// What this Linux system has for drawing a kept page (WPE WebKit, loaded at
+// run time): its rules are plain functions tested on any system, and only
+// Linux reads the system.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod wpe;
 mod yard;
 
 use std::cell::Cell;
@@ -172,6 +177,13 @@ fn main() {
     // the program.
     #[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
     cage_proof::run_if_asked();
+    // What the system has for drawing a kept page is read on a thread of
+    // its own as the program starts: the hash reads some hundred MB of
+    // WebKit's files, which the window's first frame should not wait on.
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(|| {
+        wpe::here();
+    });
     let env = yard::Env::read();
     // In a debug build only, a screenshot state starts a fake yard of its
     // own and points this run's socket at it; held for the run, since

@@ -1354,11 +1354,27 @@ opens in your browser. A footplate update may add it.". On Windows the
 sentence names the WebView2 runtime ("This computer's WebView2 (<version>) has
 not yet been checked…"), or, where the computer has none, says "This computer
 has no Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in
-your browser.": footplate installs none. A window that is not the yard's
+your browser.": footplate installs none. On Linux footplate looks for the
+system's own WPE WebKit (Arch's `wpewebkit`, an optional dependency of its AUR
+packages) as it starts, loads it without linking it, and names its build by a
+hash of the files that hold a page off the network; footplate's log keeps a
+line of what it found (the version, whether WPEPlatform is there, the system,
+the sandbox and the hash). No build is on Linux's list yet, and the sentence
+says which of these holds, the first that does:
+
+| Where | The sentence |
+|---|---|
+| No WPE WebKit | "This system has no WPE WebKit, so the page opens in your browser." |
+| WPE WebKit without WPEPlatform (Debian 13's 2.48.3) | "This system's WPE WebKit (<version>) is too old to draw a page here, so the page opens in your browser." |
+| `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set where footplate runs | "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser." |
+| WebKit's sandbox could not start | "WebKit could not start its sandbox on this system, so the page opens in your browser." |
+| A build not on the list, or one whose files could not all be read | "This system's WebKit build (WPE <version>) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it." |
+
+A window that is not the yard's
 operator's has no way to the page in a browser there, so its sentence says
 that the page cannot be shown here until a footplate update adds that build or
-runtime (or, with no runtime, that it cannot be shown here), and no Open
-stands.
+runtime (or, where an update would not, that it cannot be shown here), and no
+Open stands.
 
 Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
 and only where the view acts as you: the window reads the view's `/health`
