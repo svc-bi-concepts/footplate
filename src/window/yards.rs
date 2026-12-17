@@ -510,7 +510,7 @@ impl Footplate {
                         if uninstalled.removed && uninstalled.unloaded && running {
                             this.start_yard(cx);
                         }
-                        this.notice(
+                        this.done(
                             match uninstalled.removed {
                                 true => "The daemon's login service is removed. herdr's server still starts at login: its service is shared by every yard on this machine, and yardr removes it only once the yard is stopped.",
                                 false => "No login service was installed.",
@@ -2474,7 +2474,7 @@ impl Footplate {
             );
         // Its notices and the mail it sent itself, in the order they came.
         enum Said {
-            Notice(model::Notice),
+            Notice(model::YardNotice),
             Mail(Entry),
         }
         let mut said: Vec<(u64, Said)> = model
@@ -2605,16 +2605,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
             .child(
                 div()
                     .px_4()

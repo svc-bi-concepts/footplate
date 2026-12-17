@@ -1608,14 +1608,14 @@ impl Footplate {
             let short = hash.get(..8).unwrap_or(hash);
             return self.said(
                 hash,
-                format!("not saved: image {short} is not here to save"),
+                Err(format!("not saved: image {short} is not here to save")),
                 cx,
             );
         };
         let Some(dir) = self.means.downloads.clone() else {
             return self.said(
                 hash,
-                "not saved: this machine names no Downloads folder".to_string(),
+                Err("not saved: this machine names no Downloads folder".to_string()),
                 cx,
             );
         };
@@ -1630,12 +1630,13 @@ impl Footplate {
                     async move { save::write(&dir, &name, &image.bytes) }
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                let line = match saved {
-                    Ok(path) => format!("saved to {}", path.display()),
-                    Err(err) => format!("not saved to {}: {err}", dir.display()),
-                };
-                this.said(&hash, line, cx)
+            this.update(cx, |this, cx| match saved {
+                Ok(path) => this.said(&hash, Ok(format!("saved to {}", path.display())), cx),
+                Err(err) => this.said(
+                    &hash,
+                    Err(format!("not saved to {}: {err}", dir.display())),
+                    cx,
+                ),
             })
             .ok();
         })
@@ -1682,12 +1683,9 @@ impl Footplate {
                             async move { save::write(&dir, &name, &bytes) }
                         })
                         .await;
-                    this.update(cx, |this, cx| {
-                        let line = match saved {
-                            Ok(path) => format!("saved to {}", path.display()),
-                            Err(err) => format!("not saved: {err}"),
-                        };
-                        this.notice(line, cx)
+                    this.update(cx, |this, cx| match saved {
+                        Ok(path) => this.done(format!("saved to {}", path.display()), cx),
+                        Err(err) => this.notice(format!("not saved: {err}"), cx),
                     })
                     .ok();
                 })
@@ -1720,11 +1718,16 @@ impl Footplate {
     /// Says what a save of the picture `hash` came to: as the window's
     /// notice, and in the view that shows that picture full size, if one
     /// does.
-    fn said(&mut self, hash: &str, line: String, cx: &mut Context<Self>) {
+    fn said(&mut self, hash: &str, line: Result<String, String>, cx: &mut Context<Self>) {
         if let Some(open) = self.image_open.as_mut().filter(|open| open.hash == hash) {
-            open.said = line.clone();
+            open.said = match &line {
+                Ok(text) | Err(text) => text.clone(),
+            };
         }
-        self.notice(line, cx);
+        match line {
+            Ok(text) => self.done(text, cx),
+            Err(text) => self.notice(text, cx),
+        }
     }
 
     /// A file of a mail or of a note: an image, a page's row, a file's
@@ -2980,25 +2983,6 @@ impl Footplate {
             .children(self.voice_caption(palette))
             .child(mail)
             .children(working)
-            // The notice stands in the reading column with the composer
-            // under it, and has the side margins the composer's frame has,
-            // so that its line starts where the frame does at any width.
-            // The flow's pane says it where the column stands beside it: one
-            // notice, not two.
-            .when(!model.notice.is_empty() && thread == Thread::Pane, |el| {
-                el.child(
-                    reading_column(
-                        div()
-                            .debug_selector(|| "notice".to_string())
-                            .py_1()
-                            .text_sm()
-                            .text_color(palette.warn)
-                            .child(format!("! {}", model.notice))
-                            .into_any_element(),
-                    )
-                    .px_3(),
-                )
-            })
             .child(
                 // The composer stands in the reading column with the mail
                 // above it: centred, no wider than the mail, its edges
@@ -3006,9 +2990,8 @@ impl Footplate {
                 // not one, as reading_column has it; the side margins stand
                 // on the outer one so the frame meets the column's edges,
                 // and where the pane is narrower than the reading width the
-                // frame keeps today's margins. The notice above it has the
-                // same margins, so that the two start at one edge.
-                div().mx_3().child(
+                // frame keeps today's margins.
+                self.clear_of_toast(div().mx_3()).child(
                     div().max_w(px(READING_WIDTH)).mx_auto().child(
                         div()
                             .debug_selector(|| "composer".to_string())
@@ -3358,16 +3341,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// One arrival's bead whole: the newest crew member's note in one

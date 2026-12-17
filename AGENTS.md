@@ -248,7 +248,7 @@ The window, its state and the yard:
     follow-ons (`follows`, commands the yard runs after its own) stand in
     `follows_block` under it, or under a question's options; the approval
     or pick sends how many it drew at the press (`follows_drawn`) as
-    `shown`, and the answer's `follows` goes into `approved_line`.
+    `shown`, and the answer's `follows` goes into `approved_parts` and its line form.
     A mapping card's held messages (`IdentityHeldPayloads`, open or put
     aside, between the card's words and its options) and the hook
     deliveries its pick released (`HookPayload`, behind `Read message`)
@@ -351,7 +351,11 @@ The window, its state and the yard:
     yardmaster's column is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
-    badge. `told` takes in what the yard says, and `Footplate::run_in`
+    badge. The root draws one `notice_toast` from the yard's `Model::notice`,
+    clear of the answer rows and composer (`clear_of_toast`). A fault waits
+    for Esc or Close. A success has six seconds off hover (`ToastTimer`).
+    The yard log's own notices are `YardNotice`.
+    `told` takes in what the yard says, and `Footplate::run_in`
     performs the `Effect`s the model asks for, each a call by the yard's
     client. `change`, `change_in`, `keep_place`, `sync_mail`, `reach_top` and
     `jump` are the plumbing that applies a change of the model to the view:

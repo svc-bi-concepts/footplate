@@ -133,7 +133,7 @@ pub(crate) const WHY_WIDE: f32 = 290.;
 const HANG: f32 = 10.;
 
 /// The key hint bar at the page's foot, in pixels (look.md's 32).
-const FOOT_HIGH: f32 = 32.;
+pub(crate) const FOOT_HIGH: f32 = 32.;
 
 /// The columns of a band's fields, in order, each by the label that names
 /// it and its width in rems. Every value is typed as the yard has it, in the

@@ -770,16 +770,6 @@ impl Footplate {
                     .children(foot)
                     .children(thumb),
             )
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_6()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
             .child(
                 key_bar_fitted("decide", &keys, palette)
                     .child(keys_hint("keys hint card", cx).flex_none()),
@@ -867,7 +857,8 @@ impl Footplate {
                 )
         });
         // A strip across the pane's foot centres it under the card.
-        let pinned = div()
+        let pinned = self
+            .clear_of_toast(div())
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
@@ -1423,16 +1414,12 @@ impl Footplate {
                 .child(words.to_string())
         };
         body.when(!detail.template_error.is_empty(), |el| {
-            el.child(
-                div()
-                    .debug_selector({
-                        let bead = bead.clone();
-                        move || format!("waiting template error {bead}")
-                    })
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .child(format!("! {}", detail.template_error)),
-            )
+            el.child(super::waiting::move_error(
+                &bead,
+                "template",
+                &detail.template_error,
+                palette,
+            ))
         })
         .child(div().pt_1().child(self.moves_row(detail, "", palette, cx)))
         .when(noting, |el| {
@@ -1501,7 +1488,7 @@ impl Footplate {
                 click,
             ));
         }
-        row
+        self.clear_of_toast(row)
     }
 
     /// The open card's answer row, for the band's foot or the pinned copy

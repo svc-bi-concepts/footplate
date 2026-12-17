@@ -201,6 +201,8 @@ pub const STATES: &[&str] = &[
     "decide-triage",
     "decide-menu",
     "decide-ask",
+    "toast-done",
+    "toast-fault",
     "decide-unfolded",
     "decide-run",
     "decide-many",
@@ -5111,8 +5113,8 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "decide-triage" | "decide-menu" | "decide-ask" | "decide-unfolded" | "decide-run"
-        | "decide-many" | "decide-ask-long" | "decide-none" => {
+        "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
+        | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" => {
             // Decide's rows and one-card pane on the yard's own cards of 3
             // Dec 2026: 36 issues in triage, or 33 of them with three asks,
             // including the core question, the security review's run with
@@ -5130,9 +5132,25 @@ fn populate(yard: &Yard, state: &str) {
             } else {
                 yard.answer("Waiting", &decide_triage_shot(asks));
             }
+            let mut decided = Vec::new();
+            if matches!(state, "toast-done" | "toast-fault") {
+                let failed = state == "toast-fault";
+                let result = if failed {
+                    "The group changed after approval. No settings were saved."
+                } else {
+                    "group codex-builders saved / model: gpt-6.1-sol -> gpt-6.2-sol"
+                };
+                decided.push(
+                    json!({"bead": "yardr-model", "ask": 31589, "state": "answered",
+                    "question": "Change the model for codex-builders?", "asker": "yardmaster",
+                    "since": days_ago(2), "answered_at": landed_at(0, 12),
+                    "ran": {"argv": ["group", "set", "codex-builders", "model=gpt-6.2-sol"],
+                        "result": result, "failed": failed}}),
+                );
+            }
             yard.answer(
                 "UserAsks",
-                &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": []}})
+                &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": decided}})
                     .to_string(),
             );
             if state != "decide-none" {
@@ -7205,6 +7223,8 @@ mod tests {
                 }
                 "pair-qr"
                 | "pair-ended"
+                | "toast-done"
+                | "toast-fault"
                 | "delivered-message"
                 | "decide-several-decided"
                 | "decide-default"
@@ -8020,8 +8040,9 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-menu" | "decide-ask" | "decide-unfolded"
-                | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" => {
+                "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
+                | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long"
+                | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
@@ -8033,6 +8054,13 @@ mod tests {
                     } else {
                         36
                     };
+                    if state.starts_with("toast-") {
+                        let ran = loaded.asks.decided.as_ref().unwrap()[0]
+                            .ran
+                            .as_ref()
+                            .unwrap();
+                        assert_eq!(ran.failed, *state == "toast-fault");
+                    }
                     assert_eq!(loaded.parked.len(), parked, "{state}");
                     assert_eq!(loaded.asks.open.len(), if asks { 3 } else { 0 }, "{state}");
                     if asks {

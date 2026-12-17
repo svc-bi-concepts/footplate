@@ -279,7 +279,7 @@ impl Footplate {
                         if open {
                             this.shut_invite(None, cx);
                         }
-                        this.notice_in(session, model::invited_line(&name, &filed), cx);
+                        this.done_in(session, model::invited_line(&name, &filed), cx);
                         this.change_in(session, cx, |m| m.invite_filed(&filed.bead, filed.ask));
                         this.invite_card_in(session, cx);
                     }

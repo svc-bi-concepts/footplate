@@ -72,6 +72,21 @@ use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
+/// Only time off the toast counts. Dropping the task cancels its timer.
+pub(crate) struct ToastTimer {
+    notice: model::Notice,
+    remaining: Duration,
+    running: Option<(std::time::Instant, Task<()>)>,
+}
+
+pub(crate) fn notice_ink(notice: &model::Notice, palette: Palette) -> Rgba {
+    if notice.fault {
+        palette.warn
+    } else {
+        palette.text
+    }
+}
+
 /// Which picker of the Voice settings a screenshot state asks to open once
 /// drawn (`settings-voice-list`, `settings-voice-microphone`).
 #[cfg(debug_assertions)]
@@ -1241,7 +1256,7 @@ impl Footplate {
                 .flatten()
                 .collect();
                 if !notices.is_empty() {
-                    model.notice = notices.join("; ");
+                    model.notice = model::Notice::fault(notices.join("; "));
                 }
                 if fresh {
                     // A held yard is never looked at: the dot starts from
@@ -1391,6 +1406,19 @@ impl Footplate {
                         "backlog".to_string(),
                     )]));
                 }
+                #[cfg(debug_assertions)]
+                if fresh
+                    && matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("toast-done" | "toast-fault")
+                    )
+                    && let Some(ask) = model.decided_rows().first()
+                    && let Some(ran) = &ask.ran
+                {
+                    let at = (ask.bead.clone(), ask.ask);
+                    model.notice = model::ran_notice(ask, ran);
+                    model.last_answered = Some(at);
+                }
                 // The departures shot opens the arrivals pane under the
                 // toggle: a debug build's alone, as the row above.
                 #[cfg(debug_assertions)]
@@ -1425,7 +1453,7 @@ impl Footplate {
                 .flatten()
                 .collect();
                 if !notices.is_empty() {
-                    model.notice = notices.join("; ");
+                    model.notice = model::Notice::fault(notices.join("; "));
                 }
                 // The model read again has no filter yet: what the field
                 // holds is its filter, as on a yard switched to.
@@ -3599,26 +3627,233 @@ impl Footplate {
             .is_some_and(|h| h.down.is_none())
     }
 
-    /// Says `notice` in the yard of the following `session`: at once in
-    /// the open one, and in one that is held when the window shows it.
-    pub(crate) fn notice_in(&mut self, session: u64, notice: String, cx: &mut Context<Self>) {
+    pub(crate) fn notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice_in(self.session, text, cx);
+    }
+
+    pub(crate) fn notice_in(&mut self, session: u64, text: String, cx: &mut Context<Self>) {
+        self.say_in(session, model::Notice::fault(text), cx);
+    }
+
+    pub(crate) fn done(&mut self, text: String, cx: &mut Context<Self>) {
+        self.done_in(self.session, text, cx);
+    }
+
+    pub(crate) fn done_in(&mut self, session: u64, text: String, cx: &mut Context<Self>) {
+        self.say_in(session, model::Notice::done(text), cx);
+    }
+
+    /// An outcome belongs to the yard that answered, even where the
+    /// window has switched away while the call was out.
+    pub(crate) fn say_in(&mut self, session: u64, notice: model::Notice, cx: &mut Context<Self>) {
         if session == self.session {
-            return self.notice(notice, cx);
+            self.toast_timer = None;
         }
         if let Some(model) = self.model_in(session) {
             model.notice = notice;
+        } else if session == self.session && !notice.text.is_empty() {
+            self.late = Some(notice);
+        }
+        cx.notify();
+    }
+
+    fn hover_toast(&mut self, over: bool, cx: &mut Context<Self>) {
+        let Some(clock) = &mut self.toast_timer else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        if over {
+            if let Some((start, _)) = clock.running.take() {
+                clock.remaining = clock.remaining.saturating_sub(now - start);
+            }
+        } else if clock.running.is_none() {
+            let wait = cx.background_executor().timer(clock.remaining);
+            let task = cx.spawn(async move |this, cx| {
+                wait.await;
+                this.update(cx, |this, cx| {
+                    if let Some(clock) = &this.toast_timer
+                        && this
+                            .model
+                            .as_ref()
+                            .is_some_and(|m| m.notice == clock.notice)
+                    {
+                        this.notice(String::new(), cx);
+                    }
+                })
+                .ok();
+            });
+            clock.running = Some((now, task));
         }
     }
 
-    pub(crate) fn notice(&mut self, notice: String, cx: &mut Context<Self>) {
-        match self.model.as_mut() {
-            Some(model) => model.notice = notice,
-            // A yard that is being opened has nowhere to say it yet: what
-            // did not go in the one before is said when this one shows.
-            None if !notice.is_empty() => self.late = Some(notice),
-            None => {}
+    /// Use the actual buttons, including wrapped rows, pinned copies
+    /// and inline cards. Nothing moves underneath when a toast arrives.
+    pub(crate) fn clear_of_toast(&self, row: Div) -> Div {
+        if self.model.as_ref().is_none_or(|m| m.notice.text.is_empty()) {
+            return row;
         }
-        cx.notify();
+        let avoid = self.toast_avoid.clone();
+        row.on_children_prepainted(move |bounds, _, _| avoid.borrow_mut().extend(bounds))
+    }
+
+    pub(crate) fn notice_toast(
+        &mut self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use super::{
+            agents::FOOT_HIGH, ask::card_kit_button, metrics::RADIUS_CARD, ui::outcome_glyph,
+        };
+        use crate::theme::{TYPE_BODY, TYPE_CODE};
+        let notice = self
+            .model
+            .as_ref()
+            .map(|m| &m.notice)
+            .filter(|n| !n.text.is_empty());
+        if notice.is_none_or(|n| n.fault) {
+            self.toast_timer = None;
+        }
+        let notice = notice?;
+        if !notice.fault
+            && self
+                .toast_timer
+                .as_ref()
+                .is_none_or(|clock| clock.notice != *notice)
+        {
+            self.toast_timer = Some(ToastTimer {
+                notice: notice.clone(),
+                remaining: Duration::from_secs(6),
+                running: None,
+            });
+            self.hover_toast(false, cx);
+        }
+        let notice = &self.model.as_ref()?.notice;
+        let ink = notice_ink(notice, palette);
+        let mut words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(rems(TYPE_BODY));
+        if let Some(parts) = &notice.approval {
+            words = words
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(parts.headline),
+                        )
+                        .when(!notice.fault && !self.agents_shown(), |row| {
+                            let key = if cfg!(target_os = "macos") {
+                                "⌘Z"
+                            } else {
+                                "Ctrl+Z"
+                            };
+                            row.child(
+                                kit_link("toast take back".into(), format!("Take back ({key})"))
+                                    .ml_auto()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.notice(String::new(), cx);
+                                        window.dispatch_action(Box::new(super::TakeBack), cx);
+                                    })),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(rems(TYPE_CODE))
+                        .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                        .child(parts.command.clone()),
+                )
+                .when(!parts.result.is_empty(), |el| {
+                    el.child(div().text_color(palette.faint).child(parts.result.clone()))
+                });
+        } else {
+            words = words.child(notice.text.clone());
+        }
+        let mut toast = div()
+            .id("notice")
+            .debug_selector(|| "notice".into())
+            .occlude()
+            .flex()
+            .items_start()
+            .gap_2()
+            .p_4()
+            .w(px(480.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
+            .text_color(ink)
+            .on_hover(cx.listener(|this, over, _, cx| this.hover_toast(*over, cx)))
+            .child(if notice.fault {
+                div()
+                    .debug_selector(|| "toast fault".into())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("!")
+            } else {
+                div()
+                    .debug_selector(|| "toast done".into())
+                    .child(outcome_glyph(model::Outcome::Approved, 16., ink))
+            })
+            .child(
+                words
+                    .id("toast words")
+                    .max_h(window.viewport_size().height / 3.)
+                    .overflow_y_scroll(),
+            )
+            .when(notice.fault, |el| {
+                el.child(
+                    card_kit_button("toast close".into(), true)
+                        .ghost()
+                        .label("Close")
+                        .tooltip("Close (Esc)")
+                        .on_click(cx.listener(|this, _, _, cx| this.notice(String::new(), cx))),
+                )
+            })
+            .into_any_element();
+
+        // Prepaint last so even a card opened by the same answer has
+        // placed its buttons. Lift only when their rectangles intersect.
+        let avoid = self.toast_avoid.clone();
+        Some(
+            gpui::canvas(
+                move |bounds, window, cx| {
+                    let gap = px(12.);
+                    let size = toast.layout_as_root(
+                        gpui::size(
+                            gpui::AvailableSpace::MinContent,
+                            gpui::AvailableSpace::MaxContent,
+                        ),
+                        window,
+                        cx,
+                    );
+                    let mut at = gpui::point(
+                        bounds.right() - size.width - gap,
+                        bounds.bottom() - px(FOOT_HIGH) - gap - size.height,
+                    );
+                    let mut buttons = avoid.borrow_mut();
+                    buttons.sort_by_key(|b| std::cmp::Reverse(b.bottom()));
+                    for button in buttons.iter() {
+                        if gpui::Bounds::new(at, size).intersects(button) {
+                            at.y = (button.top() - size.height - gap).max(gap);
+                        }
+                    }
+                    toast.prepaint_at(at, window, cx);
+                    toast
+                },
+                |_, mut toast, window, cx| toast.paint(window, cx),
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
     }
 
     /// Does what a change of the open yard's model asks for.
@@ -4811,6 +5046,21 @@ impl Footplate {
             self.shut_menu();
             cx.notify();
             return;
+        }
+        // A menu or confirmation owns Esc first. Dismissing a toast
+        // must still let Esc leave a field and forget any secret, but
+        // must not also discard a card's pick or draft.
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty())
+        {
+            self.notice(String::new(), cx);
+            if !self.secret.focus_handle(cx).is_focused(window)
+                && !self.line.focus_handle(cx).is_focused(window)
+            {
+                return;
+            }
         }
         if self.settings_open {
             return self.toggle_settings(window, cx);
@@ -8121,7 +8371,9 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-menu") => {
             return Some(Selected::Waiting("footplate-s5b9".into()));
         }
-        Ok("decide-ask") | Ok("decide-unfolded") | Ok("decide-ask-long") => {
+        Ok("decide-ask" | "toast-done" | "toast-fault")
+        | Ok("decide-unfolded")
+        | Ok("decide-ask-long") => {
             return Some(Selected::Decision("yd-p1js".into()));
         }
         Ok("decide-many") => return Some(Selected::Decision("yardr-55a8".into())),

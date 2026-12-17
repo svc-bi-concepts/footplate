@@ -1380,9 +1380,42 @@ pub struct ArrivalDetail {
     pub open_asks: usize,
 }
 
+/// One transient outcome. Keep the parts of an approval apart: the
+/// command and its output can themselves contain the line's separator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub fault: bool,
+    pub approval: Option<ApprovalNotice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalNotice {
+    pub headline: &'static str,
+    pub command: String,
+    pub result: String,
+}
+
+impl Notice {
+    pub fn fault(text: String) -> Self {
+        Self {
+            text,
+            fault: true,
+            approval: None,
+        }
+    }
+
+    pub fn done(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
 /// One notice of the yard row, as it is shown.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Notice {
+pub struct YardNotice {
     pub seq: u64,
     pub at: String,
     pub bead: String,
@@ -2833,8 +2866,10 @@ pub struct Model {
     /// The writes a read said the yard took, which the window has not
     /// taken back what it kept of yet ([`Model::take_taken`]).
     taken: Vec<Taken>,
-    /// What went wrong last, in words; empty when nothing.
-    pub notice: String,
+    /// The last ask answered here, which Take back opens again.
+    pub last_answered: Option<(String, u64)>,
+    /// The last outcome for this yard. Empty text leaves the window clear.
+    pub notice: Notice,
 }
 
 /// Where a travelling bead stands: its depot with its flow's name and
@@ -3004,7 +3039,7 @@ impl Model {
         self.build_read = None;
         self.drop_bead_moves();
         self.aside = true;
-        self.notice.clear();
+        self.notice = Notice::default();
     }
 
     /// The window shows this yard again: on `selected`, the row it was left
@@ -3040,7 +3075,6 @@ impl Model {
     pub fn show(&mut self, mode: Mode, selected: Option<Selected>) -> Vec<Effect> {
         self.mode = mode;
         self.selected = self.row_in(mode, selected);
-        self.notice.clear();
         self.opened();
         self.open()
     }
@@ -3070,6 +3104,9 @@ impl Model {
             false => Model::new(state, mode, self.selected.clone()),
         };
         m.seeded = seeded;
+        m.notice = self.notice.clone();
+        m.last_answered = self.last_answered.clone();
+        m.carry_finished(&self.decided);
         if m.back.is_none() {
             m.back = self.back.clone();
         }
@@ -3908,7 +3945,7 @@ impl Model {
             self.bead_moves = None;
             self.bead_moves_too_old = true;
         } else {
-            self.notice = format!("the bead's moves could not be read: {err}");
+            self.notice = Notice::fault(format!("the bead's moves could not be read: {err}"));
         }
     }
 
@@ -3943,7 +3980,7 @@ impl Model {
                 self.reselect()
             }
             false => {
-                self.notice = format!("the beads to move could not be read: {err}");
+                self.notice = Notice::fault(format!("the beads to move could not be read: {err}"));
                 Vec::new()
             }
         }
@@ -4260,6 +4297,26 @@ impl Model {
         };
         let card = cards[at].clone();
         self.open_decide_card(&card)
+    }
+
+    /// The yard may finish after the pending toast has gone. Only report
+    /// the transition for our approval, never a failure read from history.
+    fn carry_finished(&mut self, before: &[DecidedAsk]) {
+        let Some((bead, ask)) = &self.last_answered else {
+            return;
+        };
+        let ours = |a: &&DecidedAsk| &a.bead == bead && a.ask == *ask;
+        if before
+            .iter()
+            .find(ours)
+            .and_then(|a| a.ran.as_ref())
+            .is_some_and(|r| r.result == CARRY_PENDING)
+            && let Some(dealt) = self.decided.iter().find(ours)
+            && let Some(ran) = &dealt.ran
+            && (ran.failed || ran.result != CARRY_PENDING)
+        {
+            self.notice = ran_notice(dealt, ran);
+        }
     }
 
     /// Every ask the history holds, as the last whole read left it.
@@ -4624,7 +4681,7 @@ impl Model {
                 self.arrivals_too_old = true;
             }
             false => {
-                self.notice = format!("the arrivals could not be read: {err}");
+                self.notice = Notice::fault(format!("the arrivals could not be read: {err}"));
             }
         }
     }
@@ -4822,7 +4879,7 @@ impl Model {
                 self.reselect()
             }
             false => {
-                self.notice = format!("the flows could not be read: {err}");
+                self.notice = Notice::fault(format!("the flows could not be read: {err}"));
                 Vec::new()
             }
         }
@@ -4881,7 +4938,7 @@ impl Model {
                 self.grants_on_the_yard = true;
             }
             false => {
-                self.notice = format!("the grants could not be read: {err}");
+                self.notice = Notice::fault(format!("the grants could not be read: {err}"));
             }
         }
     }
@@ -4920,7 +4977,7 @@ impl Model {
                 self.teammates_too_old = true;
             }
             false => {
-                self.notice = format!("the teammates could not be read: {err}");
+                self.notice = Notice::fault(format!("the teammates could not be read: {err}"));
             }
         }
     }
@@ -4974,7 +5031,7 @@ impl Model {
                 self.pairing_too_old = true;
             }
             false => {
-                self.notice = format!("the pairing could not be read: {err}");
+                self.notice = Notice::fault(format!("the pairing could not be read: {err}"));
             }
         }
     }
@@ -7140,7 +7197,7 @@ impl Model {
     /// The bead could not be read: the card says why.
     pub fn bead_failed(&mut self, bead: &str, why: &str) {
         self.reading_beads.remove(bead);
-        self.notice = format!("the bead {bead} could not be read: {why}");
+        self.notice = Notice::fault(format!("the bead {bead} could not be read: {why}"));
     }
 
     /// What Enter sends for the ask with the line's words: the option
@@ -7637,9 +7694,10 @@ impl Model {
                 Verdict::Taken => {
                     if write == Write::Approval
                         && let Some(dealt) = dealt
-                        && dealt.ran.is_some()
+                        && let Some(ran) = &dealt.ran
                     {
-                        self.notice = decided_state(dealt, &chrono::Local);
+                        self.last_answered = Some(at.clone());
+                        self.notice = ran_notice(dealt, ran);
                     }
                     self.took(&at, write);
                 }
@@ -7723,6 +7781,7 @@ impl Model {
     /// carried out until the queue is read again.
     pub fn approved(&mut self, bead: &str, ask: u64, ran: &api::Approved) -> Vec<Effect> {
         self.write_ended(bead, ask);
+        self.last_answered = Some((bead.into(), ask));
         let ran = Some(Ran {
             argv: ran.argv.clone(),
             result: ran.result.clone(),
@@ -7922,10 +7981,10 @@ impl Model {
     }
 
     /// The notices of the open yard row, oldest first.
-    pub fn notices(&self) -> Vec<Notice> {
+    pub fn notices(&self) -> Vec<YardNotice> {
         self.notifications
             .iter()
-            .map(|n| Notice {
+            .map(|n| YardNotice {
                 seq: n.seq,
                 at: n.at.clone(),
                 bead: n.bead.clone(),
@@ -8024,7 +8083,9 @@ impl Model {
         match failed {
             Some((_, err)) if deliveries_too_old(&err) => self.deliveries_too_old = true,
             Some((seq, err)) if shown.contains(&seq) => {
-                self.notice = format!("the files of a hook delivery could not be read: {err}");
+                self.notice = Notice::fault(format!(
+                    "the files of a hook delivery could not be read: {err}"
+                ));
             }
             Some(_) => {}
             None => {}
@@ -8133,7 +8194,7 @@ impl Model {
             Err(api::Error::Refused { message, .. }) => Outside::Refused(letters(&message)),
             Err(err) => {
                 self.held_messages.remove(&key);
-                self.notice = format!("the held messages could not be read: {err}");
+                self.notice = Notice::fault(format!("the held messages could not be read: {err}"));
                 return;
             }
         };
@@ -8334,7 +8395,8 @@ impl Model {
                 Err(err) => {
                     self.payloads.remove(&seq);
                     self.payloads_open.remove(&seq);
-                    self.notice = format!("a hook delivery could not be read: {err}");
+                    self.notice =
+                        Notice::fault(format!("a hook delivery could not be read: {err}"));
                     continue;
                 }
             };
@@ -9284,7 +9346,6 @@ impl Model {
             self.beads.remove(bead);
         }
         self.selected = Some(sel);
-        self.notice.clear();
         self.opened();
         let mut effects = self.open();
         if let Some(bead) = afresh
@@ -10287,7 +10348,7 @@ impl Model {
                 self.react_too_old = true;
             }
             _ => {
-                self.notice = format!("not reacted: {err}");
+                self.notice = Notice::fault(format!("not reacted: {err}"));
             }
         }
     }
@@ -10496,7 +10557,9 @@ impl Model {
     /// conversation is opened or its top reached again.
     pub fn page_failed(&mut self, name: &str, why: &str) {
         self.paging.remove(name);
-        self.notice = format!("the conversation with {name} could not be read: {why}");
+        self.notice = Notice::fault(format!(
+            "the conversation with {name} could not be read: {why}"
+        ));
     }
 
     /// What stands above the oldest mail of the open conversation.
@@ -10610,7 +10673,7 @@ impl Model {
     /// the next mail seen.
     pub fn ack_failed(&mut self, why: &str) {
         self.asked = self.cursor;
-        self.notice = format!("your mail could not be marked read: {why}");
+        self.notice = Notice::fault(format!("your mail could not be marked read: {why}"));
     }
 
     /// Applies one event of the stream. Mail and notices never cover or
@@ -11240,7 +11303,7 @@ impl Model {
     /// The yard did not take the acknowledgement: the notices stay unread,
     /// and the next key asks again.
     pub fn notifications_ack_failed(&mut self, why: &str) {
-        self.notice = format!("your notices could not be marked read: {why}");
+        self.notice = Notice::fault(format!("your notices could not be marked read: {why}"));
     }
 
     /// The queue as read again whole: the open rows and the history replace
@@ -11312,6 +11375,9 @@ impl Model {
             _ => false,
         };
         let decided_before = decided.map(|rows| std::mem::replace(&mut self.decided, rows));
+        if let Some(before) = &decided_before {
+            self.carry_finished(before);
+        }
         if open_before.as_ref().is_some_and(|old| old != &self.open)
             || decided_before
                 .as_ref()
@@ -12205,21 +12271,7 @@ where
         // yard's `pack`, which its card words as a connector or a line.
         "answered" if ask.ran.is_some() => {
             let ran = ask.ran.as_ref().unwrap();
-            let line = match ask
-                .run
-                .as_ref()
-                .filter(|run| run.argv == ran.argv && !run.command.is_empty())
-            {
-                Some(run) => plain(&run.command),
-                None => plain(&ran.line()),
-            };
-            if ran.failed {
-                format!("approved, failed: {line}")
-            } else if ran.result == CARRY_PENDING {
-                format!("approved, being carried out: {line}")
-            } else {
-                format!("approved, ran: {line}")
-            }
+            approval_state(ran, &ran_command(ask, ran))
         }
         "answered" if ask.option == 0 => {
             format!("you answered: {}", plain(&ask.words))
@@ -12296,31 +12348,105 @@ pub fn approve_command(bead: &str, ask: u64) -> String {
 /// the yardr repository, which the card reads as being carried out.
 pub const CARRY_PENDING: &str = "approved, to be carried out";
 
-/// What the yard answered to an approval, in one line: the command as it
-/// ran, whole, and what it printed; or that it is being carried out, where
-/// the yard answers with `CARRY_PENDING`. The card that proposed it
-/// leaves with the approval.
+fn ran_command(ask: &DecidedAsk, ran: &Ran) -> String {
+    match ask
+        .run
+        .as_ref()
+        .filter(|run| run.argv == ran.argv && !run.command.is_empty())
+    {
+        Some(run) => plain(&run.command),
+        None => plain(&ran.line()),
+    }
+}
+
+fn approval_state(ran: &Ran, command: &str) -> String {
+    if ran.failed {
+        format!("approved, failed: {command}")
+    } else if ran.result == CARRY_PENDING {
+        format!("approved, being carried out: {command}")
+    } else {
+        format!("approved, ran: {command}")
+    }
+}
+
+/// A queue read supplies the state line and the result separately.
+pub fn ran_notice(ask: &DecidedAsk, ran: &Ran) -> Notice {
+    let command = ran_command(ask, ran);
+    approval_notice(ran, command, None)
+}
+
+fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>) -> Notice {
+    let pending = !ran.failed && ran.result == CARRY_PENDING;
+    let headline = if ran.failed {
+        "Approval failed"
+    } else if pending {
+        "Approved, being carried out"
+    } else {
+        "Approved, command ran"
+    };
+    let mut result = String::new();
+    if !pending {
+        result = plain(&ran.result);
+        if let Some(follows) = follows {
+            if !result.is_empty() {
+                result.push_str(" · ");
+            }
+            result.push_str(&follows_line(follows));
+        }
+    }
+    Notice {
+        text: approval_state(ran, &command),
+        fault: ran.failed,
+        approval: Some(ApprovalNotice {
+            headline,
+            command,
+            result,
+        }),
+    }
+}
+
+/// The direct answer also includes what the follow-ons did.
+pub fn approved_parts(approved: &api::Approved) -> Notice {
+    let ran = Ran {
+        argv: approved.argv.clone(),
+        result: approved.result.clone(),
+        failed: false,
+    };
+    let command = if approved.command.is_empty() {
+        plain(&ran.line())
+    } else {
+        plain(&approved.command)
+    };
+    let mut notice = approval_notice(&ran, command, approved.follows.as_ref());
+    notice.text = approved_line(approved);
+    notice
+}
+
+/// The single-line form for an approval without a card to open.
 pub fn approved_line(approved: &api::Approved) -> String {
     let ran = Ran {
         argv: approved.argv.clone(),
         result: approved.result.clone(),
         failed: false,
     };
-    let line = match approved.command.is_empty() {
-        true => plain(&ran.line()),
-        false => plain(&approved.command),
+    let command = if approved.command.is_empty() {
+        plain(&ran.line())
+    } else {
+        plain(&approved.command)
     };
-    if ran.result == CARRY_PENDING {
-        return format!("approved, being carried out: {line}");
+    let mut line = approval_state(&ran, &command);
+    if ran.result != CARRY_PENDING {
+        let result = plain(&ran.result);
+        if !result.is_empty() {
+            line.push_str(" · ");
+            line.push_str(&result);
+        }
+        if let Some(follows) = &approved.follows {
+            line.push_str(" · ");
+            line.push_str(&follows_line(follows));
+        }
     }
-    let line = match plain(&ran.result) {
-        result if result.is_empty() => format!("approved, ran: {line}"),
-        result => format!("approved, ran: {line} · {result}"),
-    };
-    match &approved.follows {
-        Some(follows) => format!("{line} · {}", follows_line(follows)),
-        None => line,
-    }
+    line
 }
 
 /// What a card's follow-ons did after its approval, in one clause: how many
@@ -17572,9 +17698,9 @@ mod tests {
         m.conversation("yardmaster", vec![]);
         m.ack_failed("the yard does not answer");
         assert!(
-            m.notice.contains("could not be marked read"),
+            m.notice.text.contains("could not be marked read"),
             "{}",
-            m.notice
+            m.notice.text
         );
         // It was shown, so it does not count; the yard has it unread still.
         assert_eq!(m.unread("yardmaster"), 0);
@@ -17921,7 +18047,11 @@ mod tests {
         m.page("yardmaster", 0, letters(51..=100, "yardmaster"), true);
         assert_eq!(m.older(), [page("yardmaster", 51)]);
         m.page_failed("yardmaster", "the yard does not answer");
-        assert!(m.notice.contains("could not be read"), "{}", m.notice);
+        assert!(
+            m.notice.text.contains("could not be read"),
+            "{}",
+            m.notice.text
+        );
         assert_eq!(m.top(), Top::Older);
         assert_eq!(m.older(), [page("yardmaster", 51)]);
     }
@@ -18244,7 +18374,7 @@ mod tests {
         };
         m.react_failed(&refused("no such method React"));
         assert!(m.react_too_old());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         // A reaction answered clears it.
         m.conversation("yardmaster", vec![letter(12, "yardmaster", "jo", "x")]);
         assert_eq!(m.reacted(12), [read("yardmaster", 11)]);
@@ -18253,7 +18383,7 @@ mod tests {
         m.react_failed(&refused("only the letter's sender or receiver may react"));
         assert!(!m.react_too_old());
         assert_eq!(
-            m.notice,
+            m.notice.text,
             "not reacted: only the letter's sender or receiver may react"
         );
     }
@@ -22406,12 +22536,12 @@ mod tests {
         assert!(m.arrivals_too_old());
         assert!(m.arrival_rows().is_empty());
         assert!(!m.flows_too_old());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         let _ = m.flows_failed(&refused("no such method Flows"));
         assert!(m.flows_too_old());
         assert_eq!(m.travelling(), 0);
         assert!(m.depots().is_empty());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
 
         // A board read again clears its half alone.
         m.arrivals(Arrivals::default());
@@ -22428,8 +22558,11 @@ mod tests {
         ] {
             m.arrivals_failed(&err);
             assert!(!m.arrivals_too_old());
-            assert_eq!(m.notice, format!("the arrivals could not be read: {err}"));
-            m.notice.clear();
+            assert_eq!(
+                m.notice.text,
+                format!("the arrivals could not be read: {err}")
+            );
+            m.notice.text.clear();
         }
         for err in [
             refused("the view is closed"),
@@ -22438,8 +22571,8 @@ mod tests {
         ] {
             let _ = m.flows_failed(&err);
             assert!(!m.flows_too_old());
-            assert_eq!(m.notice, format!("the flows could not be read: {err}"));
-            m.notice.clear();
+            assert_eq!(m.notice.text, format!("the flows could not be read: {err}"));
+            m.notice.text.clear();
         }
     }
 
@@ -23283,10 +23416,10 @@ mod tests {
             assert!(!m.waiting_too_old(), "{err}");
             assert_eq!(m.parked_count(), 1, "{err}");
             assert_eq!(
-                m.notice,
+                m.notice.text,
                 format!("the beads to move could not be read: {err}")
             );
-            m.notice.clear();
+            m.notice.text.clear();
         }
         // A yard without the call has none, whichever way it says so: the
         // queue is gone, with no notice.
@@ -23294,7 +23427,7 @@ mod tests {
             m.waiting_failed(&err);
             assert!(m.waiting_too_old(), "{err}");
             assert_eq!(m.parked_count(), 0, "{err}");
-            assert!(m.notice.is_empty(), "{}", m.notice);
+            assert!(m.notice.text.is_empty(), "{}", m.notice.text);
             // A queue read again clears it.
             m.waiting(vec![parked("yd-b", "B", "2026-11-02T09:00:00Z")]);
             assert!(!m.waiting_too_old(), "{err}");
@@ -23633,7 +23766,7 @@ mod tests {
         );
         assert!(m.bead_moves_too_old());
         assert!(!m.waiting_too_old());
-        assert_eq!(m.notice, "");
+        assert_eq!(m.notice.text, "");
         assert!(m.is_parked("yd-parked"));
         m.select(Selected::Arrivals);
         let effects = m.select(Selected::Bead("yd-triage".into()));
@@ -23696,7 +23829,7 @@ mod tests {
         assert!(m.grants_too_old());
         assert!(!m.grants_on_the_yard());
         assert!(m.grant_records().is_empty());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
 
         // Grants read again clear it.
         m.grants(Vec::new());
@@ -23712,7 +23845,7 @@ mod tests {
         assert!(m.grants_on_the_yard());
         assert!(!m.grants_too_old());
         assert!(m.grant_records().is_empty());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         // Grants read again clear that too.
         m.grants(Vec::new());
         assert!(!m.grants_on_the_yard());
@@ -23727,8 +23860,11 @@ mod tests {
             m.grants_failed(&err);
             assert!(!m.grants_too_old());
             assert!(!m.grants_on_the_yard());
-            assert_eq!(m.notice, format!("the grants could not be read: {err}"));
-            m.notice.clear();
+            assert_eq!(
+                m.notice.text,
+                format!("the grants could not be read: {err}")
+            );
+            m.notice.text.clear();
         }
     }
 
@@ -23763,7 +23899,7 @@ mod tests {
         m.teammates_failed(&refused("no such method Teammates"));
         assert!(m.teammates_too_old());
         assert!(m.teammate_records().is_empty());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
 
         // Teammates read again clear it.
         m.teammates(Vec::new());
@@ -23777,8 +23913,11 @@ mod tests {
         ] {
             m.teammates_failed(&err);
             assert!(!m.teammates_too_old());
-            assert_eq!(m.notice, format!("the teammates could not be read: {err}"));
-            m.notice.clear();
+            assert_eq!(
+                m.notice.text,
+                format!("the teammates could not be read: {err}")
+            );
+            m.notice.text.clear();
         }
     }
 
@@ -24875,7 +25014,7 @@ mod tests {
         m.line_failed("notes", 1, &refused("no such method Line"));
         assert!(m.line_unserved());
         assert!(!m.line_offered());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         // Any other failure is said in the pane, and offered still.
         let (mut m, _) = Model::new(line_state(), Mode::Timetable, None);
         assert_eq!(m.open_context("yardr", "default", "", "new").len(), 1);
@@ -27080,7 +27219,7 @@ mod tests {
         assert!(!m.telemetry_offered());
         assert!(m.telemetry_preview().is_none());
         assert!(m.telemetry_notice().is_none());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         m.telemetry(preview());
         assert!(m.telemetry_offered());
 
@@ -27089,7 +27228,7 @@ mod tests {
         m.telemetry_failed(&link);
         assert!(!m.telemetry_offered());
         assert!(m.telemetry_preview().is_none());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         m.telemetry(preview());
         assert!(m.telemetry_offered());
 
@@ -27107,7 +27246,7 @@ mod tests {
                 Some(format!("the telemetry switch could not be read: {err}").as_str())
             );
             assert!(m.telemetry_preview().is_none());
-            assert!(m.notice.is_empty(), "{}", m.notice);
+            assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         }
         m.telemetry(preview());
         assert!(m.telemetry_notice().is_none());
@@ -27265,7 +27404,7 @@ mod tests {
             Some("the providers could not be read: the agents are busy")
         );
         assert_eq!(m.providers_needing(&now).len(), 1);
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert_eq!(listed(m.ask_providers()), asked(4));
         m.providers_read(4, providers());
         assert_eq!(m.providers_notice(), None);
@@ -27294,7 +27433,7 @@ mod tests {
         assert!(!m.providers_offered());
         assert!(m.providers().is_none() && m.providers_notice().is_none());
         assert!(m.providers_needing(&now).is_empty());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
         assert!(!found.providers_offered());
         assert_eq!(listed(found.ask_providers()), asked(6));
@@ -27713,7 +27852,7 @@ mod tests {
             Some("the providers' status could not be read: the store is busy")
         );
         assert!(paused(&m).is_some());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         let out = on(&mut m, 63, "limits_read", json!({}))[0];
         assert!(on(&mut m, 64, "group_set", json!({})).is_empty());
         let again = asks(&m.provider_status_failed(out, &refused("the store is busy")));
@@ -27751,7 +27890,7 @@ mod tests {
         );
         assert!(m.provider_status().is_none() && m.provider_status_notice().is_none());
         assert!(m.provider_status_unserved);
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert!(on(&mut m, 71, "limits_read", json!({})).is_empty());
         assert!(on(&mut m, 72, "group_set", json!({})).is_empty());
         let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
@@ -27994,7 +28133,7 @@ mod tests {
         );
         assert_eq!(names(&m), Some(vec!["settled".to_string()]));
         assert!(!m.groups_asking() && !m.groups_unserved());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         let next = asks(&m.ask_agents()).0[0];
         assert!(m.groups_read(next, vec![group("back")]).is_empty());
         assert_eq!(m.groups_notice(), None);
@@ -28030,7 +28169,7 @@ mod tests {
         );
         assert!(m.groups_unserved() && m.routes_unserved());
         assert!(m.groups().is_none() && m.groups_notice().is_none());
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         for kind in ["group_set", "group_removed", "route_added"] {
             assert_eq!(on(&mut m, 70, kind), (vec![], vec![]), "{kind}");
         }
@@ -28718,12 +28857,12 @@ mod tests {
         m.pairing_failed(&refused("no such method DevicePairState"));
         assert!(m.pairing_too_old());
         assert!(m.pairing().is_none());
-        assert!(m.notice.is_empty());
+        assert!(m.notice.text.is_empty());
         m.pairing_read(Some(read.clone()));
         m.pairing_failed(&api::Error::Down(std::io::Error::other("gone")));
         assert!(!m.pairing_too_old());
         assert_eq!(m.pairing(), Some(&read));
-        assert!(!m.notice.is_empty());
+        assert!(!m.notice.text.is_empty());
     }
 
     /// The minutes a pairing's code is good for: what is left between
@@ -30629,9 +30768,9 @@ mod tests {
         // A refused acknowledgement keeps the notice unread and says so.
         m.notifications_ack_failed("the yard does not answer");
         assert!(
-            m.notice.contains("could not be marked read"),
+            m.notice.text.contains("could not be marked read"),
             "{}",
-            m.notice
+            m.notice.text
         );
     }
 
@@ -30672,9 +30811,9 @@ mod tests {
         m.notifications_ack_failed("the yard does not answer");
         assert_eq!(m.yard_unread(), 2);
         assert!(
-            m.notice.contains("could not be marked read"),
+            m.notice.text.contains("could not be marked read"),
             "{}",
-            m.notice
+            m.notice.text
         );
     }
 
@@ -30908,7 +31047,7 @@ mod tests {
                 (31, Err(refused("no such method DeliveryFiles"))),
             ],
         );
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert_eq!(m.notices()[2].files, vec![held.clone()]);
         // Nothing is asked again, by the row or by the files coming.
         m.select(Selected::Conversation("assembly".into()));
@@ -30939,7 +31078,7 @@ mod tests {
                 &[32, 31, 30],
                 vec![(32, Ok(vec![held.clone()])), (31, Err(err))],
             );
-            assert_eq!(m.notice, said);
+            assert_eq!(m.notice.text, said);
             // The hook_files event gets its one refetch even though its
             // first call failed, then an unsuccessful refetch can be tried
             // again when the row shows it.
@@ -31523,7 +31662,7 @@ mod tests {
             ))
         );
         assert_eq!(held_of(m.select(Selected::Decided("yd-hi".into(), 10))), []);
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
 
         // A yard that did not answer is said, and asked again at the next
         // opening of the card.
@@ -31543,9 +31682,10 @@ mod tests {
         );
         assert!(
             m.notice
+                .text
                 .starts_with("the held messages could not be read: "),
             "{}",
-            m.notice
+            m.notice.text
         );
         assert_eq!(m.held_messages("yd-hi", 10), None);
         assert_eq!(
@@ -31555,14 +31695,14 @@ mod tests {
 
         // A yard from before the call says so, as of any method: no
         // message, no notice, and never asked again.
-        m.notice.clear();
+        m.notice.text.clear();
         m.held_read(
             "yd-hi",
             10,
             1,
             Err(refused_with("error", "no such method IdentityHeldPayloads")),
         );
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert!(m.held_messages.is_empty());
         assert_eq!(held_of(m.select(Selected::Decided("yd-hi".into(), 10))), []);
         assert_eq!(held_of(m.select(Selected::Decision("yd-hi".into()))), []);
@@ -31652,7 +31792,7 @@ mod tests {
         );
         assert_eq!(m.payload(31), Some(&Outside::Gone));
         assert_eq!(m.payload(32), None, "never answered, so closed");
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert_eq!(m.toggle_payloads(&[30, 31]), []);
         assert!(!m.payloads_shown(&[30, 31]));
         // 32 is asked again at the next press.
@@ -31682,9 +31822,11 @@ mod tests {
             vec![(33, Err(api::Error::Down(std::io::Error::other("gone"))))],
         );
         assert!(
-            m.notice.starts_with("a hook delivery could not be read: "),
-            "{}",
             m.notice
+                .text
+                .starts_with("a hook delivery could not be read: "),
+            "{}",
+            m.notice.text
         );
         assert_eq!(m.payload(33), None);
         assert!(!m.payloads_shown(&[33]));
@@ -31704,7 +31846,7 @@ mod tests {
 
         // A yard from before the call says so: nothing is offered, nothing
         // is shown, no notice is raised, and no press asks.
-        m.notice.clear();
+        m.notice.text.clear();
         assert_eq!(m.toggle_payloads(&[34]), [payloads(&[34])]);
         m.payloads_read(
             &[34],
@@ -31712,7 +31854,7 @@ mod tests {
         );
         assert!(!m.payload_offered());
         assert_eq!((m.payload(30), m.payload(34)), (None, None));
-        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(m.notice.text.is_empty(), "{}", m.notice.text);
         assert_eq!(m.toggle_payloads(&[35]), []);
         assert!(payload_too_old(&refused_with(
             "error",
@@ -33404,6 +33546,12 @@ mod tests {
             command: String::new(),
             follows: None,
         };
+        assert!(!Notice::done("saved".into()).fault);
+        assert!(Notice::fault("not saved".into()).fault);
+        let done = approved_parts(&approved());
+        assert!(!done.fault);
+        assert_eq!(done.approval.unwrap().headline, "Approved, command ran");
+        assert!(!approved_parts(&pending).fault);
         m.approved("yd-link", 2710, &pending);
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
         assert_eq!(
@@ -33449,12 +33597,24 @@ mod tests {
             detail.state_line,
             "approved, ran: yardr peer allow airy --mail-limit 300"
         );
-        // Or failed, with the failure in words.
-        m.decided[0].ran = Some(Ran {
+        // Or failed, with the failure in words. A newer queue replaces
+        // the pending notice once, even after it timed out.
+        m.approved("yd-link", 2710, &pending);
+        let mut failed = m.decided.clone();
+        failed[0].ran = Some(Ran {
             argv: more_mail().argv,
             result: "ask 7 was carded at ecbab09, and the yard reads ecbab10 now, whose connector differs: nothing further was applied. Ask again if it is still wanted, or finish it with yardr connector apply telegram in a terminal.".into(),
             failed: true,
         });
+        m.decided_asks(failed.clone());
+        assert!(m.notice.fault);
+        assert_eq!(
+            m.notice.approval.as_ref().unwrap().headline,
+            "Approval failed"
+        );
+        m.notice = Notice::default();
+        m.decided_asks(failed);
+        assert!(m.notice.text.is_empty());
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
@@ -33514,7 +33674,7 @@ mod tests {
             [(bead(), 2710, Write::Approval)]
         );
         assert_eq!(m.sending("yd-link", 2710), None);
-        assert_eq!(m.notice, "");
+        assert_eq!(m.notice.text, "");
 
         // Put aside is approvable still: the same.
         m.deferred("yd-link", 2710);
@@ -33536,22 +33696,28 @@ mod tests {
         assert!(m.settle_writes(0).is_empty());
         assert_eq!(m.sending("yd-link", 2710), None);
         assert_eq!(
-            m.notice,
+            m.notice.text,
             "approved, ran: yardr peer allow airy --mail-limit 300"
         );
 
         // Declined meanwhile, or taken back: the approval did not go, and
         // the card says what became of the ask. Nothing is said of it.
-        m.notice.clear();
+        m.notice.text.clear();
         m.decided[0].state = "declined".into();
         m.write_unanswered("yd-link", 2710, Write::Approval, String::new());
         assert!(m.settle_writes(u64::MAX).is_empty());
-        assert_eq!((m.sending("yd-link", 2710), m.notice.as_str()), (None, ""));
+        assert_eq!(
+            (m.sending("yd-link", 2710), m.notice.text.as_str()),
+            (None, "")
+        );
         // Gone from the queue: nothing to say either.
         m.decided.clear();
         m.write_unanswered("yd-link", 2710, Write::Approval, String::new());
         assert!(m.settle_writes(u64::MAX).is_empty());
-        assert_eq!((m.sending("yd-link", 2710), m.notice.as_str()), (None, ""));
+        assert_eq!(
+            (m.sending("yd-link", 2710), m.notice.text.as_str()),
+            (None, "")
+        );
     }
 
     /// A yard lost over an approval is read again: its state says whether
@@ -33604,7 +33770,7 @@ mod tests {
         assert!(back.settle_writes(after).is_empty());
         assert_eq!(back.sending("yd-link", 2710), None);
         assert_eq!(
-            back.notice,
+            back.notice.text,
             "approved, ran: yardr peer allow airy --mail-limit 300"
         );
 
@@ -33619,7 +33785,7 @@ mod tests {
         assert!(!effects.contains(&Effect::Asks(Width::Whole)));
         assert_eq!(back.sending("yd-link", 2710), None);
         assert_eq!(
-            back.notice,
+            back.notice.text,
             "approved, ran: yardr peer allow airy --mail-limit 300"
         );
 

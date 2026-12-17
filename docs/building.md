@@ -423,7 +423,8 @@ open),
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-run` (the security review's run open, its real one-line
 command, and a line the clerk signed onto it under the clerk's name), `decide-many` (the last of the three asks open, above the parked
-queue), `decide-ask-long`
+queue), `toast-done` and `toast-fault` (the core question with the previous
+approval's command and result above its answer buttons), `decide-ask-long`
 (the core question with its context told four times, its foot below the
 fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),

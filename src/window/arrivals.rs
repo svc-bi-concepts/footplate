@@ -760,16 +760,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// The arrivals pane's head: the title with the Panel/Departures
@@ -2097,16 +2087,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// One flow's pane, opened from the tree: its crumbs with the
@@ -2194,16 +2174,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// The flow pane's head: the depot with the flow under it and the
@@ -3649,15 +3619,5 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 }

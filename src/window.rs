@@ -641,7 +641,10 @@ pub struct Footplate {
     returning: Option<((Selected, Pixels), bool)>,
     /// What there was to say while a yard was being opened and nothing
     /// showed to say it in: it is said when the yard shows.
-    late: Option<String>,
+    late: Option<model::Notice>,
+    toast_timer: Option<chrome::ToastTimer>,
+    /// Answer buttons and the composer laid out in this frame.
+    toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
     switching: Option<usize>,
@@ -813,8 +816,6 @@ pub struct Footplate {
     /// draws the line until another card opens. With none, and the line
     /// empty, the band draws no line, and the keys are the window's.
     decide_note: Option<String>,
-    /// The last ask this window answered, which ⌘Z opens again.
-    last_answered: Option<(String, u64)>,
     /// The agent group whose switch was pulled and the way it was pulled
     /// (on or off), while the yard has not answered: the switch stands so
     /// until the answer; one group pull is out at a time, and a yard switch
@@ -1455,6 +1456,8 @@ impl Footplate {
             places: HashMap::new(),
             returning: None,
             late: None,
+            toast_timer: None,
+            toast_avoid: Default::default(),
             switching: None,
             show_keys: false,
             about: None,
@@ -1517,7 +1520,6 @@ impl Footplate {
             decide_activity_all: None,
             groups_folded: std::collections::HashSet::new(),
             decide_note: None,
-            last_answered: None,
             agents_pulled: None,
             agents_failed: None,
             agents_undo_failed: None,
@@ -1675,6 +1677,7 @@ impl Render for Footplate {
         // A file's or page's row sets it where one is drawn: a "no" from
         // the view or the sandbox origin is asked again only while one is.
         self.rows_shown.set(false);
+        self.toast_avoid.borrow_mut().clear();
         // Whether the yardmaster's column has the room is the window's to
         // say, before what it changes is laid out.
         self.sync_room(window, cx);
@@ -1873,11 +1876,11 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
-            .on_action(cx.listener(|this, _: &TakeBack, _, cx| {
+            .on_action(cx.listener(|this, _: &TakeBack, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
                     (true, true) => this.undo_route_save(cx),
                     (true, false) => this.undo_group_save(cx),
-                    _ => this.answer_back(cx),
+                    _ => this.answer_back(window, cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
@@ -2077,6 +2080,7 @@ impl Render for Footplate {
                 self.agents_group_scroll_to = None;
             }
         }
+        let shown = shown.children(self.notice_toast(palette, window, cx));
         // The switcher's list stands over whatever shows, to the right
         // of the rail's head; the image open over the window, where one
         // is, over that: over whatever shows, the settings and the first
@@ -2696,7 +2700,7 @@ mod tests {
     const HASH: &str = "497790947d4666760ce38f3c00e852c71fdb66cae849bae8e9ede352719e1581";
 
     fn notice(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.clone())
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
     }
 
     /// Why the yard did not take the ask's answer, as its card says it,
@@ -3458,7 +3462,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "why it was not sent", |cx| {
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().notice
+                v.model.as_ref().unwrap().notice.text
                     == "not sent to clerk@north: the link to north carries no mail"
             })
         });
@@ -5993,6 +5997,12 @@ mod tests {
             open_row(&view, cx),
             Some(Selected::Conversation("yardmaster".into()))
         );
+        assert!(drawn(cx, "toast done"));
+        click_on(cx, "toast take back");
+        wait(cx, "Take back opens Answered from chat", |cx| {
+            open_row(&view, cx) == Some(Selected::Decided("bead-s".into(), 7))
+        });
+        assert_eq!(yard.asked("ApproveAsk").len(), 1);
     }
 
     #[gpui::test]
@@ -32912,87 +32922,49 @@ yardr.dev
         );
     }
 
-    /// The notice under the mail stands in the reading column, with the
-    /// composer under it: its line starts where the composer's frame does,
-    /// on a wide window, where the column stands centred in the pane, and
-    /// on a narrow one, where the column is the pane less the frame's side
-    /// margins. It still wraps, and the composer stands below the last line
-    /// of it.
+    /// A toast floats clear of the composer at both widths. Replacement
+    /// cancels the older timer, and hovering spends none of the six seconds.
     #[gpui::test]
-    fn the_notice_stands_in_the_reading_column_with_the_composer(cx: &mut TestAppContext) {
+    fn the_notice_floats_clear_of_the_composer(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         grouped_letters(&yard);
         let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-        view.update(cx, |v, cx| {
-            v.notice(
-                "the flows could not be read: the yard does not answer (connection timed out)"
-                    .into(),
-                cx,
-            )
-        });
-
-        // On a wide window the notice, the letters' text and the frame
-        // stand on one left edge, well in from the pane's, and the notice
-        // is the one line.
-        let mut line = px(0.);
-        // Wide: the pane past the reading column and its margins. With
-        // the list at 352 that takes 1440; 1280 leaves an 864 pane,
-        // which the narrow arm below covers.
-        for width in [1920., 1440.] {
-            cx.simulate_resize(gpui::size(px(width), px(800.)));
-            let pane = px(width) - bounds_of(cx, "rows").right();
-            assert!(
-                pane > px(READING_WIDTH + 24.),
-                "{width} is no wide window: the pane is {pane:?}"
-            );
-            let (notice, frame) = (bounds_of(cx, "notice"), bounds_of(cx, "composer"));
-            let head = bounds_of(cx, "text 12");
-            assert!(
-                near(notice.left(), frame.left()) && near(notice.left(), head.left()),
-                "at {width} the notice does not start where the frame and the letters do: {notice:?}, {frame:?}, {head:?}"
-            );
-            assert!(
-                near(notice.right(), frame.right()),
-                "at {width} the notice does not end where the frame does: {notice:?}, {frame:?}"
-            );
-            assert!(
-                notice.size.width <= px(READING_WIDTH),
-                "at {width} the notice runs past the column: {notice:?}"
-            );
-            line = notice.size.height;
+        for width in [1440., 624.] {
+            cx.simulate_resize(gpui::size(px(width), px(640.)));
+            let frame = bounds_of(cx, "composer");
+            view.update(cx, |v, cx| {
+                v.notice("the flows could not be read".into(), cx)
+            });
+            assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.fault));
+            let toast = bounds_of(cx, "notice");
+            assert_eq!(frame, bounds_of(cx, "composer"));
+            assert!(!toast.intersects(&frame), "{toast:?} {frame:?}");
+            assert!(near(toast.right(), px(width - 12.)), "{toast:?}");
+            click_on(cx, "toast close");
+            assert!(!drawn(cx, "notice"));
         }
-
-        // On a narrow one the notice has the frame's margins, wraps over
-        // more than the one line, and has the composer below it.
-        cx.simulate_resize(gpui::size(px(640.), px(800.)));
-        let pane = px(640.) - bounds_of(cx, "rows").right();
-        assert!(
-            pane < px(READING_WIDTH),
-            "640 is no narrow window: the pane is {pane:?}"
-        );
-        let (notice, frame) = (bounds_of(cx, "notice"), bounds_of(cx, "composer"));
-        let head = bounds_of(cx, "text 12");
-        assert!(
-            near(notice.left(), frame.left()) && near(notice.left(), head.left()),
-            "the notice does not start where the frame and the letters do: {notice:?}, {frame:?}, {head:?}"
-        );
-        assert!(
-            near(notice.right(), frame.right()),
-            "the notice does not end where the frame does: {notice:?}, {frame:?}"
-        );
-        assert!(
-            near(notice.right(), head.right()),
-            "the notice does not end where the letters do: {notice:?}, {head:?}"
-        );
-        assert!(
-            notice.size.height > line * 1.5,
-            "the notice does not wrap: {notice:?} against a line of {line:?}"
-        );
-        assert!(
-            notice.bottom() <= frame.top(),
-            "the composer stands inside the notice: {frame:?} under {notice:?}"
-        );
+        hover_on(cx, "composer");
+        let seconds = Duration::from_secs;
+        view.update(cx, |v, cx| v.done("saved".into(), cx));
+        assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.fault));
+        assert!(drawn(cx, "toast done"));
+        cx.executor().advance_clock(seconds(2));
+        hover_on(cx, "notice");
+        cx.executor().advance_clock(seconds(7));
+        assert!(drawn(cx, "toast done"));
+        hover_on(cx, "composer");
+        cx.executor().advance_clock(seconds(3));
+        assert!(drawn(cx, "toast done"));
+        cx.executor().advance_clock(seconds(1));
+        assert!(!drawn(cx, "notice"));
+        view.update(cx, |v, cx| v.done("saved".into(), cx));
+        assert!(drawn(cx, "toast done"));
+        cx.executor().advance_clock(seconds(5));
+        view.update(cx, |v, cx| v.notice("not saved".into(), cx));
+        cx.executor().advance_clock(seconds(6));
+        assert!(drawn(cx, "toast fault"));
+        assert_eq!(notice(&view, cx), "not saved");
     }
 
     /// A conversation of `n` mails from alternating senders, most of
@@ -36475,7 +36447,7 @@ yardr.dev
                 v.held["second home"]
                     .model
                     .as_ref()
-                    .map(|m| m.notice.clone())
+                    .map(|m| m.notice.text.clone())
                     .unwrap_or_default()
             })
         };
@@ -39488,6 +39460,7 @@ yardr.dev
             view.read_with(cx, |v, _| {
                 v.model.as_ref().is_some_and(|m| {
                     m.notice
+                        .text
                         .starts_with("the timetable's changes could not be read: ")
                 })
             })
@@ -43026,6 +42999,7 @@ yardr.dev
                 v.late
                     .as_ref()
                     .unwrap()
+                    .text
                     .contains("herdr's server still starts at login"),
                 "{:?}",
                 v.late
@@ -43046,7 +43020,9 @@ yardr.dev
         wait(cx, "the failed install said", |cx| {
             settled(&view, cx)
                 && view.read_with(cx, |v, _| {
-                    v.late.as_ref().is_some_and(|late| late.contains("NOT"))
+                    v.late
+                        .as_ref()
+                        .is_some_and(|late| late.text.contains("NOT"))
                 })
         });
         view.read_with(cx, |v, _| {
@@ -43054,6 +43030,7 @@ yardr.dev
                 v.late
                     .as_ref()
                     .unwrap()
+                    .text
                     .contains("launchd refused the file"),
                 "{:?}",
                 v.late
@@ -44065,7 +44042,7 @@ yardr.dev
                 v.line.read(cx).presentation().placeholder(),
                 v.drafts,
                 v.ask_words,
-                v.model.as_ref().map(|m| m.notice.clone()),
+                v.model.as_ref().map(|m| m.notice.text.clone()),
                 v.refused,
                 v.settings,
                 v.yard_said,
@@ -44487,6 +44464,16 @@ yardr.dev
                 "address": "https://mac.example.net", "expires": expires,
                 "qr": PAIR_QR}}})
         .to_string()
+    }
+
+    fn approved_notice(command: &str) -> model::Notice {
+        model::approved_parts(&api::Approved {
+            argv: Vec::new(),
+            result: String::new(),
+            pairing: None,
+            command: command.to_string(),
+            follows: None,
+        })
     }
 
     /// The bead of that ask, whose context holds what looks like a block
@@ -45110,6 +45097,25 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(detail.state_line, format!("approved, ran: {command}"));
 
+        assert!(drawn(cx, "toast done"));
+        assert!(!drawn(cx, "toast fault"));
+        assert!(drawn(cx, "toast take back"));
+        let colors = palette(cx);
+        view.read_with(cx, |v, _| {
+            let n = &v.model.as_ref().unwrap().notice;
+            assert!(!n.fault);
+            assert_eq!(chrome::notice_ink(n, colors), colors.text);
+            let parts = n.approval.as_ref().unwrap();
+            assert_eq!(parts.command, command);
+            assert_eq!(parts.result, WEIGHTY_RUN_RESULT);
+        });
+        cx.executor().advance_clock(Duration::from_secs(6));
+        assert!(!drawn(cx, "notice"));
+        assert_eq!(
+            decided_detail_of(&view, cx, "bead-s", 7).state_line,
+            detail.state_line
+        );
+
         // If another device had approved after the queue said it was still
         // open, a later queue read would close the ask; its old "approve
         // again" warning must leave the decided card.
@@ -45383,12 +45389,13 @@ yardr.dev
                 "bead-s".into(),
                 9,
                 api::AskPairing::default(),
-                "approved, ran: nothing".into(),
+                approved_notice("nothing"),
                 cx,
             );
         });
         cx.run_until_parked();
         assert_eq!(notice(&view, cx), "approved, ran: nothing");
+        assert!(drawn(cx, "toast take back"));
         view.read_with(cx, |v, _| assert!(v.approval_pairing.is_none()));
     }
 
@@ -45485,7 +45492,7 @@ yardr.dev
                     qr: PAIR_QR.into(),
                     ..api::AskPairing::default()
                 },
-                "approved, ran: pair".into(),
+                approved_notice("pair"),
                 cx,
             );
         });
@@ -45633,7 +45640,7 @@ yardr.dev
                     qr: PAIR_QR.into(),
                     ..api::AskPairing::default()
                 },
-                "approved, ran: pair".into(),
+                approved_notice("pair"),
                 cx,
             );
         });
@@ -45667,7 +45674,7 @@ yardr.dev
                     qr: PAIR_QR.into(),
                     ..api::AskPairing::default()
                 },
-                "approved, ran: pair".into(),
+                approved_notice("pair"),
                 cx,
             );
         });
@@ -45942,6 +45949,34 @@ yardr.dev
         assert!(!drawn(cx, "ran bead-s 7"));
         // A command runs once for one ask: no control, and no key.
         assert!(!approvable(&view, cx));
+
+        // The later whole read is where the yard says the run failed.
+        let failed = json!({"argv": ["pack", "apply", "telegram"],
+                            "result": "the copy failed", "failed": true});
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [],
+            "decided": [queued_pack("answered", Some(failed))]}})
+            .to_string(),
+        );
+        view.update(cx, |v, cx| {
+            v.run(vec![model::Effect::Asks(model::Width::Whole)], cx)
+        });
+        wait(cx, "the failed run", |cx| drawn(cx, "toast fault"));
+        assert!(!drawn(cx, "toast take back"));
+        let colors = palette(cx);
+        view.read_with(cx, |v, _| {
+            let n = &v.model.as_ref().unwrap().notice;
+            assert!(n.fault);
+            assert_eq!(chrome::notice_ink(n, colors), colors.warn);
+            let parts = n.approval.as_ref().unwrap();
+            assert_eq!(parts.command, "yardr connector apply telegram");
+            assert_eq!(parts.result, "the copy failed");
+        });
+        cx.executor().advance_clock(Duration::from_secs(6));
+        assert!(drawn(cx, "toast fault"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "notice"));
     }
 
     /// A carrying out that failed reads as failed, with the failure in
@@ -48007,6 +48042,7 @@ yardr.dev
         cx.simulate_input("half");
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
+        assert!(!drawn(cx, "toast fault"));
         assert_eq!(says(&view, cx), "CRM_TOKEN for the source books (1 of 2)");
         assert_eq!(secret_field(&view, cx).0, "");
         assert_eq!(yard.asked("GiveSecret"), Vec::<Value>::new());
@@ -50602,6 +50638,14 @@ yardr.dev
             "yardr-55a8",
             &long_bead("yardr-55a8", 31600, second),
         );
+        // The parked card behind the history must load too. A failed
+        // read would put a fault toast above it, taking Esc first.
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "signalbox-t000",
+            r#"{"result":{"id":"signalbox-t000","stage":"triage","title":"Issue"}}"#,
+        );
         yard.answer("AnswerAsk", "{}");
         yard.answer("DeferAsk", "{}");
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
@@ -50635,6 +50679,16 @@ yardr.dev
         assert!(next.bottom() <= answers.top(), "{next:?} {answers:?}");
         assert!(answers.bottom() <= pane.bottom() + px(1.));
         assert!(drawn(cx, "decide key pgup pgdn"));
+        view.update(cx, |v, cx| v.notice("not saved".into(), cx));
+        let toast = bounds_of(cx, "notice");
+        for button in ["send", "later", "decline"] {
+            let bounds = bounds_of(cx, &format!("pinned {button} yd-p1js 31590"));
+            assert!(!toast.intersects(&bounds), "{toast:?} covers {bounds:?}");
+        }
+        assert_eq!(answers, bounds_of(cx, "pinned send yd-p1js 31590"));
+        assert!(toast.bottom() <= next.top(), "{toast:?} {next:?}");
+        assert!(toast.bottom() <= bounds_of(cx, "decide keys").top());
+        cx.simulate_keystrokes("escape");
         // Each option's words wrap inside the band: none runs past its
         // right edge, the long ones on more lines than one.
         for n in 1..=4 {

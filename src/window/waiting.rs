@@ -39,6 +39,17 @@ pub(crate) const NO_MOVE_UNTIL_FIXED: &str = "no move is offered until the flow 
 pub(crate) const STAGE_HELP: &str =
     "this stage is moved by its people: yardr review on the yard's machine offers them its moves";
 
+/// A broken flow or template belongs beside the affected moves in
+/// both panes. It is part of the card, independent of the window toast.
+pub(crate) fn move_error(bead: &str, kind: &str, why: &str, palette: Palette) -> Div {
+    let selector = format!("waiting {kind} error {bead}");
+    div()
+        .debug_selector(move || selector.clone())
+        .text_sm()
+        .text_color(palette.warn)
+        .child(format!("! {why}"))
+}
+
 /// The keys under a bead's move block. Several moves are picked by number;
 /// a lone move stands picked.
 pub(crate) fn waiting_keys(moves: usize) -> String {
@@ -131,13 +142,7 @@ impl Footplate {
         // where the moves would, and the bead stays readable whole.
         if !detail.flow_error.is_empty() {
             return block
-                .child(
-                    div()
-                        .debug_selector(|| format!("waiting flow error {bead}"))
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", detail.flow_error)),
-                )
+                .child(move_error(&bead, "flow", &detail.flow_error, palette))
                 .child(
                     div()
                         .text_xs()
@@ -148,13 +153,12 @@ impl Footplate {
         // A stage whose ask did not come: the error stands where it
         // would, and the moves under it.
         if !detail.template_error.is_empty() {
-            block = block.child(
-                div()
-                    .debug_selector(|| format!("waiting template error {bead}"))
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .child(format!("! {}", detail.template_error)),
-            );
+            block = block.child(move_error(
+                &bead,
+                "template",
+                &detail.template_error,
+                palette,
+            ));
         }
         if detail.moves.is_empty() {
             return block;
@@ -192,7 +196,7 @@ impl Footplate {
                 buttons = buttons.child(move_button(&bead, how, waits, click));
             }
         }
-        block = block.child(buttons);
+        block = block.child(self.clear_of_toast(buttons));
         block = block.child(
             self.composer_box(cx)
                 .debug_selector(|| format!("waiting note {bead}")),

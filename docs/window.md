@@ -615,10 +615,16 @@ Directly under the block is the Approve button, which names the yard and
 its key, "Approve in plantime (⌘↵)": `cmd+enter` (`ctrl+enter` on Linux),
 which no other card answers to. Enter alone approves nothing. Approving
 calls `ApproveAsk`, which names the ask and nothing of the command: the
-yard runs what it stored. Afterwards the window says `approved, ran:` with
-the command and what it printed, `approved, being carried out:` where the
-yard carries the approval out after the call, or the yard's refusal whole,
-as when the yard has changed since the ask was written. While the call is
+yard runs what it stored. In Decide and in a conversation, a toast at the
+bottom right shows “Approved, command ran”, the command and what it
+printed. “Approved, being carried out” means the yard will run it after
+the call. The check mark stays for six seconds, paused while the pointer
+is over the toast. Take back (⌘Z on macOS, Ctrl+Z elsewhere) opens the
+card in Answered. You can still read the command and result there after
+the toast goes. A command that fails shows “Approval failed” with a red
+exclamation mark. Close or Esc dismisses it. A new notice replaces the
+one showing. A refusal stays on the card in the yard's words.
+While the call is
 with the yard the card says "the approval is with the yard" and takes no
 second approval. When the call ends with no answer the yard may have run
 the command all the same, so the card says it did not answer and that its

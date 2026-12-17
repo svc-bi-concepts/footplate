@@ -969,7 +969,7 @@ impl Footplate {
                 Ok(given) => {
                     this.change_in(session, cx, |m| m.gave(&bead, ask, &given.given));
                     this.schedule_return_in(session, cx);
-                    this.notice_in(session, model::given_line(&given), cx);
+                    this.done_in(session, model::given_line(&given), cx);
                 }
                 Err(stopped) => {
                     if stopped.lost {
@@ -1102,7 +1102,6 @@ impl Footplate {
         shown: usize,
         cx: &mut Context<Self>,
     ) {
-        self.last_answered = Some((bead.clone(), ask));
         self.send_approve_in(self.session, bead, ask, false, shown, cx);
     }
 
@@ -1164,22 +1163,21 @@ impl Footplate {
                 *approving = None;
                 let (bead, ask) = at.clone();
                 match approved {
-                    Ok(approved) => {
-                        let line = model::approved_line(&approved);
+                    Ok(mut approved) => {
                         this.change_in(session, cx, |m| m.approved(&bead, ask, &approved));
                         this.schedule_return_in(session, cx);
                         // A pairing approval shows its QR screen in that
                         // sitting alone, instead of the notice line.
-                        match approved.pairing {
+                        match approved.pairing.take() {
                             Some(pairing) => this.show_approval_pairing_in(
                                 session,
                                 bead.clone(),
                                 ask,
                                 pairing,
-                                line,
+                                model::approved_parts(&approved),
                                 cx,
                             ),
-                            None => this.notice_in(session, line, cx),
+                            None => this.say_in(session, model::approved_parts(&approved), cx),
                         }
                     }
                     Err(err) if model::approves_elsewhere(&err) => {
@@ -1502,20 +1500,20 @@ impl Footplate {
         bead: String,
         ask: u64,
         pairing: api::AskPairing,
-        line: String,
+        notice: model::Notice,
         cx: &mut Context<Self>,
     ) {
         // A result that arrives after its yard was switched away from is
         // no longer on the screen that authorized showing its transient.
         // Keep only the ordinary approval notice with that held yard.
         if session != self.session {
-            return self.notice_in(session, line, cx);
+            return self.say_in(session, notice, cx);
         }
         let dealt = self
             .model_in(session)
             .is_some_and(|m| m.decided_detail(&bead, ask, &chrono::Utc).is_some());
         if !dealt {
-            return self.notice_in(session, line, cx);
+            return self.say_in(session, notice, cx);
         }
         if pairing
             .expires
@@ -1734,7 +1732,7 @@ impl Footplate {
                 match filed {
                     Ok(filed) => {
                         let line = model::uninvited_line(&user, &filed);
-                        this.notice_in(session, line, cx);
+                        this.done_in(session, line, cx);
                     }
                     Err(err) => {
                         let reread = model::filing_unknown(&err);
@@ -1955,7 +1953,9 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         // What ⌘Z opens again.
-        self.last_answered = Some((bead.clone(), ask));
+        if let Some(model) = self.model.as_mut() {
+            model.last_answered = Some((bead.clone(), ask));
+        }
         // A pick on a mapping ask writes by definition, and one on a card
         // with follow-ons runs their commands; words alone write nothing
         // and go straight. The follow-ons are counted as the card draws
@@ -2375,8 +2375,8 @@ impl Footplate {
     /// opens one dealt with, where it can be picked again (a newer pick
     /// replaces the older). The yard reopens no answered ask, so the card
     /// stands read-only with its options, in the Answered section.
-    pub(crate) fn answer_back(&mut self, cx: &mut Context<Self>) {
-        let Some((bead, ask)) = self.last_answered.clone() else {
+    pub(crate) fn answer_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((bead, ask)) = self.model.as_ref().and_then(|m| m.last_answered.clone()) else {
             return;
         };
         let known = self.model.as_ref().is_some_and(|m| {
@@ -2387,6 +2387,8 @@ impl Footplate {
         if !known {
             return;
         }
+        // An approval from a conversation opens its history in Decide too.
+        self.set_mode(Mode::Decisions, window, cx);
         self.decide_section = super::decide::DecideSection::Answered;
         self.change(cx, |m| {
             let mut effects = Vec::new();
@@ -4941,7 +4943,8 @@ impl Footplate {
                     .child(Kbd::label(key))
                     .child(word)
             };
-            return div()
+            return self
+                .clear_of_toast(div())
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -4997,7 +5000,7 @@ impl Footplate {
             let later_click = (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx)));
             let decline_click =
                 (!waiting).then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx)));
-            div()
+            self.clear_of_toast(div())
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -5034,7 +5037,7 @@ impl Footplate {
             // A pick, words or secret card's moves in one row with the
             // run card's: Answer filled with its key on a chip, the
             // rest outlined. Give shows no key, as before.
-            div()
+            self.clear_of_toast(div())
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -5999,17 +6002,7 @@ impl Footplate {
                         .track_scroll(&self.decision)
                         .p_4()
                         .child(body),
-                )
-                .when(!model.notice.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .px_4()
-                            .py_1()
-                            .text_sm()
-                            .text_color(palette.warn)
-                            .child(format!("! {}", model.notice)),
-                    )
-                });
+                );
         }
         // The decided card's frame: raised and bordered, as an open
         // card's. Everything the card says stands inside it.
@@ -6563,16 +6556,6 @@ impl Footplate {
                     .p_4()
                     .child(body),
             )
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// A pairing approval's sitting on its decided card: the QR screen
@@ -6871,16 +6854,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// One grant row: who holds what call, the weighty lines where the
@@ -7047,16 +7020,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// One user's row: their yard name with Remove beside it where an
@@ -7230,16 +7193,6 @@ impl Footplate {
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// The open pairing: its QR for a phone to scan, its code as text,
