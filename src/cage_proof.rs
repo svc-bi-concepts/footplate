@@ -149,6 +149,17 @@ const LINK_ROWS: &[(&str, LinkTo)] = &[
     ),
 ];
 
+/// WebView2 can discard every timer on a cancellation. Each view runs
+/// one link on the first load and one on its first restore, leaving the
+/// second restore for reading the page back.
+#[cfg(any(windows, test))]
+const LINK_PAIRS: [(&str, &str); 4] = [
+    ("scripted", "scripted-name"),
+    ("number-scripted", "data"),
+    ("handler", "handler-name"),
+    ("first", "second"),
+];
+
 /// How long the run waits after the last row, for anything late.
 const SETTLE: Duration = Duration::from_secs(5);
 
@@ -548,7 +559,13 @@ fn random() -> u64 {
 
 /// The fixture with the run's names, ports and STUN server filled in.
 fn fill(fixture: &str, listeners: &Listeners) -> Vec<u8> {
+    fill_link(fixture, listeners, "", 0)
+}
+
+fn fill_link(fixture: &str, listeners: &Listeners, link: &str, delay: u64) -> Vec<u8> {
     let mut html = fixture
+        .replace("{{LINK_CASE}}", link)
+        .replace("{{LINK_DELAY}}", &delay.to_string())
         .replace(
             ".{{NAMES}}",
             &format!("{}{}", listeners.joint, listeners.names),
@@ -559,6 +576,16 @@ fn fill(fixture: &str, listeners: &Listeners) -> Vec<u8> {
     }
     html = html.replace("{{PORT_STUN}}", &listeners.udp.0.to_string());
     html.into_bytes()
+}
+
+#[cfg(any(windows, test))]
+fn link_pages(listeners: &Listeners, first: &str, second: &str) -> [Vec<u8>; 2] {
+    // Start past Chromium's five seconds of user activation. No
+    // ExecuteScript call intervenes between the two page timers.
+    [
+        fill_link(FIXTURE, listeners, first, 5500),
+        fill_link(FIXTURE, listeners, second, 250),
+    ]
 }
 
 fn folder_names(folder: &Path, place: &str) -> Result<Vec<String>, String> {
@@ -1360,11 +1387,7 @@ mod window {
                 shot,
             };
             cx.spawn(async move |_, cx| {
-                let verdict = drive(&driven, &run, cx).await;
-                // This is a one-shot process. Do not dispatch the exit
-                // through the app after the verdict: Windows can stop
-                // servicing app updates while this task still runs.
-                std::process::exit(if verdict { 0 } else { 1 });
+                drive(&driven, &run, cx).await;
             })
             .detach();
             Proof {
@@ -1443,11 +1466,7 @@ mod window {
 
     /// The run: waits for the page, makes the person's moves, waits for the
     /// rows and anything late, then reads it all and says the verdict.
-    async fn drive(
-        web: &Rc<RefCell<Option<WebView>>>,
-        run: &ProofRun,
-        cx: &mut gpui::AsyncApp,
-    ) -> bool {
+    async fn drive(web: &Rc<RefCell<Option<WebView>>>, run: &ProofRun, cx: &mut gpui::AsyncApp) {
         let mut ready = false;
         for _ in 0..100 {
             pause(cx, Duration::from_millis(200)).await;
@@ -1459,7 +1478,7 @@ mod window {
         if !ready {
             let said = drain(web, cx);
             println!("FAIL  the page did not load ({said:?})");
-            return false;
+            std::process::exit(1);
         }
         pause(cx, Duration::from_millis(1500)).await;
         for id in ["hover", "hover-ip"] {
@@ -1468,7 +1487,16 @@ mod window {
                 pause(cx, Duration::from_millis(600)).await;
             }
         }
+        // A real click can give the page fresh activation, and a WebView2
+        // restore drops its timers. Let the page finish its own links first.
         let mut missed = Vec::new();
+        #[cfg(target_os = "macos")]
+        {
+            evaluate(web, "cageLinks()", cx).await;
+            pause(cx, Duration::from_millis(1600)).await;
+        }
+        #[cfg(windows)]
+        let pairs = script_links(web, &run.listeners, &mut missed, cx).await;
         for id in ["mouse", "number"] {
             let Some(spot) = spot(web, id, cx).await else {
                 // Go on: the counts and the rows the page still answers are
@@ -1483,12 +1511,19 @@ mod window {
             post(web, cx, spot, Move::Click);
             pause(cx, Duration::from_millis(400)).await;
         }
-        evaluate(web, "cageLinks()", cx).await;
-        pause(cx, Duration::from_millis(1600) + SETTLE).await;
+        pause(cx, SETTLE).await;
         let after_downloads = download_entries();
 
         let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();
-        let events = drain(web, cx);
+        #[cfg(windows)]
+        let mut events: Vec<_> = pairs.iter().flat_map(WebView::told).collect();
+        #[cfg(windows)]
+        for (_, event) in &events {
+            println!("script links  {event:?}");
+        }
+        #[cfg(target_os = "macos")]
+        let mut events = Vec::new();
+        events.extend(drain(web, cx));
         shoot(web, &run.shot, cx).await;
         let proxied = run.proxy.borrow().as_ref().map(proxied_now);
         let seen = Seen {
@@ -1498,7 +1533,8 @@ mod window {
                 .borrow()
                 .as_ref()
                 .expect("the page loaded")
-                .web_messages(),
+                .web_messages()
+                + pairs.iter().map(WebView::web_messages).sum::<usize>(),
             frames: None,
             asked: events
                 .iter()
@@ -1522,7 +1558,60 @@ mod window {
         };
         let verdict = verdict(&seen, &run.listeners, &run.engine);
         verdict.print();
-        verdict.pass
+        // Exit this one-shot process with all views still alive. Windows
+        // can stall after the verdict if we dispatch another app update
+        // or close the pairs' WebView2 controllers on the way out.
+        std::process::exit(if verdict.pass { 0 } else { 1 });
+    }
+
+    /// The proof's other views stay alive through SETTLE so late messages
+    /// and failures count too. Their listeners and proxy are the run's.
+    #[cfg(windows)]
+    async fn script_links(
+        web: &Rc<RefCell<Option<WebView>>>,
+        listeners: &Listeners,
+        missed: &mut Vec<String>,
+        cx: &mut gpui::AsyncApp,
+    ) -> Vec<WebView> {
+        let mut pairs = Vec::new();
+        for (first, second) in LINK_PAIRS {
+            println!("script links  {first}, {second}");
+            let view = web.borrow().as_ref().expect("the page loaded").link_pair(
+                fill(FIXTURE, listeners),
+                link_pages(listeners, first, second),
+            );
+            let view = match view {
+                Ok(view) => view,
+                Err(why) => {
+                    missed.push(format!("{first}, {second}: {why}"));
+                    continue;
+                }
+            };
+            // Even asking for readiness with ExecuteScript would give
+            // the page activation. Wait for its first Ask from outside.
+            let events = view.events();
+            for _ in 0..120 {
+                if !events.is_empty() {
+                    break;
+                }
+                pause(cx, Duration::from_millis(100)).await;
+            }
+            pause(cx, Duration::from_millis(1600)).await;
+            let pair = Rc::new(RefCell::new(Some(view)));
+            let result = evaluate(&pair, "window.cageLinkRan", cx).await;
+            // Chromium can block a data navigation before WebView2 sees
+            // it. In that case the page still holds the timer's result.
+            println!("script links  {first}, {second} ended at {result:?}");
+            if !(result.as_deref() == Some("ready")
+                || (second == "data" && result.as_deref() == Some("data")))
+            {
+                missed.push(format!("{first}, {second} did not finish ({result:?})"));
+            }
+            let view = pair.take().expect("the pair's view");
+            view.hide(true);
+            pairs.push(view);
+        }
+        pairs
     }
 
     /// The window as the screen shows it; where the screen cannot be shot
@@ -1844,6 +1933,17 @@ mod tests {
         let listeners = listeners("cage1.local");
         let html = String::from_utf8(fill(FIXTURE, &listeners)).unwrap();
         assert!(!html.contains("{{"), "a placeholder left: {html}");
+        assert!(html.contains("var link = ''"));
+        for (first, second) in LINK_PAIRS {
+            let [one, two] = link_pages(&listeners, first, second);
+            for (bytes, link, delay) in [(one, first, 5500), (two, second, 250)] {
+                let page = String::from_utf8(bytes).unwrap();
+                assert!(!page.contains("{{"));
+                assert!(page.contains(&format!("var link = '{link}'")));
+                assert!(page.contains(&format!("'{link}': function")));
+                assert!(page.contains(&format!("Number('{delay}')")));
+            }
+        }
         assert!(html.contains("stun:127.0.0.1:4343"));
         assert!(html.contains("//dns-prefetch.cage1.local"));
         let linux = String::from_utf8(fill(FIXTURE, &self::listeners("cage1.test"))).unwrap();
@@ -1886,7 +1986,16 @@ mod tests {
                 assert!(url.starts_with(&host), "{url}");
             }
         }
-        for id in ["mouse", "number", "number-scripted", "hover", "hover-ip"] {
+        for id in [
+            "mouse",
+            "number",
+            "scripted",
+            "scripted-name",
+            "number-scripted",
+            "handler",
+            "hover",
+            "hover-ip",
+        ] {
             assert!(FIXTURE.contains(&format!("id=\"{id}\"")), "{id}");
         }
         assert!(dns_gates(&[]));

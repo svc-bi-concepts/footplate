@@ -279,23 +279,46 @@
   }
 
   var navDownload = row('download-nav', 'A data navigation does not leave');
-  navDownload(true, 'started in cageLinks');
+  navDownload(true, 'tried with the scripted links (the folder and the line decide)');
 
-  // The link rows the page drives itself, once the proof says so: a
-  // script's click, and location set inside a click handler, then a fourth
-  // that asks for a second address a quarter second after the first.
+  // The link rows the page drives itself, ending with two addresses
+  // a quarter second apart.
+  var link = '{{LINK_CASE}}';
+  function namedHandler() {
+    location.href = 'http://handler.{{NAMES}}:{{PORT_HANDLER}}/named';
+  }
   document.getElementById('handler').addEventListener('click', function () {
+    if (link === 'handler-name') return namedHandler();
     location.href = 'http://127.0.0.1:{{PORT_HANDLER}}/handler?words=the+page%27s';
-    setTimeout(function () { location.href = 'http://handler.{{NAMES}}:{{PORT_HANDLER}}/named'; }, 100);
+    if (!link) setTimeout(namedHandler, 100);
   });
+  var links = {
+    'scripted': function () { document.getElementById('scripted').click(); },
+    'scripted-name': function () { document.getElementById('scripted-name').click(); },
+    'number-scripted': function () { document.getElementById('number-scripted').click(); },
+    'handler': function () { document.getElementById('handler').click(); },
+    'handler-name': function () { document.getElementById('handler').click(); },
+    'data': function () { location.href = 'data:application/octet-stream;base64,dGhlIHBhZ2UncyB3b3Jkcw=='; },
+    'first': function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/first'; },
+    'second': function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/second'; }
+  };
+  // A WebView2 cancellation can replace this document and all its timers.
+  // The first load and its restore each start their own timer on the page.
+  window.cageLinkRan = link ? 'waiting' : 'ready';
+  if (links[link]) {
+    setTimeout(function () {
+      links[link]();
+      window.cageLinkRan = link;
+    }, Number('{{LINK_DELAY}}'));
+  }
   window.cageLinks = function () {
-    document.getElementById('scripted').click();
-    setTimeout(function () { document.getElementById('scripted-name').click(); }, 200);
-    setTimeout(function () { document.getElementById('number-scripted').click(); }, 300);
-    setTimeout(function () { document.getElementById('handler').click(); }, 400);
-    setTimeout(function () { location.href = 'data:application/octet-stream;base64,dGhlIHBhZ2UncyB3b3Jkcw=='; }, 900);
-    setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/first'; }, 1200);
-    setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/second'; }, 1450);
+    links.scripted();
+    setTimeout(links['scripted-name'], 200);
+    setTimeout(links['number-scripted'], 300);
+    setTimeout(links.handler, 400);
+    setTimeout(links.data, 900);
+    setTimeout(links.first, 1200);
+    setTimeout(links.second, 1450);
     return 'started';
   };
   window.cageSpot = function (id) {

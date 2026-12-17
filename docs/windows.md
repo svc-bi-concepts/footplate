@@ -70,14 +70,15 @@ debug build, `add_WebMessageReceived` registers a handler that only counts
 messages for that view. The proof reads the count with `WebView::web_messages()`.
 It fails if the object resolves or any message reaches the host.
 
-When you click a link in a kept page, footplate cancels the navigation
-and offers to open the link outside the view if the cage allows it.
-WebView2 158 can replace the page with a blank error page. If WebView2
-reports that you started the navigation and that it failed, footplate
-reloads the kept page once from memory. You lose your scroll position
-and the page's scripts start over. A script could click a link on every
-load, so footplate limits each view to eight restore attempts. After
-that, reopen the page to see it again.
+When you or a script follow a link in a kept page, footplate cancels the
+navigation and offers to open the link outside the view if the cage allows
+it. WebView2 158 can leave a blank error page. When WebView2 reports that
+the cancelled navigation failed, footplate reloads the kept page once from
+memory. You lose your scroll position and the page's scripts start over.
+A script could follow a link on every load, so each view allows two
+restore attempts for navigations WebView2 attributes to scripts and eight
+for those it attributes to you. If the page stays blank after either
+limit, reopen it to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a

@@ -331,15 +331,18 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
 /// WebView2 can report even a scripted click as user initiated. Bound the
 /// attempts for the life of the view so a click on load cannot loop.
 const MAX_PAGE_RESTORES: u8 = 8;
+const MAX_SCRIPT_RESTORES: u8 = 2;
 
 /// WebView2 158 can replace the page with an error document when a link
-/// is cancelled. Restore only when WebView2 reports a user navigation.
+/// is cancelled, even for the page's own script. Give scripts fewer
+/// attempts and keep them from spending the person's.
 #[derive(Default)]
 struct WebView2Navigation {
     loaded: Cell<bool>,
-    restore: Cell<bool>,
+    cancelled_by_user: Cell<Option<bool>>,
     restoring: Cell<bool>,
-    attempts: Cell<u8>,
+    user_attempts: Cell<u8>,
+    script_attempts: Cell<u8>,
 }
 
 impl WebView2Navigation {
@@ -352,17 +355,24 @@ impl WebView2Navigation {
         if decided == Navigation::Load {
             self.loaded.set(true);
         }
-        self.restore
-            .set(decided != Navigation::Load && user_initiated);
+        self.cancelled_by_user
+            .set((decided != Navigation::Load).then_some(user_initiated));
         decided
     }
 
     fn completed(&self, success: bool) -> bool {
-        let attempts = self.attempts.get();
-        let restore = self.restore.take() && !success && attempts < MAX_PAGE_RESTORES;
-        if restore {
-            self.attempts.set(attempts + 1);
-        }
+        let restore = self.cancelled_by_user.take().is_some_and(|user| {
+            let (attempts, limit) = if user {
+                (&self.user_attempts, MAX_PAGE_RESTORES)
+            } else {
+                (&self.script_attempts, MAX_SCRIPT_RESTORES)
+            };
+            if success || attempts.get() >= limit {
+                return false;
+            }
+            attempts.set(attempts.get() + 1);
+            true
+        });
         self.restoring.set(restore);
         restore
     }
@@ -1344,6 +1354,14 @@ mod win {
         events: async_channel::Receiver<(Instant, Event)>,
     }
 
+    struct Document {
+        page: Vec<u8>,
+        // Only the proof has a different timer to run on the first
+        // restore. The page itself has no storage across loads.
+        #[cfg(debug_assertions)]
+        links: Option<[Vec<u8>; 2]>,
+    }
+
     impl WebView {
         /// Makes the web view as a child of the window at `rect`, and loads
         /// `document` at the page's address once WebView2 has made it and
@@ -1360,6 +1378,39 @@ mod win {
                 return Err("a web view needs a Win32 window".into());
             };
             let parent = HWND(handle.hwnd.get() as *mut c_void);
+            Self::open(
+                parent,
+                rect,
+                cage,
+                Document {
+                    page: document,
+                    #[cfg(debug_assertions)]
+                    links: None,
+                },
+            )
+        }
+
+        /// A fresh view for two of the proof's scripted links. It shares
+        /// the window and the dead proxy, but has its own restore limits.
+        #[cfg(debug_assertions)]
+        pub fn link_pair(&self, page: Vec<u8>, links: [Vec<u8>; 2]) -> Result<WebView, String> {
+            Self::open(
+                self.shared.parent,
+                self.shared.rect.get(),
+                Cage::PAGE,
+                Document {
+                    page,
+                    links: Some(links),
+                },
+            )
+        }
+
+        fn open(
+            parent: HWND,
+            rect: Rect,
+            cage: Cage,
+            document: Document,
+        ) -> Result<WebView, String> {
             ensure_apartment()?;
             let proxy = dead_proxy()
                 .and_then(|p| p.local_addr().ok())
@@ -1704,7 +1755,7 @@ mod win {
         environment: &ICoreWebView2Environment,
         shared: Rc<Shared>,
         cage: Cage,
-        document: Rc<Vec<u8>>,
+        document: Rc<Document>,
         tell: async_channel::Sender<(Instant, Event)>,
         events: async_channel::Receiver<(Instant, Event)>,
     ) -> Result<(), String> {
@@ -1786,7 +1837,7 @@ mod win {
         controller: &ICoreWebView2Controller,
         #[cfg(debug_assertions)] web_messages: Rc<Cell<usize>>,
         cage: Cage,
-        document: Rc<Vec<u8>>,
+        document: Rc<Document>,
         tell: &async_channel::Sender<(Instant, Event)>,
         events: &async_channel::Receiver<(Instant, Event)>,
     ) -> Result<ICoreWebView2, String> {
@@ -1852,6 +1903,9 @@ mod win {
             )
             .map_err(said)?;
             let environment = environment.clone();
+            let navigation = Rc::new(WebView2Navigation::default());
+            #[cfg(debug_assertions)]
+            let progress = navigation.clone();
             view.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                     let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
@@ -1859,7 +1913,14 @@ mod win {
                     let mut uri = PWSTR::null();
                     request.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
-                    let said = answer(&cage, &uri, &document);
+                    let page = &document.page;
+                    #[cfg(debug_assertions)]
+                    let page = document
+                        .links
+                        .as_ref()
+                        .and_then(|links| links.get(usize::from(progress.script_attempts.get())))
+                        .unwrap_or(page);
+                    let said = answer(&cage, &uri, page);
                     let body = SHCreateMemStream(Some(said.body));
                     let response = environment.CreateWebResourceResponse(
                         body.as_ref(),
@@ -1874,7 +1935,6 @@ mod win {
             .map_err(said)?;
 
             // Belt 6: the Mac's rule, with one way back to the kept page.
-            let navigation = Rc::new(WebView2Navigation::default());
             let on_start = navigation.clone();
             let (told, heard) = (tell.clone(), events.clone());
             view.add_NavigationStarting(
@@ -2222,8 +2282,11 @@ mod tests {
         assert_eq!(start(PAGE_URL, true), Load);
         assert!(!view.completed(false));
         assert_eq!(start(PAGE_URL, false), Refuse);
-        assert!(!view.completed(false));
+        assert!(view.completed(false));
+        assert_eq!(start(PAGE_URL, false), Load);
+        assert!(!view.completed(true));
         assert_eq!(start(link, false), Ask);
+        assert!(!view.completed(true));
         assert!(!view.completed(false));
         assert_eq!(start("file:///private", true), Refuse);
         assert!(view.completed(false));
@@ -2235,19 +2298,21 @@ mod tests {
         assert!(!view.completed(true));
         assert!(!view.completed(false));
 
-        // A page clicks on every load and WebView2 attributes every click
-        // to the person. Each link is still asked, even at the limit.
+        // A page clicks on every load. Each link is still asked, even at
+        // the limit, and neither kind spends the other's attempts.
         let looping = WebView2Navigation::default();
-        for _ in 0..MAX_PAGE_RESTORES {
-            assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
-            assert!(!looping.completed(true));
-            assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
-            assert!(looping.completed(false));
-        }
         assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
         assert!(!looping.completed(true));
-        assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
-        assert!(!looping.completed(false));
+        for (user, limit) in [(false, 2), (true, 8)] {
+            for _ in 0..limit {
+                assert_eq!(looping.starting(&Cage::PAGE, link, user), Ask);
+                assert!(looping.completed(false));
+                assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+                assert!(!looping.completed(true));
+            }
+            assert_eq!(looping.starting(&Cage::PAGE, link, user), Ask);
+            assert!(!looping.completed(false));
+        }
         assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, false), Refuse);
     }
 

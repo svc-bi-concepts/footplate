@@ -890,6 +890,16 @@ mDNS group, as it always has. A link the run cannot press (the page gone
 from under it) fails by name too, and the run goes on. A debug build's
 WebView2 view logs each navigation it decides and how it completed.
 
+Cancelling a link can cost WebView2 the whole document, including the
+page's timers. The Windows proof runs the scripted links in pairs before
+the real clicks. Each pair has a fresh view with the usual two script
+restores. The proof fills the first timer in the initial page and the next
+in its first restore. The second restore has no link timer. Both addresses
+of the timed swap run in the same view. The proof reads the result only
+after the timers have run, since even a read through `ExecuteScript` can
+make WebView2 attribute a click to the person. Every view contributes to
+the same counts.
+
 On Linux the page is painted by the system's WPE WebKit (`src/wpe.rs`), and a
 build is named by the hash of the files that carry the cage, which
 `PROVED_WPE` lists with the packages they came from. A new WPE WebKit,
