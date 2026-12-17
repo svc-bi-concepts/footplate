@@ -18,6 +18,7 @@
 //! itself sits behind `cfg(target_os = "macos")` and names no gpui type, so
 //! that a change of gpui's element API breaks its caller and not this file.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// The one address the scheme answers with the page.
@@ -324,6 +325,46 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
             y: parent_height - rect.y - rect.height,
             ..rect
         },
+    }
+}
+
+/// WebView2 can report even a scripted click as user initiated. Bound the
+/// attempts for the life of the view so a click on load cannot loop.
+const MAX_PAGE_RESTORES: u8 = 8;
+
+/// WebView2 158 can replace the page with an error document when a link
+/// is cancelled. Restore only when WebView2 reports a user navigation.
+#[derive(Default)]
+struct WebView2Navigation {
+    loaded: Cell<bool>,
+    restore: Cell<bool>,
+    restoring: Cell<bool>,
+    attempts: Cell<u8>,
+}
+
+impl WebView2Navigation {
+    fn starting(&self, cage: &Cage, url: &str, user_initiated: bool) -> Navigation {
+        let decided = if url == PAGE_URL && self.restoring.take() {
+            Navigation::Load
+        } else {
+            (cage.navigation)(url, !self.loaded.get())
+        };
+        if decided == Navigation::Load {
+            self.loaded.set(true);
+        }
+        self.restore
+            .set(decided != Navigation::Load && user_initiated);
+        decided
+    }
+
+    fn completed(&self, success: bool) -> bool {
+        let attempts = self.attempts.get();
+        let restore = self.restore.take() && !success && attempts < MAX_PAGE_RESTORES;
+        if restore {
+            self.attempts.set(attempts + 1);
+        }
+        self.restoring.set(restore);
+        restore
     }
 }
 
@@ -1079,8 +1120,9 @@ mod win {
         BrowserProcessExitedEventHandler, CoreWebView2CustomSchemeRegistration,
         CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
         CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
-        LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
-        NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+        LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+        NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+        PermissionRequestedEventHandler, ProcessFailedEventHandler,
         ScreenCaptureStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr,
     };
     use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
@@ -1092,8 +1134,9 @@ mod win {
     use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 
     use super::{
-        Cage, Event, Navigation, PAGE_URL, Rect, SCHEME, answer, browser_arguments, header_block,
-        pixels, reason, send_event, stale_folders, user_data_folder, user_data_root,
+        Cage, Event, Navigation, PAGE_URL, Rect, SCHEME, WebView2Navigation, answer,
+        browser_arguments, header_block, pixels, reason, send_event, stale_folders,
+        user_data_folder, user_data_root,
     };
 
     /// WebView2 uses the UI thread's STA and message pump. Keep one COM
@@ -1703,7 +1746,7 @@ mod win {
                         *shared.controller.borrow_mut() = Some(controller);
                         *shared.view.borrow_mut() = Some(view.clone());
                         shared.place();
-                        // The one load, once the cage stands.
+                        // The first load, once the cage stands.
                         // SAFETY: the view's call, on its thread.
                         if let Err(err) = unsafe { view.Navigate(&HSTRING::from(PAGE_URL)) } {
                             send_event(&tell, &events, Event::Failed(err.message().to_string()));
@@ -1805,9 +1848,9 @@ mod win {
             )
             .map_err(said)?;
 
-            // Belt 6: the navigation rule, as the Mac's delegate has it.
-            let loaded = Rc::new(Cell::new(false));
-            let navigation = cage.navigation;
+            // Belt 6: the Mac's rule, with one way back to the kept page.
+            let navigation = Rc::new(WebView2Navigation::default());
+            let on_start = navigation.clone();
             let (told, heard) = (tell.clone(), events.clone());
             view.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
@@ -1815,20 +1858,17 @@ mod win {
                     let mut uri = PWSTR::null();
                     args.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
-                    let decided = navigation(&uri, !loaded.get());
-                    // What the proof reads where a page went somewhere
-                    // the rule did not send it.
-                    #[cfg(debug_assertions)]
                     let user_initiated = {
                         let mut value = windows::core::BOOL::default();
                         args.IsUserInitiated(&mut value).is_ok() && value.as_bool()
                     };
+                    let decided = on_start.starting(&cage, &uri, user_initiated);
                     #[cfg(debug_assertions)]
                     say(&format!(
                         "WebView2 navigation {decided:?}, user initiated {user_initiated}"
                     ));
                     match decided {
-                        Navigation::Load => loaded.set(true),
+                        Navigation::Load => {}
                         Navigation::Ask => {
                             send_event(&told, &heard, Event::Asked(uri));
                             args.SetCancel(true)?;
@@ -1840,21 +1880,27 @@ mod win {
                 &mut token,
             )
             .map_err(said)?;
-            #[cfg(debug_assertions)]
             view.add_NavigationCompleted(
-                &webview2_com::NavigationCompletedEventHandler::create(Box::new(|_, args| {
-                    if let Some(args) = args {
-                        let (mut ok, mut status) = (
-                            windows::core::BOOL::default(),
-                            webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS::default(),
-                        );
-                        args.IsSuccess(&mut ok)?;
-                        args.WebErrorStatus(&mut status)?;
+                &NavigationCompletedEventHandler::create(Box::new(move |view, args| {
+                    let view = view.ok_or(windows::core::Error::from(E_POINTER))?;
+                    let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
+                    let mut ok = windows::core::BOOL::default();
+                    args.IsSuccess(&mut ok)?;
+                    #[cfg(debug_assertions)]
+                    {
+                        let mut status = Default::default();
+                        let _ = args.WebErrorStatus(&mut status);
                         say(&format!(
                             "WebView2 navigation completed: success {}, status {}",
                             ok.as_bool(),
                             status.0
                         ));
+                    }
+                    if navigation.completed(ok.as_bool())
+                        && let Err(err) = view.Navigate(&HSTRING::from(PAGE_URL))
+                    {
+                        navigation.restoring.set(false);
+                        return Err(err);
                     }
                     Ok(())
                 })),
@@ -2139,6 +2185,45 @@ mod tests {
             assert_eq!(navigation(url, first), want, "{url} first={first}");
             assert_eq!((Cage::PAGE.navigation)(url, first), want, "{url}");
         }
+
+        let view = WebView2Navigation::default();
+        let start = |url, user| view.starting(&Cage::PAGE, url, user);
+        let link = "https://example.com/";
+        assert_eq!(start(PAGE_URL, true), Load);
+        assert!(!view.completed(true));
+        assert_eq!(start(link, true), Ask);
+        assert!(view.completed(false));
+        // WebView2 can report even the host's Navigate as user initiated.
+        assert_eq!(start(PAGE_URL, true), Load);
+        assert!(!view.completed(false));
+        assert_eq!(start(PAGE_URL, false), Refuse);
+        assert!(!view.completed(false));
+        assert_eq!(start(link, false), Ask);
+        assert!(!view.completed(false));
+        assert_eq!(start("file:///private", true), Refuse);
+        assert!(view.completed(false));
+        // The exception cannot load a link, even while the restore is due.
+        assert_eq!(start(link, false), Ask);
+        assert_eq!(start(PAGE_URL, false), Load);
+        assert!(!view.completed(true));
+        assert_eq!(start(link, true), Ask);
+        assert!(!view.completed(true));
+        assert!(!view.completed(false));
+
+        // A page clicks on every load and WebView2 attributes every click
+        // to the person. Each link is still asked, even at the limit.
+        let looping = WebView2Navigation::default();
+        for _ in 0..MAX_PAGE_RESTORES {
+            assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+            assert!(!looping.completed(true));
+            assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
+            assert!(looping.completed(false));
+        }
+        assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+        assert!(!looping.completed(true));
+        assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
+        assert!(!looping.completed(false));
+        assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, false), Refuse);
     }
 
     #[test]

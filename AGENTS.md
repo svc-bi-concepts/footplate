@@ -1160,7 +1160,10 @@ Platform surface:
   of its own, `yardr-page` registered as a scheme and every request answered
   by `answer` through `WebResourceRequested`, web messages, host objects,
   dev tools, menus, accelerators, autofill and reputation checks off,
-  `NavigationStarting` by the navigation rule, frames' navigations, new
+  `NavigationStarting` by the navigation rule (`WebView2Navigation` lets
+  `NavigationCompleted` restore `PAGE_URL` once after a cancelled user
+  navigation fails, up to `MAX_PAGE_RESTORES` times per view, since WebView2
+  158 can leave a blank page), frames' navigations, new
   windows, downloads, external schemes and screen capture refused,
   permissions denied, the dead proxy one loopback port for the process;
   `this_runtime` reads the runtime's version (None where there is none).
