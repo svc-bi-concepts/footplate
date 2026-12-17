@@ -697,10 +697,7 @@ pub(crate) fn window_row<Tz: TimeZone>(window: &LimitWindow, now: &DateTime<Tz>)
 where
     Tz::Offset: Display,
 {
-    let label = match window.model.is_empty() {
-        true => window.label.clone(),
-        false => format!("{} {}", window.label, window.model),
-    };
+    let label = with_model(&window.label, &window.model);
     let reset = when(&window.resets_at, now);
     let used_up = model::window_used_up(window, &now.with_timezone(&Utc));
     let reset = match (used_up, reset.is_empty()) {
@@ -715,6 +712,25 @@ where
             .map(|target| target.round().clamp(0., 100.) as u32),
         used_up,
         reset,
+    }
+}
+
+/// A window's label with the one model it counts for after it, where the
+/// label does not already end with that model as a word of its own: the
+/// yard may name it in the label ("Weekly Fable") as well as in `model`,
+/// and the caption names it once.
+fn with_model(label: &str, model: &str) -> String {
+    let (label, model) = (label.trim(), model.trim());
+    let named = label.len() >= model.len()
+        && label.is_char_boundary(label.len() - model.len())
+        && label[label.len() - model.len()..].eq_ignore_ascii_case(model)
+        && label[..label.len() - model.len()]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+    match model.is_empty() || named {
+        true => label.to_string(),
+        false => format!("{label} {model}"),
     }
 }
 
@@ -1379,6 +1395,26 @@ pub(crate) fn band_lamp(red: bool, off: bool) -> Lamp {
     }
 }
 
+/// How much faster than the red words beside it a band's plan gives up its
+/// room: gpui shares a line's shortfall by each item's width times this, so
+/// at a thousand the cause keeps its words until the plan is all but gone.
+const PLAN_SHRINK: f32 = 1000.;
+
+/// The words under the pointer on a band's name: the name, its plan whole
+/// where it has one (the line under the name may cut it), then the whole
+/// cause, or else when the yard last told of it.
+fn name_tip(head: &str, plan: Option<&str>, cause: Option<&str>, told: &str) -> String {
+    let head = match plan {
+        Some(plan) => format!("{head} \u{b7} plan {plan}"),
+        None => head.to_string(),
+    };
+    match (cause, told.is_empty()) {
+        (Some(cause), _) => format!("{head}: {cause}"),
+        (None, false) => format!("{head}, {told}"),
+        (None, true) => head,
+    }
+}
+
 /// A band's name cell: the provider's name in the code face, and under it
 /// its plan, with `over pace` in red where a window is, or the cause in red
 /// where something needs the person (the whole of it under the pointer),
@@ -1414,10 +1450,16 @@ where
     let plan = row.plan();
     if let Some(plan) = plan {
         let selector = named("plan");
+        // Cut with an ellipsis where the cell is too narrow for it, and
+        // first: the red words beside it are what the person must read, so
+        // the plan gives up its room long before they give up theirs.
         under = under.child(
             div()
-                .flex_none()
                 .debug_selector(move || selector.clone())
+                .min_w_0()
+                .flex_shrink(PLAN_SHRINK)
+                .truncate()
+                .overflow_hidden()
                 .child(plan.to_string()),
         );
     }
@@ -1444,11 +1486,7 @@ where
         );
     }
     let told = row.told(now);
-    let tip = match (&cause, told.is_empty()) {
-        (Some(cause), _) => format!("{head}: {cause}"),
-        (None, false) => format!("{head}, {told}"),
-        (None, true) => head.clone(),
-    };
+    let tip = name_tip(&head, plan, cause.as_deref(), &told);
     let selector = named("name");
     div()
         .id(SharedString::from(selector.clone()))
@@ -3533,13 +3571,44 @@ mod tests {
         );
     }
 
+    /// The words under the pointer on a band's name hold its plan whole,
+    /// which the line under the name may cut, before the cause or when the
+    /// yard last told of it.
+    #[test]
+    fn a_band_s_name_says_its_plan_whole_under_the_pointer() {
+        let plan = Some("max/default_claude_max_20x");
+        assert_eq!(
+            [
+                name_tip("Anthropic", plan, None, ""),
+                name_tip("Anthropic", plan, None, "as of 4m ago"),
+                name_tip(
+                    "Anthropic",
+                    plan,
+                    Some("Claude Code is signed out"),
+                    "as of 4m ago"
+                ),
+                name_tip("Anthropic", None, None, "as of 4m ago"),
+                name_tip("Anthropic", None, Some("Claude Code is signed out"), ""),
+                name_tip("Anthropic", None, None, ""),
+            ],
+            [
+                "Anthropic \u{b7} plan max/default_claude_max_20x",
+                "Anthropic \u{b7} plan max/default_claude_max_20x, as of 4m ago",
+                "Anthropic \u{b7} plan max/default_claude_max_20x: Claude Code is signed out",
+                "Anthropic, as of 4m ago",
+                "Anthropic: Claude Code is signed out",
+                "Anthropic",
+            ]
+        );
+    }
+
     /// A window says its label, the one model it counts for where it counts
-    /// for one, how far it is used (the provider's percent, or what it has
-    /// used of its limit, which fills its bar) and when it resets, in today's
-    /// time of day or after its day as Decide heads a day; used up and the
-    /// reset ahead, it says so and until when, with its bar full. What the
-    /// provider leaves out is left out, and a window never says 100 until it
-    /// is used up.
+    /// for one and the label does not name it already, how far it is used
+    /// (the provider's percent, or what it has used of its limit, which
+    /// fills its bar) and when it resets, in today's time of day or after its
+    /// day as Decide heads a day; used up and the reset ahead, it says so and
+    /// until when, with its bar full. What the provider leaves out is left
+    /// out, and a window never says 100 until it is used up.
     #[test]
     fn a_window_says_how_far_it_is_used_and_when_it_resets_or_that_it_is_used_up_until_then() {
         let now = noon();
@@ -3575,6 +3644,24 @@ mod tests {
                     model: "Fable".into(),
                     ..counted(38., 100.)
                 },
+                // A label that names the model already names it once, by
+                // a word of its own, case aside; one that only begins with
+                // it is another word.
+                LimitWindow {
+                    label: "Weekly Fable".into(),
+                    model: "Fable".into(),
+                    ..counted(38., 100.)
+                },
+                LimitWindow {
+                    label: "weekly fable ".into(),
+                    model: " Fable".into(),
+                    ..counted(38., 100.)
+                },
+                LimitWindow {
+                    label: "Weekly Fablex".into(),
+                    model: "Fable".into(),
+                    ..counted(38., 100.)
+                },
                 counted(38., 50.),
                 // A day further off, by its day and month, never `12-04`.
                 window("weekly", Some(61.), later),
@@ -3600,6 +3687,9 @@ mod tests {
             [
                 row("5h", "46%", "14:30"),
                 row("weekly Fable", "38%", "9 Oct 09:30"),
+                row("Weekly Fable", "38%", "9 Oct 09:30"),
+                row("weekly fable", "38%", "9 Oct 09:30"),
+                row("Weekly Fablex Fable", "38%", "9 Oct 09:30"),
                 row("weekly", "76%", "9 Oct 09:30"),
                 row("weekly", "61%", "4 Dec 01:27"),
                 row("5h", "used up", "until 14:30"),

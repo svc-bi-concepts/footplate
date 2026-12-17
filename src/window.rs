@@ -25864,6 +25864,72 @@ yardr.dev
             reach <= line.right() && !line.intersects(&harness),
             "the limits line runs out of its cell to {reach:?}: {line:?}, {harness:?}"
         );
+
+        // A plan longer than the name's cell, at the window's floor: it is
+        // cut inside the cell (footplate-2bty: it ran under the first
+        // window), and where the red cause shares its line the plan gives
+        // way first. The tooltip holds it whole (`name_tip`'s test).
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Providers",
+            &providers_answer("codex app-server: not logged in"),
+        );
+        let mut claude = claude_limits(46);
+        claude["plan"] = json!("max/default_claude_max_20x");
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([
+                    claude,
+                    {"source": "aiquokka", "provider": "codex", "login": "ambient",
+                     "at": in_minutes(-2), "plan": "pro/default_codex_pro_seat_monthly",
+                     "windows": [], "unknown": ""}]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers cause OpenAI"));
+        // At the usual size the name's cell is its frame's width, and at
+        // the floor it takes what the line leaves.
+        for (width, height) in [(960., 640.), (WINDOW_MIN, 800.)] {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            for head in ["Anthropic", "OpenAI"] {
+                let (name, plan, band) = (
+                    bounds_now(cx, &format!("providers name {head}")),
+                    bounds_now(cx, &format!("providers plan {head}")),
+                    bounds_now(cx, &format!("providers block {head}")),
+                );
+                assert!(
+                    name.left() <= plan.left()
+                        && plan.right() <= name.right()
+                        && name.right() <= band.right(),
+                    "{head}'s plan runs out of its name's cell at {width}: {plan:?} {name:?}"
+                );
+            }
+            let (plan, first) = (
+                bounds_now(cx, "providers plan Anthropic"),
+                bounds_now(cx, "providers window claude 0 0"),
+            );
+            assert!(
+                plan.right() <= first.left() || plan.bottom() <= first.top(),
+                "the plan runs under the first window at {width}: {plan:?} {first:?}"
+            );
+            let (plan, cause) = (
+                bounds_now(cx, "providers plan OpenAI"),
+                bounds_now(cx, "providers cause OpenAI"),
+            );
+            assert!(
+                plan.right() <= cause.left() && cause.size.width > plan.size.width,
+                "the plan took the cause's room at {width}: {plan:?} {cause:?}"
+            );
+        }
     }
 
     /// Each cause of needing the person raises the rail's dot, the

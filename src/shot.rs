@@ -874,10 +874,12 @@ fn provider_status_shot(state: &str) -> String {
     json!({"result": {
         "limits": [
             {"source": "aiquokka", "provider": "claude", "login": "ambient",
-             "at": at(-4), "plan": "Max",
+             // As this yard's source names them: a plan longer than the
+             // name's cell, and a window whose label names its model too.
+             "at": at(-4), "plan": "max/default_claude_max_20x",
              "windows": [
                 window("weekly", 61, 57, 60 * 52),
-                {"label": "weekly", "model": "Fable", "used": 38, "limit": 100,
+                {"label": "Weekly Fable", "model": "Fable", "used": 38, "limit": 100,
                  "target_percent": 57, "resets_at": at(60 * 52)}],
              "unknown": ""},
             {"source": "aiquokka", "provider": "codex", "login": "ambient",
