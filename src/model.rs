@@ -27331,13 +27331,15 @@ mod tests {
         };
         let providers = || Providers {
             kinds: vec![
-                // In use and listed: nothing to do.
+                // The yard kept the last list when the next read failed.
+                // It still has models to offer, so nothing needs the person.
                 ProviderKind {
                     models: vec!["opus".into()],
+                    models_earlier: "claude list timed out".into(),
                     ..kind("claude", true, "")
                 },
                 // In use and its agent said why it lists none: the person's.
-                kind("codex", true, "codex: not signed in"),
+                kind("codex", true, "codex list timed out"),
                 // Not in use says so in the same field, and is nobody's.
                 kind("grok", false, "not in use"),
             ],
@@ -27375,15 +27377,12 @@ mod tests {
         m.providers_read(1, providers());
         assert!(!m.providers_asking());
         assert_eq!(m.providers().unwrap().kinds.len(), 3);
-        let needing: Vec<&str> = m
-            .providers_needing(&now)
-            .into_iter()
-            .filter_map(|need| match need {
-                Need::ModelsUnknown(kind) => Some(kind.kind.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(needing, ["codex"]);
+        let needing = m.providers_needing(&now);
+        let [Need::ModelsUnknown(kind)] = needing.as_slice() else {
+            panic!("only the kind without a list needs the person: {needing:?}");
+        };
+        assert_eq!(kind.kind, "codex");
+        assert_eq!(kind.models_unknown, "codex list timed out");
 
         // An answer of an older ask than the newest says nothing, and the
         // newest is still out until its own comes.

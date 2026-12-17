@@ -25914,7 +25914,7 @@ yardr.dev
     ) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        yard.answer("Providers", &providers_answer("list timed out"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
@@ -26026,13 +26026,13 @@ yardr.dev
 
         // The head's count pills (the frame's H1): a lamp and a number for
         // each state, green, red, hollow, in that order at the head's right,
-        // adding up to the bands: Anthropic's is green, OpenAI's red, since
-        // Codex lists no models, and none is off.
+        // adding up to the bands: Anthropic's is green, OpenAI's an accent
+        // ring since Codex lists no models.
         let (title, green, red, hollow) = (
             bounds_of(cx, "agents head"),
             bounds_of(cx, "providers pill on 1"),
-            bounds_of(cx, "providers pill red 1"),
-            bounds_of(cx, "providers pill off 0"),
+            bounds_of(cx, "providers pill red 0"),
+            bounds_of(cx, "providers pill off 1"),
         );
         assert!(
             title.right() <= green.left()
@@ -26055,6 +26055,19 @@ yardr.dev
         assert!(!drawn(cx, "providers block xAI"));
         assert!(drawn(cx, "providers cause OpenAI"));
         assert!(!drawn(cx, "providers cause Anthropic"));
+        assert_eq!(
+            measured_text("providers cause OpenAI").0,
+            "Codex lists no models: list timed out"
+        );
+        let ink = palette(cx);
+        view.read_with(cx, |v, _| {
+            let needs = v
+                .model
+                .as_ref()
+                .unwrap()
+                .providers_needing(&chrono::Utc::now());
+            assert_eq!(providers::cause_color(needs.first(), ink), ink.text_accent);
+        });
         // Each band names its harnesses under "Harness", the models behind
         // the pointer, and counts its groups after them. opencode reaches
         // both.
@@ -26369,7 +26382,7 @@ yardr.dev
                      "windows": [], "unknown": ""}]),
                 status_kinds(),
                 json!([]),
-                json!([]),
+                json!([{"kind": "codex", "at": in_minutes(-120), "crew": "", "group": "workers"}]),
             ),
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
@@ -26440,7 +26453,7 @@ yardr.dev
     ) {
         // One yard for each cause, as the yard of `providers_answer` is,
         // with the status it answers; the selector of the words that say it,
-        // and how many things need the person.
+        // and how many bands stand red.
         let signed_out = |kind: &str| {
             status_answer(
                 json!([]),
@@ -26463,6 +26476,7 @@ yardr.dev
                 providers_answer(""),
                 signed_out("codex"),
                 "providers cause OpenAI",
+                1,
             ),
             // Its agent lists none either: the sign-in is why, and it is
             // one thing.
@@ -26470,18 +26484,26 @@ yardr.dev
                 providers_answer("codex: not signed in"),
                 signed_out("codex"),
                 "providers cause OpenAI",
+                1,
             ),
-            (providers_answer(""), used_up(), "providers cause Anthropic"),
-            // The kind's agent lists no models: as it was.
             (
-                providers_answer("codex: not signed in"),
+                providers_answer(""),
+                used_up(),
+                "providers cause Anthropic",
+                1,
+            ),
+            // A lister failure alone raises the dots but no red lamp.
+            (
+                providers_answer("list timed out"),
                 status_answer(
-                    json!([claude_limits(46)]),
+                    json!([claude_limits(46), {"source": "aiquokka", "provider": "codex",
+                        "login": "ambient", "plan": "Pro", "windows": [], "unknown": ""}]),
                     status_kinds(),
                     json!([]),
                     json!([]),
                 ),
                 "providers cause OpenAI",
+                0,
             ),
             // A kind the yard's read of its providers does not have: a row
             // of its own, named by its word.
@@ -26489,9 +26511,10 @@ yardr.dev
                 providers_answer(""),
                 signed_out("kimi"),
                 "providers need signed out kimi",
+                1,
             ),
         ];
-        for (providers, status, row) in causes {
+        for (providers, status, row, red) in causes {
             let yard = Yard::start();
             a_yard_of_jo(&yard);
             yard.answer("Providers", &providers);
@@ -26508,8 +26531,13 @@ yardr.dev
             click_on(cx, "agents tile");
             wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
             assert!(drawn(cx, "agents entry dot"), "{row}");
-            assert!(drawn(cx, "providers pill red 1"), "{row}");
+            assert!(drawn(cx, &format!("providers pill red {red}")), "{row}");
             assert!(drawn(cx, row), "{row}");
+            if red == 0 {
+                let plan = bounds_of(cx, "providers plan OpenAI");
+                let warning = bounds_of(cx, row);
+                assert!(plan.size.width > px(0.) && plan.bottom() <= warning.top());
+            }
             // A band of its own stands after the providers' (no list of
             // needs above the bands).
             if row.starts_with("providers need ") {

@@ -380,6 +380,8 @@ pub const STATES: &[&str] = &[
     "agents-routing-edit-pick",
     "agents-routing-delete",
     "agents-windows",
+    "agents-models-unknown",
+    "agents-models-earlier",
     "agents-needs",
     "agents-ledger",
     "agents-fresh",
@@ -563,15 +565,44 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
+/// Pose the pointer on the first row's name or harness once the window
+/// has drawn it. This opens the real tooltip even with the system pointer
+/// parked outside the window by the shot script.
+pub(crate) fn model_tip(cell: gpui::Div, head: &str, state: &str) -> gpui::Div {
+    if head != "Anthropic" || std::env::var("FOOTPLATE_SHOT").as_deref() != Ok(state) {
+        return cell;
+    }
+    cell.on_children_prepainted(|bounds, window, _| {
+        let Some(last) = bounds.last() else { return };
+        let position = gpui::point(last.center().x, last.bottom() - gpui::px(1.));
+        if window.is_window_active() && window.mouse_position() != position {
+            window.on_next_frame(move |window, cx| {
+                let event = gpui::MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx);
+            });
+        }
+    })
+}
+
 /// What the yard answers `Providers` in the Agents shots, as this yard runs
 /// them: Claude Code by six groups and three crew members, Codex by two
 /// groups and a crew member, Copilot, Kimi and Muse Code by two groups each,
 /// every use naming the provider it burns, with the makers of those words;
-/// every running kind can show its steps, and Grok can be brought in. Every
-/// kind's agent lists its models, and the rest are words of a kind the yard
-/// does not run. The longest group name is the yard's own, which the Name
+/// every running kind can show its steps, and Grok can be brought in. Claude
+/// Code's list times out in the two model shots, once with no earlier list
+/// and once with one. The longest group name is the yard's own, which the Name
 /// column holds.
-fn providers_shot() -> String {
+fn providers_shot(state: &str) -> String {
+    let timeout = "list timed out after 20s";
+    let listed = json!(["fable", "opus", "sonnet"]);
+    let (models, unknown, earlier) = match state {
+        "agents-models-unknown" => (json!([]), timeout, ""),
+        "agents-models-earlier" => (listed, "", timeout),
+        _ => (listed, "", ""),
+    };
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
@@ -592,7 +623,7 @@ fn providers_shot() -> String {
             used("yardmaster", "opus", "claude"),
             used("signalman", "sonnet", "claude"),
             used("shaper", "opus", "claude")],
-         "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+         "models": models, "models_unknown": unknown, "models_earlier": earlier},
         {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
          "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT",
          "groups": [
@@ -861,12 +892,13 @@ fn provider_status_ledger_shot() -> String {
 /// times from now: the plans and usage windows the daemon told of Anthropic,
 /// OpenAI and GitHub, each window with its target, Moonshot's answer that
 /// failed, no source that reads Muse Code's, and the five groups the person
-/// paused. Every state but `providers-windows`, where nothing needs the
-/// person, has the yard say Claude Code's sign-in was lost in crew shaper's
-/// session and Codex's 5h window used up.
+/// paused. The windows and model shots leave both logins and their
+/// limits clear of needs. The model shots keep Claude under pace too,
+/// so the lamp shows the model read alone.
 fn provider_status_shot(state: &str) -> String {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
-    let needs = state != "agents-windows";
+    let models = state.starts_with("agents-models-");
+    let needs = state != "agents-windows" && !models;
     let none = "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)";
     let unmapped =
         |kind: &str| json!({"kind": kind, "source": "", "provider": "", "unknown": none});
@@ -884,7 +916,7 @@ fn provider_status_shot(state: &str) -> String {
              // name's cell, and a window whose label names its model too.
              "at": at(-4), "plan": "max/default_claude_max_20x",
              "windows": [
-                window("weekly", 61, 57, 60 * 52),
+                window("weekly", if models { 41 } else { 61 }, 57, 60 * 52),
                 {"label": "Weekly Fable", "model": "Fable", "used": 38, "limit": 100,
                  "target_percent": 57, "resets_at": at(60 * 52)}],
              "unknown": ""},
@@ -1513,6 +1545,8 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-routing-edit-pick"
             | "agents-routing-delete"
             | "agents-windows"
+            | "agents-models-unknown"
+            | "agents-models-earlier"
             | "agents-needs"
             | "agents-ledger"
             | "agents-fresh"
@@ -2808,6 +2842,8 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-routing-edit-pick"
         | "agents-routing-delete"
         | "agents-windows"
+        | "agents-models-unknown"
+        | "agents-models-earlier"
         | "agents-needs"
         | "agents-ledger"
         | "agents-fresh"
@@ -2903,8 +2939,8 @@ fn populate(yard: &Yard, state: &str) {
             // shows the pane before the status is read, the status of their
             // providers: a lost sign-in and a used-up window, which put the
             // dot on the rail's item and the view's first entry, and the five
-            // groups paused (`agents-windows` has neither of the first two,
-            // so that nothing needs the person). The three entries' own shots
+            // groups paused (the windows and model shots have neither of
+            // the first two). The three entries' own shots
             // read the yard's groups and routes as well, and the fresh yard
             // has none of either.
             if state == "agents-ledger" {
@@ -2928,7 +2964,7 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer("Providers", &frame_providers_shot());
                 yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents") {
-                yard.answer("Providers", &providers_shot());
+                yard.answer("Providers", &providers_shot(state));
                 if state != "agents-pane" {
                     yard.answer("ProviderStatus", &provider_status_shot(state));
                 }
@@ -7341,6 +7377,8 @@ mod tests {
                 | "agents-routing-edit-pick"
                 | "agents-routing-delete"
                 | "agents-windows"
+                | "agents-models-unknown"
+                | "agents-models-earlier"
                 | "agents-needs"
                 | "agents-ledger"
                 | "agents-fresh"

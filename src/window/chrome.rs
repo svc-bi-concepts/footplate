@@ -1756,8 +1756,15 @@ impl Footplate {
                     #[cfg(debug_assertions)]
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
                         Ok(
-                            "agents-pane" | "agents-providers" | "agents-windows" | "agents-needs"
-                            | "agents-ledger" | "agents-fresh" | "agents-unstaged",
+                            "agents-pane"
+                            | "agents-providers"
+                            | "agents-windows"
+                            | "agents-needs"
+                            | "agents-models-unknown"
+                            | "agents-models-earlier"
+                            | "agents-ledger"
+                            | "agents-fresh"
+                            | "agents-unstaged",
                         ) => self.agents_open = true,
                         // OpenAI's row, whose groups are paused, with its
                         // "…" menu open: Turn on and Remove sign-in. A shot

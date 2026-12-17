@@ -1591,8 +1591,8 @@ gear's is. Where something needs you it carries a small dot in the accent at
 its top right, with no count, and its tooltip, which names the key, says how
 many (`Yard (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
 sign-in was lost, a usage window that is used up, and a kind that a group or
-a crew member runs and whose agent could not list its models (an agent that
-is not there). A kind that is signed out and lists no models counts once, as
+a crew member runs and whose agent could not list its models where the yard
+has no earlier list. A kind that is signed out and lists no models counts once, as
 signed out. A window is used up where its provider says it is used to 100% or
 more, or has used all of its limit, and the reset it names is still ahead:
 one whose reset has passed stops counting at the next frame, before the yard
@@ -1703,18 +1703,22 @@ at the window's least size.
   group or crew member that names no provider leaves its kind where it stood
   before the yard named any: under the harness's own maker, or, for a harness
   with none of its own, in a band of its own under its label.
-- The lamp is the only colour a band carries. It is red where something on
-  the band needs you, where a window is used past its pace, or where its last
-  act was refused; hollow where every kind of it is off, its words then quiet;
-  green otherwise. Under the name the plan the yard gives stands (nothing where
-  it gives none), and after it in red `over pace`, or the first of the causes
-  that need you: `Claude Code sign-in lost 2h ago`, `5h used up until 02:21`,
-  `opencode lists no models`; the whole, or when the yard last told of the
-  provider (`as of 5m ago`), is under the pointer on the name. A sign-in lost
+- A lost sign-in, a window used up or past its pace, or a refused act turns
+  the lamp red. If the agent could not list its models and the yard has no
+  earlier list, the lamp has a rust outline, counted with the hollow lamps
+  unless something turns it red. Otherwise the lamp is hollow where every
+  kind is off and green where any is on.
+- Under the name stands the plan, where the yard gives one, then `over pace`
+  or the first cause that needs you. A lost sign-in or a used-up window reads
+  in red (`Claude Code sign-in lost 2h ago`, `5h used up until 02:21`).
+  A missing model list reads in rust with the yard's reason
+  (`Claude Code lists no models: list timed out`). Hold the pointer over the
+  name for all the causes in full, or when the yard last told of the
+  provider (`as of 5m ago`). A sign-in lost
   and a kind that lists no models stand in each band the kind stands in, a
   window used up in the band of its provider. What stands in no provider's
   band (a kind not in use, or that the read has not, a provider no use burns)
-  is a red band of its own after the providers' bands: no list of needs stands
+  has a band of its own after the providers' bands. No list of needs stands
   above them.
 - The usage windows, after the name, each its label over a grey bar 72 pixels
   long with a 2-pixel tick in the ink where the yard would have it by now (the
@@ -1728,8 +1732,11 @@ at the window's least size.
   pointer), `no limits known`, or `no source of this yard reads Muse Code's
   limits`, none of which needs you; in a narrow band the line wraps inside
   the cell.
-- "Harness" over the labels of the kinds that reach the provider, the models
-  each agent lists under the pointer; then `7 groups`, or `4 groups · 1
+- "Harness" stands over the labels of the kinds that reach the provider.
+  Hold the pointer there for each agent's models. If the yard kept the last
+  list when a read failed, the models stand as usual with a quiet line below
+  them (`models from an earlier read: list timed out`). This raises no need.
+  After the harnesses comes `7 groups`, or `4 groups · 1
   paused` where some of them are paused and not all; `1 crew` where crew alone
   burn it.
 

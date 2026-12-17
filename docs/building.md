@@ -733,7 +733,11 @@ source reading Muse Code; the design's state 1), `agents-needs` (that entry
 with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
 used up, each in its provider's band, its lamp red, and counted in the head's
 red pill; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
-each band wrapped), `agents-ledger` (that entry as this yard stood on
+each band wrapped), `agents-models-unknown` and `agents-models-earlier`
+(Claude Code signed in and under pace, its model list timed out. The first
+shows the warning under Anthropic and the name's tooltip. The second
+shows the Harness tooltip with the earlier list and why the yard kept it),
+`agents-ledger` (that entry as this yard stood on
 2 Dec 2026: Anthropic read under the machine's login and a group's own, each
 named in words before its windows, OpenAI under one, Moonshot's answer telling
 of no limit, and Google's Antigravity, which no source reads, its fourteen

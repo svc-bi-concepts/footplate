@@ -405,17 +405,17 @@ pub(crate) fn crew(providers: &Providers) -> Vec<Use<'_>> {
         .collect()
 }
 
-/// The models a kind's agent lists, joined by a middle dot, which stand
-/// behind the pointer on its chip, or why it lists none, in the yard's words,
-/// which stand under the chip where the agent could not list. The bool says
-/// which: true for the models, which are typed as the yard's config has them,
-/// false for the words.
-pub(crate) fn models_line(kind: &ProviderKind) -> (String, bool) {
-    match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
-        (false, _) => (format!("not listed ({})", kind.models_unknown), false),
-        (true, true) => ("none listed".to_string(), false),
-        (true, false) => (kind.models.join(" \u{b7} "), true),
-    }
+/// Each harness has its own list and, where the yard kept an earlier
+/// list, its own quiet line under it.
+fn models_tip(kind: &ProviderKind) -> (String, Option<String>) {
+    let models = match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
+        (false, _) => format!("not listed ({})", kind.models_unknown),
+        (true, true) => "none listed".to_string(),
+        (true, false) => kind.models.join(" \u{b7} "),
+    };
+    let earlier = (!kind.models_earlier.is_empty())
+        .then(|| format!("models from an earlier read: {}", kind.models_earlier));
+    (format!("{}: {models}", label(kind)), earlier)
 }
 
 /// The quiet line under the bands: the kinds not in use that the yard
@@ -751,8 +751,7 @@ where
 /// What a cause says under the name of the row it stands in, which names
 /// the provider already: a lost sign-in by the kind's label, how long ago
 /// and whose session it was, a window used up by its label and until when,
-/// and a kind that lists no models by its label (the yard's words for why
-/// stand where its models would).
+/// and a kind that lists no models by its label and the yard's reason.
 pub(crate) fn need_words<Tz: TimeZone>(
     need: &Need,
     providers: &Providers,
@@ -794,7 +793,9 @@ where
                 until => format!("{window} used up until {until}"),
             }
         }
-        Need::ModelsUnknown(kind) => format!("{} lists no models", label(kind)),
+        Need::ModelsUnknown(kind) => {
+            format!("{} lists no models: {}", label(kind), kind.models_unknown)
+        }
     }
 }
 
@@ -839,9 +840,7 @@ pub(crate) fn tint_edge(palette: Palette) -> Rgba {
     mix(palette.accent, 0.45, palette.raised)
 }
 
-/// A row's state lamp: green where nothing on the row needs the person, red
-/// where something does or its last act failed, and hollow where it is
-/// paused or off, the person's own doing.
+/// A row's state lamp. The accent ring marks a next step or a warning.
 pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
     let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
     match state {
@@ -1386,18 +1385,32 @@ impl<'a> Ledger<'a> {
     }
 }
 
-/// A band's state lamp (the frame's H1): red where something on it needs
-/// the person, a window is over its pace or its last act failed; hollow
-/// where every kind of it is off; green otherwise.
-pub(crate) fn band_lamp(red: bool, off: bool) -> Lamp {
-    match (red, off) {
-        (true, _) => Lamp::Failed,
-        (false, true) => Lamp::Off,
-        (false, false) => Lamp::Ok,
+/// A lister can fail while the harness keeps working. Its warning gives
+/// way to a lost sign-in, a used-up or over-pace window or a refused act.
+fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
+    if red
+        || needs
+            .iter()
+            .any(|need| !matches!(need, Need::ModelsUnknown(_)))
+    {
+        Lamp::Failed
+    } else if !needs.is_empty() {
+        Lamp::Next
+    } else if off {
+        Lamp::Off
+    } else {
+        Lamp::Ok
     }
 }
 
-/// How much faster than the red words beside it a band's plan gives up its
+pub(crate) fn cause_color(first: Option<&Need>, palette: Palette) -> Rgba {
+    match first {
+        Some(Need::ModelsUnknown(_)) => palette.text_accent,
+        _ => mix(palette.warn, 0.75, palette.text),
+    }
+}
+
+/// How much faster than the words beside it a band's plan gives up its
 /// room: gpui shares a line's shortfall by each item's width times this, so
 /// at a thousand the cause keeps its words until the plan is all but gone.
 const PLAN_SHRINK: f32 = 1000.;
@@ -1418,7 +1431,7 @@ fn name_tip(head: &str, plan: Option<&str>, cause: Option<&str>, told: &str) -> 
 }
 
 /// A band's name cell: the provider's name in the code face, and under it
-/// its plan, with `over pace` in red where a window is, or the cause in red
+/// its plan, with `over pace` in red where a window is, or the first cause
 /// where something needs the person (the whole of it under the pointer),
 /// and the lines its kinds have to say.
 #[allow(clippy::too_many_arguments)]
@@ -1437,13 +1450,18 @@ where
 {
     let head = row.head.to_string();
     let named = |what: &str| format!("providers {what} {head}");
-    let why = mix(palette.warn, 0.75, palette.text);
+    let first = row.needs.first().copied();
+    let warning = matches!(first, Some(Need::ModelsUnknown(_)));
     let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
     let mut under = div()
         .min_w_0()
         .flex()
-        .items_baseline()
-        .gap_1()
+        // A lister's reason can fill several lines. Beside it the plan
+        // shrank to nothing and its separator stood alone.
+        .map(|el| match warning {
+            true => el.flex_col(),
+            false => el.items_baseline().gap_1(),
+        })
         .text_size(rems(CAPTION))
         .line_height(rems(CAPTION_LINE))
         .text_color(palette.faint)
@@ -1453,7 +1471,7 @@ where
     if let Some(plan) = plan {
         let selector = named("plan");
         // Cut with an ellipsis where the cell is too narrow for it, and
-        // first: the red words beside it are what the person must read, so
+        // first: the words beside it are what the person must read, so
         // the plan gives up its room long before they give up theirs.
         under = under.child(
             div()
@@ -1465,33 +1483,41 @@ where
                 .child(plan.to_string()),
         );
     }
-    let red = match (&cause, over) {
+    let shown = match (&cause, over) {
         (Some(cause), _) => Some((
             named("cause"),
-            cause_parts(cause).into_iter().next().unwrap_or_default(),
+            match first {
+                Some(need @ Need::ModelsUnknown(_)) => need_words(need, providers, now),
+                _ => cause_parts(cause).into_iter().next().unwrap_or_default(),
+            },
         )),
         (None, true) => Some((named("over"), OVER_PACE.to_string())),
         (None, false) => None,
     };
-    if let Some((selector, words)) = red {
-        if plan.is_some() {
+    if let Some((selector, words)) = shown {
+        if plan.is_some() && !warning {
             under = under.child("\u{b7}");
         }
+        let words = text_measured(&selector, words);
         under = under.child(
             div()
                 .debug_selector(move || selector.clone())
                 .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_color(why)
+                .map(|el| match warning {
+                    true => el.whitespace_normal().line_clamp(3).text_ellipsis(),
+                    false => el.truncate().overflow_hidden(),
+                })
+                .text_color(cause_color(first, palette))
                 .child(words),
         );
     }
     let told = row.told(now);
     let tip = name_tip(&head, plan, cause.as_deref(), &told);
     let selector = named("name");
-    div()
-        .id(SharedString::from(selector.clone()))
+    let cell = div();
+    #[cfg(all(debug_assertions, unix))]
+    let cell = crate::shot::model_tip(cell, &head, "agents-models-unknown");
+    cell.id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .min_w_0()
         .flex()
@@ -1765,7 +1791,7 @@ where
             .into_any_element(),
         ),
     };
-    let state = band_lamp(failed || !offer.needs.is_empty(), true);
+    let state = band_lamp(&offer.needs, failed, true);
     who(narrow)
         .child(
             lamp(state, palette)
@@ -1971,22 +1997,34 @@ fn harness_cell(
     let block = row.block?;
     let labels: Vec<&str> = block.kinds.iter().map(|kind| label(kind)).collect();
     let whole = labels.join(", ");
-    let tip = block
-        .kinds
-        .iter()
-        .map(|kind| format!("{}: {}", label(kind), models_line(kind).0))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let tip: Vec<_> = block.kinds.iter().map(|kind| models_tip(kind)).collect();
     let selector = format!("providers harness {}", row.head);
+    let cell = div();
+    #[cfg(all(debug_assertions, unix))]
+    let cell = crate::shot::model_tip(cell, row.head, "agents-models-earlier");
     Some(
-        div()
-            .id(SharedString::from(selector.clone()))
+        cell.id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .flex_none()
             .w(rems(HARNESS_CELL))
             .flex()
             .flex_col()
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                let tip = tip.clone();
+                Tooltip::element(move |_, _| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(tip.iter().map(|(models, earlier)| {
+                            div()
+                                .child(models.clone())
+                                .when_some(earlier.clone(), |el, words| {
+                                    el.child(div().text_color(palette.faint).child(words))
+                                })
+                        }))
+                })
+                .build(window, cx)
+            })
             .child(caption("Harness", palette))
             .child(
                 div()
@@ -2494,7 +2532,7 @@ pub(crate) fn providers_available(
                     && band.turns.iter().all(|(.., on)| !on)
             });
             let over = row.over(&now);
-            let state = band_lamp(failed || over || !row.needs.is_empty(), off);
+            let state = band_lamp(&row.needs, failed || over, off);
             counts.count(state);
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
             let why = why_for(&kinds, cx);
@@ -2570,7 +2608,7 @@ pub(crate) fn providers_available(
             let word = offer.kind.kind.clone();
             let failed = page.failed.is_some_and(|(kind, ..)| kind == word);
             let needs = !offer.needs.is_empty();
-            counts.count(band_lamp(failed || needs, true));
+            counts.count(band_lamp(&offer.needs, failed, true));
             let focused = page.focused == Some(format!("offer {word}").as_str());
             let shell =
                 band_shell(format!("providers offer {word}"), Tone::Spare, palette).map(|shell| {
@@ -3125,9 +3163,9 @@ mod tests {
             "Remove Kimi's sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
         );
         // A band's lamp: red over all, hollow where off, green otherwise.
-        assert_eq!(band_lamp(true, true), Lamp::Failed);
-        assert_eq!(band_lamp(false, true), Lamp::Off);
-        assert_eq!(band_lamp(false, false), Lamp::Ok);
+        assert_eq!(band_lamp(&[], true, true), Lamp::Failed);
+        assert_eq!(band_lamp(&[], false, true), Lamp::Off);
+        assert_eq!(band_lamp(&[], false, false), Lamp::Ok);
     }
 
     /// A kind signed in and on that no route names a group of is unstaged:
@@ -3424,20 +3462,33 @@ mod tests {
 
         // The models stand beside the label as they are typed, with no
         // word before them.
+        let listed = "Claude Code: fable \u{b7} opus \u{b7} sonnet".to_string();
+        assert_eq!(models_tip(&claude), (listed.clone(), None));
+        claude.models_earlier = "list timed out".into();
         assert_eq!(
-            models_line(&claude),
-            ("fable \u{b7} opus \u{b7} sonnet".to_string(), true)
+            models_tip(&claude),
+            (
+                listed,
+                Some("models from an earlier read: list timed out".into())
+            )
         );
+        claude.models_earlier.clear();
         // The agent could not list them: the yard's words, whole, as words.
         claude.models.clear();
         claude.models_unknown = "claude: not signed in".into();
         assert_eq!(
-            models_line(&claude),
-            ("not listed (claude: not signed in)".to_string(), false)
+            models_tip(&claude),
+            (
+                "Claude Code: not listed (claude: not signed in)".to_string(),
+                None
+            )
         );
         // Listed, and none: said as that.
         claude.models_unknown.clear();
-        assert_eq!(models_line(&claude), ("none listed".to_string(), false));
+        assert_eq!(
+            models_tip(&claude),
+            ("Claude Code: none listed".to_string(), None)
+        );
         // A yard that sent no label is named by the kind.
         assert_eq!(label(&kind("codex", "", "OpenAI", true)), "codex");
     }
@@ -3842,10 +3893,11 @@ mod tests {
             resets_at: "2026-10-08T14:21:00Z",
         };
         assert_eq!(words(today), "5h used up until 14:21");
-        let silent = kind("opencode", "opencode", "", true);
+        let mut silent = kind("opencode", "opencode", "", true);
+        silent.models_unknown = "list timed out".into();
         assert_eq!(
             words(Need::ModelsUnknown(&silent)),
-            "opencode lists no models"
+            "opencode lists no models: list timed out"
         );
 
         // The rows are keyed by what they are about: the old rows by their
@@ -3978,7 +4030,13 @@ mod tests {
         );
         assert_eq!(
             cause_line(&[&needing[3], &needing[6]], &providers, &now),
-            "5h used up until 14:21 \u{b7} opencode lists no models"
+            "5h used up until 14:21 \u{b7} opencode lists no models: no lister"
+        );
+        assert_eq!(band_lamp(&[&needing[6]], false, false), Lamp::Next);
+        assert_eq!(band_lamp(&[&needing[6]], true, false), Lamp::Failed);
+        assert_eq!(
+            band_lamp(&[&needing[0], &needing[6]], false, false),
+            Lamp::Failed
         );
         assert_eq!(cause_line(&[], &providers, &now), "");
     }

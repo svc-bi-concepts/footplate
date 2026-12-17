@@ -569,18 +569,20 @@ The window, its state and the yard:
     `6-held.png`). "Providers" (`providers_available`) is a `Ledger` band for
     each provider that a group or crew member burns, on `agents.rs`'s
     `band_shell`, in the frame's cells: `lamp_cell` (`band_lamp`: red for a
-    need, a window over its pace or a refused step, hollow where every kind is
-    off, green otherwise; the only colour a band carries), `name_cell` (the
-    name in the code face, the plan under it with `over pace` or the first
-    cause in red, the whole cause or `as of` under the pointer), `usage_cell`
+    lost sign-in, a window used up or over its pace or a refused step, an
+    accent ring for a failed model list, hollow where every kind is off,
+    green otherwise), `name_cell` (the name in the code face, the plan under
+    it with `over pace` or the first cause in red or the text accent
+    (`cause_color`), the whole cause or `as of` under the pointer), `usage_cell`
     (a `window_line` per window: its label over a 72 by 4 grey bar with a 2 px
     tick in the ink at its pace and the percent, never coloured; or "Limits"
     over `usage not read`, `no limits known` or `no_usage_line`),
-    `harness_cell` ("Harness" over the labels, the models under the pointer)
+    `harness_cell` ("Harness" over the labels, the models under the pointer
+    with a quiet line where the yard kept an earlier list)
     and `band_end` (`band_uses`, the ⋯ with its menu, and the switch). The
     head's three count pills come back from `providers_available` as
     `LampCounts` and add up to the bands. A need no provider's band shows is a
-    red band of its own after them; a kind not in use that the yard can bring
+    band of its own after them; a kind not in use that the yard can bring
     in is a dashed band under "Not in use" (`offer_cell`, `offer_steps`: three
     lamps by `row_state` and its next step) with Remove sign-in… as its one
     button where it applies; the kinds it cannot are `idle_line`. What a
@@ -608,7 +610,7 @@ The window, its state and the yard:
     is the one place a provider word is shown, by its maker. The rows, words
     and lamps are plain functions of the reads (`blocks`, `band_acts`,
     `band_uses`, `crew`, `block_limits`, `window_row`, `needs_by_block`,
-    `need_words`, `cause_line`, `need_head`, `models_line`, `idle_line`,
+    `need_words`, `cause_line`, `need_head`, `models_tip`, `idle_line`,
     `stayed`), tested with no screen; the crew are the Agent groups entry's
     Crew section. Times are `model::clock_time` for today and after
     `model::decided_day` for another day (`when`), ages `model::waits`.

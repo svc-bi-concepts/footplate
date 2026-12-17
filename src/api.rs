@@ -1243,8 +1243,8 @@ pub struct ProviderKind {
     pub groups: Vec<ProviderUse>,
     #[serde(default, deserialize_with = "or_default")]
     pub crew: Vec<ProviderUse>,
-    /// The models the installed agent offers; empty while the kind is not
-    /// in use or its agent could not list them. A yard of an earlier build
+    /// The last models the installed agent listed. Empty while the kind
+    /// is not in use or has never listed them. A yard of an earlier build
     /// sends `null` for a kind in use whose agent could not, and that reads
     /// as empty too.
     #[serde(default, deserialize_with = "or_default")]
@@ -1254,6 +1254,10 @@ pub struct ProviderKind {
     /// where the models were listed.
     #[serde(default)]
     pub models_unknown: String,
+    /// Why the yard kept an earlier list. Empty for a fresh list, a kind
+    /// with no list and a yard from before it kept lists.
+    #[serde(default)]
+    pub models_earlier: String,
 }
 
 /// A group or a crew member on a kind, with the model it asks for and the
@@ -10997,7 +11001,8 @@ mod tests {
                  "groups": [{"name": "builders", "model": "opus", "provider": "claude"},
                             {"name": "keepers", "model": ""}],
                  "crew": [{"name": "yardmaster", "model": "opus", "provider": "claude"}],
-                 "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+                 "models": ["fable", "opus", "sonnet"], "models_unknown": "",
+                 "models_earlier": "claude list timed out"},
                 {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
                  "groups": [{"name": "workers"}], "crew": [], "models": null,
                  "models_unknown": "codex: not signed in"},
@@ -11049,12 +11054,14 @@ mod tests {
         );
         assert_eq!(claude.models, ["fable", "opus", "sonnet"]);
         assert_eq!(claude.models_unknown, "");
+        assert_eq!(claude.models_earlier, "claude list timed out");
         // A kind whose agent could not list its models says why, and a
         // use that leaves its model out has the default. The yard of an
         // earlier build says `null` for the models of such a kind in use,
         // which is none, with its words kept.
         let codex = &providers.kinds[1];
         assert_eq!(codex.models_unknown, "codex: not signed in");
+        assert_eq!(codex.models_earlier, "");
         assert!(codex.models.is_empty());
         assert_eq!(codex.groups[0].model, "");
         assert_eq!(codex.groups[0].provider, "");
