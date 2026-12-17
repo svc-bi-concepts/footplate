@@ -23,6 +23,10 @@ on:
         description: Run the page cage's proof on the runner's WebView2
         type: boolean
         default: false
+      page_cage_stall:
+        description: Also check the timeout report by skipping the first Navigate (requires page_cage)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +86,26 @@ jobs:
           mkdir -p page-cage
           sh scripts/test-page-cage.sh "$PWD/page-cage/page-cage.png" 2>&1 | tee page-cage/output.txt
           exit "${PIPESTATUS[0]}"
+
+      # Keep the deliberate timeout separate from the real verdict.
+      - name: Page cage startup timeout
+        if: ${{ !cancelled() && inputs.page_cage && inputs.page_cage_stall }}
+        timeout-minutes: 5
+        env:
+          FOOTPLATE_PAGE_CAGE_SKIP_NAVIGATE: 1
+        run: |
+          log=page-cage/stall.txt
+          if sh scripts/test-page-cage.sh "$PWD/page-cage/stall.png" > "$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -q '^FAIL  the page did not load' "$log"
+          grep -q '^startup  .*view stored' "$log"
+          grep -q '^startup  .*first Navigate skipped by proof' "$log"
+          grep -Eq '^evaluate  (refused|script-error|undefined .*document.readyState=.*location.href=)' "$log"
+          grep -q '^shot  ' "$log"
+          grep -q 'test-page-cage: FAIL (1)' "$log"
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && inputs.page_cage }}

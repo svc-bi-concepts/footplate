@@ -1086,6 +1086,21 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
     }
 }
 
+/// Keep the state and address from the same poll as the missing function.
+/// A second script might run in a different document, or never answer.
+#[cfg(any(windows, test))]
+fn webview2_miss(reply: Result<String, &'static str>) -> String {
+    match reply {
+        Err(why) => why.into(),
+        Ok(text) => match serde_json::from_str::<(String, String)>(&text) {
+            Ok((state, href)) => {
+                format!("undefined (document.readyState={state:?}, location.href={href:?})")
+            }
+            Err(_) => "script-error".into(),
+        },
+    }
+}
+
 /// The run in a gpui window, on a Mac or on Windows.
 #[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
 mod window {
@@ -1447,17 +1462,27 @@ mod window {
         script: &str,
         cx: &mut gpui::AsyncApp,
     ) -> Option<String> {
+        evaluate_result(web, script, cx).await.ok()
+    }
+
+    async fn evaluate_result(
+        web: &Rc<RefCell<Option<WebView>>>,
+        script: &str,
+        cx: &mut gpui::AsyncApp,
+    ) -> Result<String, &'static str> {
         let (tell, told) = async_channel::bounded(1);
         let asked = cx.update(|_| {
             let web = web.borrow();
             let view = web.as_ref()?;
             view.evaluate(script, move |text| {
+                #[cfg(target_os = "macos")]
+                let text = text.ok_or("script-error");
                 let _ = tell.try_send(text);
             });
             Some(())
         });
-        asked?;
-        told.recv().await.ok().flatten()
+        asked.ok_or("no-view")?;
+        told.recv().await.unwrap_or(Err("script-error"))
     }
 
     async fn pause(cx: &mut gpui::AsyncApp, wait: Duration) {
@@ -1467,17 +1492,41 @@ mod window {
     /// The run: waits for the page, makes the person's moves, waits for the
     /// rows and anything late, then reads it all and says the verdict.
     async fn drive(web: &Rc<RefCell<Option<WebView>>>, run: &ProofRun, cx: &mut gpui::AsyncApp) {
-        let mut ready = false;
+        #[cfg(target_os = "macos")]
+        let script = "typeof cageRead";
+        #[cfg(windows)]
+        let script = "typeof cageRead === 'function' ? 'function' : JSON.stringify([document.readyState, location.href])";
+        let mut last = Err("no-view");
         for _ in 0..100 {
             pause(cx, Duration::from_millis(200)).await;
-            if evaluate(web, "typeof cageRead", cx).await.as_deref() == Some("function") {
-                ready = true;
+            last = evaluate_result(web, script, cx).await;
+            if last.as_deref() == Ok("function") {
                 break;
             }
         }
-        if !ready {
+        if last.as_deref() != Ok("function") {
             let said = drain(web, cx);
             println!("FAIL  the page did not load ({said:?})");
+            #[cfg(windows)]
+            {
+                let stages = web
+                    .borrow()
+                    .as_ref()
+                    .map(WebView::startup)
+                    .unwrap_or_default();
+                if let Some(&(start, _)) = stages.first() {
+                    for (at, stage) in stages {
+                        println!(
+                            "startup  +{} ms  {stage}",
+                            at.duration_since(start).as_millis()
+                        );
+                    }
+                } else {
+                    println!("startup  first render made no WebView");
+                }
+                println!("evaluate  {}", webview2_miss(last));
+                shoot(web, &run.shot, cx).await;
+            }
             std::process::exit(1);
         }
         pause(cx, Duration::from_millis(1500)).await;
@@ -2004,6 +2053,14 @@ mod tests {
         }
         assert_eq!(spot_of(r#"{"x":12.5,"y":40}"#), Some((12.5, 40.)));
         assert_eq!(spot_of("null"), None);
+        for why in ["no-view", "refused", "script-error"] {
+            assert_eq!(webview2_miss(Err(why)), why);
+        }
+        assert_eq!(webview2_miss(Ok("null".into())), "script-error");
+        assert_eq!(
+            webview2_miss(Ok(r#"["complete","about:blank"]"#.into())),
+            r#"undefined (document.readyState="complete", location.href="about:blank")"#
+        );
     }
 
     #[cfg(any(target_os = "macos", windows))]

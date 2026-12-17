@@ -890,6 +890,16 @@ mDNS group, as it always has. A link the run cannot press (the page gone
 from under it) fails by name too, and the run goes on. A debug build's
 WebView2 view logs each navigation it decides and how it completed.
 
+If the initial wait for `cageRead` runs out on Windows, the proof prints
+the WebView2 startup stages in milliseconds from the environment request,
+the last script result and, where the view exists, tries to take its picture.
+To check that report, run the proof with `FOOTPLATE_PAGE_CAGE_SKIP_NAVIGATE=1`
+in Git Bash. The debug proof stops short of the first `Navigate`, so the
+wait should fail after the view is stored. On a Windows dispatch add
+`-f page_cage_stall=true` alongside `-f page_cage=true` to check that failure
+after the ordinary proof. The same artifact keeps the second run's
+`stall.txt` and any `stall.png` apart from the ordinary output and picture.
+
 Cancelling a link can cost WebView2 the whole document, including the
 page's timers. The Windows proof runs the scripted links in pairs before
 the real clicks. Each pair has a fresh view with the usual two script

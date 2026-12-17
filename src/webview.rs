@@ -1307,6 +1307,24 @@ mod win {
         format!("page{}", NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Callbacks keep the proof's counts and times, never the view that
+    /// owns the callbacks. Only the initial proof window needs the trace.
+    #[cfg(debug_assertions)]
+    #[derive(Default)]
+    struct Proof {
+        web_messages: Cell<usize>,
+        startup: Option<RefCell<Vec<(Instant, String)>>>,
+    }
+
+    #[cfg(debug_assertions)]
+    impl Proof {
+        fn record(&self, stage: impl Into<String>) {
+            if let Some(startup) = &self.startup {
+                startup.borrow_mut().push((Instant::now(), stage.into()));
+            }
+        }
+    }
+
     /// What the view and its handlers share: the controller once WebView2
     /// has made it, and where and whether it is to stand until then.
     struct Shared {
@@ -1314,7 +1332,7 @@ mod win {
         controller: RefCell<Option<ICoreWebView2Controller>>,
         view: RefCell<Option<ICoreWebView2>>,
         #[cfg(debug_assertions)]
-        web_messages: Rc<Cell<usize>>,
+        proof: Rc<Proof>,
         rect: Cell<Rect>,
         hidden: Cell<bool>,
         /// Dropped before WebView2 answered: what it makes is closed.
@@ -1422,7 +1440,12 @@ mod win {
                 controller: RefCell::default(),
                 view: RefCell::default(),
                 #[cfg(debug_assertions)]
-                web_messages: Rc::default(),
+                proof: Rc::new(Proof {
+                    startup: (document.links.is_none()
+                        && std::env::var_os("FOOTPLATE_PAGE_CAGE").is_some())
+                    .then(RefCell::default),
+                    ..Default::default()
+                }),
                 rect: Cell::new(rect),
                 hidden: Cell::new(false),
                 gone: Cell::new(false),
@@ -1464,6 +1487,8 @@ mod win {
                             return Ok(());
                         }
                     };
+                    #[cfg(debug_assertions)]
+                    made.proof.record("environment created");
                     remove_when_exited(&environment, removed.clone());
                     if made.gone.get() {
                         return Ok(());
@@ -1482,6 +1507,8 @@ mod win {
                 },
             ));
             LIVE.fetch_add(1, Ordering::SeqCst);
+            #[cfg(debug_assertions)]
+            shared.proof.record("environment requested");
             // SAFETY: the loader's call; the handler holds what it needs.
             unsafe {
                 CreateCoreWebView2EnvironmentWithOptions(
@@ -1547,29 +1574,49 @@ mod win {
         /// including any before a restore. Belt 2 should keep this at zero.
         #[cfg(debug_assertions)]
         pub fn web_messages(&self) -> usize {
-            self.shared.web_messages.get()
+            self.shared.proof.web_messages.get()
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn startup(&self) -> Vec<(Instant, String)> {
+            self.shared
+                .proof
+                .startup
+                .as_ref()
+                .map(RefCell::take)
+                .unwrap_or_default()
         }
 
         /// Runs `script` in the page and hands what it returned where that
         /// is text, for the proof alone: in a release build the app never
-        /// reaches into a page (belt 2). None before the view stands.
+        /// reaches into a page (belt 2). Distinguish a refusal to start
+        /// from an error or a non-text answer in the callback.
         #[cfg(debug_assertions)]
-        pub fn evaluate(&self, script: &str, done: impl Fn(Option<String>) + 'static) {
+        pub fn evaluate(
+            &self,
+            script: &str,
+            done: impl Fn(Result<String, &'static str>) + 'static,
+        ) {
             let Some(view) = self.shared.view.borrow().clone() else {
-                done(None);
+                done(Err("no-view"));
                 return;
             };
             let done = Rc::new(done);
             let answered = done.clone();
             let handler = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(
                 move |result, json| {
-                    answered(result.ok().and_then(|()| super::script_text(&json)));
+                    answered(
+                        result
+                            .ok()
+                            .and_then(|()| super::script_text(&json))
+                            .ok_or("script-error"),
+                    );
                     Ok(())
                 },
             ));
             // SAFETY: the view's call, on its thread.
             if unsafe { view.ExecuteScript(&HSTRING::from(script), &handler) }.is_err() {
-                done(None);
+                done(Err("refused"));
             }
         }
 
@@ -1791,6 +1838,8 @@ mod win {
                         return Ok(());
                     }
                 };
+                #[cfg(debug_assertions)]
+                shared.proof.record("controller created");
                 if shared.gone.get() {
                     // SAFETY: the controller's call, on its thread.
                     let _ = unsafe { controller.Close() };
@@ -1800,7 +1849,7 @@ mod win {
                     &environment,
                     &controller,
                     #[cfg(debug_assertions)]
-                    shared.web_messages.clone(),
+                    shared.proof.clone(),
                     cage,
                     document.clone(),
                     &tell,
@@ -1809,10 +1858,28 @@ mod win {
                     Ok(view) => {
                         *shared.controller.borrow_mut() = Some(controller);
                         *shared.view.borrow_mut() = Some(view.clone());
+                        #[cfg(debug_assertions)]
+                        shared.proof.record("view stored");
                         shared.place();
+                        #[cfg(debug_assertions)]
+                        if shared.proof.startup.is_some()
+                            && std::env::var_os("FOOTPLATE_PAGE_CAGE_SKIP_NAVIGATE").is_some()
+                        {
+                            shared.proof.record("first Navigate skipped by proof");
+                            return Ok(());
+                        }
                         // The first load, once the cage stands.
                         // SAFETY: the view's call, on its thread.
-                        if let Err(err) = unsafe { view.Navigate(&HSTRING::from(PAGE_URL)) } {
+                        let result = unsafe { view.Navigate(&HSTRING::from(PAGE_URL)) };
+                        #[cfg(debug_assertions)]
+                        shared.proof.record(format!(
+                            "Navigate {:?}",
+                            result
+                                .as_ref()
+                                .err()
+                                .map_or(windows::Win32::Foundation::S_OK, |err| err.code())
+                        ));
+                        if let Err(err) = result {
                             send_event(&tell, &events, Event::Failed(err.message().to_string()));
                         }
                     }
@@ -1835,7 +1902,7 @@ mod win {
     fn caged(
         environment: &ICoreWebView2Environment,
         controller: &ICoreWebView2Controller,
-        #[cfg(debug_assertions)] web_messages: Rc<Cell<usize>>,
+        #[cfg(debug_assertions)] proof: Rc<Proof>,
         cage: Cage,
         document: Rc<Document>,
         tell: &async_channel::Sender<(Instant, Event)>,
@@ -1856,9 +1923,11 @@ mod win {
             // postMessage can return even with web messages off. Count only
             // what arrived, without reading or answering the page's words.
             #[cfg(debug_assertions)]
+            let messages = proof.clone();
+            #[cfg(debug_assertions)]
             view.add_WebMessageReceived(
                 &webview2_com::WebMessageReceivedEventHandler::create(Box::new(move |_, _| {
-                    web_messages.set(web_messages.get() + 1);
+                    messages.web_messages.set(messages.web_messages.get() + 1);
                     Ok(())
                 })),
                 &mut token,
@@ -1936,9 +2005,13 @@ mod win {
 
             // Belt 6: the Mac's rule, with one way back to the kept page.
             let on_start = navigation.clone();
+            #[cfg(debug_assertions)]
+            let starting = proof.clone();
             let (told, heard) = (tell.clone(), events.clone());
             view.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    #[cfg(debug_assertions)]
+                    starting.record("NavigationStarting");
                     let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
                     let mut uri = PWSTR::null();
                     args.Uri(&mut uri)?;
@@ -1965,6 +2038,8 @@ mod win {
                 &mut token,
             )
             .map_err(said)?;
+            #[cfg(debug_assertions)]
+            let completed = proof.clone();
             view.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |view, args| {
                     let view = view.ok_or(windows::core::Error::from(E_POINTER))?;
@@ -1975,6 +2050,11 @@ mod win {
                     {
                         let mut status = Default::default();
                         let _ = args.WebErrorStatus(&mut status);
+                        completed.record(format!(
+                            "NavigationCompleted is_success={} web_error_status={}",
+                            ok.as_bool(),
+                            status.0
+                        ));
                         say(&format!(
                             "WebView2 navigation completed: success {}, status {}",
                             ok.as_bool(),
@@ -2075,6 +2155,8 @@ mod win {
                     if let Some(args) = args {
                         let mut kind = Default::default();
                         args.ProcessFailedKind(&mut kind)?;
+                        #[cfg(debug_assertions)]
+                        proof.record(format!("ProcessFailed kind={}", kind.0));
                         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
                             || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
                             || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
