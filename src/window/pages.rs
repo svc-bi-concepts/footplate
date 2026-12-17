@@ -456,11 +456,18 @@ pub fn engine_here() -> Engine {
     #[cfg(windows)]
     {
         let runtime = crate::webview::this_runtime();
-        windows_engine(
+        let engine = windows_engine(
             runtime.as_deref(),
             crate::webview::PROVED_WEBVIEW2,
             system_draws(),
-        )
+        );
+        // The Windows close test can only wait for navigation on a
+        // listed runtime. Edge updates the runner's between builds.
+        #[cfg(debug_assertions)]
+        if matches!(engine, Engine::Held(_)) {
+            eprintln!("footplate: WebView2 unavailable for kept pages ({runtime:?})");
+        }
+        engine
     }
     // The sandbox check runs in a child once a run, and only where a page
     // would otherwise draw (wpe::sandbox_failed): WebKit aborts the process
@@ -1293,7 +1300,7 @@ impl Footplate {
 
     /// Takes the web view away, with what its page asked and whether it
     /// stopped.
-    fn drop_page_view(&mut self) {
+    pub(super) fn drop_page_view(&mut self) {
         self.pages.web.borrow_mut().take();
         self.pages.asked = None;
         self.pages.stopped = false;

@@ -91,14 +91,14 @@ mod window;
 mod wpe;
 mod yard;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext, Bounds, Focusable, Menu, MenuItem, WindowBounds, WindowOptions, actions, px,
-    size,
+    App, AppContext, Bounds, Focusable, Menu, MenuItem, WeakEntity, WindowBounds, WindowOptions,
+    actions, px, size,
 };
 
 use crate::window::Footplate;
@@ -249,6 +249,10 @@ fn main() {
     // once the application runs, and is known here from then on.
     let window = Rc::new(Cell::new(None));
     let opened_window = window.clone();
+    let footplate_view = Rc::new(RefCell::new(None::<WeakEntity<Footplate>>));
+    #[cfg(windows)]
+    let quit_view = footplate_view.clone();
+    let opened_view = footplate_view.clone();
     application.on_reopen(move |cx| {
         let Some(window) = window.get() else {
             return;
@@ -265,7 +269,33 @@ fn main() {
         theme::kit_init(cx);
         window::bind_keys(cx);
         cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
+        #[cfg(not(windows))]
         cx.on_action(|_: &Quit, cx| cx.quit());
+        #[cfg(windows)]
+        {
+            // gpui would otherwise quit as soon as the window closes,
+            // before WebView2 can report the browser's exit. Take Quit
+            // through the same close, once the action releases the window.
+            cx.set_quit_mode(gpui::QuitMode::Explicit);
+            let quit_view = quit_view.clone();
+            cx.on_action(move |_: &Quit, cx| {
+                let view = quit_view.borrow().clone();
+                cx.defer(move |cx| {
+                    if let Some(view) = view {
+                        let _ = view.update(cx, |this, cx| this.prepare_to_close(cx));
+                    }
+                    if let Some(window) = cx.windows().first() {
+                        cx.update_window(*window, |_, window, _| window.remove_window())
+                            .ok();
+                    }
+                });
+            });
+            cx.on_app_quit(|_| {
+                webview::release_environment();
+                std::future::ready(())
+            })
+            .detach();
+        }
         cx.set_menus(vec![Menu {
             name: NAME.into(),
             items: vec![
@@ -282,6 +312,26 @@ fn main() {
         // Footplate::closing_hides), it never closes, and only Quit quits.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
+                #[cfg(windows)]
+                if let Some(exited) = webview::browser_exit() {
+                    // A missing event must not strand the process. The
+                    // next run sweeps any folder still in use at quit.
+                    // Leave room for gpui to shut down within two seconds.
+                    let deadline = exited.clone();
+                    let timeout = cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1750))
+                            .await;
+                        deadline.close();
+                    });
+                    cx.spawn(async move |cx| {
+                        let _ = exited.recv().await;
+                        drop(timeout);
+                        cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                    return;
+                }
                 cx.quit();
             }
         })
@@ -317,9 +367,10 @@ fn main() {
             view
         });
         match opened {
-            Ok((window, _)) => {
+            Ok((window, view)) => {
                 window_icon(window, cx);
                 opened_window.set(Some(window));
+                *opened_view.borrow_mut() = Some(view.downgrade());
                 cx.activate(true);
             }
             Err(err) => {

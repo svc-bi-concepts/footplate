@@ -64,6 +64,13 @@ jobs:
       - name: Build
         run: cargo build --locked
 
+      - name: Ordinary window close with a kept page
+        timeout-minutes: 8
+        run: |
+          py=$(command -v python)
+          env -i SystemRoot='C:\Windows' WINDIR='C:\Windows' PATH='/c/Windows/System32:/c/Windows' \
+            TEMP="$TEMP" TMP="$TEMP" "$py" -u scripts/test-windows-close.py
+
       - name: Test
         run: cargo test --locked
 

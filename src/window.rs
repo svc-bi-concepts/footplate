@@ -1347,9 +1347,7 @@ impl Footplate {
         // Quitting does not ask here.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            // Shut or hidden, the window shows nothing from here on: a voice
-            // session does not go on under it (design 3.2).
-            let _ = this.update(cx, |this, cx| this.end_voice(cx));
+            let _ = this.update(cx, |this, cx| this.prepare_to_close(cx));
             let hides = this.read_with(cx, |this, _| this.closing_hides());
             if !hides.unwrap_or(false) {
                 return true;
@@ -1599,6 +1597,14 @@ impl Footplate {
             #[cfg(any(target_os = "macos", target_os = "linux", test))]
             _tray_heeding: tray_heeding,
         }
+    }
+
+    /// Stop work that must not outlive the window. Windows calls this before
+    /// removing the native parent so WebView2 can close its child controller.
+    pub(crate) fn prepare_to_close(&mut self, cx: &mut Context<Self>) {
+        self.end_voice(cx);
+        #[cfg(windows)]
+        self.drop_page_view();
     }
 
     /// The window with what `file` keeps of the text size, the look and the

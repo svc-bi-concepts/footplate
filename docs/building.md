@@ -876,6 +876,13 @@ page_cage=true`): it prints the runner's runtime, and keeps the proof's output
 and picture as the run's `page-cage` artifact, and never fails the run. A pass
 on the runner is a runner's, and adds no line by itself.
 
+The Windows job also runs `scripts/test-windows-close.py` on the ordinary
+debug build against a loopback yard. It closes the window with no page,
+then on a listed runtime twice just after a kept page loads and once ten
+seconds later. It also quits with a page open using `Ctrl+Q`. Each time the
+process must exit successfully within two seconds and leave no WebView2 data
+folder. This check runs even when the cage proof is off.
+
 Windows' resolver asks a name under `.local` by its labels. On the runner
 (run 49950133173), a name of three labels (`row.label.local`) went only to
 the network's DNS server, so no listener of the machine could hear it, while

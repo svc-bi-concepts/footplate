@@ -431,11 +431,9 @@ fn process_folder(process_id: u32) -> String {
 
 /// Which of the folders named `names` in [`user_data_root`] a process
 /// `own` removes as it starts: each `process-<pid>` whose process is not
-/// `running`, which a footplate that ended left (its browser process lets
-/// go of the folder only after footplate is gone, so no process removes its
-/// own as it ends). Its own is its browser's to let go of first, a pid
-/// that runs may be a footplate's still, or another program's that took the
-/// pid, and a name of any other shape is not footplate's: those are left.
+/// `running`, which a footplate that ended left (its browser process may
+/// have outlasted the wait at quit). Leave this run's own folder, any pid
+/// still running (even if another program took it) and any other name.
 pub fn stale_folders(names: &[String], own: u32, running: impl Fn(u32) -> bool) -> Vec<String> {
     names
         .iter()
@@ -492,7 +490,7 @@ pub fn script_text(json: &str) -> Option<String> {
 pub use mac::{WebView, this_mac};
 
 #[cfg(windows)]
-pub use win::{WebView, this_runtime};
+pub use win::{WebView, browser_exit, release_environment, this_runtime};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -1141,7 +1139,6 @@ mod win {
         ScreenCaptureStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr,
     };
     use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -1153,35 +1150,6 @@ mod win {
         browser_arguments, header_block, pixels, reason, send_event, stale_folders,
         user_data_folder, user_data_root,
     };
-
-    /// WebView2 uses the UI thread's STA and message pump. Keep one COM
-    /// initialization for that thread, rather than incrementing COM's count
-    /// every time a page is opened; balance our call when the thread exits.
-    struct ComApartment;
-
-    impl Drop for ComApartment {
-        fn drop(&mut self) {
-            // SAFETY: this guard is thread-local and balances its own
-            // successful CoInitializeEx call on the same thread.
-            unsafe { CoUninitialize() };
-        }
-    }
-
-    thread_local! {
-        static APARTMENT: Result<ComApartment, String> = {
-            // SAFETY: WebView2 requires the host window's thread to be STA.
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-                .map(|| ComApartment)
-                .map_err(|err| format!("WebView2 needs a single-threaded COM apartment: {}", err.message()))
-        };
-    }
-
-    fn ensure_apartment() -> Result<(), String> {
-        APARTMENT.with(|apartment| match apartment {
-            Ok(_) => Ok(()),
-            Err(why) => Err(why.clone()),
-        })
-    }
 
     /// The WebView2 runtime this machine has, by its full version
     /// (`143.0.3650.80`): the key `webview2_allowed` takes. None where there
@@ -1210,11 +1178,29 @@ mod win {
     /// meanwhile starts another in the same folder.
     static LIVE: AtomicUsize = AtomicUsize::new(0);
 
+    struct Kept {
+        _environment: ICoreWebView2Environment,
+        exited: async_channel::Receiver<()>,
+    }
+
     thread_local! {
         /// The newest environment, held so that its BrowserProcessExited is
         /// told: WebView2 tells an environment's events only while it is
         /// held.
-        static KEPT: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
+        static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
+    }
+
+    /// Closing the last window drops the controller. Leave the message
+    /// loop running until the browser has let go of its folder too.
+    pub fn browser_exit() -> Option<async_channel::Receiver<()>> {
+        KEPT.with_borrow(|kept| kept.as_ref().map(|env| env.exited.clone()))
+    }
+
+    /// Called by gpui at shutdown, while its UI thread still has the STA
+    /// that WindowsPlatform opened with OleInitialize. Releasing a WebView2
+    /// environment in a thread-local destructor can hang under the loader lock.
+    pub fn release_environment() {
+        drop(KEPT.take());
     }
 
     /// Says what became of a folder in the log, as footplate's other
@@ -1291,16 +1277,21 @@ mod win {
         let Ok(environment5) = environment.cast::<ICoreWebView2Environment5>() else {
             return;
         };
+        let (tell, exited) = async_channel::bounded(1);
         let handler = BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
             if LIVE.load(Ordering::SeqCst) == 0 {
                 remove_folder(&folder);
+                let _ = tell.try_send(());
             }
             Ok(())
         }));
         let mut token = 0;
         // SAFETY: the environment's call, on the thread it answered on.
         if unsafe { environment5.add_BrowserProcessExited(&handler, &mut token) }.is_ok() {
-            KEPT.with(|kept| *kept.borrow_mut() = Some(environment.clone()));
+            KEPT.replace(Some(Kept {
+                _environment: environment.clone(),
+                exited,
+            }));
         }
     }
 
@@ -1434,7 +1425,6 @@ mod win {
             cage: Cage,
             document: Document,
         ) -> Result<WebView, String> {
-            ensure_apartment()?;
             let proxy = dead_proxy()
                 .and_then(|p| p.local_addr().ok())
                 .map(|a| a.port())
