@@ -861,6 +861,10 @@ own picture, which shows the page but not where it stands in the window.
 On Windows the page is drawn in WebView2, held to the same cage, only on a
 runtime whose full version is listed in `PROVED_WEBVIEW2`. The proof passed
 on `158.0.4370.61` (footplate-330p).
+The proof deliberately exits with its views open, so
+`Failed to unregister class Chrome_WidgetWin_0. Error = 1412` after `PASS`
+does not change the verdict (on the runner, an ordinary close took under
+two seconds and printed no such error).
 The same command runs the proof there, in Git Bash on a Windows
 desktop with the Microsoft Edge WebView2 Runtime (it prints `WebView2
 <version>` where the Mac prints its pair), with the same rows and counts, and
