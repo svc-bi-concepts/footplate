@@ -641,6 +641,28 @@ pub(crate) fn newest_first(mut rows: Vec<PageRow>) -> Vec<PageRow> {
     rows
 }
 
+/// The next page id when walking `rows` (already newest first) by `by`
+/// from the `shown` page id, stopping at either end. With no listed page
+/// shown, moving down (`by > 0`) opens the first row and moving up does
+/// nothing.
+pub(crate) fn step_page(rows: &[PageRow], shown: Option<&str>, by: isize) -> Option<String> {
+    if rows.is_empty() || by == 0 {
+        return None;
+    }
+    let next = match shown.and_then(|id| rows.iter().position(|row| row.id == id)) {
+        Some(at) => {
+            let to = at.checked_add_signed(by)?;
+            if to >= rows.len() {
+                return None;
+            }
+            to
+        }
+        None if by > 0 => 0,
+        None => return None,
+    };
+    Some(rows[next].id.clone())
+}
+
 /// A page's versions: its notes that carry files, oldest first. The last is
 /// the current one.
 pub(crate) fn versions(page: &Bead) -> Vec<&BeadNote> {
@@ -1388,18 +1410,39 @@ impl Footplate {
         }
     }
 
+    /// Walks the Pages sheet's list (`by` -1 for the row above, 1 for the
+    /// row below) and opens the reached page, stopping at either end.
+    pub(crate) fn step_pages(&mut self, by: isize, cx: &mut Context<Self>) {
+        if !self.pages_shown() {
+            return;
+        }
+        let Listed::Rows(rows) = &self.pages.list else {
+            return;
+        };
+        if let Some(id) = step_page(rows, self.page_shown().as_deref(), by) {
+            self.open_page(id, cx);
+        }
+    }
+
     /// Shows the version before the shown one (`by` -1) or after it (1),
-    /// where there is one.
+    /// where the Pages sheet is shown and the page has more than one
+    /// version, stopping at either end.
     pub(crate) fn step_version(&mut self, by: isize, cx: &mut Context<Self>) {
+        if !self.pages_shown() {
+            return;
+        }
         let Some(page) = self.page_read() else {
             return;
         };
-        let count = versions(page).len() as isize;
+        let count = versions(page).len();
+        if count <= 1 {
+            return;
+        }
         let Some((n, _)) = self.version_shown(page) else {
             return;
         };
         let to = n as isize + by;
-        if (1..=count).contains(&to) {
+        if (1..=count as isize).contains(&to) {
             self.pick_version(to as usize, cx);
         }
     }
@@ -2910,8 +2953,25 @@ mod tests {
             row("new", "2026-12-01T09:30:00Z"),
             row("mid", "2026-11-08T09:30:00+01:00"),
         ];
-        let ids: Vec<String> = newest_first(rows).into_iter().map(|r| r.id).collect();
+        let ordered = newest_first(rows);
+        let ids: Vec<String> = ordered.iter().map(|r| r.id.clone()).collect();
         assert_eq!(ids, ["new", "mid", "old"]);
+        // Walking the list: down from no page opens the first row, up does
+        // nothing, and both directions stop at the ends.
+        assert_eq!(step_page(&ordered, None, 1).as_deref(), Some("new"));
+        assert_eq!(step_page(&ordered, None, -1), None);
+        assert_eq!(
+            step_page(&ordered, Some("missing"), 1).as_deref(),
+            Some("new")
+        );
+        assert_eq!(step_page(&ordered, Some("missing"), -1), None);
+        assert_eq!(step_page(&ordered, Some("new"), -1), None);
+        assert_eq!(step_page(&ordered, Some("new"), 1).as_deref(), Some("mid"));
+        assert_eq!(step_page(&ordered, Some("mid"), 1).as_deref(), Some("old"));
+        assert_eq!(step_page(&ordered, Some("old"), 1), None);
+        assert_eq!(step_page(&ordered, Some("old"), -1).as_deref(), Some("mid"));
+        assert_eq!(step_page(&ordered, Some("mid"), -1).as_deref(), Some("new"));
+        assert_eq!(step_page(&[], None, 1), None);
     }
 
     #[test]

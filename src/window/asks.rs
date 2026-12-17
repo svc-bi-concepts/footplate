@@ -2248,6 +2248,10 @@ impl Footplate {
         if self.routes_walked() {
             return self.step_routes(by, cx);
         }
+        // On the Pages sheet the arrows walk the list of pages.
+        if self.pages_shown() {
+            return self.step_pages(by, cx);
+        }
         // In Decide the arrows open the next card and the one before it,
         // from anywhere in a long card: they never scroll inside it.
         if self.decide_steps() {

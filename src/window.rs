@@ -149,6 +149,8 @@ actions!(
         InviteTeammate,
         PageOlder,
         PageNewer,
+        VersionUp,
+        VersionDown,
         PageComments,
         PageFiles,
         PageOpenHost,
@@ -204,6 +206,22 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("pagedown", PageDown, Some(context)),
         ]);
     }
+    // On the Pages sheet (in the proved web view or the browser pane)
+    // alt+↑ and alt+↓ walk the open page's versions.
+    for context in [CONTEXT, PAGES_CONTEXT] {
+        cx.bind_keys([
+            KeyBinding::new("alt-up", VersionUp, Some(context)),
+            KeyBinding::new("alt-down", VersionDown, Some(context)),
+        ]);
+    }
+    // A painted page holds most keys while focused, but the Pages sheet's
+    // arrows still walk its list and versions.
+    cx.bind_keys([
+        KeyBinding::new("up", ChoiceUp, Some(PAGE_WEB_CONTEXT)),
+        KeyBinding::new("down", ChoiceDown, Some(PAGE_WEB_CONTEXT)),
+        KeyBinding::new("alt-up", VersionUp, Some(PAGE_WEB_CONTEXT)),
+        KeyBinding::new("alt-down", VersionDown, Some(PAGE_WEB_CONTEXT)),
+    ]);
     // Where no line is typed in: one key marks one notice read and with
     // shift every one, and on a card the same keys pick, put aside, decline
     // and expand. With the line focused those keys are the line's text.
@@ -1786,6 +1804,8 @@ impl Render for Footplate {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
+            .on_action(cx.listener(|this, _: &VersionUp, _, cx| this.step_version(1, cx)))
+            .on_action(cx.listener(|this, _: &VersionDown, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
             .on_action(cx.listener(|this, _: &PageOpenHost, _, cx| this.open_page_host(cx)))
@@ -8451,6 +8471,20 @@ yardr.dev
             "pg-new",
             &page_bead(&page, &image, &file, &[]),
         );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-old",
+            &json!({"result": {"id": "pg-old", "title": "Release notes",
+            "stage": "published", "status": "open", "notes": [
+                {"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
+                 "at": "2026-11-20T09:30:00Z", "files": [
+                    {"hash": "ef".repeat(32), "type": "text/html; charset=utf-8", "bytes": 2048,
+                     "name": "index.html"}
+                 ]}
+            ]}})
+            .to_string(),
+        );
         let base = view_acting_as(Some("jo"));
         let (view, cx) = pages_open(&yard, &base, cx);
         assert!(view.read_with(cx, |v, _| v.pages_shown()));
@@ -8537,11 +8571,36 @@ yardr.dev
             "{:?}",
             yard.calls()
         );
-        // Another row shows that page.
-        click_on(cx, "page row pg-old");
+        // The arrows walk the newest-first rows and stop at both ends. On
+        // the one-version page, alt+↑ and alt+↓ leave the version alone.
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.simulate_keystrokes("up");
         assert_eq!(
             view.read_with(cx, |v, _| v.page_shown()),
-            Some("pg-old".to_string())
+            Some("pg-new".into())
+        );
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
+        wait(cx, "the older page read", |cx| drawn(cx, "page version 1"));
+        cx.simulate_keystrokes("alt-up alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), None);
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
+        cx.simulate_keystrokes("up");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-new".into())
+        );
+        cx.simulate_keystrokes("up");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-new".into())
         );
         // A Pages read and comment wait belong to this yard; leaving it
         // closes and drops the sheet so the next yard cannot inherit either.
@@ -9034,12 +9093,28 @@ yardr.dev
         let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
         yard.blob(&page, PAGE_HTML);
         yard.blob(&image, &png());
+        let older_page = "cd".repeat(32);
+        yard.blob(&older_page, PAGE_HTML);
         yard.answer("Pages", &page_rows());
         yard.answer_for(
             "Bead",
             "bead",
             "pg-new",
             &page_bead(&page, &image, &file, &[(9, "Looks right.")]),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-old",
+            &json!({"result": {"id": "pg-old", "title": "Release notes",
+            "stage": "published", "status": "open", "notes": [
+                {"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
+                 "at": "2026-11-20T09:30:00Z", "files": [
+                    {"hash": page, "type": "text/html; charset=utf-8", "bytes": 2048,
+                     "name": "index.html"}
+                 ]}
+            ]}})
+            .to_string(),
         );
         let (web, seen) = painted_web();
         let (view, cx) = pages_drawn_by(&yard, web, cx);
@@ -9368,6 +9443,46 @@ yardr.dev
         });
         wait(cx, "the image retired", |_| {
             seen.retired.borrow().len() == 1
+        });
+        // The Pages arrows keep their window meaning while this painted
+        // page holds the keyboard: version steps and list steps are not
+        // sent into the page.
+        let page_at = bounds_of(cx, "page web");
+        let page_inside = page_at.center();
+        cx.simulate_mouse_move(page_inside, None, gpui::Modifiers::default());
+        cx.simulate_click(page_inside, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(view.update_in(cx, |v, window, _| {
+            v.pages
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        }));
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(1));
+        wait(cx, "the older version drawn", |cx| drawn(cx, "page web"));
+        assert!(view.update_in(cx, |v, window, _| {
+            v.pages
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        }));
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(2));
+        wait(cx, "the current version drawn", |cx| drawn(cx, "page web"));
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
+        wait(cx, "the older page drawn", |cx| drawn(cx, "page web"));
+        cx.simulate_keystrokes("up");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-new".into())
+        );
+        wait(cx, "the current page drawn again", |cx| {
+            drawn(cx, "page web")
         });
     }
 
@@ -9805,12 +9920,92 @@ yardr.dev
         assert!(drawn(cx, "page versions open"));
         click_on(cx, "page pick 6");
         assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(6));
-        // `[` and `]` step through them.
+        // `[` and `]` step through them, and so do `alt+↓` and `alt+↑`.
         view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
         cx.simulate_keystrokes("[ [");
         assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(4));
         cx.simulate_keystrokes("]");
         assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(5));
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(4));
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(5));
+        click_on(cx, "page pick 8");
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(8));
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(7));
+        for expected in (1..=6).rev() {
+            cx.simulate_keystrokes("alt-down");
+            assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(expected));
+        }
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(1));
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(2));
+    }
+
+    /// The Pages sheet takes Decide's arrows while open, and closing it
+    /// returns them to Decide.
+    #[gpui::test]
+    fn pages_sheet_holds_arrows_from_decide_until_it_shuts(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Conversation", r#"{"result": []}"#);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer("Bead", &bead_three());
+        yard.answer("Pages", &page_rows());
+        let (page, image, file) = ("ab".repeat(32), "12".repeat(32), "34".repeat(32));
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-old",
+            &json!({"result": {"id": "pg-old", "title": "Release notes",
+                "stage": "published", "status": "open", "notes": []}})
+            .to_string(),
+        );
+
+        let (view, cx) = opened(&yard, &[], cx);
+        wait(cx, "the yard read", |cx| {
+            view.read_with(cx, |v, _| v.model.is_some() && v.down.is_none())
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.set_mode(Mode::Decisions, window, cx);
+        });
+        wait(cx, "the first card open", |cx| {
+            view.read_with(cx, |v, _| v.decide_steps())
+        });
+        let first_ask = current_ask_of(&view, cx);
+
+        // Open Pages over the first decision. ↓ chooses the next page while
+        // leaving the selected decision alone.
+        click_on(cx, "pages tile");
+        wait(cx, "the pages listed", |cx| {
+            view.read_with(cx, |v, _| matches!(v.pages.list, pages::Listed::Rows(_)))
+        });
+        assert_eq!(current_ask_of(&view, cx), first_ask);
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
+        assert_eq!(current_ask_of(&view, cx), first_ask);
+        // Shut the sheet: alt+↓ does nothing and ↑/↓ reach Decide again.
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |v, _| v.pages_shown()));
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), None);
+        assert_eq!(current_ask_of(&view, cx), first_ask);
+        cx.simulate_keystrokes("down");
+        assert_ne!(current_ask_of(&view, cx), first_ask);
+        cx.simulate_keystrokes("up");
+        assert_eq!(current_ask_of(&view, cx), first_ask);
     }
 
     /// A held-back page keeps Open with the sentence naming the unproved
@@ -23788,6 +23983,17 @@ yardr.dev
         assert!(rows(KeysView::Card).contains(&"?".to_string()));
         assert!(rows(KeysView::PagesHosted).contains(&format!("{SECONDARY}+o")));
         assert!(!rows(KeysView::Pages).contains(&format!("{SECONDARY}+o")));
+        for view in [
+            KeysView::Pages,
+            KeysView::PagesHosted,
+            KeysView::PagesFallback,
+        ] {
+            assert!(rows(view).contains(&"↑↓".to_string()), "{view:?}");
+            assert!(
+                rows(view).contains(&"alt+↑ · alt+↓".to_string()),
+                "{view:?}"
+            );
+        }
         // A parked bead's card picks moves and types a note, and puts
         // nothing aside, declines nothing and asks nothing.
         for key in ["1–9", "enter", "i", "?"] {

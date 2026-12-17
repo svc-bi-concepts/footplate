@@ -678,6 +678,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | opens [the Pages list](#pages) where the list and the conversation are, and reads it; `esc`, the key again or another click on the item goes back |
+| `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
 | `[`, `]`, `c`, `f`, `o`, `x`, `r` in the Pages list on a Mac whose WebKit is proved, with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
@@ -1272,10 +1273,11 @@ newest first, where the list and the conversation were, and so does
 `cmd+shift+p` (`ctrl+shift+p` on Linux), which shuts it again, as `esc` does.
 Each row is the page's title over its version, who published it and when, and
 `shared` at its right where the page is shared with the yard's users. The
-first is shown beside the list, and a press on another shows that one. With no
-page the list says "No pages yet. An agent publishes one with yardr page
-publish.". A window that reaches its yard through the edge lists and reads
-pages as one on the yard's machine does.
+first is shown beside the list, and a press on another shows that one; `↑` and
+`↓` walk the list, opening each page as they reach it and stopping at either
+end. With no page the list says "No pages yet. An agent publishes one with
+yardr page publish.". A window that reaches its yard through the edge lists and
+reads pages as one on the yard's machine does.
 
 The page beside the list is its title, whom it is for, `shared` where it is,
 and the bead that published it, which opens on the yard's web view. Under that
@@ -1283,7 +1285,8 @@ stands the version shown, the current one first: its words, its page with its
 size and **Open**, its images drawn as a note's are, and its other files, each
 with the Open and Save of a note's file, which take it through the browser.
 Where the page has more than one version they are listed, newest first, and a
-press shows that one, the current one or any before it. Under them stand the
+press shows that one, the current one or any before it; `alt+↑` and `alt+↓`
+walk the newer and older versions, stopping at either end. Under them stand the
 comments, oldest first, and the note box: Enter or **Comment** sends what it
 holds as a note on the page, with no files, which the yard takes to whoever
 published it; what the yard refuses stays in the box, with its words under it.
@@ -1379,7 +1382,8 @@ What you do in the page goes to it:
   that answer everywhere still answer first: `ctrl+shift+p` shuts Pages with
   the page holding the keys. The Pages keys that are letters (`c`, `f`, `o`,
   `x`, `r`, `[`, `]`), `esc`, `tab` and `ctrl+c` are the page's while it
-  holds them. A press
+  holds them; `↑` and `↓` still walk the Pages list, and `alt+↑` and
+  `alt+↓` still walk its versions. A press
   anywhere outside the page takes them back.
 - **Text an input method commits** with no key of its own goes into the
   page's text field, and **the text it shows while you compose** stands in

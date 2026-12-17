@@ -47,16 +47,16 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where the Pages sheet draws in the proved web view, with the note box
-/// unfocused: `[` and `]` show the previous and next version; `c` and `f`
-/// open and shut the comments and the version's files; `o` opens a page's
-/// requested address after a second, `x` dismisses it, and `r` reloads a
-/// stopped page. With the focus in the note box the keys are its text.
+/// unfocused: `↑` and `↓` walk its list, and `alt+↑` and `alt+↓` walk the
+/// open page's versions; `[` and `]` do too. `c` and `f` open and shut the
+/// comments and the version's files; `o` opens a page's requested address
+/// after a second, `x` dismisses it, and `r` reloads a stopped page. With the
+/// focus in the note box the keys are its text.
 pub(crate) const PAGES_CONTEXT: &str = "FootplatePages";
 
 /// Where a page painted in the Pages pane holds the keys (Linux's, after a
-/// press in it): no key of the window's but the ones bound everywhere, such
-/// as the one that shuts the sheet, so a letter or esc typed goes to the
-/// page.
+/// press in it): the arrows walk the list and its versions, and the window's
+/// keys bound everywhere still answer; its other keys go to the page.
 pub(crate) const PAGE_WEB_CONTEXT: &str = "FootplatePageWeb";
 
 /// Where Decide shows its read-only history lists: only their own keys act
@@ -91,7 +91,8 @@ pub(crate) enum KeysView {
     /// Pages where the selected page has an edge host to open in the browser.
     PagesHosted,
     /// The Pages sheet where it keeps the browser pane it had before the
-    /// web view: only the window's keys act.
+    /// web view: the arrows walk its list and versions beside the window's
+    /// keys.
     PagesFallback,
     Conversation,
     Card,
@@ -188,6 +189,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ],
         KeysView::Pages | KeysView::PagesHosted => {
             let mut pages = vec![
+                ("↑↓".into(), "the page before, after".into()),
+                ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
                 ("[ · ]".into(), "the version before, after".into()),
                 ("c".into(), "opens or shuts the comments".into()),
                 ("f".into(), "opens or shuts the version's words and files".into()),
@@ -207,7 +210,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             }
             pages
         }
-        KeysView::PagesFallback => vec![("esc".into(), "back to what was open".into())],
+        KeysView::PagesFallback => vec![
+            ("↑↓".into(), "the page before, after".into()),
+            ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
+            ("esc".into(), "back to what was open".into()),
+        ],
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
             ("shift+enter".into(), "breaks the line".into()),
