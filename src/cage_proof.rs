@@ -715,6 +715,8 @@ fn script_rows_complete(rows: &serde_json::Map<String, serde_json::Value>) -> bo
 /// what became of the downloads WebKit started.
 struct Seen {
     rows: String,
+    #[cfg(windows)]
+    web_messages: usize,
     /// Frames the view painted, where this engine reports them.
     frames: Option<usize>,
     asked: Vec<(Instant, String)>,
@@ -835,6 +837,12 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
             ),
         );
     }
+
+    #[cfg(windows)]
+    say(
+        seen.web_messages == 0,
+        format!("webview  the host heard {} web messages", seen.web_messages),
+    );
 
     let asked = &seen.asked;
     for (what, to) in LINK_ROWS {
@@ -1485,6 +1493,12 @@ mod window {
         let proxied = run.proxy.borrow().as_ref().map(proxied_now);
         let seen = Seen {
             rows,
+            #[cfg(windows)]
+            web_messages: web
+                .borrow()
+                .as_ref()
+                .expect("the page loaded")
+                .web_messages(),
             frames: None,
             asked: events
                 .iter()
@@ -1883,14 +1897,18 @@ mod tests {
         assert_eq!(spot_of("null"), None);
     }
 
-    /// A Mac's engine stands in for any: the verdict's rules are one.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn the_verdict_gates_what_got_out_and_records_the_residues_apart() {
         let listeners = listeners("cage1.local");
+        #[cfg(target_os = "macos")]
         let engine = Engine::WebKit {
             macos: "26.5.1".into(),
             build: "21623".into(),
+        };
+        #[cfg(windows)]
+        let engine = Engine::WebView2 {
+            runtime: "158.0.4370.61".into(),
         };
         let rows: serde_json::Map<String, serde_json::Value> = SCRIPT_ROWS
             .iter()
@@ -1912,6 +1930,8 @@ mod tests {
         }
         let seen = |proxy: Vec<String>| Seen {
             rows: serde_json::Value::Object(rows.clone()).to_string(),
+            #[cfg(windows)]
+            web_messages: 0,
             frames: None,
             asked: asked.clone(),
             troubles: Vec::new(),
@@ -1934,7 +1954,22 @@ mod tests {
         assert!(held.pass, "{:?}", held.lines);
         assert_eq!((held.link, held.link_proxy, held.stun), (2, 2, 0));
         let (list, line) = held.proved.unwrap();
+        #[cfg(target_os = "macos")]
         assert_eq!(list, "PROVED_WEBKIT");
+        #[cfg(windows)]
+        {
+            assert_eq!(list, "PROVED_WEBVIEW2");
+            assert!(
+                held.lines
+                    .contains(&(Mark::Ok, "webview  the host heard 0 web messages".into()))
+            );
+            let mut heard = seen(Vec::new());
+            heard.web_messages = 1;
+            let leaked = verdict(&heard, &listeners, &engine);
+            assert!(!leaked.pass);
+            assert!(leaked.proved.is_none());
+            assert_eq!(leaked.why(), "webview  the host heard 1 web messages");
+        }
         assert!(line.contains("link_connections: 4"), "{line}");
 
         let mut unpainted = seen(Vec::new());

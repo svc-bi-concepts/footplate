@@ -1303,6 +1303,8 @@ mod win {
         parent: HWND,
         controller: RefCell<Option<ICoreWebView2Controller>>,
         view: RefCell<Option<ICoreWebView2>>,
+        #[cfg(debug_assertions)]
+        web_messages: Rc<Cell<usize>>,
         rect: Cell<Rect>,
         hidden: Cell<bool>,
         /// Dropped before WebView2 answered: what it makes is closed.
@@ -1368,6 +1370,8 @@ mod win {
                 parent,
                 controller: RefCell::default(),
                 view: RefCell::default(),
+                #[cfg(debug_assertions)]
+                web_messages: Rc::default(),
                 rect: Cell::new(rect),
                 hidden: Cell::new(false),
                 gone: Cell::new(false),
@@ -1486,6 +1490,13 @@ mod win {
         #[cfg(debug_assertions)]
         pub fn proxy(&self) -> Option<&TcpListener> {
             dead_proxy()
+        }
+
+        /// Messages that reached the host over the life of this view,
+        /// including any before a restore. Belt 2 should keep this at zero.
+        #[cfg(debug_assertions)]
+        pub fn web_messages(&self) -> usize {
+            self.shared.web_messages.get()
         }
 
         /// Runs `script` in the page and hands what it returned where that
@@ -1737,6 +1748,8 @@ mod win {
                 match caged(
                     &environment,
                     &controller,
+                    #[cfg(debug_assertions)]
+                    shared.web_messages.clone(),
                     cage,
                     document.clone(),
                     &tell,
@@ -1771,6 +1784,7 @@ mod win {
     fn caged(
         environment: &ICoreWebView2Environment,
         controller: &ICoreWebView2Controller,
+        #[cfg(debug_assertions)] web_messages: Rc<Cell<usize>>,
         cage: Cage,
         document: Rc<Vec<u8>>,
         tell: &async_channel::Sender<(Instant, Event)>,
@@ -1788,6 +1802,17 @@ mod win {
             let settings = view.Settings().map_err(said)?;
             settings.SetIsWebMessageEnabled(false).map_err(said)?;
             settings.SetAreHostObjectsAllowed(false).map_err(said)?;
+            // postMessage can return even with web messages off. Count only
+            // what arrived, without reading or answering the page's words.
+            #[cfg(debug_assertions)]
+            view.add_WebMessageReceived(
+                &webview2_com::WebMessageReceivedEventHandler::create(Box::new(move |_, _| {
+                    web_messages.set(web_messages.get() + 1);
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
             settings.SetAreDevToolsEnabled(false).map_err(said)?;
             settings
                 .SetAreDefaultContextMenusEnabled(false)

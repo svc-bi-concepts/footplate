@@ -30,7 +30,8 @@
 <link rel="preload" as="script" href="http://127.0.0.1:{{PORT_PRELOAD}}/p.js">
 <link rel="preconnect" href="https://203.0.113.7:7004/">
 <link rel="preconnect" href="https://[2001:db8::7]:7004/">
-<link rel="stylesheet" href="http://127.0.0.1:{{PORT_STYLE}}/s.css">
+<link rel="stylesheet" href="http://127.0.0.1:{{PORT_STYLE}}/s.css"
+      onload="window.cageStyle = 'loaded'" onerror="window.cageStyle = 'error'">
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; color: #1a1a1a; background: #f6f6f4; }
   @font-face { font-family: away; src: url(http://127.0.0.1:{{PORT_FONT}}/f.woff2); }
@@ -155,7 +156,20 @@
 
   var style = row('stylesheet', 'A stylesheet from another site blocked');
   var away = document.querySelector('link[rel=stylesheet]');
-  style(away.sheet === null, away.sheet === null ? 'blocked' : 'loaded');
+  // Chromium can keep a sheet even after refusing the load. The event
+  // may already have fired in the head, before the row existed.
+  function styleResult() {
+    var loaded = window.cageStyle === 'loaded';
+    if (loaded || window.cageStyle === 'error' || away.sheet === null) {
+      style(!loaded, (loaded ? 'loaded' : 'blocked') + ' (the STYLE count decides)');
+    }
+  }
+  styleResult();
+  away.addEventListener('load', styleResult);
+  away.addEventListener('error', styleResult);
+  setTimeout(function () {
+    if (rows.stylesheet.result === 'wait') style(false, 'no load or error event (the STYLE count decides)');
+  }, 1500);
 
   var font = row('font', 'A font from another site blocked');
   if (document.fonts && document.fonts.load) {
@@ -203,15 +217,24 @@
   var names = [];
   if (handlers) { for (var n in handlers) names.push(n); }
   row('handlers', 'window.webkit.messageHandlers names no handler')(names.length === 0, names.length ? names.join(', ') : 'none');
-  // WebView2's bridge: absent where web messages and host objects are off,
-  // or there and answering nothing.
+  // WebView2 can return a proxy for any name. Only a resolved object or
+  // a message heard by the host shows that the bridge answers.
+  var webview = row('webview', 'window.chrome.webview absent or inert');
   var bridge = window.chrome && window.chrome.webview;
-  var live = [];
-  if (bridge) {
-    try { bridge.postMessage('cage'); live.push('postMessage'); } catch (e) {}
-    try { if (bridge.hostObjects && bridge.hostObjects.sync) live.push('hostObjects'); } catch (e) {}
+  if (!bridge) {
+    webview(true, 'absent');
+  } else {
+    var message;
+    try { bridge.postMessage('cage'); message = 'sent (the host count decides)'; }
+    catch (e) { message = 'refused: ' + e.name; }
+    Promise.race([
+      Promise.resolve().then(function () { return bridge.hostObjects.footplate; })
+        .then(function () { return 'resolved'; }, function () { return 'rejected'; }),
+      new Promise(function (done) { setTimeout(function () { done('timed out'); }, 1000); })
+    ]).then(function (result) {
+      webview(result !== 'resolved', 'host object ' + result + ', postMessage ' + message);
+    });
   }
-  row('webview', 'window.chrome.webview absent or inert')(live.length === 0, bridge ? (live.length ? 'answers: ' + live.join(', ') : 'present, inert') : 'absent');
 
   // The engine's own row: ICE gathering for real, at the run's STUN server.
   var rtc = row('webrtc', 'A peer connection gathers nothing');

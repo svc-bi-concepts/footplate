@@ -63,6 +63,13 @@ removes the `process-*` folders of runs that no longer run. A folder it
 cannot remove (still in use, or its number taken by another program) stays,
 with a line in the log.
 
+Belt 2 of the cage turns off web messages and host objects. WebView2 can
+still let a page call `postMessage` and return a proxy for a host object.
+The proof tries to resolve `chrome.webview.hostObjects.footplate`. In a
+debug build, `add_WebMessageReceived` registers a handler that only counts
+messages for that view. The proof reads the count with `WebView::web_messages()`.
+It fails if the object resolves or any message reaches the host.
+
 When you click a link in a kept page, footplate cancels the navigation
 and offers to open the link outside the view if the cage allows it.
 WebView2 158 can replace the page with a blank error page. If WebView2
