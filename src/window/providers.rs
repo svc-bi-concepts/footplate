@@ -27,8 +27,8 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge, kit_hang,
-    menu_frame, switch_control, why_panel,
+    BAND_GAP, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge,
+    kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, text_measured};
@@ -1010,9 +1010,11 @@ const WINDOWS_CELL: f32 = 432. / 16.;
 const WINDOW_CELL: f32 = 132. / 16.;
 const HARNESS_CELL: f32 = 116. / 16.;
 
-/// The cells of a band's line together, in rems, for the least pane that
-/// holds it ([`LEDGER_LEAST`](super::metrics::LEDGER_LEAST)).
-pub(crate) const BAND_CELLS: f32 = LAMP_CELL + NAME_CELL + WINDOWS_CELL + HARNESS_CELL;
+/// The cells of a band's line together, with the gap after the name's, in
+/// rems, for the least pane that holds it
+/// ([`LEDGER_LEAST`](super::metrics::LEDGER_LEAST)).
+pub(crate) const BAND_CELLS: f32 =
+    LAMP_CELL + NAME_CELL + BAND_GAP / 16. + WINDOWS_CELL + HARNESS_CELL;
 
 /// A band's face, in pixels: at least as high as the frame's band inside
 /// its edge (52 with the edge), padded 12 at each side.
@@ -2521,16 +2523,22 @@ pub(crate) fn providers_available(
                 .map(|block| (format!("providers uses {head}"), band_uses(block, &paused)));
             let mut line = face()
                 .child(lamp_cell(state, format!("providers dot {head}"), palette))
-                .child(name_cell(
-                    row,
-                    over,
-                    narrow,
-                    known,
-                    &now,
-                    lines,
-                    mono.as_ref(),
-                    palette,
-                ))
+                .child(
+                    name_cell(
+                        row,
+                        over,
+                        narrow,
+                        known,
+                        &now,
+                        lines,
+                        mono.as_ref(),
+                        palette,
+                    )
+                    // The line wraps, so its cells carry their gaps as margins:
+                    // with none the red cause ran flush into the first window's
+                    // label (footplate-rraf). `piece_band` gives its names the same.
+                    .mr(px(BAND_GAP)),
+                )
                 .child(usage_cell(row, narrow, &now, mono.as_ref(), palette));
             if let Some(harness) = harness_cell(row, mono.as_ref(), palette) {
                 line = line.child(harness);

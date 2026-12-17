@@ -25954,6 +25954,17 @@ yardr.dev
                 plan.right() <= cause.left() && cause.size.width > plan.size.width,
                 "the plan took the cause's room at {width}: {plan:?} {cause:?}"
             );
+            // The name's cell keeps a gap before the windows' where they
+            // share a line: its red cause ran flush into "Weekly" at a
+            // Mac's 760 (footplate-rraf).
+            let (name, first) = (
+                bounds_now(cx, "providers name Anthropic"),
+                bounds_now(cx, "providers window claude 0 0"),
+            );
+            assert!(
+                first.top() >= name.bottom() || name.right() + px(agents::BAND_GAP) <= first.left(),
+                "the name's cell keeps no gap before the windows at {width}: {name:?} {first:?}"
+            );
         }
     }
 
