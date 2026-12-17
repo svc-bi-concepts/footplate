@@ -39096,7 +39096,14 @@ yardr.dev
             Section::Yards
         );
         assert!(drawn(cx, "yard pair"));
+        // Prove the toast is real overlay work: its first Escape dismisses
+        // only the toast. The next Escape leaves settings.
+        view.update(cx, |v, cx| v.notice("forced refusal".to_string(), cx));
+        cx.run_until_parked();
         assert_eq!(open_yard(&view, cx), "far");
+        cx.simulate_keystrokes("escape");
+        assert!(settings_open(&view, cx));
+        assert_eq!(notice(&view, cx), "");
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
         // Esc leaves the list, and the yard stays as it is.
