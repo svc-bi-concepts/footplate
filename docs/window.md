@@ -52,8 +52,8 @@ outlined and its why inside it, each option's words wrapping inside it, and
 its answer row at its foot: what Enter or cmd+enter sends, Ask about this,
 Put aside (`x`) and Decline (`d`). A card that names a default says, under
 its options and over its answer row, `No answer by 15:04: takes 2 · After
-Friday`, and marks each option the yard takes `default` at its row's right,
-beside `recommended`; the recommended option is still the one chosen. A card
+Friday`, and marks each option the yard takes `default` at its row's right
+(in a picture tile, on a line under its words), beside `recommended`; the recommended option is still the one chosen. A card
 the yard took says `Taken by default at 15:04: 2 · After Friday` where its
 answer stood, at the time the yard took it, and offers Change (Enter): the
 options open with the standing pick chosen, not the recommended one, and the

@@ -5464,7 +5464,8 @@ mod tests {
                  "default": [1, 2], "default_at": default_at},
                 {"bead": "bead-pic", "bead_title": "Pictures", "ask": 12,
                  "question": "Which layout?", "asker": "yardmaster",
-                 "since": "2026-10-10T10:01:00Z"},
+                 "since": "2026-10-10T10:01:00Z",
+                 "default": [1], "default_at": default_at},
                 {"bead": "bead-txt", "bead_title": "Texts", "ask": 13,
                  "question": "Which draft?", "asker": "yardmaster",
                  "since": "2026-10-10T10:02:00Z"},
@@ -5505,7 +5506,7 @@ mod tests {
                     "question": "Which layout?", "context": [],
                     "files": [{"hash": pic_ctx, "type": "image/png", "bytes": 40, "name": "before.png"}],
                     "options": [
-                        {"label": "Rows", "consequence": "one a line",
+                        {"label": "Rows", "consequence": "one depot a line, as today, with its count beside it",
                          "file": {"hash": pic_a, "type": "image/png", "bytes": 40, "name": "rows.png"}},
                         {"label": "Cards", "consequence": "two a line",
                          "file": {"hash": pic_b, "type": "image/png", "bytes": 40, "name": "cards.png"}},
@@ -5580,6 +5581,20 @@ mod tests {
         assert!(drawn(cx, &format!("ask image {pic_ctx}")));
         assert!(drawn(cx, &format!("ask image {pic_a}")));
         assert!(drawn(cx, &format!("ask image {pic_b}")));
+        // A tile's long words wrap, and its mark stands on a line of its
+        // own under them, at their left, never beside them.
+        let words = bounds_of(cx, "pick words bead-pic 12 1");
+        let mark = bounds_of(cx, "recommended bead-pic 12 1");
+        let default_mark = bounds_of(cx, "default bead-pic 12 1");
+        let line = cx.update(|window, _| window.line_height());
+        assert!(words.size.height > line, "it wraps: {words:?}");
+        assert!(mark.top() >= words.bottom(), "{mark:?} {words:?}");
+        assert_eq!(mark.left(), words.left());
+        assert_eq!(default_mark.top(), mark.top());
+        assert!(
+            default_mark.left() > mark.right(),
+            "{default_mark:?} {mark:?}"
+        );
 
         // Texts side by side.
         assert!(drawn(cx, "options texts bead-txt 13"));
@@ -7531,6 +7546,16 @@ yardr.dev
         // PDF as a row, and the picture whose hash is no blob's name as
         // its name alone, never asked for.
         assert!(drawn(cx, "options tiles bead-s 68"));
+        // Each recommended tile's mark stands under its words, the why
+        // under the mark.
+        for n in [1, 3] {
+            let words = bounds_of(cx, &format!("pick words bead-s 68 {n}"));
+            let mark = bounds_of(cx, &format!("recommended bead-s 68 {n}"));
+            assert!(mark.top() >= words.bottom(), "{n}: {mark:?} {words:?}");
+            assert_eq!(mark.left(), words.left(), "{n}");
+        }
+        let why = bounds_of(cx, "recommended why bead-s 68");
+        assert!(why.top() >= bounds_of(cx, "recommended bead-s 68 1").bottom());
         assert!(drawn(cx, "ask files bead-s 68"));
         wait(cx, "the pictures and the text", |cx| {
             cx.update(|window, _| window.refresh());
@@ -50183,6 +50208,14 @@ yardr.dev
         }
         let line = cx.update(|window, _| window.line_height());
         assert!(bounds_of(cx, "pick words yd-p1js 31590 1").size.height > line);
+        // In a row the mark keeps its column at the right of the words,
+        // level with their first line.
+        let (words, mark) = (
+            bounds_of(cx, "pick words yd-p1js 31590 1"),
+            bounds_of(cx, "recommended yd-p1js 31590 1"),
+        );
+        assert!(mark.left() >= words.right(), "{mark:?} {words:?}");
+        assert_eq!(mark.top(), words.top());
         let why = bounds_of(cx, "recommended why yd-p1js 31590");
         assert!(why.right() <= band.right(), "{why:?} {band:?}");
         // The bar holds every key of the card where it has the room, the

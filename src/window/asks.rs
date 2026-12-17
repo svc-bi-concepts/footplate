@@ -4077,6 +4077,7 @@ impl Footplate {
         // the layout the ask's full options choose so a folded inline card
         // keeps Decide's layout.
         let layout = model::option_layout(&ask.options);
+        let marks_under = layout == OptionLayout::Tiles;
         let mut levers: Vec<(bool, AnyElement)> = Vec::new();
         for option in &ask.options[..shown] {
             // A lever: its key plate, its label and its consequence. The
@@ -4086,19 +4087,19 @@ impl Footplate {
             // picked, so two outlines never stand at once. Every plate holds
             // its number alone, so the labels line up; the recommended
             // lever's plate is in the accent, the word "recommended" stands
-            // at its row's right, and its why under its label, inside the
-            // lever. On an ask that takes several each lever holds a box
-            // before its plate, and every ticked one is outlined: every
-            // recommended one at the start. The why stands once, under the
+            // at its row's right (in a tile, on a line under its words),
+            // and its why under its label, inside the lever. On an ask that
+            // takes several each lever holds a box before its plate, and
+            // every ticked one is outlined: every recommended one at the
+            // start. The why stands once, under the
             // first recommended, which is `recommend`.
             let n = option.number;
             let recommended = match ask.several {
                 true => ask.recommended.contains(&n),
                 false => ask.recommend != 0 && n == ask.recommend,
             };
-            // The option the yard takes if nobody answers in time: marked at
-            // the row's right, beside `recommended`, and never chosen for
-            // the person.
+            // The option the yard takes if nobody answers in time: marked
+            // beside `recommended`, and never chosen for the person.
             let defaulted = ask.default.contains(&n);
             let chosen = match ask.several {
                 true => ask.ticked.contains(&n),
@@ -4120,6 +4121,29 @@ impl Footplate {
             let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
             let def_id = format!("default {bead_id} {ask_seq} {n}");
             let why_id = format!("recommended why {bead_id} {ask_seq}");
+            // The marks, `recommended` then `default`: none where the
+            // option is neither.
+            let mut marks: Vec<Div> = Vec::new();
+            if recommended {
+                marks.push(
+                    div()
+                        .debug_selector(move || rec_id.clone())
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.text_accent)
+                        .child(RECOMMENDED),
+                );
+            }
+            if defaulted {
+                marks.push(
+                    div()
+                        .debug_selector(move || def_id.clone())
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(DEFAULT_MARK),
+                );
+            }
             levers.push((
                 file.is_some(),
                 div()
@@ -4189,8 +4213,12 @@ impl Footplate {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            // The words wrap on their own, and the tag keeps
-                            // its column at the right.
+                            // The words wrap on their own. In a row the
+                            // marks keep their column at the right; in a
+                            // tile, too narrow for that, a mark beside the
+                            // wrapped words reads as part of the sentence,
+                            // so they stand on a line of their own under
+                            // them.
                             .child(
                                 div()
                                     .flex()
@@ -4212,27 +4240,13 @@ impl Footplate {
                                             .font_weight(FontWeight::MEDIUM)
                                             .child(lever_text(&label, &consequence, palette)),
                                     )
-                                    .when(recommended, |el| {
-                                        el.child(
-                                            div()
-                                                .debug_selector(move || rec_id.clone())
-                                                .flex_none()
-                                                .text_size(rems(TYPE_META))
-                                                .text_color(palette.text_accent)
-                                                .child(RECOMMENDED),
-                                        )
-                                    })
-                                    .when(defaulted, |el| {
-                                        el.child(
-                                            div()
-                                                .debug_selector(move || def_id.clone())
-                                                .flex_none()
-                                                .text_size(rems(TYPE_META))
-                                                .text_color(palette.faint)
-                                                .child(DEFAULT_MARK),
-                                        )
+                                    .when(!marks_under, |el| {
+                                        el.children(std::mem::take(&mut marks))
                                     }),
                             )
+                            .when(marks_under && !marks.is_empty(), |el| {
+                                el.child(div().flex().flex_row().gap_2().children(marks))
+                            })
                             .children(why.map(|why| {
                                 div()
                                     .debug_selector(move || why_id.clone())

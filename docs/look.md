@@ -303,8 +303,10 @@ the label and its consequence, so every label stands at the same place.
 The chosen lever alone is outlined in the accent; the recommended one is
 chosen until another is picked, so two outlines never stand at once.
 The recommended lever's plate is in text accent with an accent edge, the
-word `recommended` keeps a column at its row's right in text accent, and
-its why stands under its label inside the lever. No option lever is ever
+word `recommended` keeps a column at its row's right in text accent (in
+a picture tile, too narrow for a column, it stands on a line of its own
+under the words, with `default` beside it), and its why stands under its
+label inside the lever. No option lever is ever
 filled.
 
 One filled control per ask: the card's only fill is its Answer button
