@@ -6,6 +6,88 @@
 set -e
 # rustup installs into the home, which the yard's processes may not have on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
+# Before seeding or calling cargo, decide whether anything compiled changed
+# since the base ($YARDR_BASE, else origin/main). A change that touches only
+# unreferenced docs or notes skips fmt, clippy, tests, build and the warm
+# cache; any missing base, git error, deletion, empty diff or compiled/named
+# path runs the gate in full and says why in the first line.
+maybe_skip_uncompiled() {
+    base=${YARDR_BASE:-origin/main}
+    if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        echo "test: full run (git failed or not a git repository)"
+        return 0
+    fi
+    if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1; then
+        echo "test: full run (no base $base)"
+        return 0
+    fi
+    if ! merge_base=$(git merge-base "$base" HEAD 2>/dev/null) || [ -z "$merge_base" ]; then
+        echo "test: full run (no merge base with $base)"
+        return 0
+    fi
+    if ! diff_files=$(git -c core.quotepath=false diff --no-renames --name-only "$merge_base" 2>/dev/null) \
+        || ! cached_files=$(git -c core.quotepath=false diff --no-renames --cached --name-only "$merge_base" 2>/dev/null) \
+        || ! deleted_files=$(git -c core.quotepath=false diff --no-renames --diff-filter=D --name-only "$merge_base" 2>/dev/null) \
+        || ! cached_deleted=$(git -c core.quotepath=false diff --no-renames --cached --diff-filter=D --name-only "$merge_base" 2>/dev/null) \
+        || ! untracked_files=$(git -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null); then
+        echo "test: full run (git failed listing changes since $base)"
+        return 0
+    fi
+    changed=$(printf '%s\n%s\n%s\n' "$diff_files" "$cached_files" "$untracked_files" | sed '/^$/d' | sort -u)
+    if [ -z "$changed" ]; then
+        echo "test: full run (no files changed since $base)"
+        return 0
+    fi
+    if [ -n "$deleted_files" ] || [ -n "$cached_deleted" ]; then
+        first_del=$(printf '%s\n%s\n' "$deleted_files" "$cached_deleted" | sed '/^$/d' | head -n 1)
+        echo "test: full run (deleted file since $base: $first_del)"
+        return 0
+    fi
+    set --
+    [ -e src ] && set -- "$@" src
+    [ -e build.rs ] && set -- "$@" build.rs
+    n=0
+    compiled=
+    git_failed=
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        n=$((n + 1))
+        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+            compiled="deleted file: $path"
+            break
+        fi
+        case "$path" in
+            src/*|assets/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
+                compiled="$path"
+                break
+                ;;
+        esac
+        if [ $# -gt 0 ]; then
+            rc=0
+            git grep -q -F -e "$path" -- "$@" 2>/dev/null || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                compiled="$path (named in src/ or build.rs)"
+                break
+            elif [ "$rc" -ne 1 ]; then
+                git_failed=1
+                break
+            fi
+        fi
+    done <<EOF
+$changed
+EOF
+    if [ -n "$git_failed" ]; then
+        echo "test: full run (git grep failed)"
+        return 0
+    fi
+    if [ -n "$compiled" ]; then
+        echo "test: full run (compiled change since $base: $compiled)"
+        return 0
+    fi
+    echo "test: nothing compiled changed since $base ($n files): fmt, clippy, tests and build skipped"
+    exit 0
+}
+maybe_skip_uncompiled
 # A fresh worktree would compile gpui and its tree from nothing, and every
 # worktree would pay that at once. The last worktree to pass the gate leaves
 # its built dependencies in the cache below, and a fresh worktree starts

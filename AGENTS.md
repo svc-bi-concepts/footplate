@@ -1523,7 +1523,13 @@ Setup, release and tests:
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
   where what only debug builds and tests use is dead, `cargo test`,
-  `cargo build`). A pass ends by cleaning footplate out of the worktree's
+  `cargo build`). When nothing compiled changed since `$YARDR_BASE` (else
+  `origin/main`): nothing under `src/`, `assets/` or `.cargo/`, none of
+  `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
+  or `scripts/test-gate.sh`, no file named in `src/` or `build.rs`, and no
+  deleted file, it prints a skip line and exits 0 without seeding, running
+  cargo or writing the cache (a missing base, git failure or empty diff runs
+  in full). A pass ends by cleaning footplate out of the worktree's
   `target` (build again before you run a binary there), and the warm cache
   keeps the dependencies only. Landing runs the base copy of that script,
   not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo

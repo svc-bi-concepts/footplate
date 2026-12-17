@@ -8,6 +8,9 @@
 # cache standing.
 # The gate also checks the release profile, where code that only a debug build
 # uses is dead and no debug step sees it: it does, in a seeded worktree too.
+# Before seeding or calling cargo, the gate skips when nothing compiled changed
+# since the base ($YARDR_BASE, else origin/main), and runs in full when a named
+# file changed or the base cannot be resolved.
 # The gate is run for real in worktrees of a throwaway crate named footplate
 # (the package the gate cleans) with a dependency of its own to stand for
 # gpui's tree, and in a home of its own: nothing here compiles gpui, and the
@@ -44,7 +47,7 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 CARGO_TERM_COLOR=never
 export PATH CARGO_HOME RUSTUP_HOME CARGO_TERM_COLOR
-unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_TOOLCHAIN YARDR_BASE
 real_cargo=$(command -v cargo)
 mkdir "$tmp/home"
 HOME=$tmp/home
@@ -90,6 +93,40 @@ mod tests {
 }
 EOF
     (cd "$1" && cargo generate-lockfile --offline -q)
+}
+
+# A throwaway crate made a git repository with a base commit on main, an
+# unreferenced doc (docs/notes.md) and a doc compiled in via include_str!
+# (docs/named.md).
+make_git_tree() {
+    make_tree "$1"
+    printf '/target\n' > "$1/.gitignore"
+    mkdir -p "$1/docs"
+    printf 'plain\n' > "$1/docs/notes.md"
+    printf 'named\n' > "$1/docs/named.md"
+    sed "s/@name@/${1##*/}/" > "$1/src/main.rs" <<'EOF'
+const NAMED: &str = include_str!("../docs/named.md");
+
+fn main() {
+    println!("@name@: {}", NAMED.trim());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn first() {
+        assert_eq!(dep::answer(), 42);
+    }
+}
+EOF
+    (
+        cd "$1"
+        git init -q
+        git checkout -q -b main
+        git add .
+        git -c user.name=test -c user.email=test@example.com commit -q -m "base"
+        git checkout -q -b branch
+    )
 }
 
 # What a branch adds to the crate: a test the cache's build does not have.
@@ -326,5 +363,46 @@ if (cd "$tmp/g" && sh "$gate") > "$tmp/g.log" 2>&1; then
 fi
 said g "only_a_debug_build_calls_this" || fail "the gate failed, but not on what only a debug build calls"
 ok "a gate fails on code that only a debug build calls"
+
+# A change to a docs file that neither src/ nor build.rs names skips fmt,
+# clippy, tests and build without seeding or touching the warm cache. Cargo
+# fails every call so any cargo invocation fails the case.
+make_git_tree "$tmp/skip"
+printf 'updated\n' >> "$tmp/skip/docs/notes.md"
+(cd "$tmp/skip" && git -c user.name=test -c user.email=test@example.com commit -q -am "doc change")
+refusing_cargo '*'
+: > "$cache/kept"
+(PATH=$tmp/bin:$PATH YARDR_BASE=main gate_in skip skip)
+said skip "test: nothing compiled changed since main (1 files): fmt, clippy, tests and build skipped" \
+    || fail "an unreferenced docs change did not print the skip line"
+[ ! -e "$tmp/skip/target" ] || fail "a skipped gate seeded target/"
+[ -e "$cache/kept" ] || fail "a skipped gate replaced the warm cache"
+ok "a change to an unreferenced docs file skips without calling cargo or seeding"
+
+# A change to a file named by include_str! in src/ counts as compiled and runs
+# the gate in full.
+make_git_tree "$tmp/named"
+printf 'changed\n' >> "$tmp/named/docs/named.md"
+(cd "$tmp/named" && git -c user.name=test -c user.email=test@example.com commit -q -am "named doc change")
+(YARDR_BASE=main gate_in named named)
+! said named "skipped" || fail "a change to an include_str! file skipped the gate"
+said named "Compiling footplate " || fail "a change to an include_str! file did not compile footplate"
+said named "test tests::first ... ok" || fail "a change to an include_str! file did not run tests"
+ok "a change to a file named by include_str! runs the gate in full"
+
+# When YARDR_BASE names no commit here, even a docs-only change runs the gate
+# in full and the first line says why.
+make_git_tree "$tmp/nobase"
+printf 'updated\n' >> "$tmp/nobase/docs/notes.md"
+(cd "$tmp/nobase" && git -c user.name=test -c user.email=test@example.com commit -q -am "doc change")
+(YARDR_BASE=no-such-commit gate_in nobase nobase)
+first=$(head -n 1 "$tmp/nobase.log")
+case "$first" in
+    *"no base no-such-commit"*) ;;
+    *) fail "a missing YARDR_BASE did not say so in the first line: $first" ;;
+esac
+! said nobase "skipped" || fail "a missing YARDR_BASE skipped the gate"
+said nobase "Compiling footplate " || fail "a missing YARDR_BASE did not compile footplate"
+ok "a YARDR_BASE naming no commit runs the gate in full and says so"
 
 echo "test-gate.sh: pass ($n cases)"
