@@ -2543,11 +2543,7 @@ impl WsConn {
         match self.stream.read(&mut chunk) {
             Ok(0) => return Err(WsError::Closed),
             Ok(n) => self.decoder.push(&chunk[..n]),
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => {}
+            Err(err) if crate::api::timed_out(&err) => {}
             Err(err) => return Err(err.into()),
         }
         let mut out = Vec::new();
@@ -3367,11 +3363,7 @@ pub(crate) mod stand_in {
             match tcp.read(&mut chunk) {
                 Ok(0) => return None,
                 Ok(n) => head.extend_from_slice(&chunk[..n]),
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) => {}
+                Err(err) if crate::api::timed_out(&err) => {}
                 Err(_) => return None,
             }
         }
@@ -3467,11 +3459,7 @@ pub(crate) mod stand_in {
             match tcp.read(&mut chunk) {
                 Ok(0) => return,
                 Ok(n) => decoder.push(&chunk[..n]),
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) => {}
+                Err(err) if crate::api::timed_out(&err) => {}
                 Err(_) => return,
             }
         }
