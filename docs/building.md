@@ -859,9 +859,9 @@ Where the screen cannot be shot (the Mac locked), the shot is the web view's
 own picture, which shows the page but not where it stands in the window.
 
 On Windows the page is drawn in WebView2, held to the same cage, only on a
-runtime whose full version is listed in `PROVED_WEBVIEW2`, and that list is
-empty: no runtime has been proved, so every Windows opens a page in the
-browser. The same command runs the proof there, in Git Bash on a Windows
+runtime whose full version is listed in `PROVED_WEBVIEW2`. The proof passed
+on `158.0.4370.61` (footplate-330p).
+The same command runs the proof there, in Git Bash on a Windows
 desktop with the Microsoft Edge WebView2 Runtime (it prints `WebView2
 <version>` where the Mac prints its pair), with the same rows and counts, and
 on a pass prints the line for `PROVED_WEBVIEW2`. Its shot is the web view's own

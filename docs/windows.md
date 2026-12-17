@@ -47,13 +47,13 @@ unless that says otherwise. In WSL2:
 then, in footplate, "add a yard at an address" with that address and the
 code it printed.
 
-**A kept page.** The Pages sheet opens a page in the browser, with a sentence
-over Open that says why: footplate can draw a page in the Microsoft Edge
-WebView2 Runtime, held to the same cage as on a Mac, but only on a runtime
-version the page cage's proof has passed on, and none has been yet (the list,
-`PROVED_WEBVIEW2` in `src/webview.rs`, is empty). Where the computer has no
-WebView2 Runtime the sentence says so; footplate installs none. The proof is
-`scripts/test-page-cage.sh` in Git Bash, and [Building](building.md#the-page-cages-proof)
+**A kept page.** The Pages sheet draws a kept page inside footplate on
+Microsoft Edge WebView2 Runtime `158.0.4370.61`, held to the same cage as on
+a Mac. That is the only version listed in `PROVED_WEBVIEW2` in `src/webview.rs`.
+With any other version or no runtime, the sheet says why it cannot draw the
+page. The yard's operator can use **Open** to see it in the browser.
+footplate installs no runtime. The proof runs in Git Bash with
+`scripts/test-page-cage.sh`. [Building](building.md#the-page-cages-proof)
 says how it runs and where its line goes. A web view keeps WebView2's data
 in a folder of its run's own, `%LOCALAPPDATA%\footplate\WebView2\process-<pid>`
 (the temporary folder's `footplate-WebView2` where there is no

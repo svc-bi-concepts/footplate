@@ -707,7 +707,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
-| `[`, `]`, `c`, `f`, `o`, `x`, `r` in the Pages list on a Mac whose WebKit is proved, with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `[`, `]`, `c`, `f`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
@@ -1370,10 +1370,12 @@ nothing else, hands the address to the browser. Where WebKit ends the page
 (one that ran away, or a crash), "The page stopped." stands in its place with
 **Reload** (`r`), which draws it again.
 
-On Windows the same pane draws the page in the Microsoft Edge WebView2
-Runtime, held to the same cage, but only on a runtime whose full version is on
-a list of its own that the proof was run on. That list is empty: no runtime
-has been proved yet, so on Windows the page opens in the browser, as below.
+### A page drawn in the window, on Windows
+
+On [Windows](windows.md) the same pane draws the page in the Microsoft Edge
+WebView2 Runtime, held to the same cage. Only `158.0.4370.61` is on the list
+of proved versions. Even a patch update takes the page back to the browser
+until the new version is proved and listed.
 
 ### A page drawn in the window, on Linux
 
@@ -1439,9 +1441,9 @@ out of the page.
 
 ### Open in the browser
 
-On Linux and on a Mac whose WebKit build is not on its list, on Windows, the
-pane is as the rest of this section says, and Open hands the page to the
-browser. On such a Mac a sentence over Open says so: "This Mac's WebKit
+Where the pane cannot draw the page, Open hands it to the browser for the
+yard's operator. On a Mac whose WebKit build is not on its list, a sentence
+over Open says so: "This Mac's WebKit
 (<build>) has not yet been checked to keep a page off the network, so the page
 opens in your browser. A footplate update may add it.". On Windows the
 sentence names the WebView2 runtime ("This computer's WebView2 (<version>) has

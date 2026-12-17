@@ -48,10 +48,9 @@ const FIXTURE: &str = crate::wpe::PROOF_FIXTURE;
 /// The bead whose run is recorded in `PROVED_WEBKIT`.
 #[cfg(target_os = "macos")]
 const PROOF_BEAD: &str = "footplate-vbfh";
-/// The bead whose run would be recorded in `PROVED_WEBVIEW2`; the run that
-/// adds a line names its own.
+/// The bead whose run is recorded in `PROVED_WEBVIEW2`.
 #[cfg(windows)]
-const PROOF_BEAD: &str = "footplate-q369";
+const PROOF_BEAD: &str = "footplate-330p";
 /// The bead whose runs are recorded in `PROVED_WPE`.
 #[cfg(target_os = "linux")]
 const PROOF_BEAD: &str = "footplate-tqr5";

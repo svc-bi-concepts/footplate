@@ -242,12 +242,17 @@ pub struct ProvedRuntime {
 }
 
 /// The WebView2 runtimes a page is drawn on, a line per proof that passed on
-/// a real Windows machine. Empty: no runtime has been proved yet, so every
-/// Windows keeps the browser's Open. The runtime updates itself with Edge
+/// a real Windows machine. Other versions keep the browser's Open.
+/// The runtime updates itself with Edge
 /// (a major every two weeks since 152, with patches between), so a line
 /// holds until that machine's next update: fail closed, as on the
 /// Mac, and a footplate release carries the next line.
-pub const PROVED_WEBVIEW2: &[ProvedRuntime] = &[];
+pub const PROVED_WEBVIEW2: &[ProvedRuntime] = &[ProvedRuntime {
+    webview2: "158.0.4370.61",
+    bead: "footplate-330p",
+    stun_datagrams: 0,
+    link_connections: 0,
+}];
 
 /// Whether a page is drawn on this WebView2 runtime: an exact match of its
 /// full version against `PROVED_WEBVIEW2`.
@@ -2269,10 +2274,16 @@ mod tests {
             assert!(web_view_allowed(p.macos, p.webkit));
             assert!(!p.macos.is_empty() && !p.webkit.is_empty() && !p.bead.is_empty());
         }
-        // No runtime has been proved: the list is empty, and it allows none.
-        assert!(PROVED_WEBVIEW2.is_empty());
-        for runtime in ["143.0.3650.80", "131.0.2903.70", "1", ""] {
-            assert!(!webview2_allowed(runtime), "{runtime}");
+        for (runtime, drawn) in [
+            ("158.0.4370.61", true),
+            ("158.0.4370.60", false),
+            ("158.0.4370.62", false),
+            ("143.0.3650.80", false),
+            ("131.0.2903.70", false),
+            ("1", false),
+            ("", false),
+        ] {
+            assert_eq!(webview2_allowed(runtime), drawn, "{runtime}");
             assert!(!runtime_allowed_in(&[], runtime), "{runtime}");
         }
         let proved = [ProvedRuntime {

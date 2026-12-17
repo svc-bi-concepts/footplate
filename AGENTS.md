@@ -497,9 +497,9 @@ The window, its state and the yard:
     `bead_url`, its comments (`comments`: notes with none) and the note box,
     a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
     (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
-    `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`,
-    which is empty, by `windows_engine`, a plain function a test gives its
-    list; `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,
+    `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`
+    by `windows_engine`, a plain function tested with the shipped list;
+    `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,
     the compiled list and the passes kept on this machine, and for a build
     on neither by `proving_held` over `wpe::proof_here` (`Held::Checking`
     while the proof runs, which `Engine::settled` says `Means::web` must ask
@@ -1140,8 +1140,8 @@ Platform surface:
   `answer` (the document at `yardr-page://page/`, anything else 404),
   `ask_ready` (an asked address takes a press after `ASK_HOLD`), and
   `PROVED_WEBKIT` with `web_view_allowed(macos, webkit)`, an exact match of
-  both; `PROVED_WEBVIEW2` (empty) with `webview2_allowed(runtime)`, an exact
-  match of the WebView2 runtime's full version, and `proved_runtime_line`;
+  both; `PROVED_WEBVIEW2` (158.0.4370.61) with `webview2_allowed(runtime)`,
+  an exact match of the WebView2 runtime's full version, and `proved_runtime_line`;
   and WebView2's pieces (`browser_arguments`: the dead proxy, WebRTC's UDP
   only through it, no background network; `user_data_folder`, and `stale_folders`, the
   `process-<pid>` folders of runs gone that a run's first view removes, its

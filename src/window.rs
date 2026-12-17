@@ -10262,7 +10262,7 @@ yardr.dev
     /// A held-back page keeps Open with the sentence naming the unproved
     /// engine for the yard's operator, or says why in Open's place for a
     /// window that is not the operator's. Only an exact listed WebView2
-    /// runtime draws the page; footplate's list is empty.
+    /// runtime draws the page.
     #[gpui::test]
     fn a_page_draws_only_on_a_proved_engine_and_says_why_elsewhere(cx: &mut TestAppContext) {
         let held: Rc<dyn Fn() -> pages::Engine> =
@@ -10278,12 +10278,7 @@ yardr.dev
                 .contains("only the yard's operator can open a page in a browser")
         );
 
-        let listed = [crate::webview::ProvedRuntime {
-            webview2: "143.0.3650.80",
-            bead: "footplate-test",
-            stun_datagrams: 0,
-            link_connections: 0,
-        }];
+        let listed = crate::webview::PROVED_WEBVIEW2;
         // A listed runtime: the view, as on a proved Mac.
         {
             let mut test = cx.clone();
@@ -10306,7 +10301,7 @@ yardr.dev
                 _ => unreachable!(),
             };
             let web: Rc<dyn Fn() -> pages::Engine> = Rc::new(move || {
-                pages::windows_engine(Some("143.0.3650.80"), &listed, draws.clone())
+                pages::windows_engine(Some("158.0.4370.61"), listed, draws.clone())
             });
             let (view, cx) = pages_drawn_by(&yard, web, &mut test);
             wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
@@ -10315,13 +10310,13 @@ yardr.dev
             assert!(!drawn(cx, &format!("page held back {page}")));
         }
         // An unlisted runtime, beside the listed one, and none at all.
-        for runtime in [Some("143.0.3650.81"), None] {
+        for runtime in [Some("158.0.4370.62"), None] {
             let (proved, _) = proved_web();
             let draws = match proved() {
                 pages::Engine::Proved(draws) => draws,
                 _ => unreachable!(),
             };
-            let engine = pages::windows_engine(runtime, &listed, draws);
+            let engine = pages::windows_engine(runtime, listed, draws);
             let held = match &engine {
                 pages::Engine::Held(held) => held.clone(),
                 _ => panic!("{runtime:?} drew the page"),
@@ -10335,22 +10330,9 @@ yardr.dev
             );
             held_back_pane(Rc::new(move || engine.clone()), cx);
         }
-        // The list footplate carries allows no runtime.
-        let (proved, _) = proved_web();
-        let pages::Engine::Proved(draws) = proved() else {
-            unreachable!()
-        };
-        assert!(matches!(
-            pages::windows_engine(
-                Some("143.0.3650.80"),
-                crate::webview::PROVED_WEBVIEW2,
-                draws
-            ),
-            pages::Engine::Held(pages::Held::WebView2(_))
-        ));
         assert_eq!(
-            pages::held_back(&pages::Held::WebView2("143.0.3650.81".into())),
-            "This computer's WebView2 (143.0.3650.81) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it."
+            pages::held_back(&pages::Held::WebView2("158.0.4370.62".into())),
+            "This computer's WebView2 (158.0.4370.62) has not yet been checked to keep a page off the network, so the page opens in your browser. A footplate update may add it."
         );
         assert_eq!(
             pages::held_back(&pages::Held::NoWebView2),
