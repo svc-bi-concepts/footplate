@@ -478,7 +478,9 @@ services not installed) and `yard-start-at-login-on` (that entry on, the
 shot's yardr saying both services are installed),
 `pages` (the Pages list, newest first, and its newest page beside it: two
 versions, the current one's page with Open, its image and its file, and a
-comment under them; the view taken as acting as the window's user) and
+comment under them, the view taken as acting as the window's user),
+`pages-crew` (the same window after a click on Crew, sent inside gpui
+once the page has drawn),
 `pages-held` (the same with the view taken as acting as another user, so that
 Open stands disabled with its line), `pages-edge` (the same yard reached
 through the stand-in edge, its shown page with a host, where Open goes, or

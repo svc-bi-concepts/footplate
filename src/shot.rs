@@ -243,6 +243,7 @@ pub const STATES: &[&str] = &[
     "settings-voice-microphone",
     "yard-telemetry",
     "pages",
+    "pages-crew",
     "pages-held",
     "pages-edge",
     "pages-preedit",
@@ -2676,6 +2677,7 @@ fn populate(yard: &Yard, state: &str) {
     if matches!(
         state,
         "pages"
+            | "pages-crew"
             | "pages-held"
             | "pages-edge"
             | "pages-preedit"
@@ -2713,6 +2715,7 @@ fn populate(yard: &Yard, state: &str) {
         "yardmaster"
         | "far"
         | "pages"
+        | "pages-crew"
         | "pages-held"
         | "pages-edge"
         | "pages-preedit"
@@ -7090,12 +7093,42 @@ fn decided_history() -> serde_json::Value {
     json!(decided)
 }
 
+/// In the pages-crew shot, click the Crew glyph once the frame with
+/// the page has drawn. The pointer stays inside this gpui window.
+pub(crate) fn crew_tile(tile: gpui::Div) -> gpui::Div {
+    static CLICKED: AtomicBool = AtomicBool::new(false);
+    if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok("pages-crew") {
+        return tile;
+    }
+    tile.on_children_prepainted(|children, window, _| {
+        if CLICKED.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let position = children[0].center();
+        window.on_next_frame(move |window, cx| {
+            use gpui::{InputEvent, MouseDownEvent, MouseUpEvent};
+
+            let down = MouseDownEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            let up = MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(down.to_platform_input(), cx);
+            window.dispatch_event(up.to_platform_input(), cx);
+        });
+    })
+}
+
 /// Whether the list just drawn is the one the `switcher-shut` state shuts:
 /// true for the first call in that state, false after it and in every
 /// other. The state opens as `switcher` does, and the window then calls
 /// what the list's listener calls for a press outside it. The shot scripts
-/// drive no pointer, and gpui hands a window a mouse event only from its
-/// platform, so the press itself is the window test's.
+/// drive no pointer, so the press itself is the window test's.
 pub(crate) fn shuts_once() -> bool {
     static SHUT: AtomicBool = AtomicBool::new(false);
     std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("switcher-shut")
@@ -7250,6 +7283,7 @@ mod tests {
                 "yardmaster"
                 | "far"
                 | "pages"
+                | "pages-crew"
                 | "pages-held"
                 | "pages-edge"
                 | "pages-preedit"

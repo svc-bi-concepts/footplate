@@ -1774,7 +1774,7 @@ impl Footplate {
                         // conversation, as a press on its item leaves it:
                         // its note box is made as the frame is drawn.
                         Ok(
-                            "pages" | "pages-held" | "pages-edge" | "pages-preedit"
+                            "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-preedit"
                             | "pages-checking" | "pages-check-failed",
                         ) => {
                             self.pages.open = true;
@@ -4802,8 +4802,12 @@ impl Footplate {
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_sheets();
         self.change_in_window(Some(window), cx, |m| m.select(sel));
-        // What is typed goes to a conversation; elsewhere the window holds
-        // the keys, and `x` marks a notice read.
+        self.focus_row(window, cx);
+    }
+
+    /// What is typed goes to a conversation. Elsewhere the window holds
+    /// the keys, and `x` marks a notice read.
+    fn focus_row(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
@@ -4889,11 +4893,7 @@ impl Footplate {
         self.shut_sheets();
         let mode = self.mode();
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
-        let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
-            Some(_) => self.line.focus_handle(cx),
-            None => self.focus.clone(),
-        };
-        window.focus(&focus, cx);
+        self.focus_row(window, cx);
     }
 
     /// Steps the rail to the mode `by` on from the open one, around the
@@ -4909,7 +4909,17 @@ impl Footplate {
     /// are inert.
     pub(crate) fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.mode();
-        if from == mode || self.model.is_none() {
+        if self.model.is_none() {
+            return;
+        }
+        if from == mode {
+            // The row and scroll are still in place under the sheet.
+            if self.sheet_open() {
+                self.shut_sheets();
+                self.sheet_changed(cx);
+                self.focus_row(window, cx);
+                cx.notify();
+            }
             return;
         }
         if let Some(open) = self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -4940,11 +4950,7 @@ impl Footplate {
                 .map(|kept| kept.list(mode))
                 .unwrap_or(px(0.));
         self.rows.set_offset(at);
-        let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
-            Some(_) => self.line.focus_handle(cx),
-            None => self.focus.clone(),
-        };
-        window.focus(&focus, cx);
+        self.focus_row(window, cx);
     }
 
     /// One key marks one notice read, on the open yard row; on a card `x`
@@ -7428,10 +7434,17 @@ impl Footplate {
             let badge = said.and_then(|(label, _)| label);
             let id = format!("rail {}", m.name());
             let label = format!("{} label", id);
+            let tile = div();
+            #[cfg(all(debug_assertions, unix))]
+            let tile = tile.when(
+                m == Mode::Chat
+                    && self.pages_shown()
+                    && matches!(self.pages.page, Some((_, super::pages::Read::Here(_)))),
+                crate::shot::crew_tile,
+            );
             rail =
                 rail.child(
-                    div()
-                        .id(SharedString::from(id.clone()))
+                    tile.id(SharedString::from(id.clone()))
                         .debug_selector(move || id.clone())
                         .w(px(RAIL_TILE))
                         .rounded_md()
@@ -8242,6 +8255,7 @@ fn shot_view() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("page")
         | Ok("pages")
+        | Ok("pages-crew")
         | Ok("pages-held")
         | Ok("pages-preedit")
         | Ok("pages-checking")

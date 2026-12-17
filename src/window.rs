@@ -9859,6 +9859,16 @@ yardr.dev
         });
         assert!(drawn(cx, "page web"));
         assert_eq!(seen.made.borrow()[0], seen.made.borrow()[1]);
+        // A click back to Crew hides this version. Returning to Pages
+        // shows the same view, with no new document or process.
+        click_on(cx, "rail chat");
+        cx.run_until_parked();
+        assert!(seen.hidden.get());
+        click_on(cx, "pages tile");
+        assert!(drawn(cx, "page web"));
+        assert!(!seen.hidden.get());
+        assert_eq!((seen.made.borrow().len(), seen.dropped.get()), (2, 1));
+        assert_eq!(view.read_with(cx, |v, _| v.pages.version), Some(2));
         // A version whose page the yard no longer has says so in its place.
         cx.simulate_keystrokes("[");
         wait(cx, "the first version's page", |cx| {
@@ -10224,9 +10234,17 @@ yardr.dev
             Some("pg-old".into())
         );
         assert_eq!(current_ask_of(&view, cx), first_ask);
-        // Shut the sheet: alt+↓ does nothing and ↑/↓ reach Decide again.
+        // Esc and the Decide tile both go back. After the click,
+        // alt+↓ does nothing and ↑/↓ reach Decide again.
         cx.simulate_keystrokes("escape");
         assert!(!view.read_with(cx, |v, _| v.pages_shown()));
+        click_on(cx, "pages tile");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
+        click_on(cx, "rail decisions");
+        assert!(!view.read_with(cx, |v, _| v.sheet_open()));
         cx.simulate_keystrokes("alt-down");
         assert_eq!(view.read_with(cx, |v, _| v.pages.version), None);
         assert_eq!(current_ask_of(&view, cx), first_ask);
@@ -10234,6 +10252,11 @@ yardr.dev
         assert_ne!(current_ask_of(&view, cx), first_ask);
         cx.simulate_keystrokes("up");
         assert_eq!(current_ask_of(&view, cx), first_ask);
+        click_on(cx, "pages tile");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".into())
+        );
     }
 
     /// A held-back page keeps Open with the sentence naming the unproved
@@ -28892,28 +28915,69 @@ yardr.dev
         cx.simulate_input("!");
         assert_eq!(typed(&view, cx), "halt!");
 
-        // One sheet stands at a time, whichever opens last, by key too.
-        cx.simulate_keystrokes("secondary-shift-y");
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
-        cx.simulate_keystrokes("secondary-shift-y");
-        assert!(agents_open(&view, cx) && !settings_open(&view, cx));
-        cx.simulate_keystrokes("escape");
-        assert!(!agents_open(&view, cx));
+        // Each item at the foot goes straight to either of the others,
+        // by click or by key. Only the last one holds the window.
+        let foot = [
+            ("pages tile", "secondary-shift-p"),
+            ("agents tile", "secondary-shift-y"),
+            ("settings", "secondary-,"),
+        ];
+        let showing = |cx: &mut VisualTestContext, item: &str| {
+            let open = view.read_with(cx, |v, _| {
+                [v.pages_shown(), v.agents_shown(), v.settings_open]
+            });
+            assert_eq!(open, foot.map(|(tile, _)| tile == item), "{item}");
+        };
+        for (tile, key) in foot {
+            for (other, shortcut) in foot {
+                if other == tile {
+                    continue;
+                }
+                click_on(cx, tile);
+                showing(cx, tile);
+                click_on(cx, other);
+                showing(cx, other);
+                cx.simulate_keystrokes("escape");
+                cx.simulate_keystrokes(key);
+                showing(cx, tile);
+                cx.simulate_keystrokes(shortcut);
+                showing(cx, other);
+                cx.simulate_keystrokes("escape");
+            }
+            // From each sheet, click the mode underneath, then another
+            // mode. The brackets step from the mode under the sheet too.
+            for mode in Mode::ALL {
+                assert_eq!(rail_mode(&view, cx), mode);
+                for target in [mode, mode.step(1)] {
+                    click_on(cx, tile);
+                    showing(cx, tile);
+                    click_on(cx, &format!("rail {}", target.name()));
+                    assert!(!view.read_with(cx, |v, _| v.sheet_open()));
+                    assert_eq!(rail_mode(&view, cx), target);
+                }
+                for (bracket, target) in [("secondary-[", mode), ("secondary-]", mode.step(1))] {
+                    cx.simulate_keystrokes(key);
+                    showing(cx, tile);
+                    cx.simulate_keystrokes(bracket);
+                    assert!(!view.read_with(cx, |v, _| v.sheet_open()));
+                    assert_eq!(rail_mode(&view, cx), target);
+                }
+            }
+        }
+        // Each sheet keeps its place, and Crew its draft and focus.
         click_on(cx, "agents tile");
+        click_on(cx, "agents entry connection");
         click_on(cx, "settings");
-        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
+        click_on(cx, "settings section appearance");
+        click_on(cx, "rail chat");
+        cx.simulate_input("!");
+        assert_eq!(typed(&view, cx), "halt!!");
+        click_on(cx, "settings");
+        assert!(drawn(cx, "look auto"));
         click_on(cx, "agents tile");
-        assert!(agents_open(&view, cx) && !settings_open(&view, cx));
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
-        cx.simulate_keystrokes("escape");
-        assert!(!settings_open(&view, cx));
-
-        // A mode opened shuts it, and the rail's chip does not.
-        click_on(cx, "agents tile");
+        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        click_on(cx, "agents entry providers");
         click_on(cx, "rail decisions");
-        assert!(!agents_open(&view, cx));
 
         // A yard that goes away leaves it standing: the list holds what
         // needs no answer from the yard, and the view falls to the first of

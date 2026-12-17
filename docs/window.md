@@ -703,13 +703,13 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
 | `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
-| `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
+| `cmd+,` (`ctrl+,` on Linux), a click on "settings" | opens the settings on the last section you chose. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "settings" goes back |
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | opens [the Pages list](#pages) where the list and the conversation are, and reads it; `esc`, the key again or another click on the item goes back |
+| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
 | `[`, `]`, `c`, `f`, `o`, `x`, `r` in the Pages list on a Mac whose WebKit is proved, with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
-| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
+| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -1554,8 +1554,15 @@ yard's name as the switcher lists it, and under it how the yard is reached
 window that is not the yard's operator would read a third line, `you are not
 its operator`. The head holds no control; the settings have none, since they
 are across yards, so it is what tells the two apart at a glance. While
-it shows, its own item is lit on the rail and none of the modes' tiles is. It is configuration, as the settings are, and no
-mode of work, so it is a sheet and not a fourth mode. Each entry's name in
+it shows, its own item is lit on the rail and none of the modes' tiles is.
+
+Like Pages and the settings, Yard is drawn as a sheet. You leave it just as
+you leave a mode. Click any other item on the rail or use its key to go
+straight there. If you opened Yard from Crew, one click on Crew takes you
+back to the same conversation. `esc` also returns to the last mode, even
+if you went from one sheet to another.
+
+Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
 answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
 9 routes`, `Show me · shell cards off`, `off`, `on`). The content stands as a mode's pane does (Decide's Grants): from

@@ -2668,7 +2668,7 @@ pub(crate) fn shot_engine() -> Option<Engine> {
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
+        Ok("pages" | "pages-crew" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
             Some("jo".to_string())
         }
         Ok("pages-held") => Some("mckean".to_string()),
