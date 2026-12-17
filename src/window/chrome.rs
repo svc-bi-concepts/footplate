@@ -2274,9 +2274,9 @@ impl Footplate {
                 | Some(Selected::Bead(_)) => {
                     self.decision.scroll_to_item(0);
                 }
-                // The list of the conversation left for a decision stands as
-                // it stood.
-                _ if returning_here => {}
+                // A scrolled conversation keeps its place. At the end,
+                // a card may have grown from its preview while in Decide.
+                _ if returning_here && !self.at_bottom() => {}
                 _ => {
                     self.back_position = None;
                     self.new_below = 0;
@@ -2518,6 +2518,8 @@ impl Footplate {
             return;
         };
         let items = ROWS_BEFORE_MAIL + rows.rows();
+        // A new ask changes the list even without a mail event.
+        let follow = self.at_bottom() && self.anchor.is_none();
         let anchor = self.anchor.take();
         let anchor = match self.mail_seen.take() {
             Some(old) if old.yard == self.yard && old.key.row() == key.row() => {
@@ -2536,7 +2538,7 @@ impl Footplate {
             key,
             rows: rows.clone(),
         });
-        if self.bottom_pending {
+        if self.bottom_pending || follow {
             self.mail_to_newest();
             return;
         }
@@ -2863,7 +2865,9 @@ impl Footplate {
             .is_some_and(|m| m.selected_conversation().is_some());
         !self.sheet_open()
             && self.mail_open()
-            && (open || self.line.focus_handle(cx).is_focused(window))
+            && (open
+                || self.line.focus_handle(cx).is_focused(window)
+                || self.inline_focused(window, cx).is_some())
     }
 
     /// The scroll of what is shown, where it is a scroll handle's: the open
@@ -4351,10 +4355,17 @@ impl Footplate {
                         move |this, answered, cx| match answered {
                             Ok(bead) => {
                                 let id = bead.id.clone();
+                                // A preview becomes a taller card as its
+                                // options arrive. Keep the newest in view.
+                                let follow =
+                                    session == this.session && this.mail_open() && this.at_bottom();
                                 this.change_in(session, cx, |m| {
                                     m.bead_loaded(bead);
                                     Vec::new()
                                 });
+                                if follow {
+                                    this.scroll_to_newest();
+                                }
                                 // What its notes say settles the notes that
                                 // got no answer.
                                 this.settled_notes_in(session, &id, stamp, cx);
@@ -4868,6 +4879,14 @@ impl Footplate {
         if self.context.is_some() {
             self.shut_context(cx);
             return;
+        }
+        if let Some(card) = self.inline_focused(window, cx) {
+            if card.focus.is_focused(window) {
+                window.focus(&self.line.focus_handle(cx), cx);
+            } else {
+                window.focus(&card.focus, cx);
+            }
+            return cx.notify();
         }
         // A history list has no waiting card under the pointer. Escape
         // returns to the waiting cards; it must not act on the hidden row.
@@ -6779,7 +6798,12 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap_1();
-        for (key, does) in keys_for(view, self.drawer.is_some()) {
+        let mut keys = keys_for(view, self.drawer.is_some());
+        if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
+        {
+            keys.splice(0..0, super::keys::inline_keys());
+        }
+        for (key, does) in keys {
             list = list.child(
                 div()
                     .flex()

@@ -2595,11 +2595,8 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// An ask a mail names, drawn under the mail: a plain open option ask
-    /// draws Decide's shared card inline; any other open ask (run, secret,
-    /// depot-push, mapping, code, follow-ons, weighty, words-only, or one
-    /// whose bead is not read yet) keeps [`Self::ask_preview`] with Open into
-    /// Decide; a dealt-with ask draws its state inline with no live pick.
+    /// A conversation card, with the same actions as Decide once its
+    /// bead is here. A dealt-with card only shows its state.
     pub(crate) fn inline_ask(
         &self,
         mail_seq: u64,
@@ -2612,7 +2609,10 @@ impl Footplate {
         };
         if ask.open {
             let now = chrono::Local::now();
-            if let Some(detail) = model.decision_detail(&ask.bead, &now)
+            if let Some(full) = model.bead_ask(&ask.bead, ask.ask)
+                && full.secret.is_none()
+                && full.identity.is_none()
+                && let Some(detail) = model.decision_detail(&ask.bead, &now)
                 && let Some(card) = detail.asks.iter().find(|a| a.ask == ask.ask)
                 && model::inline_option_ask(card)
             {
@@ -2629,10 +2629,7 @@ impl Footplate {
         div().into_any_element()
     }
 
-    /// An open ask a mail names that does not answer inline (run, secret,
-    /// depot-push, mapping, code, follow-on, weighty or words-only): what it
-    /// asks with how long it waits, and the one action, which opens the card
-    /// in Decide.
+    /// A protected card or one still loading opens in Decide.
     pub(crate) fn ask_preview(
         &self,
         ask: &AskPreview,
@@ -2748,9 +2745,14 @@ impl Footplate {
                 .mb_1()
                 .into_any_element()
             }
+            Some((i, MailPart::Ask)) => match model.mail_card(rows, i, ctx) {
+                Some(ask) => reading_row(self.inline_ask(0, &ask, palette, cx), false),
+                None => div().into_any_element(),
+            },
             Some((k, part)) => {
                 let entry = model.entry(rows, k, ctx);
                 match part {
+                    MailPart::Ask => unreachable!(),
                     MailPart::Day => match entry.day {
                         Some(day) => day_break(day),
                         None => div().into_any_element(),
@@ -2966,7 +2968,14 @@ impl Footplate {
             )
             .px_3()
         });
-        pane.children(strip)
+        pane.key_context(super::keys::THREAD_CONTEXT)
+            .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
+                this.step_inline(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &super::PreviousInline, window, cx| {
+                this.step_inline(true, window, cx)
+            }))
+            .children(strip)
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)

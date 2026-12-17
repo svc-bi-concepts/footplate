@@ -2,8 +2,10 @@
 //! each open ask's card with its secret and run blocks, and what
 //! the cards do: answer, approve, give, decline, put aside.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
@@ -14,7 +16,11 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
+    input::{
+        Copy as InputCopy, Cut as InputCut, Enter, InputEvent, InputState, RopeExt as _,
+        TextareaState,
+    },
+    kbd::Kbd,
 };
 
 use super::Expanded;
@@ -25,12 +31,12 @@ use super::ask::{
     CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind,
     PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate,
     answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
-    ask_line, card_head, card_kit_button, decided_keys, description_line, fenced, fold_head,
-    fold_label, follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run,
-    lever_plate, lever_words, move_button, pair_door, read_label, recommended_line, run_keys,
-    run_runs, run_texts, secret_goes, secret_keys, send_button, several_label, show_button,
-    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
-    typeback_line, typeback_mismatch, words_send,
+    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
+    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
+    lever_words, move_button, pair_door, read_label, recommended_line, run_keys, run_runs,
+    run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
+    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
+    typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -43,7 +49,7 @@ use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, set_textarea_placeholder,
+    set_input_placeholder, set_input_value, set_textarea_placeholder, textarea as kit_textarea,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -86,7 +92,140 @@ pub(crate) enum CardPlace {
 /// the pairing.
 const YARD_GROUP: &str = "Yard";
 
+/// Focus follows the ask, even when older mail arrives above it or the
+/// same letter holds several cards. Neither field shares the mail draft.
+pub(crate) struct InlineCard {
+    pub(super) focus: gpui::FocusHandle,
+    reveal: Rc<Cell<bool>>,
+    number: Option<Entity<InputState>>,
+    words: Option<Entity<TextareaState>>,
+}
+
 impl Footplate {
+    pub(super) fn inline_focused(&self, window: &Window, cx: &gpui::App) -> Option<&InlineCard> {
+        self.inline_cards
+            .values()
+            .find(|card| card.focus.contains_focused(window, cx))
+    }
+
+    pub(super) fn step_inline(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = self.mail_seen.borrow();
+        let Some(seen) = seen.as_ref() else { return };
+        let mut cards: Vec<_> = self
+            .inline_cards
+            .iter()
+            .filter_map(|(at, card)| Some((seen.rows.card_position(at)?, card)))
+            .collect();
+        cards.sort_by_key(|(position, _)| *position);
+        if back {
+            cards.reverse();
+        }
+        let mut walk = cards.iter();
+        let current = walk.find(|(_, card)| card.focus.contains_focused(window, cx));
+        let Some(((row, _), card)) = current.and_then(|_| walk.next()).or(cards.first()) else {
+            return;
+        };
+        // The list only makes rows in view. Bring the row in first, then
+        // reveal the individual card inside it at prepaint.
+        let item = super::bead::ROWS_BEFORE_MAIL + row;
+        if self
+            .mail
+            .bounds_for_item(item)
+            .is_none_or(|bounds| !bounds.intersects(&self.mail.viewport_bounds()))
+        {
+            self.mail.scroll_to(gpui::ListOffset {
+                item_ix: item,
+                offset_in_item: px(0.),
+            });
+        }
+        card.reveal.set(true);
+        window.focus(&card.focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn sync_inline_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let thread = self
+            .model
+            .as_ref()
+            .and_then(Model::thread)
+            .map(|row| (self.session, row));
+        if self.inline_thread != thread {
+            self.inline_cards.clear();
+            self.inline_thread = thread;
+        }
+        let seen = self.mail_seen.borrow();
+        let (Some(model), Some(seen), Some(_)) = (&self.model, seen.as_ref(), &self.inline_thread)
+        else {
+            return;
+        };
+        let mut previous = std::mem::take(&mut self.inline_cards);
+        for (a, words) in model.inline_cards(&seen.rows) {
+            let at = (a.bead.clone(), a.ask);
+            let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
+                focus: cx.focus_handle(),
+                reveal: Rc::default(),
+                number: None,
+                words: None,
+            });
+            if !a.weight.is_empty() && self.card_approval(&at.0, at.1) == Approval::TypeBack {
+                card.number.get_or_insert_with(|| {
+                    let field = cx.new(|cx| InputState::new(window, cx));
+                    let (bead, ask) = at.clone();
+                    let pick = a.run.is_none()
+                        && model
+                            .bead_ask(&at.0, at.1)
+                            .is_some_and(|full| !full.options.is_empty());
+                    cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
+                        match event {
+                            InputEvent::PressEnter {
+                                secondary: true, ..
+                            } => this.approve_for(bead.clone(), ask, cx),
+                            InputEvent::PressEnter {
+                                secondary: false,
+                                shift: false,
+                            } if pick => this.answer_inline(bead.clone(), ask, cx),
+                            _ => {}
+                        }
+                    })
+                    .detach();
+                    field
+                });
+            } else {
+                card.number = None;
+            }
+            if words {
+                card.words.get_or_insert_with(|| {
+                    let field = cx.new(|cx| {
+                        TextareaState::new(window, cx)
+                            .auto_grow(1, 8)
+                            .submit_on_enter(true)
+                    });
+                    let (bead, ask) = at.clone();
+                    cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
+                        match event {
+                            InputEvent::PressEnter {
+                                secondary: false,
+                                shift: false,
+                            } => this.answer_inline(bead.clone(), ask, cx),
+                            InputEvent::Change => cx.notify(),
+                            _ => {}
+                        }
+                    })
+                    .detach();
+                    field
+                });
+            }
+            self.inline_cards.insert(at, card);
+        }
+        // A live read can replace the focused card with its outcome.
+        if previous
+            .values()
+            .any(|card| card.focus.contains_focused(window, cx))
+        {
+            window.focus(&self.line.focus_handle(cx), cx);
+        }
+    }
+
     /// The line says whom it writes to, or what words on a card do.
     pub(crate) fn shown(&mut self, cx: &mut Context<Self>) {
         self.shown_in_window(None, cx);
@@ -301,9 +440,14 @@ impl Footplate {
 
     /// The command the control on the open card approves, when its ask is
     /// a run ask that can be approved.
+    #[cfg(test)]
     pub(crate) fn approvable(&self) -> Option<api::Run> {
         let (bead, ask) = self.open_ask()?;
-        self.model.as_ref()?.approving(&bead, ask).cloned()
+        self.approvable_for(&bead, ask)
+    }
+
+    fn approvable_for(&self, bead: &str, ask: u64) -> Option<api::Run> {
+        self.model.as_ref()?.approving(bead, ask).cloned()
     }
 
     /// Whether the open card is a run ask's, open or dealt with.
@@ -575,18 +719,34 @@ impl Footplate {
         )
     }
 
-    /// Whether the number field holds exactly the ask's number: the gate
-    /// of a weighty card where no unlock is offered. What is pasted often
-    /// ends in a line break, which is trimmed as a value's is; anything
-    /// else but the number is no number typed back, as at a terminal.
-    pub(crate) fn typeback_ok(&self, ask: u64, cx: &gpui::App) -> bool {
-        self.typeback.read(cx).value().trim() == ask.to_string()
+    /// Only the field belonging to this card can pass its gate. Two
+    /// different beads can have the same ask number.
+    fn number_field(&self, bead: &str, ask: u64) -> Option<&Entity<InputState>> {
+        if self
+            .typeback_for
+            .as_ref()
+            .is_some_and(|(session, b, n)| *session == self.session && b == bead && *n == ask)
+        {
+            Some(&self.typeback)
+        } else {
+            self.inline_cards
+                .get(&(bead.to_string(), ask))?
+                .number
+                .as_ref()
+        }
+    }
+
+    fn typeback_ok(&self, bead: &str, ask: u64, cx: &gpui::App) -> bool {
+        self.number_field(bead, ask)
+            .is_some_and(|f| f.read(cx).value().trim() == ask.to_string())
     }
 
     /// The typed-back number is used up: each weighty card asks again, as
     /// the system unlock does.
-    pub(crate) fn clear_typeback(&mut self, cx: &mut Context<Self>) {
-        set_input_value(self.handle, &self.typeback, String::new(), cx);
+    fn clear_typeback(&self, bead: &str, ask: u64, cx: &mut Context<Self>) {
+        if let Some(field) = self.number_field(bead, ask) {
+            set_input_value(self.handle, field, String::new(), cx);
+        }
     }
 
     /// The approval of the following `session` is no longer with the
@@ -646,8 +806,17 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
+        self.give_for(bead, ask, window, cx);
+    }
+
+    fn give_for(&mut self, bead: String, ask: u64, window: &mut Window, cx: &mut Context<Self>) {
         // A secret ask's names go in their own call.
-        let Some(secret) = self.giving() else {
+        let Some(secret) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.giving(&bead, ask))
+            .cloned()
+        else {
             return;
         };
         // A value on its way to the yard, or not known to have reached it,
@@ -661,7 +830,7 @@ impl Footplate {
         // terminal asks it before the values: with anything but the ask's
         // number the value stays where it is and nothing is sent.
         if matches!(self.card_approval(&bead, ask), Approval::TypeBack)
-            && !self.typeback_ok(ask, cx)
+            && !self.typeback_ok(&bead, ask, cx)
         {
             return self.notice(typeback_mismatch(ask), cx);
         }
@@ -701,7 +870,7 @@ impl Footplate {
             // the values, so the giving sends weighed, and the number is
             // used up.
             Approval::TypeBack => {
-                self.clear_typeback(cx);
+                self.clear_typeback(&bead, ask, cx);
                 self.send_give_in(session, bead, ask, values, true, cx);
             }
             // The system unlock first: its cancel sends nothing, and what
@@ -858,8 +1027,14 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
+        self.approve_for(bead, ask, cx);
+    }
+
+    fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
-        if self.approve_elsewhere.contains(&at)
+        if self.sheet_open()
+            || self.feedback.is_some()
+            || self.approve_elsewhere.contains(&at)
             || self.approving.is_some()
             || self.write_sending(&bead, ask).is_some()
             || self.client.is_none()
@@ -868,7 +1043,7 @@ impl Footplate {
         {
             return;
         }
-        if let Some(run) = self.approvable() {
+        if let Some(run) = self.approvable_for(&bead, ask) {
             // The follow-ons the card draws as it is pressed: what the
             // approval says it showed, through the unlock and after.
             let shown = self.follows_drawn(&bead, ask);
@@ -877,10 +1052,10 @@ impl Footplate {
                 // The number field holds the ask's number or the approval
                 // sends nothing: the card stays as it is, and says so.
                 Approval::TypeBack => {
-                    if !self.typeback_ok(ask, cx) {
+                    if !self.typeback_ok(&bead, ask, cx) {
                         return self.notice(typeback_mismatch(ask), cx);
                     }
-                    self.clear_typeback(cx);
+                    self.clear_typeback(&bead, ask, cx);
                     self.send_approve_in(self.session, bead, ask, true, shown, cx);
                 }
                 // The system unlock first: its cancel sends nothing, and
@@ -1790,14 +1965,16 @@ impl Footplate {
             false => self.follows_drawn(&bead, ask),
         };
         let gated = !picks.is_empty()
-            && (shown > 0
-                || self
-                    .model
-                    .as_ref()
-                    .is_some_and(|m| m.identity(&bead, ask).is_some()));
+            && self.model.as_ref().is_some_and(|m| {
+                shown > 0 || m.identity(&bead, ask).is_some() || !m.weight(&bead, ask).is_empty()
+            });
         // The yard the pick was pressed in: what came of it is that
         // yard's, and is said there, wherever the window is by then.
-        let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
+        let (yard, opening, session) = (
+            self.yard.clone(),
+            self.card().map(|_| self.opening),
+            self.session,
+        );
         if !gated {
             return self.send_answer_in(
                 session, bead, ask, picks, words, false, shown, yard, opening, cx,
@@ -1810,10 +1987,10 @@ impl Footplate {
             // The number field holds the ask's number or the pick sends
             // nothing: the card stays as it is, and says so.
             Approval::TypeBack => {
-                if !self.typeback_ok(ask, cx) {
+                if !self.typeback_ok(&bead, ask, cx) {
                     return self.notice(typeback_mismatch(ask), cx);
                 }
-                self.clear_typeback(cx);
+                self.clear_typeback(&bead, ask, cx);
                 self.send_answer_in(
                     session, bead, ask, picks, words, true, shown, yard, opening, cx,
                 );
@@ -1849,6 +2026,7 @@ impl Footplate {
         };
         let what = match model.identity(bead, ask) {
             Some(id) => format!("who {} in {} is", id.sender, id.source),
+            None if model.follows(bead, ask).is_empty() => format!("ask {ask} on {bead}"),
             None => model
                 .follows(bead, ask)
                 .iter()
@@ -1876,17 +2054,19 @@ impl Footplate {
         weighed: bool,
         shown: usize,
         yard: String,
-        opening: u64,
+        opening: Option<u64>,
         cx: &mut Context<Self>,
     ) {
         // The line is cleared only where this yard is still open and this ask's
         // Decide card owns the line: an inline pick in a conversation leaves
         // the conversation's composer draft untouched.
         if session == self.session {
-            if self.card().as_ref() == Some(&(bead.clone(), ask)) {
+            if opening.is_some() && self.card().as_ref() == Some(&(bead.clone(), ask)) {
                 self.set_line(String::new(), cx);
             }
-            self.ask_words.remove(&(bead.clone(), ask));
+            if opening.is_some() {
+                self.ask_words.remove(&(bead.clone(), ask));
+            }
             self.notice(String::new(), cx);
             self.refused.remove(&(bead.clone(), ask));
         } else {
@@ -1943,11 +2123,14 @@ impl Footplate {
                     if !lost {
                         this.change_in(session, cx, |m| m.write_refused(&at.0, at.1));
                     }
-                    if !words.is_empty() {
+                    // The inline field still holds its words. A refusal
+                    // must never put them in the conversation composer.
+                    if let Some(opening) = opening && !words.is_empty() {
                         this.words_back((&yard, opening), at.clone(), words.clone(), cx);
                     }
                     let why = format!("not answered: {err}");
-                    this.write_failed_in(session, at, write, lost, words, why, cx);
+                    let restored = if opening.is_some() { words } else { String::new() };
+                    this.write_failed_in(session, at, write, lost, restored, why, cx);
                 }
             },
         );
@@ -2419,7 +2602,7 @@ impl Footplate {
         // otherwise takes. A decline's words take the line as ever.
         if self.declining.is_none()
             && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
-            && !self.typeback_ok(ask, cx)
+            && !self.typeback_ok(&bead, ask, cx)
         {
             window.focus(&self.typeback.focus_handle(cx), cx);
             return;
@@ -2510,23 +2693,33 @@ impl Footplate {
         });
     }
 
-    /// Sends the chosen or recommended pick of an inline option ask through
-    /// Decide's own answer call, with no words and without touching the
-    /// conversation composer.
+    /// Always read the pressed card's own words, never the mail draft.
     pub(crate) fn answer_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
-        if self.reconnecting() || self.write_sending(&bead, ask).is_some() {
+        if self.sheet_open()
+            || self.feedback.is_some()
+            || self.reconnecting()
+            || self.write_sending(&bead, ask).is_some()
+        {
             return;
         }
-        let action = self
-            .model
-            .as_ref()
-            .and_then(|m| m.answer_action(&bead, ask, ""));
-        let picks = match action {
-            Some(AnswerAction::Answer { option, .. }) if option != 0 => vec![option],
-            Some(AnswerAction::Picks { picks, .. }) if !picks.is_empty() => picks,
+        let Some(model) = &self.model else { return };
+        if !model.listed_open(&bead, ask) {
+            return;
+        }
+        let words = self
+            .inline_cards
+            .get(&(bead.clone(), ask))
+            .and_then(|card| card.words.as_ref())
+            .map(|field| field.read(cx).value().to_string())
+            .unwrap_or_default();
+        let (picks, words) = match model.answer_action(&bead, ask, &words) {
+            Some(AnswerAction::Answer { option, words }) => {
+                (if option == 0 { vec![] } else { vec![option] }, words)
+            }
+            Some(AnswerAction::Picks { picks, words }) => (picks, words),
             _ => return,
         };
-        self.send_answer(bead, ask, picks, String::new(), cx);
+        self.send_answer(bead, ask, picks, words, cx);
     }
 
     /// Clicks a card's expand: the bead's body, notes and about-beads.
@@ -3680,10 +3873,25 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.decision_card_in(detail, ask, None, palette, cx)
+    }
+
+    fn decision_card_in(
+        &self,
+        detail: &DecisionDetail,
+        ask: &DecisionAsk,
+        mail_seq: Option<u64>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let bead_id = detail.bead.clone();
         let ask_seq = ask.ask;
-        let card_key = select::key((bead_id.clone(), ask_seq));
-        let current = ask.current;
+        let (place, card_key) = match mail_seq {
+            Some(seq) => (CardPlace::Inline, select::key((seq, &bead_id, ask_seq))),
+            None => (CardPlace::Decide, select::key((&bead_id, ask_seq))),
+        };
+        let inline = place == CardPlace::Inline;
+        let current = ask.current && !inline;
         // The option Enter and the button answer: the pick, else the
         // recommendation, which stands preselected. An ask that takes
         // several answers with its boxes instead.
@@ -3696,7 +3904,18 @@ impl Footplate {
         // pane rules one card off from the next; everything the card says
         // stands inside it.
         let mut card = div()
-            .debug_selector(|| format!("card {bead_id} {ask_seq}"))
+            .when(inline, |el| {
+                el.debug_selector(|| format!("inline card {bead_id} {ask_seq}"))
+                    .mt_2()
+                    .p_3()
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(palette.line)
+                    .bg(palette.raised)
+            })
+            .when(!inline, |el| {
+                el.debug_selector(|| format!("card {bead_id} {ask_seq}"))
+            })
             .flex()
             .flex_col()
             .gap_2p5();
@@ -3760,6 +3979,12 @@ impl Footplate {
         // Over the question, the line that names the bead and the ask, to
         // select and copy, and who asks. The bead whole stands under the
         // card (Decide's activity), not in it.
+        let asked_meta = if inline && !ask.waits.is_empty() {
+            format!("{} · {}", super::ask::asked_age(&ask.waits), ask.asker)
+        } else {
+            ask.asker.clone()
+        };
+        let bead_open = bead_id.clone();
         let line = ask_line(&bead_id, ask_seq);
         let line_key = expanded_text_key(card_key, "ask", 0, &line);
         card = card.child(
@@ -3780,8 +4005,28 @@ impl Footplate {
                     div()
                         .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
                         .flex_grow(1.)
-                        .child(ask.asker.clone()),
-                ),
+                        .child(asked_meta),
+                )
+                .when(inline, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Kbd::label("o"))
+                            .child(
+                                kit_link(
+                                    format!("inline open {bead_id} {ask_seq}"),
+                                    "In Decide".to_string(),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.open_inline(&bead_open, ask_seq, window, cx)
+                                    },
+                                )),
+                            ),
+                    )
+                }),
         );
         // The question. The current ask's stands at the question size, the
         // card the pane is for; the rest at the title size, as the pick's
@@ -3859,14 +4104,7 @@ impl Footplate {
                     .child("words wanted"),
             );
         } else {
-            card = card.child(self.ask_options(
-                &bead_id,
-                ask,
-                answered,
-                CardPlace::Decide,
-                palette,
-                cx,
-            ));
+            card = card.child(self.ask_options(&bead_id, ask, answered, place, palette, cx));
         }
         // The commands the yard runs after the card's own, or after the
         // option each names is picked: under the run's block or the
@@ -3891,7 +4129,7 @@ impl Footplate {
                     )),
             );
         }
-        if current {
+        if current || inline {
             // A run ask takes words only with a decline: its card has the
             // line while one is asked for.
             let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
@@ -3922,8 +4160,23 @@ impl Footplate {
                     palette,
                 ));
             }
+            if inline
+                && let Some(field) = self
+                    .inline_cards
+                    .get(&(bead_id.clone(), ask_seq))
+                    .and_then(|card| card.words.as_ref())
+            {
+                card = card.child(
+                    div()
+                        .debug_selector(|| format!("words {bead_id} {ask_seq}"))
+                        .flex()
+                        .flex_col()
+                        .on_action(|_: &Enter, _, _| {})
+                        .child(kit_textarea(field)),
+                );
+            }
             card = card.when(
-                (ask.run.is_none() || declining) && (sends || declining),
+                !inline && (ask.run.is_none() || declining) && (sends || declining),
                 |card| {
                     if secret_field {
                         // A secret's field stands beside its toggle: Show draws
@@ -3953,7 +4206,7 @@ impl Footplate {
             // words. A file is drawn by its name: footplate shows no
             // preview of one, and an image small.
             let files = self.card_files(&bead_id, ask_seq);
-            if !files.is_empty() {
+            if !inline && !files.is_empty() {
                 card = card
                     .child(
                         div()
@@ -3983,7 +4236,10 @@ impl Footplate {
             }
             // Under it the answer row, drawn again pinned to the pane's foot
             // while the band's foot is below the fold.
-            card = card.child(self.card_answers(detail, ask, "", palette, cx));
+            card = card.child(self.card_answers_in(detail, ask, "", place, palette, cx));
+            if inline {
+                return card;
+            }
             let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
             let held = self.reconnecting();
             let moves_row = ask.run.is_some();
@@ -4333,8 +4589,20 @@ impl Footplate {
         block
     }
 
-    /// A plain open option ask drawn inline under the conversation letter
-    /// that names it, reusing Decide's shared options, files and answer row.
+    fn open_inline(&mut self, bead: &str, ask: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_reference(
+            select::RefTarget::Ask {
+                bead: bead.into(),
+                ask,
+                open: true,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The conversation uses Decide's card with its own heading,
+    /// fields, option fold and answer row.
     pub(crate) fn inline_decision_card(
         &self,
         mail_seq: u64,
@@ -4343,123 +4611,59 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bead_id = detail.bead.clone();
-        let ask_seq = ask.ask;
-        let card_key = select::key((mail_seq, bead_id.clone(), ask_seq));
-        let answered = match (ask.several, ask.chosen) {
-            (true, _) => 0,
-            (false, 0) => ask.recommend,
-            (false, chosen) => chosen,
+        let card = self.decision_card_in(detail, ask, Some(mail_seq), palette, cx);
+        let at = (detail.bead.clone(), ask.ask);
+        let Some(state) = self.inline_cards.get(&at) else {
+            return card.into_any_element();
         };
-        let line = ask_line(&bead_id, ask_seq);
-        let line_key = expanded_text_key(card_key, "ask", 0, &line);
-        let asked_meta = match ask.waits.is_empty() {
-            true => ask.asker.clone(),
-            false => format!("{} · {}", super::ask::asked_age(&ask.waits), ask.asker),
-        };
-        let bead_open = bead_id.clone();
-        let mut card = div()
-            .debug_selector(|| format!("inline card {bead_id} {ask_seq}"))
-            .mt_2()
-            .p_3()
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_x_2()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(
-                        div()
-                            .debug_selector(|| format!("ask line {bead_id} {ask_seq}"))
-                            .min_w_0()
-                            .child(select::verbatim(line_key, line, &self.selection)),
+        use super::keys::InlineAction;
+        let (bead, seq) = at;
+        let run = ask.run.is_some();
+        let reveal = state.reveal.clone();
+        card.id(("inline", select::key((&bead, seq))))
+            .track_focus(&state.focus)
+            .focus(|style| style.border_color(palette.accent))
+            .relative()
+            .when(reveal.get(), |el| {
+                el.child(
+                    gpui::canvas(
+                        move |bounds, window, _| {
+                            if reveal.replace(false) {
+                                window.request_autoscroll(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
                     )
-                    .child(
-                        div()
-                            .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
-                            .flex_grow(1.)
-                            .child(asked_meta),
-                    )
-                    .child(
-                        kit_link(
-                            format!("inline open {bead_id} {ask_seq}"),
-                            "In Decide".to_string(),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_reference(
-                                    select::RefTarget::Ask {
-                                        bead: bead_open.clone(),
-                                        ask: ask_seq,
-                                        open: true,
-                                    },
-                                    window,
-                                    cx,
-                                )
-                            },
-                        )),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| format!("question {bead_id} {ask_seq}"))
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(select::text(
-                        expanded_text_key(card_key, "question", 0, &ask.question),
-                        ask.question.clone(),
-                        &self.selection,
-                    )),
-            );
-        for (line, text) in ask.context.iter().enumerate() {
-            card = card.child(
-                div()
-                    .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
-                    .text_size(rems(TYPE_BODY))
-                    .child(select::text(
-                        expanded_text_key(card_key, "context", line, text),
-                        text.clone(),
-                        &self.selection,
-                    )),
-            );
-        }
-        if !ask.files.is_empty() {
-            card = card.child(self.ask_context_files(&bead_id, ask_seq, &ask.files, palette, cx));
-        }
-        card =
-            card.child(self.ask_options(&bead_id, ask, answered, CardPlace::Inline, palette, cx));
-        if !ask.default_line.is_empty() {
-            card = card.child(
-                div()
-                    .debug_selector(|| format!("default line {bead_id} {ask_seq}"))
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(select::text(
-                        expanded_text_key(card_key, "default", 0, &ask.default_line),
-                        ask.default_line.clone(),
-                        &self.selection,
-                    )),
-            );
-        }
-        if let Some(why) = self.refused.get(&(bead_id.clone(), ask_seq)) {
-            card = card.child(
-                div()
-                    .debug_selector(|| format!("refused {bead_id} {ask_seq}"))
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .child(format!("! {why}")),
-            );
-        }
-        card.child(self.card_answers_in(detail, ask, "", CardPlace::Inline, palette, cx))
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+                )
+            })
+            .on_action(cx.listener(move |this, action: &InlineAction, window, cx| {
+                let Some(card) = this.inline_cards.get(&(bead.clone(), seq)) else {
+                    return;
+                };
+                if !card.focus.is_focused(window) {
+                    return;
+                }
+                match action {
+                    InlineAction::Open => this.open_inline(&bead, seq, window, cx),
+                    InlineAction::Pick(n) if !run => this.choose_for(bead.clone(), seq, *n, cx),
+                    InlineAction::Answer if !run => this.answer_inline(bead.clone(), seq, cx),
+                    InlineAction::Approve if run => this.approve_for(bead.clone(), seq, cx),
+                    InlineAction::Number => {
+                        if let Some(field) = &card.number {
+                            window.focus(&field.focus_handle(cx), cx);
+                        }
+                    }
+                    InlineAction::Words => {
+                        if let Some(field) = &card.words {
+                            window.focus(&field.focus_handle(cx), cx);
+                        }
+                    }
+                    _ => {}
+                }
+            }))
             .into_any_element()
     }
 
@@ -4607,9 +4811,8 @@ impl Footplate {
     }
 
     /// Shared answer row for both Decide (`CardPlace::Decide`) and an inline
-    /// plain option card (`CardPlace::Inline`). Inline keeps the one filled
-    /// Answer button (without a `↵` chip, since Enter sends chat) and an
-    /// "Open in Decide" link for words, put aside or decline.
+    /// conversation card (`CardPlace::Inline`). Only Decide has the
+    /// other moves and their keys.
     pub(crate) fn card_answers_in(
         &self,
         detail: &DecisionDetail,
@@ -4628,57 +4831,15 @@ impl Footplate {
         };
         let held = self.reconnecting();
         let waiting = self.write_sending(&bead_id, ask_seq).is_some();
-        if place == CardPlace::Inline {
-            let (id, text, enabled) = match ask.several {
-                true => (
-                    format!("{prefix}send {bead_id} {ask_seq}"),
-                    several_label(&ask.ticked),
-                    !ask.ticked.is_empty(),
-                ),
-                false => ask
-                    .options
-                    .iter()
-                    .find(|o| o.number == answered)
-                    .map(|o| {
-                        (
-                            format!("{prefix}send {bead_id} {ask_seq}"),
-                            answer_label(o.number, &o.label),
-                            true,
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            format!("{prefix}send {bead_id} {ask_seq}"),
-                            ANSWER_WORDS.to_string(),
-                            false,
-                        )
-                    }),
-            };
-            let bead_answer = bead_id.clone();
-            let can_answer = enabled && !held && !waiting;
-            return div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    card_kit_button(id, can_answer)
-                        .primary()
-                        .small()
-                        .label(text)
-                        .when(can_answer, |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| {
-                                this.answer_inline(bead_answer.clone(), ask_seq, cx)
-                            }))
-                        }),
-                )
-                .when(held, |el| el.child(send_held(palette)))
-                .when_some(
-                    self.sending_words(&bead_id, ask_seq, palette),
-                    |el, words| el.child(words),
-                );
-        }
-        let line_empty = self.line.read(cx).value().is_empty();
+        let inline = place == CardPlace::Inline;
+        let line_empty = if inline {
+            self.inline_cards
+                .get(&(bead_id.clone(), ask_seq))
+                .and_then(|card| card.words.as_ref())
+                .is_none_or(|f| f.read(cx).value().trim().is_empty())
+        } else {
+            self.line.read(cx).value().is_empty()
+        };
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
@@ -4735,11 +4896,71 @@ impl Footplate {
                             } else {
                                 SEND_WORDS.to_string()
                             },
-                            !self.line.read(cx).value().is_empty(),
+                            !line_empty,
                         )
                     })
                 }),
         };
+        if inline {
+            // The same keys as Decide, but only with focus in this card.
+            let run = ask.run.is_some();
+            let (id, label, enabled) = if run {
+                (
+                    format!("approve {bead_id} {ask_seq}"),
+                    approve_move_label(&self.yard, approval == Approval::Unlock),
+                    self.approving.is_none(),
+                )
+            } else {
+                answer.unwrap_or_else(|| {
+                    (
+                        format!("send {bead_id} {ask_seq}"),
+                        ANSWER_WORDS.to_string(),
+                        false,
+                    )
+                })
+            };
+            let enabled = enabled && sends && !held && !waiting;
+            let bead = bead_id.clone();
+            let click = enabled.then(|| {
+                cx.listener(move |this, _, _, cx| {
+                    if run {
+                        this.approve_for(bead.clone(), ask_seq, cx)
+                    } else {
+                        this.answer_inline(bead.clone(), ask_seq, cx)
+                    }
+                })
+            });
+            let key = if run { APPROVE_KEY } else { "↵" };
+            let hint = |key: &'static str, word: &'static str| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(Kbd::label(key))
+                    .child(word)
+            };
+            return div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(move_button(id, label, key.into(), true, click).small())
+                .child(
+                    hint("F6", "card")
+                        .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
+                )
+                .when(approval == Approval::TypeBack, |el| {
+                    el.child(hint("t", "number"))
+                })
+                .when(!run, |el| el.child(hint("i", "words")))
+                .when(held, |el| el.child(send_held(palette)))
+                .when_some(
+                    self.sending_words(&bead_id, ask_seq, palette),
+                    |el, words| el.child(words),
+                );
+        }
         let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
         // A pick, words or secret card's row draws no Ask control where
         // the asker cannot be written to: the line saying so stands
@@ -5687,9 +5908,10 @@ impl Footplate {
         ask: u64,
         verb: &str,
         _palette: Palette,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let input = self.typeback.clone();
+        let input = self.number_field(bead, ask).cloned();
+        let bead_click = bead.to_string();
         div()
             .flex()
             .flex_col()
@@ -5699,7 +5921,10 @@ impl Footplate {
                 div()
                     .debug_selector(|| format!("typeback {bead} {ask}"))
                     .key_context(APPROVE_FIELD_CONTEXT)
-                    .child(kit_input(&input)),
+                    .on_action(cx.listener(move |this, _: &super::Approve, _, cx| {
+                        this.approve_for(bead_click.clone(), ask, cx);
+                    }))
+                    .children(input.as_ref().map(kit_input)),
             )
     }
 

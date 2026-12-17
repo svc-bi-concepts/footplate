@@ -493,8 +493,7 @@ struct Pending {
     taken: bool,
 }
 
-/// An ask a mail names, as it stands under the mail: open (either a plain
-/// option card drawn inline, or a preview opening Decide) or dealt with
+/// A conversation card: open (answerable here or a preview opening Decide) or dealt with
 /// (answered, put aside, declined, taken back or taken by default, showing
 /// that state inline with no live pick).
 #[derive(Debug, Clone, PartialEq)]
@@ -547,6 +546,8 @@ impl MailKey {
 /// and time), and its body, which every mail has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailPart {
+    /// A card put here with no letter naming it. Its index is in cards.
+    Ask,
     Day,
     /// The room a turn stands apart by, where neither a day's separator nor
     /// a head stands over it: a row of its own, so that a mail that comes to
@@ -580,14 +581,17 @@ struct MailAt {
 }
 
 /// The open conversation laid out as the rows its list draws: one for each
-/// day's separator, group head and body, oldest first. It is made from the
-/// mails alone, and holds no mail's text: [`Model::entry`] makes what a row
+/// day's separator, group head and body, oldest first. It holds no mail's text: [`Model::entry`] makes what a row
 /// shows, for the rows in view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MailRows {
     sel: Selected,
     names: Vec<String>,
     mails: Vec<MailAt>,
+    /// First naming mail and place within that mail, for drawing and key order.
+    named: HashMap<(String, u64), (usize, usize)>,
+    /// Standalone cards by list row, interleaved with the letters.
+    cards: Vec<(usize, String, u64)>,
     /// How many rows stand before each mail's, and in the end how many
     /// there are.
     starts: Vec<usize>,
@@ -597,6 +601,18 @@ pub struct MailRows {
 }
 
 impl MailRows {
+    /// Several cards can share a mail's body row. Walk those in the
+    /// order they were mentioned, regardless of the queue's order.
+    pub fn card_position(&self, key: &(String, u64)) -> Option<(usize, usize)> {
+        if let Some(&(mail, place)) = self.named.get(key) {
+            return Some((self.row_of(mail, MailPart::Body)?, place));
+        }
+        self.cards
+            .iter()
+            .find(|(_, bead, ask)| bead == &key.0 && *ask == key.1)
+            .map(|(row, _, _)| (*row, 0))
+    }
+
     /// How many mails.
     pub fn mails(&self) -> usize {
         self.mails.len()
@@ -616,6 +632,9 @@ impl MailRows {
     pub fn at(&self, row: usize) -> Option<(usize, MailPart)> {
         if row >= self.rows() {
             return None;
+        }
+        if let Ok(i) = self.cards.binary_search_by_key(&row, |c| c.0) {
+            return Some((i, MailPart::Ask));
         }
         let k = self.starts.partition_point(|start| *start <= row) - 1;
         let m = &self.mails[k];
@@ -646,11 +665,15 @@ impl MailRows {
     /// not (a separator where its day began above, a head where it reads
     /// under another's).
     pub fn row_of(&self, k: usize, part: MailPart) -> Option<usize> {
+        if part == MailPart::Ask {
+            return self.cards.get(k).map(|c| c.0);
+        }
         let m = self.mails.get(k)?;
         let start = self.starts[k];
         let day = usize::from(m.day.is_some());
         let gap = usize::from(m.gap);
         match part {
+            MailPart::Ask => unreachable!(),
             MailPart::Day => m.day.map(|_| start),
             MailPart::Gap => m.gap.then_some(start + day),
             MailPart::Head => m.head.then_some(start + day + gap),
@@ -663,6 +686,10 @@ impl MailRows {
     /// again once older mail has come in above it.
     pub fn key(&self, row: usize) -> Option<(u64, MailPart)> {
         let (k, part) = self.at(row)?;
+        if part == MailPart::Ask {
+            let (_, bead, ask) = &self.cards[k];
+            return Some((select::key((bead, ask)), part));
+        }
         Some((self.mails[k].seq, part))
     }
 
@@ -670,6 +697,13 @@ impl MailRows {
     /// the mail lost to a group that older mail brought above it) is
     /// answered by the next one of the same mail.
     pub fn row_of_key(&self, (seq, part): (u64, MailPart)) -> Option<usize> {
+        if part == MailPart::Ask {
+            return self
+                .cards
+                .iter()
+                .find(|(_, bead, ask)| select::key((bead, ask)) == seq)
+                .map(|c| c.0);
+        }
         let k = self.mails.partition_point(|m| m.seq < seq);
         if self.mails.get(k)?.seq != seq {
             return None;
@@ -6622,7 +6656,7 @@ impl Model {
     }
 
     /// One bead whole, as the cards read it, when it was read.
-    fn bead_ask(&self, bead: &str, ask: u64) -> Option<&BeadAsk> {
+    pub(crate) fn bead_ask(&self, bead: &str, ask: u64) -> Option<&BeadAsk> {
         self.beads
             .get(bead)
             .and_then(|b| b.asks.iter().find(|a| a.ask == ask))
@@ -8455,7 +8489,7 @@ impl Model {
             self.looking.extend(wanted.iter().cloned());
             effects.push(Effect::Beads { beads: wanted });
         }
-        // Any plain open ask named in the open conversation needs its bead
+        // Any answerable ask in the open conversation needs its bead
         // read for its options and files, once.
         let mut ask_beads: Vec<String> = Vec::new();
         for (bead, ask) in self.inline_open_asks(&sel) {
@@ -8463,7 +8497,7 @@ impl Model {
                 .open
                 .iter()
                 .find(|a| a.bead == bead && a.ask == ask)
-                .is_some_and(plain_open_ask);
+                .is_some_and(inline_open_ask);
             if eligible
                 && !self.beads.contains_key(&bead)
                 && !self.reading_beads.contains(&bead)
@@ -8479,36 +8513,75 @@ impl Model {
         effects
     }
 
-    /// Open asks named in the mail of `sel`, each once, in the order they appear.
+    /// Use the same reference resolution for placement, reads and chips.
+    fn mentioned_asks(
+        &self,
+        letter: &Letter,
+        known: &HashSet<String>,
+    ) -> impl Iterator<Item = (String, u64, bool)> + use<> {
+        let text = plain(&letter.text);
+        let text = correction(&text).unwrap_or(&text);
+        self.entry_refs(text, known)
+            .into_iter()
+            .filter_map(|span| match span.target {
+                select::RefTarget::Ask { bead, ask, open } => Some((bead, ask, open)),
+                _ => None,
+            })
+    }
+
+    /// Open asks mentioned or put here, each once.
     fn inline_open_asks(&self, sel: &Selected) -> Vec<(String, u64)> {
         let known = self.known_beads();
         let mut out = Vec::new();
         let mut seen: HashSet<(String, u64)> = HashSet::new();
         for letter in self.letters(sel) {
-            let text = plain(&letter.text);
-            let text = correction(&text).unwrap_or(&text);
-            for block in markdown::blocks(text) {
-                for (_, found) in select::block_refs(&block) {
-                    let hit = match &found.kind {
-                        select::RefKind::Ask(ask) => self
-                            .resolve_ask(*ask)
-                            .filter(|(_, open)| *open)
-                            .map(|(bead, _)| (bead, *ask)),
-                        select::RefKind::AskOn { ask, bead, .. } => self
-                            .resolve_bead(&known, bead)
-                            .filter(|id| self.ask_state(id, *ask) == Some(true))
-                            .map(|id| (id, *ask)),
-                        select::RefKind::Bead(_) => None,
-                    };
-                    if let Some(key) = hit
-                        && seen.insert(key.clone())
-                    {
-                        out.push(key);
-                    }
+            for (bead, ask, open) in self.mentioned_asks(letter, &known) {
+                if open && seen.insert((bead.clone(), ask)) {
+                    out.push((bead, ask));
+                }
+            }
+        }
+        // Wait for the first page (even an empty one) before deciding
+        // which cards have no mention and reading their files.
+        if matches!(sel, Selected::Conversation(_)) {
+            let names = self.sources(sel);
+            for a in &self.open {
+                let key = (a.bead.clone(), a.ask);
+                if names.contains(&a.asker)
+                    && self.loaded.contains(&a.asker)
+                    && seen.insert(key.clone())
+                {
+                    out.push(key);
                 }
             }
         }
         out
+    }
+
+    /// Cards that take keys in the list and whether they need a words field. Don't treat a
+    /// question still waiting on its bead as a words-only question.
+    pub fn inline_cards<'a>(
+        &'a self,
+        rows: &'a MailRows,
+    ) -> impl Iterator<Item = (&'a OpenAsk, bool)> {
+        self.open.iter().filter_map(move |a| {
+            if !inline_open_ask(a) || rows.card_position(&(a.bead.clone(), a.ask)).is_none() {
+                return None;
+            }
+            let full = self.bead_ask(&a.bead, a.ask)?;
+            // A pick may carry words alongside it, just as it can in
+            // Decide. Each inline card keeps those words apart from the
+            // conversation draft.
+            let words = a.run.is_none();
+            (full.secret.is_none() && full.identity.is_none()).then_some((a, words))
+        })
+    }
+
+    /// Read the state at draw time. An answer can change it in place
+    /// without adding or removing a row.
+    pub fn mail_card(&self, rows: &MailRows, i: usize, ctx: &EntryContext) -> Option<AskPreview> {
+        let (_, bead, ask) = &rows.cards[i];
+        self.ask_preview(bead, *ask, self.ask_state(bead, *ask)?, &ctx.now)
     }
 
     /// What became of a dealt-with ask, for the outcome mark on its inline state.
@@ -8595,8 +8668,7 @@ impl Model {
         matches.next().is_none().then(|| (bead.to_string(), open))
     }
 
-    /// The ask's entry as it stands under a mail that names it: open (plain
-    /// option card or preview) or dealt with (state inline).
+    /// The ask's conversation entry: open (card or preview) or dealt with (state inline).
     fn ask_preview<Tz: TimeZone>(
         &self,
         bead: &str,
@@ -8649,21 +8721,9 @@ impl Model {
         })
     }
 
-    /// The references `text` names that the yard said, each where it
-    /// stands in its block, with the open asks among them for the
-    /// previews under it. `known` is [`Model::known_beads`].
-    fn entry_refs<Tz: TimeZone>(
-        &self,
-        text: &str,
-        known: &HashSet<String>,
-        now: &DateTime<Tz>,
-    ) -> (Vec<select::RefSpan>, Vec<AskPreview>)
-    where
-        Tz::Offset: std::fmt::Display,
-    {
+    /// The references in each block of this letter that the yard knows.
+    fn entry_refs(&self, text: &str, known: &HashSet<String>) -> Vec<select::RefSpan> {
         let mut spans = Vec::new();
-        let mut previews = Vec::new();
-        let mut previewed: HashSet<(String, u64)> = HashSet::new();
         for (ix, block) in markdown::blocks(text).iter().enumerate() {
             for (cell, found) in select::block_refs(block) {
                 // An ask's whole reference chips, or the bead's own
@@ -8705,12 +8765,6 @@ impl Model {
                         None => continue,
                     },
                 };
-                if let select::RefTarget::Ask { bead, ask, open } = &target
-                    && previewed.insert((bead.clone(), *ask))
-                    && let Some(preview) = self.ask_preview(bead, *ask, *open, now)
-                {
-                    previews.push(preview);
-                }
                 spans.push(select::RefSpan {
                     block: ix,
                     cell,
@@ -8719,7 +8773,7 @@ impl Model {
                 });
             }
         }
-        (spans, previews)
+        spans
     }
 
     /// The open conversation, oldest first, all of it: what the tests read
@@ -8757,7 +8811,7 @@ impl Model {
     }
 
     /// The open conversation laid out as the rows its list draws, from its
-    /// mail alone: the walk over every mail that a frame must not make. None
+    /// mail and cards: the walk over every mail that a frame must not make. None
     /// where no conversation is open.
     pub fn mail_rows(&self) -> Option<MailRows> {
         let sel = self.thread()?;
@@ -8825,8 +8879,54 @@ impl Model {
                 day,
             });
         }
-        starts.push(rows);
+        // A letter takes precedence over the card's own time. Collect
+        // mentions once per layout, never by walking back from a visible row.
+        let mut named = HashMap::new();
+        let mut cards = Vec::new();
+        if matches!(sel, Selected::Conversation(_))
+            && !(self.open.is_empty() && self.decided.is_empty())
+        {
+            let known = self.known_beads();
+            for (k, m) in mails.iter().enumerate() {
+                let letter = &self.convo[&names[m.source]][m.index];
+                for (place, (bead, ask, _)) in self.mentioned_asks(letter, &known).enumerate() {
+                    named.entry((bead, ask)).or_insert((k, place));
+                }
+            }
+            let mut seen = HashSet::new();
+            let mut put: Vec<_> = self
+                .open
+                .iter()
+                .map(|a| (&a.asker, &a.since, &a.bead, a.ask))
+                .chain(
+                    self.decided
+                        .iter()
+                        .map(|a| (&a.asker, &a.since, &a.bead, a.ask)),
+                )
+                .filter(|(asker, _, _, _)| names.contains(asker) && self.loaded.contains(*asker))
+                .filter_map(|(_, since, bead, ask)| {
+                    let key = (bead.clone(), ask);
+                    (!named.contains_key(&key) && seen.insert(key.clone()))
+                        .then(|| (moment(since), key))
+                })
+                .collect();
+            put.sort_by_key(|(when, _)| *when);
+            let mut put = put.into_iter().peekable();
+            for (k, m) in mails.iter().enumerate() {
+                let at = moment(&self.convo[&names[m.source]][m.index].at);
+                while let Some((_, (bead, ask))) = put.next_if(|(when, _)| *when < at) {
+                    cards.push((starts[k] + cards.len(), bead, ask));
+                }
+                starts[k] += cards.len();
+            }
+            for (_, (bead, ask)) in put {
+                cards.push((rows + cards.len(), bead, ask));
+            }
+        }
+        starts.push(rows + cards.len());
         MailRows {
+            named,
+            cards,
             sel: sel.clone(),
             names,
             mails,
@@ -8873,7 +8973,21 @@ impl Model {
             Some(said) => (true, said.to_string()),
             None => (false, text),
         };
-        let (refs, asks) = self.entry_refs(&text, &ctx.known, &ctx.now);
+        let refs = self.entry_refs(&text, &ctx.known);
+        let mut asks = Vec::new();
+        let mut seen = HashSet::new();
+        for span in &refs {
+            if let select::RefTarget::Ask { bead, ask, open } = &span.target
+                && rows
+                    .named
+                    .get(&(bead.clone(), *ask))
+                    .is_none_or(|(first, _)| *first == k)
+                && seen.insert((bead, *ask))
+                && let Some(card) = self.ask_preview(bead, *ask, *open, &ctx.now)
+            {
+                asks.push(card);
+            }
+        }
         Entry {
             seq: l.seq,
             at: l.at.clone(),
@@ -8982,7 +9096,7 @@ impl Model {
         out
     }
 
-    /// The files of the open decision's cards, or of plain open option asks
+    /// The files of the open decision's cards, or of open asks
     /// drawn inline in the open conversation: each ask's own, then its
     /// options', in card order.
     fn card_files(&self) -> Vec<&BlobRef> {
@@ -9007,7 +9121,7 @@ impl Model {
                     self.open
                         .iter()
                         .find(|a| a.bead == *bead && a.ask == *ask)
-                        .is_some_and(plain_open_ask)
+                        .is_some_and(inline_open_ask)
                 })
                 .collect();
         }
@@ -10308,7 +10422,10 @@ impl Model {
 
     /// The conversation with `name` as the yard answered it.
     pub fn conversation(&mut self, name: &str, letters: Vec<Letter>) -> Vec<Effect> {
-        self.loaded.insert(name.to_string());
+        if self.loaded.insert(name.to_string()) {
+            // Even an empty first page can put cards in the list.
+            self.mail_gen = next_mail_gen();
+        }
         for l in letters {
             self.add(name, l, true);
         }
@@ -11140,7 +11257,23 @@ impl Model {
     /// whole read found it. A put-aside ask that came back is open here and
     /// still put aside there until the next whole read.
     pub fn open_asks(&mut self, open: Vec<OpenAsk>) -> Vec<Effect> {
-        self.queue(Some(open), None)
+        // A card answered or taken back elsewhere has left the open
+        // queue. Only the history says which state replaces its picks.
+        let gone = !self.aside
+            && self.open != open
+            && self.thread().is_some_and(|sel| {
+                let live: HashSet<_> = open.iter().map(|a| (&a.bead, a.ask)).collect();
+                self.open.iter().any(|a| !live.contains(&(&a.bead, a.ask)))
+                    && self
+                        .inline_open_asks(&sel)
+                        .iter()
+                        .any(|(bead, ask)| !live.contains(&(bead, *ask)))
+            });
+        let mut effects = self.queue(Some(open), None);
+        if gone {
+            effects.push(Effect::Asks(Width::Whole));
+        }
+        effects
     }
 
     /// The history of a whole read whose open rows were older than the model's
@@ -11179,6 +11312,13 @@ impl Model {
             _ => false,
         };
         let decided_before = decided.map(|rows| std::mem::replace(&mut self.decided, rows));
+        if open_before.as_ref().is_some_and(|old| old != &self.open)
+            || decided_before
+                .as_ref()
+                .is_some_and(|old| old != &self.decided)
+        {
+            self.mail_gen = next_mail_gen();
+        }
         self.seeded |= decided_before.is_some();
         let news = self.news.len();
         if let Some(open_before) = open_before.as_deref() {
@@ -11268,9 +11408,9 @@ impl Model {
             effects.extend(self.read_bead_moves(&bead));
         }
         // The rest follows from open rows that are new.
-        if open_before.is_none() {
+        let Some(previous) = open_before else {
             return effects;
-        }
+        };
         // Every bead with open asks is read for its rows' counts, once:
         // the open bead is already asked above, and what the cache has is
         // not asked again. None of a yard the window does not show: its
@@ -11290,7 +11430,13 @@ impl Model {
         };
         let mut read: HashSet<&str> = HashSet::new();
         for ask in &self.open {
-            if self.beads.contains_key(&ask.bead)
+            // A new ask may be on a bead we already read for another
+            // card. Its options aren't in that older read.
+            if (self.beads.contains_key(&ask.bead)
+                && (self.bead_ask(&ask.bead, ask.ask).is_some()
+                    || previous
+                        .iter()
+                        .any(|a| a.bead == ask.bead && a.ask == ask.ask)))
                 || open_bead.as_deref() == Some(ask.bead.as_str())
                 || !read.insert(ask.bead.as_str())
             {
@@ -11884,30 +12030,14 @@ pub(crate) fn row_head(question: &str) -> String {
     asker_lines(question).into_iter().next().unwrap_or_default()
 }
 
-/// Whether an open ask answers inline under a conversation letter: only a
-/// plain option ask does. Run, secret, depot-push, mapping/identity, code,
-/// follow-on, weighty and words-only asks keep the preview and open Decide.
+/// Secrets, device codes and identity mappings are for Decide alone.
 pub fn inline_option_ask(ask: &DecisionAsk) -> bool {
-    !ask.options.is_empty()
-        && ask.run.is_none()
-        && ask.secret.is_none()
-        && ask.depot_push.is_none()
-        && ask.identity.is_none()
-        && !ask.shows_code
-        && ask.follows.is_empty()
-        && ask.weight.is_empty()
+    ask.secret.is_none() && ask.identity.is_none() && !ask.shows_code
 }
 
-/// Whether an open queue row can become a plain inline option ask once its
-/// bead is read: excludes every non-plain kind already known on the queue.
-fn plain_open_ask(ask: &OpenAsk) -> bool {
-    ask.run.is_none()
-        && ask.secret.is_none()
-        && ask.depot_push.is_none()
-        && ask.identity.is_none()
-        && !ask.shows_code
-        && ask.follows.is_empty()
-        && ask.weight.is_empty()
+/// The same boundary before the bead has been read.
+fn inline_open_ask(ask: &OpenAsk) -> bool {
+    ask.secret.is_none() && ask.identity.is_none() && !ask.shows_code
 }
 
 /// What an open ask wants, in the one word its row line starts with.
@@ -18685,7 +18815,38 @@ mod tests {
                 target: ask,
             }]
         );
-        assert_eq!(entries[2].asks.len(), 1);
+        assert!(entries[2].asks.is_empty());
+        assert!(m.mail_rows().unwrap().cards.is_empty());
+
+        // With no mention the card stands at its time, including before
+        // the first letter or when the conversation has none.
+        let mut put = refs_open("yardr-n8ta", 7);
+        put.since = "2026-10-08T09:00:00Z".into();
+        let mut other = refs_open("yardr-other", 8);
+        other.asker = "assembly".into();
+        let mut thread = refs_model(&[], vec![put, other], vec![]);
+        let rows = thread.mail_rows().unwrap();
+        assert_eq!(rows.rows(), 1);
+        assert_eq!(rows.at(0), Some((0, MailPart::Ask)));
+        let key = rows.key(0).unwrap();
+        thread.conversation(
+            "yardmaster",
+            vec![
+                letter_at(10, "jo", "yardmaster", "2026-10-08T08:55:00Z", "Ready?"),
+                letter_at(11, "yardmaster", "jo", "2026-10-08T09:05:00Z", "Ready."),
+            ],
+        );
+        let rows = thread.mail_rows().unwrap();
+        let row = rows.row_of_key(key).unwrap();
+        assert_eq!(rows.at(row - 1), Some((0, MailPart::Body)));
+        assert_eq!(rows.at(row + 1).unwrap().0, 1);
+        assert_eq!(
+            thread
+                .mail_card(&rows, 0, &thread.entry_context())
+                .unwrap()
+                .ask,
+            7
+        );
         // An ask with a default carries the card's line, in numbers alone
         // (an open ask has no options), for the preview to say in the
         // place of `Waiting on you`; the ask that waits carries none.
@@ -18785,12 +18946,22 @@ mod tests {
                 "See ask 3, ask 4 and ask 5.",
             )],
         );
-        // Only the plain open ask asks for its bead; run and depot-push asks do not.
+        // Each kind that can be answered reads its bead.
+        let rows = m.mail_rows().unwrap();
+        let body = rows.row_of(0, MailPart::Body).unwrap();
+        for (place, bead) in ["yardr-plain", "yardr-run", "yardr-push"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                rows.card_position(&(bead.to_string(), 3 + place as u64)),
+                Some((body, place))
+            );
+        }
         assert_eq!(
             effects,
-            [Effect::Bead {
-                bead: "yardr-plain".into()
-            }]
+            ["yardr-plain", "yardr-run", "yardr-push"]
+                .map(|bead| Effect::Bead { bead: bead.into() })
         );
         // A second letter naming the same ask while the read is in flight asks
         // nothing again.
@@ -18847,18 +19018,17 @@ mod tests {
         assert_eq!(m.images(), [pic.hash.as_str()]);
         assert_eq!(m.ask_texts(), [txt.hash.as_str()]);
 
-        // inline_option_ask accepts a plain option ask and rejects every
-        // non-plain kind and a words-only ask.
+        // Only the kinds that belong in Decide keep a preview.
         let base = m.decision_detail("yardr-plain", &noon()).unwrap().asks[0].clone();
         assert!(inline_option_ask(&base));
 
         let mut words_only = base.clone();
         words_only.options.clear();
-        assert!(!inline_option_ask(&words_only));
+        assert!(inline_option_ask(&words_only));
 
         let mut with_run = base.clone();
         with_run.run = Some(Run::default());
-        assert!(!inline_option_ask(&with_run));
+        assert!(inline_option_ask(&with_run));
 
         let mut with_secret = base.clone();
         with_secret.secret = Some(Secret::default());
@@ -18866,7 +19036,7 @@ mod tests {
 
         let mut with_push = base.clone();
         with_push.depot_push = Some(DepotPush::default());
-        assert!(!inline_option_ask(&with_push));
+        assert!(inline_option_ask(&with_push));
 
         let mut with_id = base.clone();
         with_id.identity = Some(Identity::default());
@@ -18878,11 +19048,23 @@ mod tests {
 
         let mut with_follows = base.clone();
         with_follows.follows.push(Follow::default());
-        assert!(!inline_option_ask(&with_follows));
+        assert!(inline_option_ask(&with_follows));
 
         let mut with_weight = base.clone();
         with_weight.weight.push(AskWeight::default());
-        assert!(!inline_option_ask(&with_weight));
+        assert!(inline_option_ask(&with_weight));
+
+        // A new card on an already read bead needs its own options.
+        let mut next = plain_open.clone();
+        next.ask = 6;
+        let changed = m.open_asks(vec![plain_open.clone(), next]);
+        assert!(changed.contains(&Effect::Bead {
+            bead: plain_open.bead.clone()
+        }));
+        assert!(
+            m.open_asks(vec![plain_open.clone()])
+                .contains(&Effect::Asks(Width::Whole))
+        );
 
         // Verify depot-push preview kind.
         plain_open.depot_push = Some(DepotPush::default());

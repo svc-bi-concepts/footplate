@@ -305,6 +305,9 @@ pub const STATES: &[&str] = &[
     "member-pair",
     "refs",
     "refs-default",
+    "inline-ask-run",
+    "inline-ask-weighty",
+    "inline-ask-put",
     "inline-ask-plain",
     "inline-ask-pictures",
     "inline-ask-several",
@@ -3715,12 +3718,15 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "inline-ask-plain"
+        "inline-ask-run"
+        | "inline-ask-weighty"
+        | "inline-ask-put"
+        | "inline-ask-plain"
         | "inline-ask-pictures"
         | "inline-ask-several"
         | "inline-ask-answered"
         | "inline-ask-folded" => {
-            // Inline ask cards drawn under the yardmaster's conversation letters:
+            // Cards in the conversation with the yardmaster, named or put here:
             // plain option ask (with recommendation and default line), picture
             // tiles ask, several-pick checkboxes ask, settled/answered asks
             // (answered, taken by default, taken back), and a long 6-option ask
@@ -3732,6 +3738,52 @@ fn populate(yard: &Yard, state: &str) {
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
             );
             match state {
+                "inline-ask-run" | "inline-ask-weighty" | "inline-ask-put" => {
+                    let mut ask = json!({"bead": "footplate-q2rd", "bead_title": "Update the links",
+                        "ask": 48, "asker": "yardmaster", "since": at(-9),
+                        "question": "Land the updated links on main?"});
+                    let put = state == "inline-ask-put";
+                    let mut mail = vec![json!({"seq": 12, "at": at(-12), "from": "yardmaster",
+                        "to": "jo", "read": true, "text": if put { "The last link check passed." }
+                        else { "The links are ready to land (ask 48)." }})];
+                    if put {
+                        mail.push(json!({"seq": 13, "at": at(-4), "from": "yardmaster",
+                            "to": "jo", "read": true, "text": "I also checked the redirects on staging."}));
+                    }
+                    if state == "inline-ask-run" {
+                        ask["run"] = frame_run();
+                    } else if !put {
+                        ask["weight"] =
+                            json!([{"class": "code", "line": "updates the main branch"}]);
+                        let mut follow = frame_run();
+                        follow["option"] = json!(1);
+                        ask["follows"] = json!([follow]);
+                    }
+                    yard.answer("Conversation", &json!({"result": mail}).to_string());
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+                    );
+                    ask["state"] = json!("open");
+                    ask["to"] = json!("jo");
+                    if state != "inline-ask-run" {
+                        ask["options"] = json!([
+                            {"label": "Land now", "consequence": "updates all 64 links"},
+                            {"label": "Wait", "consequence": "keeps the existing links"}
+                        ]);
+                        ask["recommend"] = json!(1);
+                    }
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "footplate-q2rd",
+                        &json!({"result":{
+                            "id": "footplate-q2rd", "title": "Update the links", "body": "",
+                            "stage": "decide", "labels": [], "notes": [], "asks": [ask]
+                        }})
+                        .to_string(),
+                    );
+                }
                 "inline-ask-plain" => {
                     let default_at = at(120);
                     yard.answer(
@@ -8424,7 +8476,10 @@ mod tests {
                     assert!(letters[1].text.contains("yd-zulu"), "{state}");
                     assert!(letters[2].text.contains("yardr-e9f0"), "{state}");
                 }
-                "inline-ask-plain"
+                "inline-ask-run"
+                | "inline-ask-weighty"
+                | "inline-ask-put"
+                | "inline-ask-plain"
                 | "inline-ask-pictures"
                 | "inline-ask-several"
                 | "inline-ask-answered"
@@ -8437,7 +8492,17 @@ mod tests {
                     } else {
                         assert_eq!(loaded.asks.open.len(), 1, "{state}");
                         let bead = yard.client().bead(&loaded.asks.open[0].bead).unwrap();
-                        assert!(!bead.asks[0].options.is_empty(), "{state}");
+                        match *state {
+                            "inline-ask-run" => assert!(bead.asks[0].run.is_some()),
+                            "inline-ask-weighty" => {
+                                assert!(!bead.asks[0].weight.is_empty());
+                                assert_eq!(bead.asks[0].follows.len(), 1);
+                            }
+                            "inline-ask-put" => {
+                                assert!(letters.iter().all(|l| !l.text.contains("ask")))
+                            }
+                            _ => assert!(!bead.asks[0].options.is_empty(), "{state}"),
+                        }
                     }
                 }
                 "undelivered" => {

@@ -89,6 +89,8 @@ actions!(
     [
         Next,
         Previous,
+        NextInline,
+        PreviousInline,
         NextMode,
         PreviousMode,
         Dismiss,
@@ -180,7 +182,13 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
     crate::theme::kit_ensure(cx);
-    for context in [CONTEXT, NO_LINE_CONTEXT, AGENTS_CONTEXT, PAGES_CONTEXT] {
+    for context in [
+        CONTEXT,
+        NO_LINE_CONTEXT,
+        AGENTS_CONTEXT,
+        PAGES_CONTEXT,
+        keys::INLINE_CONTEXT,
+    ] {
         cx.bind_keys([
             KeyBinding::new("tab", Next, Some(context)),
             KeyBinding::new("shift-tab", Previous, Some(context)),
@@ -206,6 +214,24 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("pagedown", PageDown, Some(context)),
         ]);
     }
+    // Only the levers actually drawn in the conversation take keys.
+    use keys::InlineAction;
+    let card = Some(keys::INLINE_CONTEXT);
+    cx.bind_keys(
+        (1..=ask::INLINE_FOLD_OPTIONS)
+            .map(|n| key(&n.to_string(), InlineAction::Pick(n as u64), card, cx))
+            .collect::<Vec<_>>(),
+    );
+    cx.bind_keys([
+        KeyBinding::new("f6", NextInline, Some(keys::THREAD_CONTEXT)),
+        KeyBinding::new("shift-f6", PreviousInline, Some(keys::THREAD_CONTEXT)),
+        KeyBinding::new("i", InlineAction::Words, card),
+        KeyBinding::new("t", InlineAction::Number, card),
+        KeyBinding::new("o", InlineAction::Open, card),
+        KeyBinding::new("?", ShowKeys, card),
+        KeyBinding::new("enter", InlineAction::Answer, card),
+        key("secondary-enter", InlineAction::Approve, card, cx),
+    ]);
     // On the Pages sheet (in the proved web view or the browser pane)
     // alt+↑ and alt+↓ walk the open page's versions.
     for context in [CONTEXT, PAGES_CONTEXT] {
@@ -663,6 +689,10 @@ pub struct Footplate {
     /// The session and ask the number field is for: bead IDs and ask
     /// numbers can be the same in different yards.
     typeback_for: Option<(u64, String, u64)>,
+    /// Each conversation card has its own fields, separate from Decide
+    /// and the mail draft. Drop them when leaving this conversation.
+    inline_cards: HashMap<(String, u64), asks::InlineCard>,
+    inline_thread: Option<(u64, Selected)>,
     /// The run ask whose approval is with the yard and not answered yet:
     /// no second one goes after it.
     approving: Option<(String, u64)>,
@@ -1440,6 +1470,8 @@ impl Footplate {
             secret_shown: false,
             typeback,
             typeback_for: None,
+            inline_cards: HashMap::new(),
+            inline_thread: None,
             approving: None,
             approval_pairing: None,
             removing: HashSet::new(),
@@ -1658,6 +1690,7 @@ impl Render for Footplate {
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
         self.reconcile_scroll(window, cx);
+        self.sync_inline_fields(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
         window.set_rem_size(self.settings.rem());
@@ -1758,10 +1791,19 @@ impl Render for Footplate {
             // Put aside and Answered show read-only lists while the last
             // waiting card may still be selected underneath them.
             _ if self.decide_history_list() => DECIDE_HISTORY_CONTEXT,
+            // A card's own focus takes numbers. In either field they are text.
+            _ if self
+                .inline_cards
+                .values()
+                .any(|card| card.focus.is_focused(window)) =>
+            {
+                keys::INLINE_CONTEXT
+            }
             // The yardmaster's conversation beside Build's line is one like
             // any: with the focus in its line the keys are text.
             _ if self.model.as_ref().is_some_and(Model::beside)
-                && self.line.focus_handle(cx).is_focused(window) =>
+                && (self.line.focus_handle(cx).is_focused(window)
+                    || self.inline_focused(window, cx).is_some()) =>
             {
                 CONTEXT
             }
@@ -4686,7 +4728,7 @@ mod tests {
     fn a_click_on_a_bead_chip_opens_the_bead_in_the_drawer(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("UserAsks", &asks_three());
+        yard.answer("UserAsks", &drawer_asks());
         yard.answer("Bead", &bead_three());
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
@@ -4914,13 +4956,19 @@ mod tests {
         view.read_with(cx, |v, _| v.drawer.clone())
     }
 
+    // Keep the chip in view even at the window's floor. The asks
+    // belong to another conversation and still make bead-a known.
+    fn drawer_asks() -> String {
+        asks_three().replace("yardmaster", "assembly")
+    }
+
     /// A yard whose mail can name two beads, with both served whole:
     /// yd-zulu from the board and bead-a from the open asks.
     fn a_yard_of_two_beads(yard: &Yard) {
         a_yard_of_jo(yard);
         yard.answer("Arrivals", &arrivals_board());
         yard.answer("Flows", &flows_board());
-        yard.answer("UserAsks", &asks_three());
+        yard.answer("UserAsks", &drawer_asks());
         yard.answer_for("Bead", "bead", "yd-zulu", &bead_zulu());
         yard.answer_for("Bead", "bead", "bead-a", &bead_three());
     }
@@ -4962,6 +5010,7 @@ mod tests {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         lines_with_parked_beads(&yard);
+        yard.answer("UserAsks", &drawer_asks());
         let mail = "over in bead-p after yd-zulu";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
@@ -5161,7 +5210,7 @@ mod tests {
     fn a_bead_chip_opens_full_width_where_no_drawer_fits(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("UserAsks", &asks_three());
+        yard.answer("UserAsks", &drawer_asks());
         yard.answer("Bead", &bead_three());
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
@@ -5289,7 +5338,7 @@ mod tests {
     fn the_drawer_scrolls_on_its_own_handle(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("UserAsks", &asks_three());
+        yard.answer("UserAsks", &drawer_asks());
         yard.answer("Bead", &bead_of_notes(60));
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
@@ -5384,7 +5433,7 @@ mod tests {
         assert!(drawn(cx, "inline state bead-a 2"));
         assert!(!drawn(cx, "pick bead-a 2 1"));
 
-        click_on(cx, "inline open bead-a 4");
+        cx.simulate_keystrokes("f6 o");
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Decision("bead-a".into()))
@@ -5649,7 +5698,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn non_plain_asks_keep_preview_and_decided_asks_show_state_without_picks(
+    fn protected_asks_keep_preview_and_decided_asks_show_state_without_picks(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
@@ -5661,6 +5710,7 @@ mod tests {
                 {"bead": "bead-run", "bead_title": "Run", "ask": 21,
                  "question": "Allow grant?", "asker": "yardmaster",
                  "since": "2026-10-10T10:00:00Z",
+                 "weight": [{"class":"outside", "line":"allows the grant"}],
                  "run": {"argv": ["yardr", "grant"], "command": "yardr grant"}},
                 {"bead": "bead-sec", "bead_title": "Secret", "ask": 22,
                  "question": "Give token?", "asker": "yardmaster",
@@ -5686,6 +5736,10 @@ mod tests {
                  "question": "Weighty pick?", "asker": "yardmaster",
                  "since": "2026-10-10T10:00:00Z",
                  "weight": [{"class": "code", "line": "runs on host"}]},
+                {"bead": "bead-words", "bead_title": "Words", "ask": 28,
+                 "question": "What changed?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z"},
+                queued_mapping(29),
             ], "decided": [
                 {"bead": "bead-ans", "bead_title": "Answered", "ask": 31,
                  "question": "Which colour?", "asker": "yardmaster",
@@ -5703,7 +5757,17 @@ mod tests {
             ]}})
             .to_string(),
         );
-        // Even if a non-plain ask's bead carries options, it must stay a preview.
+        // Protected asks stay previews even where the bead has options.
+        for (bead, ask) in [("bead-run", 21), ("bead-words", 28)] {
+            yard.answer_for("Bead", "bead", bead, &json!({"result": {
+                "id": bead, "title": bead, "stage": "decide", "asks": [
+                    {"ask": ask, "to": "jo", "asker": "yardmaster", "question": "q", "state": "open"}
+                ]}}).to_string());
+        }
+        yard.answer(
+            "AnswerAsk",
+            r#"{"error":{"code":"error","message":"try again"}}"#,
+        );
         for (bead, ask) in [
             ("bead-push", 23),
             ("bead-id", 24),
@@ -5727,23 +5791,23 @@ mod tests {
             );
         }
         let letters = [
-            "Open: ask 21, ask 22, ask 23, ask 24, ask 25, ask 26, ask 27. Settled: ask 31, ask 32, ask 33.",
+            "Open: ask 21, ask 22, ask 26, ask 24, ask 25, ask 23, ask 27. Settled: ask 31, ask 32, ask 33.",
         ];
         mails(&yard, &letters);
         let (view, cx) = opened(&yard, &letters, cx);
-        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+        cx.simulate_resize(gpui::size(px(1200.), px(4600.)));
         cx.run_until_parked();
 
-        // Every non-plain open ask keeps today's preview with Open card and
-        // draws no inline option levers.
+        wait(cx, "answerable cards loaded", |cx| {
+            ["bead-push", "bead-run", "bead-fol", "bead-wt", "bead-words"]
+                .iter()
+                .all(|b| has_bead(&view, cx, b))
+        });
         for (bead, ask) in [
-            ("bead-run", 21),
             ("bead-sec", 22),
-            ("bead-push", 23),
             ("bead-id", 24),
             ("bead-code", 25),
-            ("bead-fol", 26),
-            ("bead-wt", 27),
+            ("bead-s", 29),
         ] {
             assert!(
                 drawn(cx, &format!("open card {bead} {ask}")),
@@ -5768,13 +5832,167 @@ mod tests {
             assert!(!drawn(cx, &format!("send {bead} {ask}")));
         }
 
+        // Run, depot-push, follow-on and weighty picks stand under
+        // the letter. The words card has no mention at all.
+        for selector in [
+            "approve bead-run 21",
+            "inline keys bead-run 21",
+            "inline keys bead-wt 27",
+            "pick bead-push 23 1",
+            "words bead-push 23",
+            "follow command bead-fol 26 1",
+            "weight bead-wt 27 0",
+            "typeback bead-wt 27",
+            "words bead-words 28",
+        ] {
+            assert!(drawn(cx, selector), "{selector}");
+        }
+        // The one letter is taller than the pane. Walk the cards in
+        // mention order, skipping previews and outcomes in both directions.
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.simulate_input("mail draft");
+        let focused = |cx: &mut VisualTestContext, bead: &str, ask: u64| {
+            frames(cx);
+            assert!(
+                cx.update(|window, cx| {
+                    view.read(cx).inline_cards[&(bead.into(), ask)]
+                        .focus
+                        .is_focused(window)
+                }),
+                "focus on {bead} {ask}"
+            );
+            let bounds = bounds_now(cx, &format!("inline keys {bead} {ask}"));
+            assert!(
+                bounds.top() > px(0.) && bounds.bottom() < px(800.),
+                "{bead} {bounds:?}"
+            );
+        };
+        cx.simulate_keystrokes("f6");
+        focused(cx, "bead-run", 21);
+        cx.simulate_keystrokes("?");
+        assert!(drawn(cx, "keys row F6 · shift+F6"));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("enter secondary-enter");
+        assert!(yard.asked("ApproveAsk").is_empty());
+        // Even the right number in another card's field grants nothing.
+        cx.simulate_keystrokes("t");
+        cx.simulate_input("27");
+        cx.simulate_keystrokes("shift-f6 shift-f6");
+        focused(cx, "bead-wt", 27);
+        cx.simulate_keystrokes("1 enter");
+        assert!(yard.asked("AnswerAsk").is_empty());
+        cx.simulate_keystrokes("t");
+        cx.simulate_input("27");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "weighed pick", |cx| drawn(cx, "refused bead-wt 27"));
+        cx.simulate_keystrokes("shift-f6 shift-f6");
+        focused(cx, "bead-fol", 26);
+        cx.simulate_keystrokes("1 enter");
+        wait(cx, "follow-on pick", |cx| drawn(cx, "refused bead-fol 26"));
+        cx.simulate_keystrokes("f6");
+        focused(cx, "bead-push", 23);
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input("The push was checked.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "push pick", |cx| drawn(cx, "refused bead-push 23"));
+        cx.simulate_keystrokes("f6 f6");
+        focused(cx, "bead-words", 28);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("Updated the links");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "words refused on their own card", |cx| {
+            drawn(cx, "refused bead-words 28")
+        });
+        assert_eq!(typed(&view, cx), "mail draft");
+        assert_eq!(
+            yard.asked("AnswerAsk"),
+            [
+                json!({"bead":"bead-wt","ask":27,"option":1,"actor":"jo","weighed":true}),
+                json!({"bead":"bead-fol","ask":26,"option":1,"actor":"jo","shown":1}),
+                json!({"bead":"bead-push","ask":23,"option":2,"words":"The push was checked.","actor":"jo"}),
+                json!({"bead":"bead-words","ask":28,"option":0,"words":"Updated the links","actor":"jo"}),
+            ]
+        );
+
+        // This yard needs a terminal for the run alone. Its refusal
+        // doesn't take the neighbouring pick away.
+        yard.answer(
+            "ApproveAsk",
+            r#"{"error":{"code":"error","message":"no such method ApproveAsk"}}"#,
+        );
+        cx.simulate_keystrokes("escape escape");
+        assert!(line_focused(&view, cx));
+        cx.simulate_keystrokes("f6 t secondary-a");
+        cx.simulate_input("21");
+        cx.simulate_keystrokes("enter");
+        assert!(yard.asked("ApproveAsk").is_empty());
+        cx.simulate_keystrokes("escape secondary-enter");
+        wait(cx, "approve elsewhere", |cx| {
+            drawn(cx, "approve elsewhere bead-run 21")
+        });
+        let approval = if yard.at_listener() {
+            json!({"bead":"bead-run","ask":21,"actor":"jo","weighed":true})
+        } else {
+            json!(["bead-run", 21, "jo", true])
+        };
+        assert_eq!(yard.asked("ApproveAsk"), [approval]);
+        assert_eq!(typed(&view, cx), "mail draft");
+        cx.simulate_resize(gpui::size(px(1200.), px(4600.)));
+        frames(cx);
+        assert!(drawn(cx, "send bead-wt 27"));
+        assert!(!drawn(cx, "approve elsewhere bead-wt 27"));
+
         // Clicking a preview's Open card still opens Decide on that ask.
-        click_on(cx, "open card bead-push 23");
+        click_on(cx, "open card bead-id 24");
         assert_eq!(
             open_row(&view, cx),
-            Some(Selected::Decision("bead-push".into()))
+            Some(Selected::Decision("bead-id".into()))
         );
-        assert_eq!(current_ask_of(&view, cx), 23);
+        assert_eq!(current_ask_of(&view, cx), 24);
+    }
+
+    #[gpui::test]
+    fn an_unmentioned_run_in_an_empty_conversation_needs_its_own_approval(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let mut run = queued_run("", false);
+        run["weight"] = weighed("outside", WEIGHTY_RUN_LINE);
+        yard.answer(
+            "UserAsks",
+            &json!({"result":{"open":[run],"decided":[]}}).to_string(),
+        );
+        yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+        mails(&yard, &[]);
+        let (view, cx) = opened(&yard, &[], cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(1600.)));
+        wait(cx, "the ask is the only row", |cx| {
+            drawn(cx, "approve bead-s 7")
+        });
+        assert!(drawn(cx, "run command bead-s 7"));
+        click_on(cx, "approve bead-s 7");
+        assert!(yard.asked("ApproveAsk").is_empty());
+        unlock_as(&view, cx, true, false);
+        click_on(cx, "approve bead-s 7");
+        assert!(yard.asked("ApproveAsk").is_empty());
+        yard.answer("UserAsks", &queue_after_the_weighty_run_ran());
+        yard.answer(
+            "ApproveAsk",
+            &json!({"result": {"bead":"bead-s","ask":7,"asker":"yardmaster",
+            "argv": run_of()["argv"], "result": RUN_RESULT}})
+            .to_string(),
+        );
+        unlock_as(&view, cx, true, true);
+        cx.simulate_keystrokes("f6 secondary-enter");
+        wait(cx, "run answered inline", |cx| {
+            drawn(cx, "inline decided bead-s 7")
+        });
+        assert_eq!(yard.asked("ApproveAsk"), [weighed_approval(&yard)]);
+        assert!(!drawn(cx, "approve bead-s 7"));
+        assert!(line_focused(&view, cx));
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Conversation("yardmaster".into()))
+        );
     }
 
     #[gpui::test]

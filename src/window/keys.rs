@@ -19,6 +19,43 @@ pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
+/// F6 walks the thread from its composer or a card. Only a focused
+/// card itself takes the pick and approval keys.
+pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";
+pub(crate) const INLINE_CONTEXT: &str = "FootplateInline";
+
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = footplate, no_json)]
+pub(super) enum InlineAction {
+    Pick(u64),
+    Words,
+    Number,
+    Open,
+    Answer,
+    Approve,
+}
+
+/// Only conversations with answerable cards have these keys.
+pub(super) fn inline_keys() -> [(String, String); 6] {
+    [
+        ("F6 · shift+F6".into(), "the next, the previous card".into()),
+        (
+            "1–4 · enter".into(),
+            "pick on the focused card, answer it".into(),
+        ),
+        (
+            format!("{SECONDARY}+enter"),
+            "approve the focused run".into(),
+        ),
+        ("i · t".into(), "type words or the card's number".into()),
+        ("o".into(), "open the whole card in Decide".into()),
+        (
+            "esc".into(),
+            "leave the field or return to the draft".into(),
+        ),
+    ]
+}
+
 /// Where no line is typed in: the yard row, and a decision with the window
 /// focused, where a number key picks and `x` puts aside. With a
 /// conversation open, with the line focused to type words in, with the

@@ -573,7 +573,10 @@ the yard's own screen), `refs` (the conversation with the
 yardmaster, naming an ask and two bead ids: the ask's chip with its
 preview under the mail), `refs-default` (that conversation with the
 ask taking its default where no one answers: the preview's head waits
-on no one and the default's line stands under it), `inline-ask-plain`
+on no one and the default's line stands under it), `inline-ask-run`
+(a run card under the mail that names it), `inline-ask-weighty` (a
+weighty pick with its follow-on and gate), `inline-ask-put` (a card at
+its asking time between two letters that do not name it), `inline-ask-plain`
 (the yardmaster's conversation naming a plain open option ask drawn
 inline with its recommendation and default line), `inline-ask-pictures`
 (an inline picture-tile ask under a letter), `inline-ask-several` (an

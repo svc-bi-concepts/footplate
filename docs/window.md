@@ -256,6 +256,27 @@ until it is shown, and a conversation that is not open keeps its count. A
 yard built before `Conversation` had pages answers the whole conversation
 at once.
 
+A card from a crew member stands in their conversation at the time they
+asked, even when there is no mail. If a mail names the card (`ask 48` or
+`ask 48 on footplate-q2rd`), the card stands under the first such mail
+instead. Later mentions still open it in Decide. A card that was answered,
+put aside, declined or taken back shows its state without live picks.
+
+Pick an option, answer in the card's own words field, or approve a run
+there. The mail draft stays in its own line. Depot pushes, commands and
+follow-ons have the same controls as in Decide. A weighty approval asks
+for the system unlock or for the card's number. **In Decide** opens the
+whole card for other moves. Secret, sign-in code and identity mapping
+cards have **Open card** instead. Handle those in Decide.
+
+From the mail draft, `F6` goes to the first card you can answer and
+`shift+F6` to the last. Press again to move through the cards. The card
+with the rust outline takes the keys. Use the number beside an option to
+pick it and Enter to answer. For a run, use `cmd+enter` (`ctrl+enter` on
+Linux and Windows). Use `t` to type back the card's number or `i` to
+write an answer. Esc leaves the field, then returns to your mail draft.
+Press `o` on the card to open it in Decide with all its options.
+
 A mail that answers another that is not the mail just above it quotes that
 mail's first words over its text, with a bar at their left; one that answers
 the mail just above it says nothing, as the order says it. Mail that answers
@@ -648,6 +669,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `backspace` in an empty line | removes the last attachment |
 | `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
+| `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field and `t` enters the number field |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home` (`ctrl+home` on Linux) | the oldest loaded message; the newest is `cmd+end`, on a card or the yard row too |
