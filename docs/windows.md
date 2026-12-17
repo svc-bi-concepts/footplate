@@ -54,7 +54,14 @@ version the page cage's proof has passed on, and none has been yet (the list,
 `PROVED_WEBVIEW2` in `src/webview.rs`, is empty). Where the computer has no
 WebView2 Runtime the sentence says so; footplate installs none. The proof is
 `scripts/test-page-cage.sh` in Git Bash, and [Building](building.md#the-page-cages-proof)
-says how it runs and where its line goes.
+says how it runs and where its line goes. A web view keeps WebView2's data
+in a folder of its run's own, `%LOCALAPPDATA%\footplate\WebView2\process-<pid>`
+(the temporary folder's `footplate-WebView2` where there is no
+`%LOCALAPPDATA%`). footplate removes it once WebView2's browser process has
+let go of it, when the last view is gone. At a run's first view it also
+removes the `process-*` folders of runs that no longer run. A folder it
+cannot remove (still in use, or its number taken by another program) stays,
+with a line in the log.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a

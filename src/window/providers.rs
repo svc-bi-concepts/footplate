@@ -295,7 +295,7 @@ pub(crate) fn row_state(
         Some(ProviderStep::SignInAgain)
     } else if !installed && kind.fetch {
         Some(ProviderStep::Install)
-    } else if installed && !kind.ways.is_empty() && !signed_in {
+    } else if can_sign_in(kind) && !signed_in {
         Some(ProviderStep::SignIn)
     } else {
         None
@@ -321,6 +321,13 @@ pub(crate) fn row_state(
             .collect(),
         unstaged: signed_in && on && !routed,
     }
+}
+
+/// Whether the yard can sign `kind` in: it is installed and has a way to.
+/// The row's Sign in stands on it, and so does a band's Sign in again…,
+/// which the yard takes whatever it believes of the sign-in.
+pub(crate) fn can_sign_in(kind: &ProviderKind) -> bool {
+    kind.installed == Some(true) && !kind.ways.is_empty()
 }
 
 /// The steps a kind's menu offers, in the order they stand, from the groups
@@ -1117,15 +1124,17 @@ pub(crate) struct Ledger<'a> {
 /// menu and the keys' walk know it by, the groups of its kinds that burn
 /// its provider, its switch where it holds one kind that can be turned off
 /// or on (the kind, and whether it stands on as read), the kinds of several
-/// it can turn off or on from its menu, and the kinds whose sign-in its
-/// menu can remove, each with its label. The same for the page's drawing
-/// and its keys, so that a key does what the band offers.
+/// it can turn off or on from its menu, the kinds its menu can sign in
+/// again, and the kinds whose sign-in its menu can remove, each with its
+/// label. The same for the page's drawing and its keys, so that a key does
+/// what the band offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BandActs {
     pub key: String,
     pub groups: Vec<String>,
     pub switch: Option<(String, bool)>,
     pub turns: Vec<(String, String, bool)>,
+    pub sign_ins: Vec<(String, String)>,
     pub removes: Vec<(String, String)>,
 }
 
@@ -1155,8 +1164,11 @@ fn block_groups<'a>(block: &Block<'_>, kind: &'a ProviderKind) -> Vec<&'a str> {
 /// The acts of every band the keys walk, in the page's order: a band for
 /// each provider a kind in use reaches, then one for each kind under "Not
 /// in use". A band of one kind turns it off or on by its switch, and one of
-/// several by an item for each in its menu; a kind whose sign-in can go
-/// ([`menu_steps`]) has its Remove item.
+/// several by an item for each in its menu; a kind the yard can sign in
+/// ([`can_sign_in`]) has its Sign in again item on a band in use, whatever
+/// the yard believes of its sign-in (a sign-in can end in words the yard
+/// does not know, and then the band offered no way back); a kind whose
+/// sign-in can go ([`menu_steps`]) has its Remove item.
 pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) -> Vec<BandActs> {
     let shown = blocks(providers);
     let menu = |kind: &ProviderKind| match (kind.installed, status) {
@@ -1171,9 +1183,14 @@ pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) 
                 groups: Vec::new(),
                 switch: None,
                 turns: Vec::new(),
+                sign_ins: Vec::new(),
                 removes: Vec::new(),
             };
             for kind in &block.kinds {
+                if can_sign_in(kind) {
+                    band.sign_ins
+                        .push((kind.kind.clone(), label(kind).to_string()));
+                }
                 for name in block_groups(block, kind) {
                     if !band.groups.iter().any(|held| held == name) {
                         band.groups.push(name.to_string());
@@ -1205,6 +1222,7 @@ pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) 
             groups: Vec::new(),
             switch: None,
             turns: Vec::new(),
+            sign_ins: Vec::new(),
             removes: menu(kind)
                 .into_iter()
                 .filter(|step| *step == ProviderStep::Remove)
@@ -1232,6 +1250,15 @@ pub(crate) fn remove_question(label: &str) -> String {
     format!(
         "Remove {label}'s sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
     )
+}
+
+/// A band's menu item that asks for a kind's sign-in again, ending in "…"
+/// since it files a card: the kind named where the band holds several.
+pub(crate) fn sign_in_words(label: &str, several: bool) -> String {
+    match several {
+        true => format!("Sign in to {label} again\u{2026}"),
+        false => "Sign in again\u{2026}".to_string(),
+    }
 }
 
 /// The menu item that opens that popover, ending in "…" since it asks.
@@ -1495,9 +1522,15 @@ fn step_control(
 
 /// The entries of a Providers band's ⋯ menu (for the kit's `PopupMenu`):
 /// Show its groups and Ask its limits again, then, under a separator,
-/// Turn off or Turn on each kind of a band of several, and Remove <Label>'s
-/// sign-in… in red for each kind that can.
-pub(crate) fn provider_menu_entries(acts: &BandActs, out: bool) -> Vec<MenuEntry> {
+/// Turn off or Turn on each kind of a band of several, Sign in again… for
+/// each kind the yard can sign in (`in Decide →` where its card is open
+/// among `cards`, which opens it), and Remove <Label>'s sign-in… in red for
+/// each kind that can.
+pub(crate) fn provider_menu_entries(
+    acts: &BandActs,
+    out: bool,
+    cards: &[StepCard],
+) -> Vec<MenuEntry> {
     let key = acts.key.clone();
     let mut entries = Vec::new();
     if !acts.groups.is_empty() {
@@ -1538,6 +1571,30 @@ pub(crate) fn provider_menu_entries(acts: &BandActs, out: bool) -> Vec<MenuEntry
             danger: false,
             disabled: out,
             act: Box::new(move |this, _, cx| this.pull_provider(&kind, !on, cx)),
+        });
+    }
+    for (kind, label) in &acts.sign_ins {
+        let separated = std::mem::take(&mut need_sep);
+        let selector = format!("providers menu item {kind} sign_in");
+        if let Some((bead, ask)) = next(kind, ProviderStep::SignIn, cards).card {
+            entries.push(MenuEntry {
+                selector,
+                label: IN_DECIDE.to_string(),
+                separated,
+                danger: false,
+                disabled: false,
+                act: Box::new(move |this, _, cx| this.open_card(bead.clone(), ask, cx)),
+            });
+            continue;
+        }
+        let kind = kind.clone();
+        entries.push(MenuEntry {
+            selector,
+            label: sign_in_words(label, acts.sign_ins.len() > 1),
+            separated,
+            danger: false,
+            disabled: out,
+            act: Box::new(move |this, _, cx| this.sign_in_kind_again(&kind, cx)),
         });
     }
     for (kind, label) in &acts.removes {
@@ -2049,6 +2106,24 @@ impl Footplate {
         }
         self.next_provider_act();
         self.providers_confirm = Some(kind.to_string());
+        cx.notify();
+    }
+
+    /// A band's Sign in again…: the yard is asked for the kind's sign-in
+    /// card, as the band's own Sign in button asks, whatever it believes of
+    /// the sign-in; the card opens in Decide when it is filed. Nothing while
+    /// a step is out.
+    pub(crate) fn sign_in_kind_again(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.provider_step_out().is_some())
+        {
+            return;
+        }
+        self.next_provider_act();
+        let kind = kind.to_string();
+        self.change(cx, move |m| m.provider_step(&kind, ProviderStep::SignIn));
         cx.notify();
     }
 
@@ -2892,11 +2967,104 @@ mod tests {
             [("spare".to_string(), "Spare".to_string())]
         );
         assert!(acts[3].switch.is_none() && acts[3].groups.is_empty());
-        // Before the status, nothing to switch or remove.
+        // Every kind in use that the yard can sign in has its Sign in again,
+        // signed in or not; a kind not in use has its own row's step instead.
+        assert_eq!(
+            acts[0].sign_ins,
+            [
+                ("claude".to_string(), "claude".to_string()),
+                ("opencode".to_string(), "opencode".to_string())
+            ]
+        );
+        assert_eq!(
+            acts[1].sign_ins,
+            [("codex".to_string(), "codex".to_string())]
+        );
+        assert!(acts[3].sign_ins.is_empty());
+        // Not installed, or with no way to sign in, it has none.
+        let mut wayless = providers.clone();
+        wayless.kinds[1].ways.clear();
+        wayless.kinds[2].installed = Some(false);
+        let wayless = band_acts(&wayless, Some(&status));
+        assert!(wayless[1].sign_ins.is_empty());
+        assert_eq!(
+            wayless[0].sign_ins,
+            [("claude".to_string(), "claude".to_string())]
+        );
+        // Before the status, nothing to switch or remove; signing in needs
+        // no status.
         assert!(
             band_acts(&providers, None)
                 .iter()
                 .all(|band| band.switch.is_none() && band.removes.is_empty())
+        );
+        assert_eq!(band_acts(&providers, None)[1].sign_ins.len(), 1);
+        // The menu: after the turns and before the removes, under the one
+        // separator; the kind named on a band of several; off while a step is
+        // out; and `in Decide →` where its card stands open.
+        let items =
+            |band: &BandActs, out: bool, cards: &[StepCard]| -> Vec<(String, String, bool, bool)> {
+                provider_menu_entries(band, out, cards)
+                    .into_iter()
+                    .map(|entry| (entry.selector, entry.label, entry.separated, entry.disabled))
+                    .collect()
+            };
+        let mut both = acts[0].clone();
+        both.removes = vec![("claude".to_string(), "claude".to_string())];
+        let labels: Vec<String> = items(&both, false, &[])
+            .into_iter()
+            .map(|(_, label, ..)| label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Show its groups",
+                "Ask its limits again",
+                "Turn off claude",
+                "Turn off opencode",
+                "Sign in to claude again\u{2026}",
+                "Sign in to opencode again\u{2026}",
+                "Remove claude's sign-in\u{2026}",
+            ]
+        );
+        assert_eq!(
+            items(&acts[1], false, &[]),
+            [
+                (
+                    "providers menu item block word codex groups".to_string(),
+                    "Show its groups".to_string(),
+                    false,
+                    false
+                ),
+                (
+                    "providers menu item block word codex limits".to_string(),
+                    "Ask its limits again".to_string(),
+                    false,
+                    false
+                ),
+                (
+                    "providers menu item codex sign_in".to_string(),
+                    "Sign in again\u{2026}".to_string(),
+                    true,
+                    false
+                ),
+            ]
+        );
+        assert!(items(&acts[1], true, &[])[2].3);
+        let open = [card("codex", "sign_in", 7)];
+        assert_eq!(
+            items(&acts[1], true, &open)[2],
+            (
+                "providers menu item codex sign_in".to_string(),
+                "in Decide \u{2192}".to_string(),
+                true,
+                false
+            )
+        );
+        // Another step's card does not stand for it.
+        assert_eq!(
+            items(&acts[1], false, &[card("codex", "install", 7)])[2].1,
+            "Sign in again\u{2026}"
         );
         // The words.
         assert_eq!(stayed("Codex", ProviderStep::Off), "Codex stayed on");

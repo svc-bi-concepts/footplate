@@ -13,7 +13,12 @@ closing, or holding).
    keeps what you learned out of your head.
 2. Run the depot's test command on the base before you change anything, and
    note what is already red: a failure you inherit is not yours to fix, and
-   finding it now saves a landing round.
+   finding it now saves a landing round. Wait for that run to end before
+   your first edit, in the background if your tool's timeout is shorter
+   than the run (it is about 10 min in a fresh worktree here). cargo reads
+   the sources as it compiles, so an edit made during the run mixes into
+   the baseline. Read the bead's files and write your plan note while it
+   runs.
 3. Make the change in the style of the surrounding code: comments explain why,
    names match their neighbours. Prefer extending what is there over a new
    concept, flag, setting or special case. Where the bead forces one, say

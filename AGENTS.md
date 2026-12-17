@@ -587,10 +587,12 @@ The window, its state and the yard:
     (`pull_provider`, `ProviderStep::{Off, On}` at once, no card; stood as
     pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
     menu (`provider_menu_entries`: Show its groups, Ask its limits again,
-    then the turns and `remove_words` in red) are drawn through `agents.rs`'s
-    `switch_control` (which wraps the kit's small `Switch`), `dots_control`,
-    `PopupMenu` (`sync_menus`, `menu_frame`) and `kit_hang`, as Agent groups
-    draws them. A refused step
+    then the turns, `sign_in_words` for each kind `can_sign_in` says the yard
+    can sign in, whatever it believes (`sign_in_kind_again`, the button's
+    step, or `in Decide →` for its open card), and `remove_words` in red)
+    are drawn through `agents.rs`'s `switch_control` (which wraps the kit's
+    small `Switch`), `dots_control`, `PopupMenu` (`sync_menus`,
+    `menu_frame`) and `kit_hang`, as Agent groups draws them. A refused step
     (`Footplate::providers_failed`, the yard's words the model's
     `provider_step_refused`) is `agents.rs`'s `why_panel` at the switch, the ⋯
     or the band's end: `stayed`, the words, and `kind_fix`. Remove sign-in…
@@ -1135,8 +1137,9 @@ Platform surface:
   both; `PROVED_WEBVIEW2` (empty) with `webview2_allowed(runtime)`, an exact
   match of the WebView2 runtime's full version, and `proved_runtime_line`;
   and WebView2's pieces (`browser_arguments`: the dead proxy, WebRTC's UDP
-  only through it, no background network; `user_data_folder`,
-  `header_block`, `reason`, `pixels`, `script_text`). Behind
+  only through it, no background network; `user_data_folder`, and `stale_folders`, the
+  `process-<pid>` folders of runs gone that a run's first view removes, its
+  own removed on `BrowserProcessExited`; `header_block`, `reason`, `pixels`, `script_text`). Behind
   `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
   a subview of a raw AppKit handle at a `Rect` in window points (`place`,
   `hide`), with the nine belts (the headers on a real `NSHTTPURLResponse`
@@ -1266,7 +1269,11 @@ Platform surface:
   `canvas`'s bounds, its script rows read, its link rows driven (a script's
   click, a click handler, a mouse click posted, two addresses a quarter
   second apart), and every lookup (the mDNS group, under a random `.local`
-  label: no `sudo`), connection (a TCP listener per row, and the dead
+  label: no `sudo`; on Windows LLMNR's groups too, and a row's host joined
+  to the label by a dash, `Listeners::joint`, which Windows' resolver puts
+  on the mDNS group where it sends three labels to the DNS server alone; a
+  Windows run whose groups are all deaf goes on and fails by name,
+  `no_control`), connection (a TCP listener per row, and the dead
   proxy's port, with the `CONNECT` line each sent) and datagram (the STUN
   row's UDP listener) counted, each listener checked to hear first. It
   passes on every row held and every count zero but the two accepted

@@ -77,6 +77,7 @@ jobs:
       - name: Page cage
         if: ${{ !cancelled() && inputs.page_cage }}
         continue-on-error: true
+        timeout-minutes: 15
         run: |
           mkdir -p page-cage
           sh scripts/test-page-cage.sh "$PWD/page-cage/page-cage.png" 2>&1 | tee page-cage/output.txt

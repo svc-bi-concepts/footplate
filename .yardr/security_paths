@@ -41,6 +41,19 @@ scripts/bundle-mac.sh
 scripts/codesign-retry.sh
 packaging/**
 .github/workflows/**
+# The page cage: the web views, the proof and what it counts with. Of
+# src/window/**, only the Pages pane (which engine draws, the asked line) and
+# the Linux page element (the input it passes in).
+src/webview.rs
+src/wpe.rs
+src/netns.rs
+src/cage_proof.rs
+src/cage_proof/**
+src/fixtures/page-cage.html
+src/window/pages.rs
+src/window/painted.rs
+scripts/test-page-cage*.sh
+scripts/page-layout.c
 # What a flow's exec group runs unattended: the hand flow's push and fetch.
 scripts/hand-*
 # What judges a bead: the flows, the roles, the gate and this file.

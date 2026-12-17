@@ -24703,6 +24703,105 @@ yardr.dev
         );
     }
 
+    /// A kind in use that the yard believes signed in still offers Sign in
+    /// again… in its band's ⋯ menu (footplate-mbpz: a sign-in can end in
+    /// words the yard does not know). A press asks the yard for `sign_in`
+    /// as the band's button does, and the card opens in Decide; back in the
+    /// view the item stands for the open card. A refusal stands at the
+    /// band, in the yard's words.
+    #[gpui::test]
+    fn a_signed_in_bands_menu_offers_sign_in_again_whatever_the_yard_believes(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &steps_answer(json!({"installed": false})));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), json!([]), json!([]), json!([])),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the band", |cx| drawn(cx, "providers switch claude on"));
+        // No loss is known: the band offers no step of its own.
+        assert!(!drawn(cx, "providers step claude"));
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the menu", |cx| {
+            drawn(cx, "providers menu item claude sign_in")
+        });
+        // A refusal first: it stands at the band in the yard's words, and
+        // the menu is shut.
+        yard.answer_once_status(
+            "ProviderStep",
+            200,
+            r#"{"error": {"code": "error", "message": "Claude Code has no login way here"}}"#,
+        );
+        click_on(cx, "providers menu item claude sign_in");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep")
+                == vec![
+                    json!({"kind": "claude", "step": "sign_in", "actor": "jo", "weighed": false}),
+                ]
+        });
+        wait(cx, "the refusal", |cx| drawn(cx, "providers claude why"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.providers_failed.clone()),
+            Some(("claude".to_string(), ProviderStep::SignIn))
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .unwrap()
+                .provider_step_refused("claude")
+                .map(str::to_string)),
+            Some("Claude Code has no login way here".to_string())
+        );
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+        // Then the yard files the card: it opens in Decide, current.
+        yard.file_step("claude", "yard-providers", 100);
+        yard.answer("UserAsks", &journal_asks(&[100]));
+        cx.simulate_keystrokes("escape");
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the menu", |cx| {
+            drawn(cx, "providers menu item claude sign_in")
+        });
+        click_on(cx, "providers menu item claude sign_in");
+        wait(cx, "the card open in Decide", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 100))
+            })
+        });
+        assert_eq!(yard.asked("ProviderStep").len(), 2);
+        assert!(!agents_open(&view, cx));
+        // Back in the view, the item stands for the open card, and a press
+        // opens it with no second step asked.
+        click_on(cx, "agents tile");
+        wait(cx, "the band", |cx| drawn(cx, "providers switch claude on"));
+        assert!(view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .unwrap()
+                .step_cards()
+                .iter()
+                .any(|card| card.kind == "claude" && card.step == "sign_in")
+        }));
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the menu", |cx| {
+            drawn(cx, "providers menu item claude sign_in")
+        });
+        click_on(cx, "providers menu item claude sign_in");
+        wait(cx, "the card current", |cx| !agents_open(&view, cx));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().current_ask()),
+            Some(("yard-providers".into(), 100))
+        );
+        assert_eq!(yard.asked("ProviderStep").len(), 2);
+    }
+
     /// A kind in use whose sign-in was lost carries "Sign in again" at its
     /// band's end, which asks the yard for `sign_in`; and what the yard
     /// refuses stands in a popover at the band, in its words.

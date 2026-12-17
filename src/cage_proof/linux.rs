@@ -549,6 +549,7 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
                 _ => None,
             })
             .collect(),
+        missed: Vec::new(),
         proxy: Some(proxied_now(&proxy)),
         downloads: (before, after),
         sink: Some(

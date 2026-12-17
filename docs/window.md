@@ -1731,7 +1731,14 @@ The kit menu does not show shortcut hints beside its press-handler items:
 `Show its groups` (G: Agent groups, walked to the first of its groups),
 `Ask its limits again` (⌘R, Ctrl+R elsewhere: the status read again), then
 under a rule the turns of a band of
-several kinds and, in red, `Remove Kimi's sign-in…` (⌘⌫, Ctrl+Backspace
+several kinds, `Sign in again…` for each kind the yard can sign in
+(installed, with a way to sign in; `Sign in to Codex again…` on a band of
+several kinds), whatever the yard believes of its sign-in, since a sign-in can
+end in words the yard does not know and its band then offers no step: it asks
+for `ProviderStep` `sign_in` as the band's own button does, the card opens in
+Decide, and while that card is open the item reads `in Decide →` and opens it;
+a refusal stands at the band as for the button. Then, in red, `Remove Kimi's
+sign-in…` (⌘⌫, Ctrl+Backspace
 elsewhere) where the kind is signed in and off (every group of it paused, or
 none running it; a band under "Not in use" has it as its one button). That
 asks first, in a popover at the ⋯: `Remove Kimi's sign-in from the yard? This

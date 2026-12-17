@@ -3890,7 +3890,7 @@ impl Footplate {
                         .provider_band_acts()
                         .into_iter()
                         .find(|band| band.key == key)?;
-                    let entries = provider_menu_entries(&acts, out);
+                    let entries = provider_menu_entries(&acts, out, &model.step_cards());
                     return Some((format!("providers menu {key}"), entries));
                 }
                 YardEntry::AgentsYou

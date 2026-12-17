@@ -826,8 +826,11 @@ passing the proof, on that Mac, logged in, with its screen:
 It builds the debug footplate and runs it with `FOOTPLATE_PAGE_CAGE`, which
 draws `src/fixtures/page-cage.html` in the web view under the kept page's cage
 and counts what got out on listeners of its own (`src/cage_proof.rs`): the
-mDNS group for lookups, a TCP listener per row and the dead proxy for
-connections, a UDP listener for WebRTC. No `sudo`, and nothing of the
+mDNS group for lookups (each host the page names is under a random `.local`
+label, which nobody answers), a TCP listener per row and the dead proxy for
+connections, a UDP listener for WebRTC. Each listener must first hear a
+control of the run's own: the lookups' a lookup of `self-check` under the
+label, before the page loads. No `sudo`, and nothing of the
 system's is changed. It prints the macOS version, the WebKit build, the
 self-checks, each row and count, and exits 0 only where every row held and
 every count is zero but the two residues mckean accepted (WebRTC's STUN
@@ -856,6 +859,20 @@ where the run asks for it (`gh workflow run windows.yml --ref <branch> -f
 page_cage=true`): it prints the runner's runtime, and keeps the proof's output
 and picture as the run's `page-cage` artifact, and never fails the run. A pass
 on the runner is a runner's, and adds no line by itself.
+
+Windows' resolver asks a name under `.local` by its labels. On the runner
+(run 49950133173), a name of three labels (`row.label.local`) went only to
+the network's DNS server, so no listener of the machine could hear it, while
+one of two (`row-label.local`) went to that server and the mDNS group as
+well. So on Windows a row's host is joined to the label by a dash, and the
+proof listens on the mDNS groups (224.0.0.251 and ff02::fb) and LLMNR's
+(224.0.0.252 and ff02::1:3), printing what each heard. Where none hears the
+run's own lookup, the proof does not stop: it loads the page and measures
+every row and count, prints the DNS count as `no control: <why>`, and fails
+on it by name, with no line for the list. A Mac's proof stops at a deaf
+mDNS group, as it always has. A link the run cannot press (the page gone
+from under it) fails by name too, and the run goes on. A debug build's
+WebView2 view logs each navigation it decides and how it completed.
 
 On Linux the page is painted by the system's WPE WebKit (`src/wpe.rs`), and a
 build is named by the hash of the files that carry the cage, which

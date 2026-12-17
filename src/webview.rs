@@ -355,11 +355,42 @@ pub fn user_data_folder(
     temp: &std::path::Path,
     process_id: u32,
 ) -> std::path::PathBuf {
-    let folder = match local_app_data.filter(|d| !d.is_empty()) {
+    user_data_root(local_app_data, temp).join(process_folder(process_id))
+}
+
+/// The folder every process's folder of [`user_data_folder`] stands in.
+pub fn user_data_root(
+    local_app_data: Option<&std::ffi::OsStr>,
+    temp: &std::path::Path,
+) -> std::path::PathBuf {
+    match local_app_data.filter(|d| !d.is_empty()) {
         Some(dir) => std::path::Path::new(dir).join("footplate").join("WebView2"),
         None => temp.join("footplate-WebView2"),
-    };
-    folder.join(format!("process-{process_id}"))
+    }
+}
+
+fn process_folder(process_id: u32) -> String {
+    format!("process-{process_id}")
+}
+
+/// Which of the folders named `names` in [`user_data_root`] a process
+/// `own` removes as it starts: each `process-<pid>` whose process is not
+/// `running`, which a footplate that ended left (its browser process lets
+/// go of the folder only after footplate is gone, so no process removes its
+/// own as it ends). Its own is its browser's to let go of first, a pid
+/// that runs may be a footplate's still, or another program's that took the
+/// pid, and a name of any other shape is not footplate's: those are left.
+pub fn stale_folders(names: &[String], own: u32, running: impl Fn(u32) -> bool) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| {
+            name.strip_prefix("process-")
+                .filter(|pid| !pid.starts_with('+') && !pid.starts_with('0'))
+                .and_then(|pid| pid.parse::<u32>().ok())
+                .is_some_and(|pid| pid != own && !running(pid))
+        })
+        .cloned()
+        .collect()
 }
 
 /// The headers of an answer as WebView2's `CreateWebResourceResponse` takes
@@ -1040,13 +1071,13 @@ mod win {
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
         GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_4,
         ICoreWebView2_18, ICoreWebView2_27, ICoreWebView2Controller, ICoreWebView2Controller4,
-        ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
-        ICoreWebView2Settings3, ICoreWebView2Settings4, ICoreWebView2Settings5,
-        ICoreWebView2Settings6, ICoreWebView2Settings8,
+        ICoreWebView2Environment, ICoreWebView2Environment5, ICoreWebView2Environment10,
+        ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3, ICoreWebView2Settings4,
+        ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2Settings8,
     };
     use webview2_com::{
-        CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions,
-        CreateCoreWebView2ControllerCompletedHandler,
+        BrowserProcessExitedEventHandler, CoreWebView2CustomSchemeRegistration,
+        CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
         CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
         LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
         NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
@@ -1062,7 +1093,7 @@ mod win {
 
     use super::{
         Cage, Event, Navigation, PAGE_URL, Rect, SCHEME, answer, browser_arguments, header_block,
-        pixels, reason, send_event, user_data_folder,
+        pixels, reason, send_event, stale_folders, user_data_folder, user_data_root,
     };
 
     /// WebView2 uses the UI thread's STA and message pump. Keep one COM
@@ -1114,6 +1145,105 @@ mod win {
         PROXY
             .get_or_init(|| TcpListener::bind("127.0.0.1:0").ok())
             .as_ref()
+    }
+
+    /// The views of this process that stand: its folder is removed when
+    /// WebView2's browser process exits with none standing, since a view made
+    /// meanwhile starts another in the same folder.
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+    thread_local! {
+        /// The newest environment, held so that its BrowserProcessExited is
+        /// told: WebView2 tells an environment's events only while it is
+        /// held.
+        static KEPT: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
+    }
+
+    /// Says what became of a folder in the log, as footplate's other
+    /// sayings are kept.
+    fn say(line: &str) {
+        crate::log::say(
+            |text| eprintln!("{text}"),
+            crate::log::file().as_deref(),
+            line,
+        );
+    }
+
+    /// Removes a folder of WebView2's; one that cannot go (in use, or not
+    /// footplate's to remove) is left and said, and is no error.
+    fn remove_folder(folder: &std::path::Path) {
+        match std::fs::remove_dir_all(folder) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => say(&format!(
+                "WebView2's folder {} was left: {err}",
+                folder.display()
+            )),
+        }
+    }
+
+    /// Whether a process `pid` runs. One that cannot be asked about (another
+    /// user's) is taken as running, so that its folder is left.
+    fn process_running(pid: u32) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+        use windows::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: the system's calls, with a handle closed before it returns.
+        match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            Ok(handle) => unsafe {
+                let mut code = 0u32;
+                let read = GetExitCodeProcess(handle, &mut code).is_ok();
+                let _ = CloseHandle(handle);
+                !read || code == STILL_ACTIVE.0 as u32
+            },
+            Err(err) => err.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+
+    /// Once a process, as its first view is made: removes the folders that
+    /// footplates which ended left ([`stale_folders`]), on a thread of its
+    /// own, since a folder of WebView2's is many files.
+    fn sweep_once() {
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        SWEPT.call_once(|| {
+            std::thread::spawn(|| {
+                let root = user_data_root(
+                    std::env::var_os("LOCALAPPDATA").as_deref(),
+                    &std::env::temp_dir(),
+                );
+                let Ok(entries) = std::fs::read_dir(&root) else {
+                    return;
+                };
+                let names: Vec<String> = entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect();
+                for name in stale_folders(&names, std::process::id(), process_running) {
+                    remove_folder(&root.join(name));
+                }
+            });
+        });
+    }
+
+    /// Removes this process's folder once WebView2's browser process has
+    /// exited, and so let go of it, where no view stands then.
+    fn remove_when_exited(environment: &ICoreWebView2Environment, folder: std::path::PathBuf) {
+        let Ok(environment5) = environment.cast::<ICoreWebView2Environment5>() else {
+            return;
+        };
+        let handler = BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
+            if LIVE.load(Ordering::SeqCst) == 0 {
+                remove_folder(&folder);
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        // SAFETY: the environment's call, on the thread it answered on.
+        if unsafe { environment5.add_BrowserProcessExited(&handler, &mut token) }.is_ok() {
+            KEPT.with(|kept| *kept.borrow_mut() = Some(environment.clone()));
+        }
     }
 
     /// A profile name no other view of this run has: each view is an
@@ -1210,11 +1340,13 @@ mod win {
                 options.set_scheme_registrations(vec![Some(scheme.into())]);
             }
             let options: ICoreWebView2EnvironmentOptions = options.into();
+            sweep_once();
             let folder = user_data_folder(
                 std::env::var_os("LOCALAPPDATA").as_deref(),
                 &std::env::temp_dir(),
                 std::process::id(),
             );
+            let removed = folder.clone();
             let folder = HSTRING::from(folder.as_os_str());
 
             let made = shared.clone();
@@ -1234,6 +1366,7 @@ mod win {
                             return Ok(());
                         }
                     };
+                    remove_when_exited(&environment, removed.clone());
                     if made.gone.get() {
                         return Ok(());
                     }
@@ -1250,6 +1383,7 @@ mod win {
                     Ok(())
                 },
             ));
+            LIVE.fetch_add(1, Ordering::SeqCst);
             // SAFETY: the loader's call; the handler holds what it needs.
             unsafe {
                 CreateCoreWebView2EnvironmentWithOptions(
@@ -1259,7 +1393,10 @@ mod win {
                     &created,
                 )
             }
-            .map_err(|err| format!("WebView2 did not start: {}", err.message()))?;
+            .map_err(|err| {
+                LIVE.fetch_sub(1, Ordering::SeqCst);
+                format!("WebView2 did not start: {}", err.message())
+            })?;
             Ok(WebView { shared, events })
         }
 
@@ -1339,22 +1476,70 @@ mod win {
             self.post(at, &[(WM_MOUSEMOVE, 0)]);
         }
 
-        /// Posts a person's click at `at`, in the page's points, to the
-        /// window under it, as the system hands a press: for the proof.
+        /// Sends a person's click at `at`, in the page's points, through the
+        /// system input queue. WebView2 treats posted mouse messages as a
+        /// script's navigation, which can replace the page when it is
+        /// cancelled; an input event must be a person's for that rule.
         #[cfg(debug_assertions)]
         pub fn click_at(&self, at: (f64, f64)) {
-            use windows::Win32::System::SystemServices::MK_LBUTTON;
-            use windows::Win32::UI::WindowsAndMessaging::{
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::Graphics::Gdi::ClientToScreen;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+                SendInput,
             };
-            self.post(
-                at,
-                &[
-                    (WM_MOUSEMOVE, 0),
-                    (WM_LBUTTONDOWN, MK_LBUTTON.0 as usize),
-                    (WM_LBUTTONUP, 0),
-                ],
-            );
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetForegroundWindow, SetCursorPos, SetForegroundWindow,
+            };
+            let parent = self.shared.parent;
+            // SAFETY: the window's own DPI and coordinate transforms.
+            let dpi = unsafe { GetDpiForWindow(parent) };
+            let scale = match dpi {
+                0 => 1.,
+                dpi => f64::from(dpi) / 96.,
+            };
+            let rect = self.shared.rect.get();
+            let mut point = POINT {
+                x: ((rect.x + at.0) * scale).round() as i32,
+                y: ((rect.y + at.1) * scale).round() as i32,
+            };
+            // SAFETY: the page rectangle is in the parent window's client
+            // coordinates; the cursor and mouse events are the proof's own.
+            unsafe {
+                if !ClientToScreen(parent, &mut point).as_bool() {
+                    say("WebView2 proof click: ClientToScreen failed");
+                    return;
+                }
+                let _ = SetForegroundWindow(parent);
+                let foreground = GetForegroundWindow() == parent;
+                if SetCursorPos(point.x, point.y).is_err() {
+                    say("WebView2 proof click: SetCursorPos failed");
+                    return;
+                }
+                let input = |flags| INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                };
+                let clicks = [input(MOUSEEVENTF_LEFTDOWN), input(MOUSEEVENTF_LEFTUP)];
+                let sent = SendInput(&clicks, std::mem::size_of::<INPUT>() as i32);
+                say(&format!(
+                    "WebView2 proof click: foreground {foreground}, SendInput {sent}/{}",
+                    clicks.len()
+                ));
+                if sent != clicks.len() as u32 {
+                    // If Windows accepted only the down event, let go of
+                    // the button before the proof carries on.
+                    let _ = SendInput(
+                        &[input(MOUSEEVENTF_LEFTUP)],
+                        std::mem::size_of::<INPUT>() as i32,
+                    );
+                }
+            }
         }
 
         #[cfg(debug_assertions)]
@@ -1449,6 +1634,7 @@ mod win {
 
     impl Drop for WebView {
         fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::SeqCst);
             self.shared.gone.set(true);
             self.shared.view.borrow_mut().take();
             if let Some(controller) = self.shared.controller.borrow_mut().take() {
@@ -1629,13 +1815,46 @@ mod win {
                     let mut uri = PWSTR::null();
                     args.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
-                    match navigation(&uri, !loaded.get()) {
+                    let decided = navigation(&uri, !loaded.get());
+                    // What the proof reads where a page went somewhere
+                    // the rule did not send it.
+                    #[cfg(debug_assertions)]
+                    let user_initiated = {
+                        let mut value = windows::core::BOOL::default();
+                        args.IsUserInitiated(&mut value).is_ok() && value.as_bool()
+                    };
+                    #[cfg(debug_assertions)]
+                    say(&format!(
+                        "WebView2 navigation {decided:?}, user initiated {user_initiated}"
+                    ));
+                    match decided {
                         Navigation::Load => loaded.set(true),
                         Navigation::Ask => {
                             send_event(&told, &heard, Event::Asked(uri));
                             args.SetCancel(true)?;
                         }
                         Navigation::Refuse => args.SetCancel(true)?,
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            #[cfg(debug_assertions)]
+            view.add_NavigationCompleted(
+                &webview2_com::NavigationCompletedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        let (mut ok, mut status) = (
+                            windows::core::BOOL::default(),
+                            webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS::default(),
+                        );
+                        args.IsSuccess(&mut ok)?;
+                        args.WebErrorStatus(&mut status)?;
+                        say(&format!(
+                            "WebView2 navigation completed: success {}, status {}",
+                            ok.as_bool(),
+                            status.0
+                        ));
                     }
                     Ok(())
                 })),
@@ -2008,6 +2227,28 @@ mod tests {
         assert_ne!(
             user_data_folder(None, temp, 42),
             user_data_folder(None, temp, 43)
+        );
+        // At start, the folders of processes that ended go: not its own,
+        // not one whose pid runs, and nothing that is not a process's.
+        let names: Vec<String> = [
+            "process-42",
+            "process-43",
+            "process-44",
+            "process-",
+            "process-x1",
+            "process-+45",
+            "process-046",
+            "process-99999999999",
+            "EBWebView",
+            "notes.txt",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(stale_folders(&names, 42, |pid| pid == 44), ["process-43"]);
+        assert!(stale_folders(&names, 43, |_| true).is_empty());
+        assert_eq!(
+            user_data_folder(None, temp, 7).parent(),
+            Some(user_data_root(None, temp).as_path())
         );
         // The headers as one block, a line each, the cage's first.
         let said = answer(&Cage::PAGE, PAGE_URL, b"<p>hi</p>");
