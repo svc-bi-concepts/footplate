@@ -934,6 +934,8 @@ pub struct Footplate {
     /// being made. Never held with a yard: leaving the conversation, the
     /// yard or the window ends it.
     voice: Option<Talk>,
+    #[cfg(test)]
+    ask_trace: std::rc::Weak<tests::AskTrace>,
     /// Why the last session could not be made, or ended: the words of
     /// whoever refused it, shown in the conversation's head and never parsed.
     /// A new tap, or another conversation, clears them.
@@ -1560,6 +1562,8 @@ impl Footplate {
             voice_open_asked: None,
             voice_inputs: None,
             voice: None,
+            #[cfg(test)]
+            ask_trace: std::rc::Weak::new(),
             voice_refusal: None,
             voices: 0,
             first_run: None,
@@ -2175,7 +2179,7 @@ mod tests {
     };
     use serde_json::{Value, json};
     use std::any::Any;
-    use std::cell::{Cell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
     use std::rc::Rc;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -17287,6 +17291,62 @@ yardr.dev
         });
     }
 
+    /// The queue and its news can pass in one update, between turns of
+    /// the wait. The window borrows the trace weakly so it reports as
+    /// the wait unwinds, before the window itself goes away.
+    pub(super) struct AskTrace {
+        start: std::time::Instant,
+        queue: OnceCell<Duration>,
+        news: OnceCell<Duration>,
+        append: OnceCell<Duration>,
+    }
+
+    impl AskTrace {
+        pub(super) fn queue(&self, queue: &api::OpenQueue) {
+            if queue
+                .open
+                .iter()
+                .any(|a| a.bead == "yd-barrier" && a.ask == 1)
+            {
+                self.queue.get_or_init(|| self.start.elapsed());
+            }
+        }
+
+        pub(super) fn news(&self, news: &[model::News]) {
+            if news.iter().any(|n| {
+                n.kind == model::Kind::Decision
+                    && matches!(&n.target, Selected::Decision(bead) if bead == "yd-barrier")
+            }) {
+                self.news.get_or_init(|| self.start.elapsed());
+            }
+        }
+    }
+
+    impl Drop for AskTrace {
+        fn drop(&mut self) {
+            if !thread::panicking() {
+                return;
+            }
+            let mut last = "none";
+            for (step, time) in [
+                ("queue response", self.queue.get()),
+                ("decision news", self.news.get()),
+                ("voice append", self.append.get()),
+            ] {
+                if let Some(elapsed) = time {
+                    last = step;
+                    eprintln!("yd-barrier {step} at {elapsed:?}");
+                } else {
+                    eprintln!("yd-barrier {step} not seen");
+                }
+            }
+            eprintln!(
+                "yd-barrier last reached: {last} (total wait {:?})",
+                self.start.elapsed()
+            );
+        }
+    }
+
     /// A mail typed in the open conversation while a session stands has
     /// its answer spoken under no delegation, once the person has stopped
     /// talking; a mail typed with no session standing, or in another
@@ -17373,12 +17433,24 @@ yardr.dev
             "UserAsks",
             r#"{"result":{"open":[{"bead":"yd-barrier","bead_title":"Barrier","ask":1,"question":"May I proceed?","asker":"yardmaster","since":"2026-10-08T09:40:00Z"}],"decided":[]}}"#,
         );
+        let trace = Rc::new(AskTrace {
+            start: std::time::Instant::now(),
+            queue: OnceCell::new(),
+            news: OnceCell::new(),
+            append: OnceCell::new(),
+        });
+        view.update(cx, |v, _| v.ask_trace = Rc::downgrade(&trace));
         yard.emit(r#"{"seq":25,"kind":"noted","actor":"yardmaster","bead":"yd-barrier","data":{},"at":"2026-10-08T09:40:00Z"}"#);
         wait(cx, "the ask direction reaches the session", |_| {
             live.appends().iter().any(|a| {
+                // A thinking append can arrive with the wrong words.
+                if a.kind == "thinking" {
+                    trace.append.get_or_init(|| trace.start.elapsed());
+                }
                 a.kind == "thinking" && a.content.contains("Take no answer to it by voice")
             })
         });
+        drop(trace);
         cx.run_until_parked();
         assert!(
             commentary(&live).is_empty(),

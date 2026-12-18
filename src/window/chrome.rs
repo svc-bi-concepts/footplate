@@ -678,6 +678,10 @@ impl Footplate {
             return;
         };
         let news = model.take_news();
+        #[cfg(test)]
+        if let Some(trace) = self.ask_trace.upgrade() {
+            trace.news(&news);
+        }
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
@@ -3513,6 +3517,10 @@ impl Footplate {
         queue: OpenQueue,
         cx: &mut Context<Self>,
     ) -> bool {
+        #[cfg(test)]
+        if let Some(trace) = self.ask_trace.upgrade() {
+            trace.queue(&queue);
+        }
         let Some((open, history)) = self.model_in(session).map(|m| {
             m.gate_arrived(Read::Asks);
             let open = m.reads().fresh(Read::Asks, stamp);
