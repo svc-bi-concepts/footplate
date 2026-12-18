@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -164,8 +165,36 @@ def run(home, port, dwell, quit_action=False):
             if status != 0:
                 raise RuntimeError(f"Exit status {status}")
             if profile.exists():
-                raise RuntimeError(f"WebView2 left {profile}")
-            return pages
+                waited_line = (
+                    "WebView2's browser process had not exited 1.75 s after "
+                    f"the window closed; its folder {profile} is left for the next run"
+                )
+                output = log.read_text(errors="replace")
+                if waited_line not in output:
+                    raise RuntimeError(
+                        f"WebView2 left {profile} without the quit-wait log line"
+                    )
+                removed_at_close = False
+                print("left by the quit wait")
+            else:
+                removed_at_close = True
+                print("clean close")
+            if not removed_at_close:
+                until = time.monotonic() + 10
+                while True:
+                    try:
+                        shutil.rmtree(profile)
+                        break
+                    except FileNotFoundError:
+                        break
+                    except OSError as why:
+                        if time.monotonic() >= until:
+                            raise RuntimeError(
+                                f"Browser process is still holding WebView2 folder "
+                                f"{profile}: {why}"
+                            )
+                        time.sleep(0.2)
+            return pages, removed_at_close
         finally:
             if app.poll() is None:
                 app.kill()
@@ -175,13 +204,22 @@ def run(home, port, dwell, quit_action=False):
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    page_launches = 0
+    removed_at_close = False
     try:
         for dwell, quit_action in ((None, False), (0, False), (0, False), (10, False), (0, True)):
             loaded.clear()
             with tempfile.TemporaryDirectory() as folder:
-                drew = run(Path(folder), server.server_port, dwell, quit_action)
+                drew, removed = run(Path(folder), server.server_port, dwell, quit_action)
+                if dwell is not None and drew:
+                    page_launches += 1
+                    removed_at_close = removed_at_close or removed
                 if dwell is not None and not drew:
                     break
+        if page_launches and not removed_at_close:
+            raise RuntimeError(
+                "no page launch removed its WebView2 folder at close"
+            )
     finally:
         stop.set()
         server.shutdown()

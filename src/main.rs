@@ -322,6 +322,20 @@ fn main() {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(1750))
                             .await;
+                        let folder = webview::user_data_folder(
+                            std::env::var_os("LOCALAPPDATA").as_deref(),
+                            &std::env::temp_dir(),
+                            std::process::id(),
+                        );
+                        crate::log::say(
+                            |text| eprintln!("{text}"),
+                            crate::log::file().as_deref(),
+                            &format!(
+                                "WebView2's browser process had not exited 1.75 s after \
+                                 the window closed; its folder {} is left for the next run",
+                                folder.display()
+                            ),
+                        );
                         deadline.close();
                     });
                     cx.spawn(async move |cx| {
