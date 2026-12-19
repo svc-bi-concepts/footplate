@@ -855,6 +855,12 @@ Each pack signs its one-entry catalog with a fresh test key and discards
 the secret key. It keeps `test.pub` and reports the whole `.fpview` size
 even over the 25 MiB limit. These packages are for local tests only.
 
+A bundle left for a later signing run goes outside the worktree, since the
+worktree is removed when its bead lands: under the yard's
+`~/.yardr/artifacts/<train>/`, with the scripts it is signed with exported
+beside it (`mkdir -p <that directory>/src && git archive <commit> scripts |
+tar -x -C <that directory>/src`) and run from there.
+
 ### The page check (Linux)
 
 On Linux a kept page is painted by the system's WPE WebKit on a thread of
