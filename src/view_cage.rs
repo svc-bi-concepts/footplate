@@ -197,7 +197,7 @@ mod mac {
         process::CommandExt,
     };
     use std::path::PathBuf;
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Command, ExitStatus, Stdio};
     use std::ptr;
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -324,11 +324,17 @@ mod mac {
                 .map_err(|why| format!("Could not make the view's cache: {why}"))?;
             Ok(Self { dir })
         }
+
+        fn clear(&mut self) -> io::Result<()> {
+            empty(&self.dir)
+        }
     }
 
     impl Drop for Cache {
         fn drop(&mut self) {
-            let _ = empty(&self.dir);
+            if let Err(why) = self.clear() {
+                eprintln!("footplate: could not clear the view's cache: {why}");
+            }
         }
     }
 
@@ -362,6 +368,18 @@ mod mac {
         pub(crate) child: Child,
         _scratch: tempfile::TempDir,
         _cache: Option<Cache>,
+    }
+
+    impl View {
+        // Normal shutdown reports cleanup errors to the caller. Drop remains
+        // the fallback for every early return and still reports a failure.
+        pub(crate) fn finish(&mut self) -> Result<ExitStatus> {
+            let status = self.child.wait()?;
+            if let Some(cache) = &mut self._cache {
+                cache.clear()?;
+            }
+            Ok(status)
+        }
     }
 
     // A failed check, a broken pipe and the normal end of a view all
@@ -578,7 +596,7 @@ mod mac {
             .unwrap()
             .write_all(line.as_bytes())?;
         io::copy(&mut view.child.stdout.take().unwrap(), &mut io::stdout())?;
-        let exit = view.child.wait()?;
+        let exit = view.finish()?;
         if !exit.success() {
             return Err(format!("The view stopped with {exit}.").into());
         }
@@ -663,6 +681,20 @@ mod mac {
 
         assert!(!cache.exists());
         assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+
+        for (name, succeeds) in [("true", true), ("false", false)] {
+            let cache = parent.path().join(format!("cache-{name}"));
+            std::fs::create_dir(&cache).unwrap();
+            std::fs::write(cache.join("shader.bin"), b"shader").unwrap();
+            let child = Command::new(format!("/usr/bin/{name}")).spawn().unwrap();
+            let mut view = View {
+                child,
+                _scratch: tempfile::tempdir().unwrap(),
+                _cache: Some(Cache { dir: cache.clone() }),
+            };
+            assert_eq!(view.finish().unwrap().success(), succeeds);
+            assert!(!cache.exists());
+        }
     }
 }
 

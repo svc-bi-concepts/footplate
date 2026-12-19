@@ -595,7 +595,10 @@ mod mac {
                 }
             );
             drop(input);
-            let _ = view.child.wait();
+            let exit = view.finish()?;
+            if !exit.success() {
+                return Err(format!("The view stopped with {exit} after its first frame.").into());
+            }
         }
         Ok(())
     }
