@@ -23,6 +23,7 @@ src/unlock.rs
 assets/linux/**
 # Processes started, and what they fetch or install.
 src/fetch.rs
+src/view_install.rs
 src/setup.rs
 src/notify.rs
 # Files written, and what is kept on disk.
@@ -52,6 +53,7 @@ src/wpe.rs
 src/netns.rs
 src/cage_proof.rs
 src/view_cage.rs
+scripts/proof-view-install-mac.sh
 scripts/view-cage-mac.c
 scripts/test-view-cage-mac.py
 src/cage_proof/**
