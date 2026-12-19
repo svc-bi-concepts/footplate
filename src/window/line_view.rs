@@ -16,7 +16,10 @@ use gpui::{
 };
 use gpui_kit::component::tooltip::Tooltip;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub(super) const CONTEXT: &str = "FootplateLineView";
 gpui::actions!(
@@ -175,6 +178,7 @@ pub(super) struct Panel {
     // panning with the drawer open so the camera never fights a drag.
     crop: Option<f32>,
     animation: Option<gpui::Task<()>>,
+    tick: Option<Instant>,
     waiting: bool,
 }
 
@@ -189,6 +193,7 @@ impl Panel {
     fn reset(&mut self) {
         self.crop = None;
         self.animation = None;
+        self.tick = None;
         self.waiting = false;
         self.worker = None;
         self.run += 1;
@@ -201,6 +206,7 @@ impl Panel {
     }
     fn send(&mut self) {
         self.animation = None;
+        self.tick = None;
         if let (Some(worker), Some(view)) = (&self.worker, &self.requested) {
             let job = Request {
                 generation: self.generation,
@@ -243,22 +249,35 @@ impl Panel {
         });
         let Some(p) = picture else {
             self.animation = None;
+            self.tick = None;
             return;
         };
         if self.animation.is_some() {
             return;
         }
-        let delay = (Duration::from_secs(1) / 12).saturating_sub(p.started.elapsed());
+        let at = next_frame(self.tick.unwrap_or(p.started), Instant::now());
         self.animation = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, _| this.panel.send());
+            #[cfg(target_os = "macos")]
+            cx.background_executor()
+                .spawn(async move { wait_for_frame(at) })
+                .await;
+            #[cfg(not(target_os = "macos"))]
+            cx.background_executor()
+                .timer(at.saturating_duration_since(Instant::now()))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                this.panel.send();
+                this.panel.tick = Some(at);
+            });
         }));
     }
     fn start(&mut self, plugin: Arc<Plugin>, cx: &mut Context<Footplate>) {
         let (ready, pictures) = async_channel::bounded(1);
-        self.worker = Some(Worker::start(plugin, ready));
+        let (worker, quit) = Worker::start(plugin.clone(), ready, cx);
+        self.worker = Some(worker);
         let run = self.run;
         cx.spawn(async move |view, cx| {
+            let _quit = quit;
             let reason = loop {
                 let (generation, picture) = match pictures.recv().await {
                     Ok(Ok(pair)) => pair,
@@ -272,6 +291,7 @@ impl Panel {
                             if let Some(old) = panel.painted.take() {
                                 cx.drop_image(old.image, None);
                             }
+                            this.plugins.refusal(&plugin, None);
                             panel.waiting = false;
                             panel.painted = Some(picture);
                             cx.notify();
@@ -285,6 +305,7 @@ impl Panel {
             let _ = view.update(cx, |this, cx| {
                 if this.panel.run == run {
                     this.panel.waiting = false;
+                    this.plugins.refusal(&plugin, Some(&reason));
                     this.panel.failure = Some(reason);
                     this.panel.worker = None;
                     if let Some(old) = this.panel.painted.take() {
@@ -297,6 +318,50 @@ impl Panel {
         .detach();
     }
 }
+// Keep a steady cadence through small scheduling delays. A slow frame
+// starts the clock afresh instead of queuing catch-up requests.
+fn next_frame(previous: Instant, now: Instant) -> Instant {
+    (previous + Duration::from_secs(1) / 12).max(now)
+}
+
+// macOS can coalesce a 50 ms dispatch_after into over 100 ms. Use the
+// frame proof's one-shot timer off the window thread, only while moving.
+#[cfg(target_os = "macos")]
+fn wait_for_frame(at: Instant) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let Some(delay) = at.checked_duration_since(Instant::now()) else {
+        return;
+    };
+    let fd = unsafe { libc::kqueue() };
+    if fd >= 0 {
+        let queue = unsafe { OwnedFd::from_raw_fd(fd) };
+        let timer = libc::kevent {
+            ident: 1,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+            data: delay.as_nanos().max(1) as isize,
+            udata: std::ptr::null_mut(),
+        };
+        let mut event = timer;
+        if unsafe {
+            libc::kevent(
+                queue.as_raw_fd(),
+                &timer,
+                1,
+                &mut event,
+                1,
+                std::ptr::null(),
+            )
+        } == 1
+            && event.flags & libc::EV_ERROR == 0
+        {
+            return;
+        }
+    }
+    std::thread::sleep(at.saturating_duration_since(Instant::now()));
+}
+
 fn motion_visible(areas: &[[f32; 4]], screen: Screen, left: f32, drawer: f32) -> bool {
     let right = left + screen.w - drawer;
     areas
@@ -839,6 +904,11 @@ mod tests {
 
     #[test]
     fn external_views_keep_the_wagon_visible_without_rescaling() {
+        let start = Instant::now();
+        let tick = next_frame(start, start + Duration::from_millis(50));
+        assert_eq!(tick - start, Duration::from_secs(1) / 12);
+        let late = start + Duration::from_millis(190);
+        assert_eq!(next_frame(tick, late), late);
         let screen = Screen {
             w: 1088.,
             h: 816.,

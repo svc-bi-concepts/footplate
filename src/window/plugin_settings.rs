@@ -18,7 +18,19 @@ pub(super) struct Manager {
     pub(super) removing: Option<String>,
     busy: Option<&'static str>,
     error: Option<String>,
+    // Opening Settings shuts the worker and resets the pane. Keep the
+    // last refusal with its installed version until a frame succeeds.
+    refusals: Vec<(Arc<Plugin>, String)>,
 }
+impl Manager {
+    pub(super) fn refusal(&mut self, plugin: &Arc<Plugin>, why: Option<&str>) {
+        self.refusals.retain(|(p, _)| p != plugin);
+        if let Some(why) = why {
+            self.refusals.push((plugin.clone(), why.to_owned()));
+        }
+    }
+}
+
 enum Action {
     Check,
     Inspect(PathBuf),
@@ -28,7 +40,7 @@ enum Action {
 enum Done {
     Catalog(Vec<Entry>),
     Preview(Box<Entry>, PathBuf),
-    Changed,
+    Changed(String),
 }
 impl Action {
     fn run(self) -> plugins::Result<Done> {
@@ -37,11 +49,11 @@ impl Action {
             Self::Inspect(path) => Done::Preview(Box::new(plugins::inspect(&path)?), path),
             Self::Install(entry, path) => {
                 plugins::install(&entry, path.as_deref())?;
-                Done::Changed
+                Done::Changed(entry.view.id)
             }
             Self::Change(plugin, on) => {
                 plugin.change(on)?;
-                Done::Changed
+                Done::Changed(plugin.id.clone())
             }
         })
     }
@@ -91,11 +103,16 @@ impl Footplate {
                 }
                 this.installed = installed;
                 let state = &mut this.plugins;
+                state.refusals.retain(|(p, _)| {
+                    this.installed
+                        .iter()
+                        .all(|other| other.id != p.id || other == p)
+                });
                 state.busy = None;
                 match result {
                     Ok(Done::Catalog(list)) => state.catalog = Some(list),
                     Ok(Done::Preview(e, path)) => state.local = Some((*e, path)),
-                    Ok(Done::Changed) => {}
+                    Ok(Done::Changed(id)) => state.refusals.retain(|(p, _)| p.id != id),
                     Err(why) => state.error = Some(why),
                 }
                 cx.notify();
@@ -169,6 +186,20 @@ impl Footplate {
         if let Some(why) = &state.error {
             rows.push(div().text_sm().text_color(palette.warn).child(why.clone()));
         }
+        // A broken signature can also take the row out of the next
+        // listing. Keep its last trusted label with the reason.
+        for (plugin, why) in &state.refusals {
+            if !self.installed.contains(plugin) {
+                let id = plugin.id.clone();
+                rows.push(
+                    div()
+                        .debug_selector(move || format!("missing view {id}"))
+                        .text_sm()
+                        .text_color(palette.warn)
+                        .child(format!("{} · {why}", plugin.label)),
+                );
+            }
+        }
         if let Some((entry, path)) = &state.local {
             rows.push(self.offer_plugin(entry, Some(path.clone()), palette, cx));
         }
@@ -230,7 +261,18 @@ impl Footplate {
                     }),
                 ));
             let mut row = details(line, &p.entry, palette);
-            if let Err(why) = plugins::supported() {
+            if let Some((_, why)) = state.refusals.iter().find(|(view, _)| view == &p) {
+                row = row.child(
+                    div()
+                        .debug_selector({
+                            let id = p.id.clone();
+                            move || format!("view refusal {id}")
+                        })
+                        .text_sm()
+                        .text_color(palette.warn)
+                        .child(why.clone()),
+                );
+            } else if let Err(why) = plugins::supported() {
                 row = row.child(div().text_sm().text_color(palette.faint).child(why));
             }
             rows.push(row);

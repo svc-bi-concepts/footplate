@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     io::{self, Read, Write},
-    process::Stdio,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -173,28 +172,33 @@ impl Worker {
     pub fn start(
         plugin: Arc<Plugin>,
         ready: async_channel::Sender<Result<(u64, Painted), String>>,
-    ) -> Self {
+        cx: &mut gpui::App,
+    ) -> (Self, gpui::Subscription) {
         let (send, jobs) = async_channel::bounded::<Request>(1);
         let (stop, watch) = mpsc::channel();
         let timer = stop.clone();
+        // On Quit the window can be gone before the watchdog runs.
+        // Let gpui wait for the same cleanup as closing the pane.
+        let (finished, done) = async_channel::bounded::<()>(1);
+        let quit = stop.clone();
+        let subscription = cx.on_app_quit(move |_| {
+            let _ = quit.send(Watch::Stop);
+            let done = done.clone();
+            async move {
+                let _ = done.recv().await;
+            }
+        });
         std::thread::spawn(move || {
-            let launch = plugin.command().and_then(|(mut cmd, package)| {
-                let child = cmd
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()?;
-                Ok((child, package))
-            });
-            let (mut child, package) = match launch {
-                Ok(pair) => pair,
+            let mut view = match plugin.launch(|| jobs.is_closed()) {
+                Ok(view) => view,
                 Err(why) => {
                     let _ = ready.force_send(Err(why.to_string()));
                     return;
                 }
             };
-            let mut input = child.stdin.take().unwrap();
-            let mut output = child.stdout.take().unwrap();
+            let mut input = view.child.stdin.take().unwrap();
+            let mut output = view.child.stdout.take().unwrap();
+            let closing = ready.clone();
             std::thread::spawn(move || {
                 let mut drawing = false;
                 loop {
@@ -209,9 +213,11 @@ impl Worker {
                         _ => break,
                     }
                 }
-                let _ = child.kill();
-                let _ = child.wait();
-                drop(package);
+                // The cage owns the child. Drop reaps it and clears the
+                // Metal cache before letting the next worker start.
+                drop(view);
+                drop(finished);
+                drop(closing);
             });
             let mut last = None;
             let mut id = 0u64;
@@ -244,7 +250,7 @@ impl Worker {
             }
             let _ = timer.send(Watch::Stop);
         });
-        Self { jobs: send, stop }
+        (Self { jobs: send, stop }, subscription)
     }
 }
 

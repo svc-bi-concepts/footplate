@@ -7,10 +7,16 @@ when you choose Check for updates. Update accepts only a newer version and
 keeps the switch as you left it. The switch shows or hides the view below
 Lines. Remove… asks once before deleting the package and its switch state.
 
-This build can manage packages on macOS and Linux. It has no view launcher
-on any system. Selecting an enabled view keeps the current depot or flow
-and shows the reason in the pane. The same reason appears beside the
-installed view. The pipe protocol below describes what a launcher will use.
+On an Apple silicon Mac, selecting an enabled view opens the current depot
+or flow in its pane. Footplate starts the view in a fresh Seatbelt sandbox
+and checks the sandbox before sending the first request. A view with the
+gpu permission gets Metal and its own shader cache. Footplate empties the
+cache before launch and again when the view stops. Only one copy of a view
+can run at a time. A second window waits up to 15 seconds for it to close.
+
+If a check fails, the pane and the installed row in Settings show why.
+Press 0 in the pane to retry. Linux can manage packages but has no launcher
+in this build. There are no packages for Intel Macs or Windows.
 
 ## Package store
 
@@ -28,12 +34,21 @@ length and SHA-256, expands the ZIP in a private directory and compares
 marks a hidden view. The catalog path on yardr.dev is
 `/footplate/plugins/v1/`. File installation works without a published catalog.
 
+On macOS the installer sets quarantine and checks the Developer ID signature
+of `Render.app` against the team and view ID. It keeps the expanded files
+read-only in `<id>/`. Only `view.json` and `Render.app` belong there.
+An update swaps in a fresh directory. Remove deletes it along with the
+package. On each launch Footplate checks the signed envelope and checksum
+again, compares the installed files with the package and verifies the code
+signature. Close the view in other windows before updating or removing it.
+
 ## Authoring
 
 Put `view.json` at the ZIP root. For Linux include an executable named
 `render` and optional files under `assets/`. For macOS put the executable at
 `Render.app/Contents/MacOS/render` and all assets inside the bundle under
-`Render.app/Contents/`. Include only regular files, at most 512 files and
+`Render.app/Contents/`. Bevy finds `assets` under `Contents/Resources`
+through the launcher's `BEVY_ASSET_ROOT`. Include only regular files, at most 512 files and
 128 MiB expanded. The signed package including its envelope must fit in
 25 MiB. Use the platform name `<os>-<arch>`, for example `macos-aarch64` or
 `linux-x86_64`.

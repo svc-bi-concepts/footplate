@@ -1,18 +1,65 @@
-//! The Mac Lines view proof. The child applies Seatbelt to itself before
+//! The Mac Lines view launcher and its proof. The child applies Seatbelt to itself before
 //! exec. The host keeps the request until the kernel answers for that pid.
 
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+    time::{Duration, Instant},
+};
 
-fn launcher_failed(reader: &mut impl std::io::Read) -> std::io::Result<bool> {
-    let mut failure = [0u8; 1];
-    Ok(reader.read(&mut failure)? != 0)
+/// Only the trampoline can write this pipe. A successful exec closes it.
+/// A refusal fits in a single small write and must never become success
+/// through an empty or unreadable diagnostic.
+fn launcher_status(reader: &mut impl Read) -> io::Result<()> {
+    let mut failure = [0u8; 512];
+    let n = reader.read(&mut failure)?;
+    if n == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "View launcher: {}",
+            String::from_utf8_lossy(&failure[..n])
+        )))
+    }
+}
+
+fn symbol_present(name: &str, present: bool) -> Result<(), String> {
+    present
+        .then_some(())
+        .ok_or_else(|| format!("This Mac lacks {name}."))
+}
+
+// Never unlink the lock. A waiter in another process may already have
+// opened that inode. The view's cache and package can both be replaced.
+fn exclusive(path: &Path, wait: Duration) -> io::Result<File> {
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::Error(why)) => return Err(why),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let left = wait.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(io::Error::other(
+                        "This view is still open in another window or closing. Try again.",
+                    ));
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use mac::dispatch;
-// The install proof (view_install.rs) starts its view through this cage.
 #[cfg(target_os = "macos")]
-pub(crate) use mac::launch;
+pub(crate) use mac::{View, empty, launch, lease};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Profile {
@@ -189,7 +236,7 @@ mod mac {
     use super::*;
     use std::env;
     use std::ffi::{CStr, CString, OsStr};
-    use std::io::{self, Write};
+    use std::io::Write;
     use std::os::fd::{AsRawFd, RawFd};
     use std::os::unix::{
         ffi::OsStrExt,
@@ -200,7 +247,7 @@ mod mac {
     use std::process::{Child, Command, ExitStatus, Stdio};
     use std::ptr;
 
-    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+    use crate::plugins::Result;
     type Init = unsafe extern "C" fn(*const i8, u64, *const *const i8, *mut *mut i8) -> i32;
     type Check = unsafe extern "C" fn(libc::pid_t, *const i8, i32, ...) -> i32;
 
@@ -208,9 +255,7 @@ mod mac {
     // Footplate itself from loading.
     fn symbol(name: &CStr) -> Result<*mut libc::c_void> {
         let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-        if address.is_null() {
-            return Err(format!("This Mac lacks {}.", name.to_string_lossy()).into());
-        }
+        symbol_present(&name.to_string_lossy(), !address.is_null())?;
         Ok(address)
     }
 
@@ -273,6 +318,24 @@ mod mac {
         Ok((named.canonicalize()?, links))
     }
 
+    pub(crate) struct Lease {
+        id: String,
+        _file: File,
+    }
+
+    // The Metal cache is per user, even for a proof or a window with
+    // another HOME. Its sibling lock must be shared by those too.
+    pub(crate) fn lease(id: &str, wait: Duration) -> Result<Lease> {
+        let name = pin(id, &cache_name(id))?;
+        let (root, _) = cache_root()?;
+        let file = exclusive(&root.join(format!(".{name}.lock")), wait)
+            .map_err(|why| format!("Could not lock the view. {why}"))?;
+        Ok(Lease {
+            id: id.to_owned(),
+            _file: file,
+        })
+    }
+
     // Metal names its cache by the main bundle's CFBundleIdentifier, read
     // here as NSBundle reads it. The plist is sealed by the bundle's
     // signature, which view_install checks before a launch.
@@ -289,7 +352,7 @@ mod mac {
     // Removes what stands at `dir`, never following a link there. A view
     // can make its cache directories read-only, so make each real directory
     // traversable and removable before descending into it.
-    fn empty(dir: &Path) -> io::Result<()> {
+    pub(crate) fn empty(dir: &Path) -> io::Result<()> {
         let metadata = match std::fs::symlink_metadata(dir) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -313,11 +376,12 @@ mod mac {
     }
 
     impl Cache {
-        fn new(package: &Path, id: &str) -> Result<Self> {
+        fn new(package: &Path, id: &str, home: &Path, scratch: &Path) -> Result<Self> {
             let name = pin(id, &bundle_id(package)?)?;
             let (root, _) = cache_root()?;
             let dir = root.join(name);
-            empty(&dir)?;
+            check_cache(&root, &dir, &[home, scratch, package])?;
+            empty(&dir).map_err(|why| format!("Could not empty the view's cache: {why}"))?;
             std::fs::DirBuilder::new()
                 .mode(0o700)
                 .create(&dir)
@@ -368,6 +432,8 @@ mod mac {
         pub(crate) child: Child,
         _scratch: tempfile::TempDir,
         _cache: Option<Cache>,
+        // Fields drop in order, after Drop has reaped the child.
+        _lease: Option<Lease>,
     }
 
     impl View {
@@ -391,13 +457,17 @@ mod mac {
         }
     }
 
-    /// Starts the view in `package` caged. A GPU view with its catalog
-    /// `id` gets its Metal cache, under the bundle id that id pins; without
-    /// an id (the cage proof's packages, which name none) it gets none.
-    pub(crate) fn launch(name: &str, package: &Path, id: Option<&str>) -> Result<View> {
+    /// A GPU view with a lease gets its own Metal cache. The cage proof
+    /// has no catalog id and gets no cache.
+    pub(crate) fn launch(
+        name: &str,
+        package: &Path,
+        lease: Option<Lease>,
+        stderr: Stdio,
+    ) -> Result<View> {
         let profile = Profile::parse(name)?;
         let check = checker()?;
-        let home = home()?;
+        let home = home()?.canonicalize()?;
         let temp = temp()?;
         let scratch = tempfile::Builder::new()
             .prefix("view-")
@@ -405,13 +475,13 @@ mod mac {
             .tempdir_in(&temp)?;
         let dir = scratch.path().canonicalize()?;
         let package = package.canonicalize()?;
-        check_paths(&home.canonicalize()?, &temp, &dir, &package)?;
+        check_paths(&home, &temp, &dir, &package)?;
         let render = package.join(RENDER);
         if render.canonicalize()? != render || !render.is_file() {
             return Err("The view needs its own render executable.".into());
         }
-        let cache = match (profile, id) {
-            (Profile::Gpu, Some(id)) => Some(Cache::new(&package, id)?),
+        let cache = match (profile, &lease) {
+            (Profile::Gpu, Some(lease)) => Some(Cache::new(&package, &lease.id, &home, &dir)?),
             _ => None,
         };
 
@@ -434,7 +504,8 @@ mod mac {
             .env(STATUS, fd.to_string())
             .current_dir(&package)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .stdout(Stdio::piped())
+            .stderr(stderr);
         // The writer must survive just the first exec. Change its flag
         // only in the forked child so another spawn cannot inherit it.
         unsafe {
@@ -449,6 +520,7 @@ mod mac {
             child: command.spawn()?,
             _scratch: scratch,
             _cache: cache,
+            _lease: lease,
         };
         drop(writer);
         let mut poll = libc::pollfd {
@@ -459,9 +531,7 @@ mod mac {
         if unsafe { libc::poll(&mut poll, 1, 10000) } != 1 {
             return Err("No answer from the view launcher.".into());
         }
-        if launcher_failed(&mut reader)? {
-            return Err("The view launcher could not sandbox or start the view.".into());
-        }
+        launcher_status(&mut reader)?;
         verify(check, &view.child, &home, &dir)?;
         if view.child.try_wait()?.is_some() {
             return Err("The view stopped before the first request.".into());
@@ -561,10 +631,17 @@ mod mac {
         };
         let home = CString::new(format!("HOME={}", scratch.to_str()?))?;
         let tmp = CString::new(format!("TMPDIR={}", scratch.to_str()?))?;
+        // Signalbox uses Bevy, which otherwise looks beside the
+        // executable. B1 seals the kit in Contents/Resources.
+        let assets = CString::new(format!(
+            "BEVY_ASSET_ROOT={}/Render.app/Contents/Resources",
+            package.to_str().ok_or("Invalid view path.")?
+        ))?;
         let env = [
             c"PATH=/usr/bin:/bin".as_ptr(),
             home.as_ptr(),
             tmp.as_ptr(),
+            assets.as_ptr(),
             ptr::null(),
         ];
         let argv = [render.as_ptr(), ptr::null()];
@@ -587,7 +664,7 @@ mod mac {
         if flag != "--package" {
             return Err("Expected --package DIR.".into());
         }
-        let mut view = launch(name, Path::new(package), None)?;
+        let mut view = launch(name, Path::new(package), None, Stdio::inherit())?;
         let mut line = String::new();
         io::stdin().read_line(&mut line)?;
         view.child
@@ -624,8 +701,17 @@ mod mac {
             match fd {
                 Some(fd) => {
                     let result = args.and_then(|args| trampoline(fd, &args));
+                    let message = match &result {
+                        Err(why) => why.to_string(),
+                        Ok(()) => "The view did not start.".to_owned(),
+                    };
+                    let bytes = if message.is_empty() {
+                        b"Unknown failure".as_slice()
+                    } else {
+                        message.as_bytes()
+                    };
                     unsafe {
-                        libc::write(fd, [1u8].as_ptr().cast(), 1);
+                        libc::write(fd, bytes.as_ptr().cast(), bytes.len().min(512));
                     }
                     result
                 }
@@ -691,6 +777,7 @@ mod mac {
                 child,
                 _scratch: tempfile::tempdir().unwrap(),
                 _cache: Some(Cache { dir: cache.clone() }),
+                _lease: None,
             };
             assert_eq!(view.finish().unwrap().success(), succeeds);
             assert!(!cache.exists());
@@ -802,6 +889,19 @@ mod tests {
         assert!(check_cache(root, &cache, &[&cache.join("scratch")]).is_err());
         assert!(check_cache(root, &cache, &[root]).is_err());
 
+        let dir = tempfile::tempdir().unwrap();
+        let lock = |id| exclusive(&dir.path().join(cache_name(id)), Duration::ZERO);
+        let held = lock("signalbox").unwrap();
+        assert!(
+            lock("signalbox")
+                .unwrap_err()
+                .to_string()
+                .contains("still open")
+        );
+        assert!(lock("another").is_ok());
+        drop(held);
+        assert!(lock("signalbox").is_ok());
+
         // (r) of footplate-qxxb: /var, /private, down to C, and no more.
         let ups = lookups(&cache, &[Path::new("/var").to_path_buf()]);
         let want: Vec<&Path> = [
@@ -859,11 +959,15 @@ mod tests {
     }
 
     #[test]
-    fn launcher_status_waits_for_eof_or_a_failure_byte() {
+    fn launcher_status_waits_for_eof_or_a_refusal() {
         let mut exec_succeeded = std::io::Cursor::new([]);
-        assert!(!launcher_failed(&mut exec_succeeded).unwrap());
-
-        let mut exec_failed = std::io::Cursor::new([1]);
-        assert!(launcher_failed(&mut exec_failed).unwrap());
+        launcher_status(&mut exec_succeeded).unwrap();
+        for symbol in ["sandbox_check", "sandbox_init_with_parameters"] {
+            let why = symbol_present(symbol, false).unwrap_err();
+            assert!(why.contains(symbol));
+            let err = launcher_status(&mut why.as_bytes()).unwrap_err();
+            assert!(err.to_string().contains(&why));
+        }
+        assert!(launcher_status(&mut &[1u8][..]).is_err());
     }
 }

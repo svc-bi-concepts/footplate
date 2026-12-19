@@ -2171,8 +2171,9 @@ folder. A change is drawn at once and kept for the next start:
   ALSA's `libasound.so.2` on the machine ([Installing](../README.md#linux)).
 - Plugins manages [signed Lines views](line-views.md). Install from file…
   reviews a package before installing or updating it. The switch shows or
-  hides the view below Lines. Remove… asks first. This build has no launcher,
-  so the installed row and the view's pane say why it cannot start.
+  hides the view below Lines. Remove… asks first. On Apple silicon, the view
+  opens in a sandbox. If a view cannot start, its pane and installed row
+  say why.
 
 A settings file kept open on a section that is gone (Agents & you,
 Connection or Telemetry, which the [Yard](#yard) holds now) opens on This

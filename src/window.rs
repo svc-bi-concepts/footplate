@@ -29776,10 +29776,34 @@ yardr.dev
             drawn(cx, "line view status")
                 && view.read_with(cx, |v, _| {
                     v.panel.failure.as_deref()
-                        == Some("This build has no launcher for views on this system")
+                        == Some(
+                            crate::plugins::supported()
+                                .err()
+                                .unwrap_or("This view is for another platform."),
+                        )
                 })
         });
         assert_eq!(open_of(&view, cx), flow);
+        // Show Settings without fetching a catalog over this fixture.
+        view.update(cx, |v, cx| {
+            v.settings_open = true;
+            v.settings.section = Section::Plugins;
+            cx.notify();
+        });
+        wait(cx, "the refusal beside the installed view", |cx| {
+            drawn(cx, "view refusal stops")
+        });
+        // A fresh listing in tests is empty, as it would be after
+        // damage to the signed header. The refusal must survive it.
+        view.update(cx, |v, cx| v.check_plugins(cx));
+        wait(cx, "the refusal after the row went", |cx| {
+            drawn(cx, "missing view stops")
+        });
+        view.update(cx, |v, cx| {
+            v.settings_open = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
         click_on(cx, "rail timetable");
         assert!(drawn(cx, "flow strip default"));
         assert!(!drawn(cx, "line view status"));

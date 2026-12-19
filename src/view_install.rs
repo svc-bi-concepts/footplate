@@ -1,4 +1,4 @@
-//! The Mac Lines view install proof (B4 of
+//! The Mac Lines view installer and proof (B4 of
 //! docs/design/2026-12-18-footplate-ge80-plugins-mac.md). It is the
 //! reference install path: the signed catalog, the `FPLVIEW1` envelope,
 //! the checksum and the unpack, all shared with Settings in `plugins`.
@@ -41,6 +41,72 @@ fn seal(dir: &Path) -> io::Result<()> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o555))
 }
 
+/// The Developer ID requirement names a view, not a version. Match
+/// every byte to this catalog entry without writing another copy. No
+/// link or extra file may enter the sandbox's package read.
+#[cfg(unix)]
+fn matches_package(dir: &Path, zip: &[u8]) -> crate::plugins::Result<()> {
+    use crate::plugins::{FILES, UNPACKED};
+    use std::{collections::HashSet, io::Read, os::unix::fs::MetadataExt};
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(zip))?;
+    if archive.len() > FILES {
+        return Err("Too many view files.".into());
+    }
+    let mut expected = HashSet::new();
+    for name in archive.file_names() {
+        let name = name?;
+        if !crate::plugins::safe_name(&name, "macos") {
+            return Err("Unexpected path in view.".into());
+        }
+        let path = dir.join(name.as_ref());
+        expected.extend(
+            path.ancestors()
+                .take_while(|p| *p != dir)
+                .map(Path::to_owned),
+        );
+    }
+    let mut stack = vec![dir.to_owned()];
+    while let Some(path) = stack.pop() {
+        let meta = path.symlink_metadata()?;
+        if meta.mode() & 0o222 != 0 || !(meta.is_dir() || meta.is_file() && meta.nlink() == 1) {
+            return Err("The view must contain only read-only files and directories.".into());
+        }
+        if meta.is_dir() {
+            for item in fs::read_dir(&path)? {
+                let child = item?.path();
+                if !expected.remove(&child) {
+                    return Err("Unexpected file in the view.".into());
+                }
+                stack.push(child);
+            }
+        }
+    }
+    if !expected.is_empty() {
+        return Err("Missing files in the view.".into());
+    }
+    let mut left = UNPACKED;
+    let mut buf = [0; 32768];
+    let mut disk = [0; 32768];
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i)?;
+        let mut installed = fs::File::open(dir.join(file.name()?.as_ref()))?;
+        loop {
+            let n = file.read(&mut buf)?;
+            left = left
+                .checked_sub(n as u64)
+                .ok_or("View exceeds unpacked size limit.")?;
+            installed.read_exact(&mut disk[..n])?;
+            if disk[..n] != buf[..n] || (n == 0 && installed.read(&mut disk)? != 0) {
+                return Err("The installed view differs from its signed package.".into());
+            }
+            if n == 0 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The flag a downloading app sets: 0x0083 is "downloaded, and Gatekeeper
 /// checks it", as Safari writes it, with the time in hex and the agent.
 fn quarantine_value(seconds: u64) -> String {
@@ -65,6 +131,8 @@ fn installed_name(view: &Manifest) -> String {
 
 #[cfg(target_os = "macos")]
 pub use mac::dispatch;
+#[cfg(target_os = "macos")]
+pub(crate) use mac::{install, remove, verify};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -200,6 +268,91 @@ mod mac {
         Ok(())
     }
 
+    pub(crate) fn verify(dir: &Path, zip: &[u8], id: &str) -> Result<()> {
+        matches_package(dir, zip).map_err(|why| format!("Check the installed view: {why}"))?;
+        check_code(&dir.join(BUNDLE), id)
+    }
+
+    // Sealing closes the directories to TempDir's usual cleanup. On an
+    // update the old tree ends up here, on refusal the new one does.
+    struct Aside(tempfile::TempDir);
+    impl Drop for Aside {
+        fn drop(&mut self) {
+            if let Err(why) = crate::view_cage::empty(self.0.path()) {
+                eprintln!("footplate: could not remove the staged view: {why}");
+            }
+        }
+    }
+
+    fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+        let a = CString::new(a.as_os_str().as_bytes())?;
+        let b = CString::new(b.as_os_str().as_bytes())?;
+        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    // The signed envelope is outside the package allow, like the switch
+    // marker and locks. Publish it last. No launcher can read between the
+    // two renames, and a failed persist puts the old tree back.
+    fn publish(
+        aside: &Path,
+        installed: &Path,
+        envelope: tempfile::NamedTempFile,
+        path: &Path,
+    ) -> Result<()> {
+        let replacing = match installed.symlink_metadata() {
+            Ok(m) if m.is_dir() => true,
+            Ok(_) => return Err("The installed view must have its own directory.".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        if replacing {
+            exchange(aside, installed)?;
+        } else {
+            fs::rename(aside, installed)?;
+        }
+        if let Err(why) = envelope.persist(path) {
+            if replacing {
+                exchange(aside, installed)?;
+            } else {
+                fs::rename(installed, aside)?;
+            }
+            return Err(why.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install(
+        path: &Path,
+        envelope: tempfile::NamedTempFile,
+        zip: &[u8],
+        view: &Manifest,
+    ) -> Result<()> {
+        let root = path.parent().unwrap();
+        let aside = Aside(
+            tempfile::Builder::new()
+                .prefix(".install-")
+                .tempdir_in(root)?,
+        );
+        let dir = aside.0.path();
+        expand(dir, zip, view, "macos")?;
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        quarantine(dir, &CString::new(quarantine_value(stamp))?)
+            .map_err(|why| format!("Could not quarantine the view: {why}"))?;
+        seal(dir)?;
+        check_code(&dir.join(BUNDLE), &view.id)?;
+        let _lease = crate::view_cage::lease(&view.id, std::time::Duration::ZERO)?;
+        publish(dir, &root.join(&view.id), envelope, path)
+    }
+
+    pub(crate) fn remove(path: &Path, view: &Manifest) -> Result<()> {
+        let _lease = crate::view_cage::lease(&view.id, std::time::Duration::ZERO)?;
+        crate::view_cage::empty(&path.with_file_name(&view.id))?;
+        Ok(())
+    }
+
     fn ms(since: Instant) -> f64 {
         since.elapsed().as_secs_f64() * 1000.0
     }
@@ -321,11 +474,7 @@ mod mac {
         let step = Instant::now();
         let (entry, zip) = checked(&bytes, &plan.key, os, arch)?;
         println!("verify {:.1} ms (minisign, sha256)", ms(step));
-        let profile = if entry.view.allows("gpu") {
-            "gpu"
-        } else {
-            "cpu"
-        };
+        let profile = entry.view.profile();
 
         // Expanded once: a read-only directory of its own, made aside and
         // moved into place whole. On each launch: only the checked package
@@ -383,8 +532,15 @@ mod mac {
             check_code(&package.join(BUNDLE), &entry.view.id)?;
             let signed = ms(step);
             let step = Instant::now();
-            let mut view = crate::view_cage::launch(profile, &package, Some(&entry.view.id))
-                .map_err(|why| why.to_string())?;
+            let mut view = crate::view_cage::launch(
+                profile,
+                &package,
+                Some(crate::view_cage::lease(
+                    &entry.view.id,
+                    std::time::Duration::from_secs(15),
+                )?),
+                std::process::Stdio::inherit(),
+            )?;
             let caged = ms(step);
             let step = Instant::now();
             let mut input = view.child.stdin.take().unwrap();
@@ -437,6 +593,51 @@ mod mac {
         // a view, whatever its signature.
         let why = check_code(&bundle, "signalbox").unwrap_err().to_string();
         assert!(why.starts_with("The view's"), "{why}");
+
+        // Swapping a sealed tree never puts the envelope or the switch
+        // within the package read. Drop cleans the displaced tree.
+        let root = dir.path();
+        let path = root.join("signalbox.fpview");
+        let installed = root.join("signalbox");
+        let marker = path.with_extension("disabled");
+        fs::write(&marker, []).unwrap();
+        for version in ["old", "new"] {
+            let aside = Aside(tempfile::tempdir_in(root).unwrap());
+            let stage = aside.0.path().to_owned();
+            fs::write(stage.join("view.json"), version).unwrap();
+            fs::create_dir(stage.join(BUNDLE)).unwrap();
+            seal(&stage).unwrap();
+            let mut envelope = tempfile::NamedTempFile::new_in(root).unwrap();
+            envelope.write_all(version.as_bytes()).unwrap();
+            publish(&stage, &installed, envelope, &path).unwrap();
+            drop(aside);
+            assert!(!stage.exists());
+            assert_eq!(fs::read_dir(&installed).unwrap().count(), 2);
+            assert_eq!(
+                fs::read_to_string(installed.join("view.json")).unwrap(),
+                version
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), version);
+            assert!(marker.exists());
+        }
+        // A failure publishing the envelope must restore the previous tree.
+        let bad = Aside(tempfile::tempdir_in(root).unwrap());
+        let envelope = tempfile::NamedTempFile::new_in(root).unwrap();
+        assert!(
+            publish(
+                bad.0.path(),
+                &installed,
+                envelope,
+                &root.join("missing/file")
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(installed.join("view.json")).unwrap(),
+            "new"
+        );
+        crate::view_cage::empty(&installed).unwrap();
+        assert!(!installed.exists());
     }
 }
 
@@ -471,6 +672,7 @@ mod tests {
         assert_eq!(quarantine_value(0x6b2685fa), "0083;6b2685fa;footplate;");
         assert_eq!(installed_name(&view()), "signalbox-0.1.0");
         assert!(view().valid());
+        assert_eq!(view().profile(), "gpu");
     }
 
     #[cfg(unix)]
@@ -519,6 +721,18 @@ mod tests {
         assert_eq!(mode("Render.app/Contents/Resources/assets/a.png"), 0o444);
         assert_eq!(mode("Render.app/Contents"), 0o555);
         assert!(File::create_new(into.join("more")).is_err());
+        matches_package(&into, &good).unwrap();
+        fs::set_permissions(&into, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches_package(&into, &good).is_err());
+        fs::write(into.join("more"), []).unwrap();
+        seal(&into).unwrap();
+        assert!(matches_package(&into, &good).is_err());
+        fs::set_permissions(&into, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(into.join("more")).unwrap();
+        fs::set_permissions(into.join(RENDER), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(into.join(RENDER), b"fake").unwrap();
+        seal(&into).unwrap();
+        assert!(matches_package(&into, &good).is_err());
         // Open it again so the temporary directory can go.
         let mut stack = vec![into.clone()];
         while let Some(path) = stack.pop() {

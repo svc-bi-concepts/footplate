@@ -10,7 +10,6 @@ use std::{
     fs::{self, File},
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::Arc,
 };
 use tempfile::{NamedTempFile, TempDir};
@@ -21,8 +20,8 @@ const RELEASE: &str = "RWSzUPGBbv7MDqH+nnbNmYdOm20UTkuk7eC5e6XuVtYRwZtaEZRlV/WB"
 pub(crate) const MAX: u64 = 25 * 1024 * 1024;
 const INDEX: u64 = 256 * 1024;
 const SIGNATURE: u64 = 8192;
-const UNPACKED: u64 = 128 * 1024 * 1024;
-const FILES: usize = 512;
+pub(crate) const UNPACKED: u64 = 128 * 1024 * 1024;
+pub(crate) const FILES: usize = 512;
 pub(crate) const RENDER: &str = "Render.app/Contents/MacOS/render";
 
 fn key() -> &'static str {
@@ -38,7 +37,18 @@ const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
 /// Only opening the view needs a launcher. Its signed package can still
 /// be inspected, installed and managed.
 pub fn supported() -> std::result::Result<(), &'static str> {
-    Err(NO_LAUNCHER)
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Ok(())
+    } else {
+        Err(NO_LAUNCHER)
+    }
+}
+
+#[cfg(target_os = "macos")]
+use crate::view_cage::View;
+#[cfg(not(target_os = "macos"))]
+pub(crate) struct View {
+    pub child: std::process::Child,
 }
 
 fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -88,6 +98,11 @@ pub struct Manifest {
 impl Manifest {
     pub(crate) fn allows(&self, capability: &str) -> bool {
         self.permissions.iter().any(|p| p == capability)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn profile(&self) -> &'static str {
+        if self.allows("gpu") { "gpu" } else { "cpu" }
     }
 
     pub fn newer_than(&self, old: &Self) -> bool {
@@ -145,7 +160,8 @@ struct Catalog {
 /// silicon is `aarch64`, which B1's packages carry.
 fn compatible(platform: &str, os: &str, arch: &str) -> bool {
     match os {
-        "linux" | "macos" => platform == format!("{os}-{arch}"),
+        "linux" => platform == format!("{os}-{arch}"),
+        "macos" => arch == "aarch64" && platform == "macos-aarch64",
         _ => false,
     }
 }
@@ -241,7 +257,7 @@ pub fn inspect(path: &Path) -> Result<Entry> {
 /// The names a package may hold. Linux's are the executable and its
 /// assets. The Mac's are the manifest and the one bundle, whose assets
 /// live inside it so that its code signature seals them.
-fn safe_name(name: &str, os: &str) -> bool {
+pub(crate) fn safe_name(name: &str, os: &str) -> bool {
     let shape = match os {
         "linux" => matches!(name, "render" | "view.json") || name.starts_with("assets/"),
         "macos" => name == "view.json" || name.starts_with("Render.app/Contents/"),
@@ -422,7 +438,9 @@ impl Packages {
         if &e != expected {
             return Err("The package changed. Check again.".into());
         }
-        unpack(dir, zip, &e.view, self.os)?;
+        if self.os != "macos" {
+            unpack(dir, zip, &e.view, self.os)?;
+        }
         let _lock = lock(dir)?;
         let path = dir.join(format!("{}.fpview", e.view.id));
         if path.try_exists()? && !e.view.newer_than(&self.installed_at(&path)?.entry.view) {
@@ -431,6 +449,10 @@ impl Packages {
         let mut tmp = NamedTempFile::new_in(dir)?;
         tmp.write_all(bytes)?;
         tmp.as_file().sync_all()?;
+        #[cfg(target_os = "macos")]
+        if self.os == "macos" {
+            return crate::view_install::install(&path, tmp, zip, &e.view);
+        }
         tmp.persist(path)?;
         Ok(())
     }
@@ -478,6 +500,10 @@ impl Plugin {
             File::create_new(marker)?;
         } else {
             if enabled.is_none() {
+                #[cfg(target_os = "macos")]
+                if source.os == "macos" {
+                    crate::view_install::remove(&self.path, self)?;
+                }
                 fs::remove_file(&self.path)?;
                 reclaim(self.path.parent().unwrap())?;
             }
@@ -492,7 +518,45 @@ impl Plugin {
         self.change_at(enabled, packages())
     }
 
-    pub fn command(&self) -> Result<(Command, Stage)> {
+    // Listing checks just the signed header. A replacement since then
+    // must never run with the listed view's permissions or projection.
+    #[cfg(any(target_os = "macos", test))]
+    fn payload<'a>(&self, source: Packages, bytes: &'a [u8]) -> Result<&'a [u8]> {
+        let (entry, zip) = checked(bytes, source.pin, source.os, source.arch)?;
+        if entry != self.entry || self.path.with_extension("disabled").try_exists()? {
+            return Err("The view changed. Check again.".into());
+        }
+        Ok(zip)
+    }
+
+    pub fn launch(&self, closed: impl Fn() -> bool) -> Result<View> {
+        if closed() {
+            return Err("The view was closed.".into());
+        }
+        supported()?;
+        if !compatible(&self.entry.platform, env::consts::OS, env::consts::ARCH) {
+            return Err("This view is for another platform.".into());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let lease = crate::view_cage::lease(&self.id, std::time::Duration::from_secs(15))?;
+            let bytes = read(&self.path, MAX)?;
+            let zip = self.payload(packages(), &bytes)?;
+            let dir = self.path.with_file_name(&self.id);
+            crate::view_install::verify(&dir, zip, &self.id)?;
+            // A pane can close during the lease wait or the disk check.
+            // Never give the child the window's own stderr descriptor.
+            if closed() {
+                return Err("The view was closed.".into());
+            }
+            crate::view_cage::launch(
+                self.profile(),
+                &dir,
+                Some(lease),
+                std::process::Stdio::null(),
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
         Err(NO_LAUNCHER.into())
     }
 }
@@ -506,6 +570,7 @@ pub(crate) mod tests {
         assert!(compatible("linux-x86_64", "linux", "x86_64"));
         for (platform, os, arch) in [
             ("macos-x86_64", "macos", "aarch64"),
+            ("macos-x86_64", "macos", "x86_64"),
             ("macos-universal", "macos", "aarch64"),
             ("linux-aarch64", "macos", "aarch64"),
             ("macos-aarch64", "linux", "aarch64"),
@@ -591,10 +656,31 @@ pub(crate) mod tests {
         let p = SOURCE.installed_at(&path).unwrap();
         assert!(p.enabled);
         assert_eq!(listed[0].as_ref(), &p);
-        assert_eq!(supported().unwrap_err(), NO_LAUNCHER);
-        assert_eq!(p.command().err().unwrap().to_string(), NO_LAUNCHER);
+        let refusal = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            "This view is for another platform."
+        } else {
+            NO_LAUNCHER
+        };
+        assert_eq!(p.profile(), "cpu");
+        assert_eq!(
+            p.launch(|| true).err().unwrap().to_string(),
+            "The view was closed."
+        );
+        assert_eq!(p.launch(|| false).err().unwrap().to_string(), refusal);
+        assert!(p.payload(SOURCE, OLD).is_ok());
+        assert!(p.payload(SOURCE, NEW).is_err());
+        let mut damaged = OLD.to_vec();
+        *damaged.last_mut().unwrap() ^= 1;
+        fs::write(&path, &damaged).unwrap();
+        assert_eq!(SOURCE.installed_at(&path).unwrap(), p);
+        assert_eq!(
+            p.payload(SOURCE, &damaged).unwrap_err().to_string(),
+            "View checksum mismatch."
+        );
+        fs::write(&path, OLD).unwrap();
         assert!(checked(OLD, TEST, "macos", "aarch64").is_err());
         p.change_at(Some(false), SOURCE).unwrap();
+        assert!(p.payload(SOURCE, OLD).is_err());
         assert!(SOURCE.store(dir, NEW, &old).is_err());
         assert_eq!(fs::read(&path).unwrap(), OLD);
         SOURCE.store(dir, NEW, &new).unwrap();

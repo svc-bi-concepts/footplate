@@ -27,6 +27,7 @@ def run(profile, request, package, pass_fds=()):
     )
     sys.stderr.buffer.write(result.stderr)
     result.check_returncode()
+    assert b"did not load, drawing a box" not in result.stderr
     return result.stdout
 
 
@@ -62,8 +63,8 @@ def refusals(package, render):
                     pass_fds=(writer,), input=b"", capture_output=True, timeout=20,
                 )
             assert result.returncode and b"overlaps your home" in result.stderr
-            assert status.read() == b"\x01"
-        print("scratch inside pw_dir refused with one status byte")
+            assert b"overlaps your home" in status.read()
+        print("scratch inside pw_dir refused with the reason on the status pipe")
 
     # A failed exec after sandbox_init must never reach the request.
     render.chmod(0o600)
@@ -71,7 +72,7 @@ def refusals(package, render):
         [footplate, "--view-proof", "cpu", "--package", package],
         input=b"probe\n", capture_output=True, timeout=20,
     )
-    assert result.returncode and b"could not sandbox or start" in result.stderr
+    assert result.returncode and b"View launcher:" in result.stderr
     assert not result.stdout and b"before request" not in result.stderr
     print("failed exec refused before request")
     render.chmod(0o755)
@@ -122,5 +123,5 @@ with tempfile.TemporaryDirectory() as directory:
         print("app-sandbox + inherit failed to run")
 
     shutil.copy2(signalbox, render)
-    shutil.copytree(assets, render.parent / "assets")
+    shutil.copytree(assets, render.parent.parent / "Resources/assets")
     frame(package)

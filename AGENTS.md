@@ -1280,7 +1280,7 @@ Platform surface:
   functions: `Input`, the `MODIFIER_*` and `BUTTON_*` of `WPEEvent.h`,
   `keysym` (gpui's key name and character to an XKB keysym by `NAMED_KEYS`)
   and `scroll` (gpui's pixels and lines to WPE's deltas).
-- `src/view_cage.rs` is the Mac Lines view proof. Before the window,
+- `src/view_cage.rs` is the Mac Lines view launcher and proof. Before the window,
   `--view-proof` starts the host and `--view-cage` its Seatbelt trampoline.
   The host waits for the status pipe and checks the child's sandbox before
   giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
@@ -1288,8 +1288,13 @@ Platform surface:
 - `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
   platform, checksum and paths, and stages a Lines view before replacing
   its package. Only debug builds can use a demo key. Launching is separate
-  from installing. No system has a launcher in this build.
-- `src/view_install.rs` is the Mac Lines view install proof (footplate-g4cn).
+  from installing. On Apple silicon `Plugin::launch` takes the view's
+  lease, checks the signed payload again and verifies the sealed tree and
+  bundle before `view_cage::launch`. The watchdog owns the cage through
+  child exit and cache cleanup. The lease outlives both.
+- `src/view_install.rs` installs a Mac view once in its own read-only directory
+  beside the envelope, swapping on update. It shares quarantine, sealing
+  and code checks with the install proof (footplate-g4cn).
   `--view-install` uses `plugins` and adds a `SecStaticCodeCheckValidity`
   check against the view's
   code requirement (`requirement`). It expands once, read-only, into a
