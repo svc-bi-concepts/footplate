@@ -60,6 +60,12 @@ in `src/` or `build.rs`, and no deleted file, `.yardr/test` prints a skip line
 and exits 0 without seeding, running cargo or writing the cache (a missing
 base, git failure or empty diff runs in full).
 
+For a full run, `.yardr/test` asks `yardr compute` for one ticket before
+touching the cache. It shares a ticket the caller already holds. A landing
+asks with `--class landing` and leaves the time in the queue out of its
+deadline. Without a `yardr` on PATH that knows `compute`, the gate says so
+and runs without a ticket.
+
 A build of your own has no installer. The binary is the application, so copy
 it where you like and run it. A release is installed as
 [Installing](../README.md#installing) says.

@@ -34,7 +34,7 @@ fail() {
     exit 1
 }
 
-# The gate puts $HOME/.cargo/bin first on PATH, and the home below has none:
+# The gate puts $HOME/.cargo/bin first on PATH, and the home below has no cargo:
 # the toolchain is found where it is now, with cargo's and rustup's homes
 # kept. A target dir of the person's own would switch the seeding off, and a
 # toolchain of their own would win over the one each worktree names.
@@ -53,6 +53,27 @@ mkdir "$tmp/home"
 HOME=$tmp/home
 export HOME
 cache=$HOME/.cache/footplate-warm-target
+
+# Keep the throwaway gates out of the machine's queue, even when this script
+# runs on its own. Fail a second request, including when tickets are off and
+# compute runs its child without a ticket.
+unset YARDR_LANDING YARDR_COMPUTE_HELD TEST_WORKER TEST_TICKETS_OFF
+mkdir -p "$HOME/.cargo/bin"
+cat > "$HOME/.cargo/bin/yardr" <<'EOF'
+#!/bin/sh
+if [ "$*" = "compute --help" ]; then
+    echo '  yardr compute [flags] -- <command>'
+    exit 0
+fi
+echo "yardr $*" >&2
+[ -z "$YARDR_COMPUTE_HELD$TEST_WORKER" ] || exit 1
+export TEST_WORKER=1
+if [ -z "$TEST_TICKETS_OFF" ]; then export YARDR_COMPUTE_HELD=fixture; fi
+while [ "$1" != -- ]; do shift || exit 1; done
+shift
+exec "$@"
+EOF
+chmod +x "$HOME/.cargo/bin/yardr"
 
 # A crate named footplate, with a dependency on a path. It prints the name of
 # its directory, so that a binary says which tree built it.
@@ -248,6 +269,7 @@ ok() {
 # worktree's own target keeps a build of footplate.
 make_tree "$tmp/a"
 gate_in a a
+said a "yardr compute --why footplate-gate -- sh $gate" || fail "the gate did not take a ticket"
 [ -f "$cache/from" ] || fail "the gate left no cache"
 dependencies_only "$cache/target" "the cache"
 dependencies_only "$tmp/a/target" "the worktree's target"
@@ -259,7 +281,8 @@ make_tree "$tmp/b"
 add_test "$tmp/b"
 age "$tmp/b"
 seed=$tmp/a
-gate_in b b
+(YARDR_COMPUTE_HELD=test-gate gate_in b b)
+! said b "yardr compute" || fail "the gate asked again with a ticket in hand"
 seed_source_absent "$tmp/b/target" "$seed" "a seeded worktree"
 said b "test more::second ... ok" || fail "a seeded worktree ran the cache's tests, not its own"
 said b "Compiling footplate " || fail "a seeded worktree did not compile footplate"
@@ -373,6 +396,7 @@ printf 'updated\n' >> "$tmp/skip/docs/notes.md"
 refusing_cargo '*'
 : > "$cache/kept"
 (PATH=$tmp/bin:$PATH YARDR_BASE=main gate_in skip skip)
+! said skip "yardr compute" || fail "a skipped gate asked for a ticket"
 said skip "test: nothing compiled changed since main (1 files): fmt, clippy, tests and build skipped" \
     || fail "an unreferenced docs change did not print the skip line"
 [ ! -e "$tmp/skip/target" ] || fail "a skipped gate seeded target/"
@@ -384,7 +408,9 @@ ok "a change to an unreferenced docs file skips without calling cargo or seeding
 make_git_tree "$tmp/named"
 printf 'changed\n' >> "$tmp/named/docs/named.md"
 (cd "$tmp/named" && git -c user.name=test -c user.email=test@example.com commit -q -am "named doc change")
-(YARDR_BASE=main gate_in named named)
+(YARDR_BASE=main YARDR_LANDING=1 TEST_TICKETS_OFF=1 gate_in named named)
+said named "yardr compute --class landing --why footplate-gate -- sh $gate" \
+    || fail "a landing did not ask for a landing ticket"
 ! said named "skipped" || fail "a change to an include_str! file skipped the gate"
 said named "Compiling footplate " || fail "a change to an include_str! file did not compile footplate"
 said named "test tests::first ... ok" || fail "a change to an include_str! file did not run tests"
@@ -395,7 +421,11 @@ ok "a change to a file named by include_str! runs the gate in full"
 make_git_tree "$tmp/nobase"
 printf 'updated\n' >> "$tmp/nobase/docs/notes.md"
 (cd "$tmp/nobase" && git -c user.name=test -c user.email=test@example.com commit -q -am "doc change")
+# An older yardr answers an unknown command's --help with root help.
+printf '%s\n' '#!/bin/sh' "echo '  yardr [flags]'" > "$HOME/.cargo/bin/yardr"
 (YARDR_BASE=no-such-commit gate_in nobase nobase)
+said nobase "test: yardr compute unavailable, running without a ticket" \
+    || fail "the gate did not report an old yardr"
 first=$(head -n 1 "$tmp/nobase.log")
 case "$first" in
     *"no base no-such-commit"*) ;;

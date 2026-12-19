@@ -87,7 +87,22 @@ EOF
     echo "test: nothing compiled changed since $base ($n files): fmt, clippy, tests and build skipped"
     exit 0
 }
-maybe_skip_uncompiled
+# Ask once, before touching the cache. With tickets off, compute still runs
+# its child but sets no YARDR_COMPUTE_HELD, so mark the worker explicitly.
+if [ "$1" != --worker ]; then
+    maybe_skip_uncompiled
+    if [ -z "$YARDR_COMPUTE_HELD" ]; then
+        # An older yardr may print root help and succeed for an unknown command.
+        if yardr compute --help 2>&1 | grep '^  yardr compute ' >/dev/null; then
+            set -- --why footplate-gate -- sh "$0" --worker "$@"
+            if [ -n "$YARDR_LANDING" ]; then set -- --class landing "$@"; fi
+            # The landing reads compute's wait times from stderr.
+            exec yardr compute "$@"
+        fi
+        echo "test: yardr compute unavailable, running without a ticket" >&2
+    fi
+fi
+
 # A fresh worktree would compile gpui and its tree from nothing, and every
 # worktree would pay that at once. The last worktree to pass the gate leaves
 # its built dependencies in the cache below, and a fresh worktree starts
