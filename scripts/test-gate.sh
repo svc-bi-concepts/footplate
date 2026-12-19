@@ -453,12 +453,17 @@ EOF
 cat > "$proof/bin/footplate" <<'EOF'
 #!/bin/sh
 store=
+caged=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --view-install) caged=1; shift ;;
         --store) store=$2; shift 2 ;;
         *) shift ;;
     esac
 done
+if [ "$caged" -eq 1 ]; then
+    rm -rf "$PROOF_TEST_CACHE_ROOT/dev.yardr.footplate.view.signalbox"
+fi
 render="$store/signalbox-0.1.0/Render.app/Contents/MacOS/render"
 mkdir -p "$(dirname "$render")"
 cat > "$render" <<'RENDER'
@@ -476,6 +481,9 @@ with open(os.path.join(os.environ["PROOF_TEST_CACHE"], "generated"), "w") as cac
 RENDER
 chmod +x "$render"
 printf 'simulated install and frame\n'
+if [ "$caged" -eq 1 ]; then
+    rm -rf "$PROOF_TEST_CACHE_ROOT/dev.yardr.footplate.view.signalbox"
+fi
 EOF
 chmod +x "$proof/bin/getconf" "$proof/bin/footplate"
 (
@@ -488,6 +496,10 @@ chmod +x "$proof/bin/getconf" "$proof/bin/footplate"
 [ -f "$proof/proof-results/arms.txt" ] || fail "a relative proof output path was lost after cd"
 grep -q -F 'simulated install and frame' "$proof/proof-results/arms.txt" \
     || fail "the proof script recorded no arm output"
+grep -q -F 'cache seeded with stale data before launch' "$proof/proof-results/arms.txt" \
+    || fail "the proof script did not seed stale cache data before the cage"
+grep -q -F 'cache absent after both launches' "$proof/proof-results/arms.txt" \
+    || fail "the proof script did not confirm cache cleanup after caged launches"
 grep -q -F 'uncaged cold: request to first frame 1x1' "$proof/proof-results/arms.txt" \
     || fail "the proof script did not measure an uncaged first frame"
 [ -f "$proof_cache/original" ] || fail "the proof script did not restore the Metal cache"

@@ -192,11 +192,11 @@ The profile starts from `(deny default)`. It allows only these:
 | What | Allowed |
 |---|---|
 | Files, read | the package directory; `/System`, `/usr/lib`, `/usr/share` (dyld's shared cache, system frameworks, ICU); `/Library/Apple/System`; `/private/var/db/timezone`; the private temporary directory |
-| Files, write | the private temporary directory only |
+| Files, write | the private temporary directory only; for `gpu` alone, its Metal cache directory too (below) |
 | Home | nothing of the person's: no `~`, no `~/Library`, no container. The scratch `HOME` above is the child's own and lies outside it |
 | Network | nothing. No `network-outbound`, `network-inbound` or `network-bind`, local sockets included |
 | Processes | `process-exec` of the helper's own path only; no `process-fork` (a view that needs threads uses threads) |
-| Mach services | a short named list: `com.apple.system.logger`, `com.apple.logd`, the font server for a view that draws text with CoreText, and, for `gpu` alone, `com.apple.MTLCompilerService` (Metal compiles shaders in a separate Apple process) |
+| Mach services | a short named list: `com.apple.system.logger`, `com.apple.logd`, the font server for a view that draws text with CoreText, and, for `gpu` alone, `com.apple.MTLCompilerService` (Metal compiles shaders in a separate Apple process) and `com.apple.bsd.dirhelper` (which names Metal's cache directory) |
 | IOKit | a CPU view: none. A GPU view: see section 2 |
 | Other | no WindowServer (`com.apple.windowserver.active`), no pasteboard (`com.apple.pasteboard.1`), no Apple Events, no `com.apple.coreservices.launchservicesd`, no TCC-guarded service (camera, microphone, screen capture) |
 
@@ -205,6 +205,22 @@ service a desktop app would. That is stricter than App Sandbox, which allows
 a window and the pasteboard by default. The child leaves nothing on disk: its
 temporary directory goes when the host ends it, as Linux's `--tmpfs /tmp`
 does. This keeps the Linux design's "no separate plugin data directory".
+
+A GPU view has one more directory, for the life of one launch: its Metal
+shader cache. Metal keeps that cache nowhere but in the per-user cache
+directory dirhelper names, under the main bundle's `CFBundleIdentifier`,
+and with no cache each pipeline compiles cold: 12.6 s to Signalbox's first
+frame, against 3.8 s with one (footplate-qxxb, M4, macOS 26.5.1; uncaged
+cold is the same 3.8 s). So the gpu profile also allows dirhelper, a
+metadata read of each directory above the cache (from `/var`, the link,
+down to `C`), and reads and writes in
+`$(getconf DARWIN_USER_CACHE_DIR)dev.yardr.footplate.view.<id>`. The id is
+the catalog's, and the bundle's `CFBundleIdentifier` (sealed by its
+signature) must name it, so that no view names another's cache. The host
+empties that directory before the launch and again when the view ends, so
+nothing in it outlives the launch. Keeping it between launches (0.7 s to a
+warm first frame) would let a view leave data, shader binaries among them,
+for its next launch; that is decided with the launcher.
 
 The exact list of Mach services and files a Bevy helper needs is not known
 until the proof has run one under `(deny default)` with the denials logged.
@@ -252,9 +268,11 @@ Metal needs no entitlement under App Sandbox or the hardened runtime. Under a
 - `mach-lookup` of `com.apple.MTLCompilerService`.
 - Read access to `/System/Library/Extensions` (the AGX bundles) and
   `/Library/GPUBundles`.
-- Write access to a shader cache. This is pointed at the private temporary
-  directory, so the cache does not persist: each launch compiles its shaders
-  again, and the proof measures what that costs.
+- A per-view, per-launch Metal cache, as described above. The `gpu` profile
+  allows dirhelper, metadata reads of the cache's resolved parent paths and
+  `/var` alias, and file reads and writes under that view's cache directory.
+  Footplate empties it before launch and after the view ends, so it cannot
+  carry shader data into a later launch.
 
 These rules go in the `gpu` profile only. A view without the `gpu`
 permission gets no `iokit-open` at all. The exception is

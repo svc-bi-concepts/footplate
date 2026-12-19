@@ -575,8 +575,8 @@ mod mac {
             check_code(&package.join(BUNDLE), &entry.view.id)?;
             let signed = ms(step);
             let step = Instant::now();
-            let mut view =
-                crate::view_cage::launch(profile, &package).map_err(|why| why.to_string())?;
+            let mut view = crate::view_cage::launch(profile, &package, Some(&entry.view.id))
+                .map_err(|why| why.to_string())?;
             let caged = ms(step);
             let step = Instant::now();
             let mut input = view.child.stdin.take().unwrap();

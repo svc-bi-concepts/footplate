@@ -872,7 +872,15 @@ cage, build Footplate for release and run, with a new output directory,
 on a free loopback port and installs it four ways: expanded once into a
 read-only directory or on each launch, each with the quarantine flag set
 or not. It starts the view twice for each and writes `arms.txt`. It ends
-with the view run uncaged, with its Metal cache moved aside and then warm.
+with the view run uncaged, first cold and then warm. It moves any existing
+per-view cache aside before the caged runs and restores it afterward.
+Under the `gpu` profile, each caged launch gets an empty cache at
+`$(getconf DARWIN_USER_CACHE_DIR)dev.yardr.footplate.view.<id>`. The signed
+bundle id must match the catalog id. Footplate clears this directory before
+launch and after the view ends; the profile allows dirhelper, metadata reads
+of its resolved parent paths and `/var` alias, and file reads and writes in
+the directory. Before each caged arm, the proof seeds stale data into that
+directory and records that the directory is absent after both launches.
 A process started from a terminal app that is a Developer Tool skips the
 exec-time Gatekeeper check (the log says `allowed via dev tool
 environment`). So run it once more as a launchd job, with

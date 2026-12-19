@@ -73,7 +73,15 @@ trap 'exit 1' HUP INT TERM
 cp "$package" "$work/view.fpview"
 key=$(sed -n 2p "$pub")
 cd "$work"
-cache="$(getconf DARWIN_USER_CACHE_DIR)dev.yardr.footplate.view.signalbox/com.apple.metal"
+# Keep the whole per-view cache aside: the cage clears its parent directory,
+# not just Metal's com.apple.metal child.
+cache="$(getconf DARWIN_USER_CACHE_DIR)dev.yardr.footplate.view.signalbox"
+if [ -e "$cache" ] || [ -L "$cache" ]; then
+    mv "$cache" "$work/cache-aside"
+    cache_saved=1
+else
+    cache_cleared=1
+fi
 
 python3 -I -c '
 import http.server, socketserver, sys
@@ -91,10 +99,18 @@ for expand in once each; do
     for quarantine in yes no; do
         store=$(mktemp -d "$work/store-$expand-$quarantine-XXXX")
         echo "== expand $expand, quarantine $quarantine" >>"$out/arms.txt"
+        mkdir -m 700 "$cache"
+        printf 'stale cache data\n' >"$cache/stale"
+        echo "cache seeded with stale data before launch" >>"$out/arms.txt"
         if "$footplate" --view-install --key "$key" --from "$from" --store "$store" \
             --expand "$expand" --quarantine "$quarantine" --request "$request" \
             2>"$out/$expand-$quarantine.err" >>"$out/arms.txt"; then
-            :
+            if [ -e "$cache" ] || [ -L "$cache" ]; then
+                echo "cache remained after launch" >>"$out/arms.txt"
+                failed=1
+            else
+                echo "cache absent after both launches" >>"$out/arms.txt"
+            fi
         else
             echo "failed" >>"$out/arms.txt"
             failed=1
@@ -103,15 +119,9 @@ for expand in once each; do
 done
 [ "$failed" -eq 0 ] || exit 1
 
-# Uncaged, from the last store expanded once. Move the existing private
-# cache aside so the first run is cold; cleanup restores it after both runs.
+# Uncaged, from the last store expanded once. Both runs start cold because
+# the caged launches and the cache preservation above leave no cache here.
 installed=$(ls -d "$work"/store-once-no-*/signalbox-* | head -1)
-if [ -e "$cache" ] || [ -L "$cache" ]; then
-    mv "$cache" "$work/cache-aside"
-    cache_saved=1
-else
-    cache_cleared=1
-fi
 for run in cold warm; do
     python3 -I - "$installed/Render.app/Contents/MacOS/render" "$request" "$run" \
         >>"$out/arms.txt" 2>"$out/uncaged-$run.err" <<'PY'

@@ -32,8 +32,9 @@ impl Profile {
     // Paths are Seatbelt parameters. A quote in a package name can never
     // become part of the program. libSystem opens / at startup. The literal
     // permits that directory alone. Property reads and executable mappings
-    // need explicit denials even with deny default.
-    fn text(self) -> String {
+    // need explicit denials even with deny default. `cache` is the number of
+    // directories above the view's Metal cache (`UP0`..), where it has one.
+    fn text(self, cache: Option<usize>) -> String {
         let mut rules = String::from(
             r#"(version 1)
 (deny default)
@@ -58,9 +59,83 @@ impl Profile {
 (allow mach-lookup (global-name "com.apple.MTLCompilerService"))
 "#,
             );
+            // Metal keeps no shader cache without its per-user cache
+            // directory, which dirhelper names and whose path it must stat
+            // from /var down, and each pipeline then compiles cold: 12.6 s
+            // to the first frame, against 4.0 s with these three rules and
+            // the directory empty (footplate-qxxb, M4, macOS 26.5.1).
+            if let Some(ups) = cache {
+                rules.push_str(
+                    r#"(allow mach-lookup (global-name "com.apple.bsd.dirhelper"))
+(allow file-read* file-write* (subpath (param "CACHE")))
+"#,
+                );
+                if ups > 0 {
+                    let names: Vec<String> = (0..ups)
+                        .map(|i| format!(r#"(literal (param "UP{i}"))"#))
+                        .collect();
+                    rules.push_str(&format!("(allow file-read-metadata {})\n", names.join(" ")));
+                }
+            }
         }
         rules
     }
+}
+
+/// The bundle id a view's Info.plist must name, and so the name of its
+/// Metal cache directory: Metal names that directory by the bundle id.
+fn cache_name(id: &str) -> String {
+    format!("dev.yardr.footplate.view.{id}")
+}
+
+/// Pins the bundle id a view's Info.plist names to the view's own id, so
+/// that no view can name another's cache. The id is a catalog id's shape.
+fn pin(id: &str, bundle: &str) -> Result<String, &'static str> {
+    let shaped = (1..=48).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !shaped || bundle != cache_name(id) {
+        return Err("The view's bundle names another view.");
+    }
+    Ok(bundle.to_owned())
+}
+
+// The cache stands in the per-user cache directory, under its own name,
+// and holds neither home nor the view's other paths.
+fn check_cache(root: &Path, cache: &Path, others: &[&Path]) -> Result<(), &'static str> {
+    let named = cache
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(&cache_name("")) && name != cache_name(""));
+    if cache.parent() != Some(root) || !named {
+        return Err("The view's cache must be its own, in the system cache directory.");
+    }
+    if others
+        .iter()
+        .any(|other| other.starts_with(cache) || cache.starts_with(other))
+    {
+        return Err("The view's cache overlaps another of its directories.");
+    }
+    Ok(())
+}
+
+/// What the view must stat to reach its cache: each directory above the
+/// resolved cache but /, and each link on the way as the system names it
+/// (/var, a link to /private/var), in that order and once each.
+fn lookups(cache: &Path, links: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = cache
+        .ancestors()
+        .skip(1)
+        .filter(|up| up.parent().is_some())
+        .map(Path::to_path_buf)
+        .collect();
+    for link in links {
+        if !paths.contains(link) {
+            paths.push(link.clone());
+        }
+    }
+    paths
 }
 
 // All paths have been resolved, including /var's link to /private/var.
@@ -116,7 +191,11 @@ mod mac {
     use std::ffi::{CStr, CString, OsStr};
     use std::io::{self, Write};
     use std::os::fd::{AsRawFd, RawFd};
-    use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+    use std::os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, PermissionsExt},
+        process::CommandExt,
+    };
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::ptr;
@@ -168,19 +247,89 @@ mod mac {
         }
     }
 
-    fn temp() -> Result<PathBuf> {
+    // The per-user directory confstr names, as the system names it (on
+    // /var, a link): the temporary one or the cache.
+    fn user_dir(name: libc::c_int) -> Result<PathBuf> {
         let mut buf = [0u8; libc::PATH_MAX as usize];
-        let len = unsafe {
-            libc::confstr(
-                libc::_CS_DARWIN_USER_TEMP_DIR,
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-            )
-        };
+        let len = unsafe { libc::confstr(name, buf.as_mut_ptr().cast(), buf.len()) };
         if len < 2 || len > buf.len() {
-            return Err("Could not find the system temporary directory.".into());
+            return Err("Could not find the system's directories for you.".into());
         }
-        Ok(Path::new(OsStr::from_bytes(&buf[..len - 1])).canonicalize()?)
+        Ok(PathBuf::from(OsStr::from_bytes(&buf[..len - 1])))
+    }
+
+    fn temp() -> Result<PathBuf> {
+        Ok(user_dir(libc::_CS_DARWIN_USER_TEMP_DIR)?.canonicalize()?)
+    }
+
+    // The cache root resolved, and the links on the way to it.
+    fn cache_root() -> Result<(PathBuf, Vec<PathBuf>)> {
+        let named = user_dir(libc::_CS_DARWIN_USER_CACHE_DIR)?;
+        let links = named
+            .ancestors()
+            .filter(|up| std::fs::symlink_metadata(up).is_ok_and(|m| m.file_type().is_symlink()))
+            .map(Path::to_path_buf)
+            .collect();
+        Ok((named.canonicalize()?, links))
+    }
+
+    // Metal names its cache by the main bundle's CFBundleIdentifier, read
+    // here as NSBundle reads it. The plist is sealed by the bundle's
+    // signature, which view_install checks before a launch.
+    fn bundle_id(package: &Path) -> Result<String> {
+        use objc2_foundation::{NSBundle, NSString};
+        let bundle = package.join(BUNDLE);
+        let bundle = NSString::from_str(bundle.to_str().ok_or("Invalid view path.")?);
+        let id = NSBundle::bundleWithPath(&bundle)
+            .and_then(|bundle| bundle.bundleIdentifier())
+            .ok_or("The view's bundle names no identifier.")?;
+        Ok(id.to_string())
+    }
+
+    // Removes what stands at `dir`, never following a link there. A view
+    // can make its cache directories read-only, so make each real directory
+    // traversable and removable before descending into it.
+    fn empty(dir: &Path) -> io::Result<()> {
+        let metadata = match std::fs::symlink_metadata(dir) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if metadata.file_type().is_dir() {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            for entry in std::fs::read_dir(dir)? {
+                empty(&entry?.path())?;
+            }
+            std::fs::remove_dir(dir)
+        } else {
+            std::fs::remove_file(dir)
+        }
+    }
+
+    /// A GPU view's Metal cache, made empty for one launch and emptied
+    /// again when the view ends, so that nothing of it outlives the view.
+    pub(crate) struct Cache {
+        dir: PathBuf,
+    }
+
+    impl Cache {
+        fn new(package: &Path, id: &str) -> Result<Self> {
+            let name = pin(id, &bundle_id(package)?)?;
+            let (root, _) = cache_root()?;
+            let dir = root.join(name);
+            empty(&dir)?;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .map_err(|why| format!("Could not make the view's cache: {why}"))?;
+            Ok(Self { dir })
+        }
+    }
+
+    impl Drop for Cache {
+        fn drop(&mut self) {
+            let _ = empty(&self.dir);
+        }
     }
 
     fn checker() -> Result<Check> {
@@ -212,10 +361,11 @@ mod mac {
     pub(crate) struct View {
         pub(crate) child: Child,
         _scratch: tempfile::TempDir,
+        _cache: Option<Cache>,
     }
 
     // A failed check, a broken pipe and the normal end of a view all
-    // reap the child before releasing the directory it could write to.
+    // reap the child before releasing the directories it could write to.
     impl Drop for View {
         fn drop(&mut self) {
             let _ = self.child.kill();
@@ -223,8 +373,11 @@ mod mac {
         }
     }
 
-    pub(crate) fn launch(name: &str, package: &Path) -> Result<View> {
-        Profile::parse(name)?;
+    /// Starts the view in `package` caged. A GPU view with its catalog
+    /// `id` gets its Metal cache, under the bundle id that id pins; without
+    /// an id (the cage proof's packages, which name none) it gets none.
+    pub(crate) fn launch(name: &str, package: &Path, id: Option<&str>) -> Result<View> {
+        let profile = Profile::parse(name)?;
         let check = checker()?;
         let home = home()?;
         let temp = temp()?;
@@ -239,13 +392,21 @@ mod mac {
         if render.canonicalize()? != render || !render.is_file() {
             return Err("The view needs its own render executable.".into());
         }
+        let cache = match (profile, id) {
+            (Profile::Gpu, Some(id)) => Some(Cache::new(&package, id)?),
+            _ => None,
+        };
 
         let (mut reader, writer) = io::pipe()?;
         let fd = writer.as_raw_fd();
         let mut command = Command::new(env::current_exe()?);
         command
             .args(["--view-cage", name, "--package"])
-            .arg(&package)
+            .arg(&package);
+        if let Some(cache) = &cache {
+            command.arg("--cache").arg(&cache.dir);
+        }
+        command
             .arg("--")
             .arg(render)
             .env_clear()
@@ -269,6 +430,7 @@ mod mac {
         let mut view = View {
             child: command.spawn()?,
             _scratch: scratch,
+            _cache: cache,
         };
         drop(writer);
         let mut poll = libc::pollfd {
@@ -290,6 +452,7 @@ mod mac {
     }
 
     const RENDER: &str = "Render.app/Contents/MacOS/render";
+    const BUNDLE: &str = "Render.app";
     const STATUS: &str = "FOOTPLATE_CAGE_STATUS";
 
     // The descriptor limit can be lowered after opening a file. Inspect
@@ -326,8 +489,12 @@ mod mac {
         if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(io::Error::last_os_error().into());
         }
-        let [name, flag, package, dash, render] = args else {
-            return Err("Expected a profile, package and executable.".into());
+        let (name, flag, package, cache, dash, render) = match args {
+            [name, flag, package, dash, render] => (name, flag, package, None, dash, render),
+            [name, flag, package, word, cache, dash, render] if word == "--cache" => {
+                (name, flag, package, Some(cache), dash, render)
+            }
+            _ => return Err("Expected a profile, package and executable.".into()),
         };
         let profile = Profile::parse(name)?;
         let package = Path::new(package).canonicalize()?;
@@ -338,19 +505,39 @@ mod mac {
         let scratch = PathBuf::from(env::var("HOME")?).canonicalize()?;
         let person = home()?.canonicalize()?;
         check_paths(&person, &temp()?, &scratch, &package)?;
-        let package = path(&package)?;
-        let render = path(&render)?;
-        let scratch = path(&scratch)?;
-        let params = [
-            c"PACKAGE".as_ptr(),
-            package.as_ptr(),
-            c"RENDER".as_ptr(),
-            render.as_ptr(),
-            c"SCRATCH".as_ptr(),
-            scratch.as_ptr(),
-            ptr::null(),
+        // The host made the cache. It must be a directory, not a link, in
+        // the cache root, and only a GPU view's.
+        let mut named = vec![
+            (c"PACKAGE".to_owned(), path(&package)?),
+            (c"RENDER".to_owned(), path(&render)?),
+            (c"SCRATCH".to_owned(), path(&scratch)?),
         ];
-        let rules = CString::new(profile.text())?;
+        let mut ups = None;
+        if let Some(cache) = cache {
+            let cache = Path::new(cache);
+            let (root, links) = cache_root()?;
+            if profile != Profile::Gpu
+                || !std::fs::symlink_metadata(cache).is_ok_and(|m| m.is_dir())
+                || cache.canonicalize()? != cache
+            {
+                return Err("The view's cache must be a GPU view's own directory.".into());
+            }
+            check_cache(&root, cache, &[&person, &scratch, &package])?;
+            let up = lookups(cache, &links);
+            ups = Some(up.len());
+            named.push((c"CACHE".to_owned(), path(cache)?));
+            for (i, dir) in up.iter().enumerate() {
+                named.push((CString::new(format!("UP{i}"))?, path(dir)?));
+            }
+        }
+        let scratch = path(&scratch)?;
+        let render = path(&render)?;
+        let mut params: Vec<*const i8> = named
+            .iter()
+            .flat_map(|(key, value)| [key.as_ptr(), value.as_ptr()])
+            .collect();
+        params.push(ptr::null());
+        let rules = CString::new(profile.text(ups))?;
         let init = unsafe {
             std::mem::transmute::<*mut libc::c_void, Init>(symbol(c"sandbox_init_with_parameters")?)
         };
@@ -382,7 +569,7 @@ mod mac {
         if flag != "--package" {
             return Err("Expected --package DIR.".into());
         }
-        let mut view = launch(name, Path::new(package))?;
+        let mut view = launch(name, Path::new(package), None)?;
         let mut line = String::new();
         io::stdin().read_line(&mut line)?;
         view.child
@@ -455,6 +642,28 @@ mod mac {
             "The view did not start in a sandbox."
         );
     }
+
+    #[test]
+    fn cache_emptying_removes_read_only_tree_without_following_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let parent = tempfile::tempdir().unwrap();
+        let cache = parent.path().join("cache");
+        let metal = cache.join("com.apple.metal");
+        std::fs::create_dir_all(&metal).unwrap();
+        std::fs::write(metal.join("shader.bin"), b"shader").unwrap();
+
+        let outside = parent.path().join("outside");
+        std::fs::write(&outside, b"keep").unwrap();
+        symlink(&outside, metal.join("outside-link")).unwrap();
+        std::fs::set_permissions(&metal, std::fs::Permissions::from_mode(0o400)).unwrap();
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        empty(&cache).unwrap();
+
+        assert!(!cache.exists());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+    }
 }
 
 #[cfg(test)]
@@ -464,12 +673,33 @@ mod tests {
     #[test]
     fn only_metal_gets_the_gpu() {
         assert!(Profile::parse("auto").is_err());
-        for name in ["cpu", "gpu"] {
-            let rules = Profile::parse(name).unwrap().text();
+        for (name, cache) in [
+            ("cpu", None),
+            ("cpu", Some(2)),
+            ("gpu", None),
+            ("gpu", Some(2)),
+        ] {
+            let rules = Profile::parse(name).unwrap().text(cache);
             assert!(rules.starts_with("(version 1)\n(deny default)"));
             assert!(rules.contains(r#"(allow process-exec (literal (param "RENDER")))"#));
-            assert_eq!(rules.matches("file-write").count(), 1);
+            // A GPU view with a cache writes there as well, and stats only
+            // the directories above it: never all file-read-metadata.
+            let cached = name == "gpu" && cache.is_some();
+            assert_eq!(rules.matches("file-write").count(), 1 + cached as usize);
             assert!(rules.contains(r#"file-write* (subpath (param "SCRATCH"))"#));
+            assert_eq!(
+                rules.contains(r#"(allow file-read* file-write* (subpath (param "CACHE")))"#),
+                cached
+            );
+            assert_eq!(rules.contains("com.apple.bsd.dirhelper"), cached);
+            assert_eq!(
+                rules.contains(
+                    r#"(allow file-read-metadata (literal (param "UP0")) (literal (param "UP1")))"#
+                ),
+                cached
+            );
+            assert!(!rules.contains("UP2"));
+            assert_eq!(rules.matches("file-read-metadata").count(), cached as usize);
             for forbidden in [
                 "network",
                 "process-fork",
@@ -505,6 +735,57 @@ mod tests {
         ] {
             assert!(check_paths(home, temp, bad, &package).is_err());
         }
+    }
+
+    #[test]
+    fn a_cache_is_the_view_s_own_and_named_by_its_id() {
+        assert_eq!(
+            pin("signalbox", "dev.yardr.footplate.view.signalbox").unwrap(),
+            "dev.yardr.footplate.view.signalbox"
+        );
+        for (id, bundle) in [
+            ("signalbox", "dev.yardr.footplate.view.other"),
+            ("signalbox", "com.apple.Safari"),
+            ("", "dev.yardr.footplate.view."),
+            ("../x", "dev.yardr.footplate.view.../x"),
+            ("a.b", "dev.yardr.footplate.view.a.b"),
+            ("Box", "dev.yardr.footplate.view.Box"),
+        ] {
+            assert!(pin(id, bundle).is_err(), "{id} {bundle}");
+        }
+
+        let root = Path::new("/private/var/folders/xy/z/C");
+        let cache = root.join("dev.yardr.footplate.view.signalbox");
+        let home = Path::new("/Users/me");
+        assert!(check_cache(root, &cache, &[home]).is_ok());
+        for bad in [
+            root.to_path_buf(),
+            root.join("dev.yardr.footplate.view."),
+            root.join("com.apple.metal"),
+            root.join("x/dev.yardr.footplate.view.signalbox"),
+            Path::new("/Users/me/dev.yardr.footplate.view.signalbox").to_path_buf(),
+        ] {
+            assert!(check_cache(root, &bad, &[home]).is_err(), "{bad:?}");
+        }
+        assert!(check_cache(root, &cache, &[&cache.join("scratch")]).is_err());
+        assert!(check_cache(root, &cache, &[root]).is_err());
+
+        // (r) of footplate-qxxb: /var, /private, down to C, and no more.
+        let ups = lookups(&cache, &[Path::new("/var").to_path_buf()]);
+        let want: Vec<&Path> = [
+            "/private/var/folders/xy/z/C",
+            "/private/var/folders/xy/z",
+            "/private/var/folders/xy",
+            "/private/var/folders",
+            "/private/var",
+            "/private",
+            "/var",
+        ]
+        .into_iter()
+        .map(Path::new)
+        .collect();
+        assert_eq!(ups, want);
+        assert_eq!(lookups(&cache, &[root.to_path_buf()]).len(), 6);
     }
 
     #[test]
