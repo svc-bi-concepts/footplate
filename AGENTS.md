@@ -1278,6 +1278,15 @@ Platform surface:
   The host waits for the status pipe and checks the child's sandbox before
   giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
   with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
+- `src/view_install.rs` is the Mac Lines view install proof (footplate-g4cn).
+  `--view-install` runs the reference install path: the signed catalog, the
+  `FPLVIEW1` envelope and the checksum. It adds the Mac's `compatible` and
+  `safe_name` arms and a `SecStaticCodeCheckValidity` check against the view's
+  code requirement (`requirement`). It expands once, read-only, into a
+  directory of the view's own, or on each launch. It quarantines or not, and
+  starts the view through `view_cage::launch`. It times each step from the
+  download to the first frame read whole. `scripts/proof-view-install-mac.sh`
+  runs its four arms and the Metal cache cold and warm.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
@@ -1474,7 +1483,8 @@ Setup, release and tests:
   `Render.app` and measures a test-key `.fpview`. Between those steps a
   person can run `scripts/sign-view-mac.sh`, which shares
   `scripts/codesign-retry.sh` and `scripts/notarize.sh` with the release.
-  The commands are in `docs/building.md`.
+  The commands are in `docs/building.md`, as is the install proof,
+  `scripts/proof-view-install-mac.sh`.
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
   makes `yard/<bead>` at the base where the depot has none, moves one that
   nobody committed on (its head an ancestor of the base, and not the base) up

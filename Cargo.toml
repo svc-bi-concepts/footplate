@@ -72,6 +72,12 @@ vte = "=0.15.0"
 # and deflate alone: what the usual tools write is stored or deflated, and
 # an entry in another method is a marked row, not an error. flate2 is in
 # the tree already, with its pure-Rust backend, so this adds no C.
+# A Lines view's catalog is signed with minisign and checked against a
+# pinned key before anything of its package is read (view_install.rs, the
+# Mac proof of the reference install path, which uses the same two crates);
+# semver orders a view's versions.
+minisign-verify = "=0.3.2"
+semver = "1"
 zip = { version = "=9.0.3", default-features = false, features = ["deflate-flate2"] }
 # The tray's mark is its PNG decoded and, where white is chosen, turned
 # (tray.rs); on Linux it is scaled to a panel's sizes, and the window's

@@ -435,4 +435,65 @@ esac
 said nobase "Compiling footplate " || fail "a missing YARDR_BASE did not compile footplate"
 ok "a YARDR_BASE naming no commit runs the gate in full and says so"
 
+# The Mac install proof accepts a relative output path even though it changes
+# into its private work directory to serve the package. Its temporary files
+# must go away, and the user's prior Metal cache must return after cold/warm.
+proof="$tmp/proof-install"
+mkdir -p "$proof/bin" "$proof/cache/dev.yardr.footplate.view.signalbox/com.apple.metal"
+proof_cache="$proof/cache/dev.yardr.footplate.view.signalbox/com.apple.metal"
+printf 'old cache\n' > "$proof_cache/original"
+printf 'package\n' > "$proof/view.fpview"
+printf 'public key\nZmFrZQ==\n' > "$proof/test.pub"
+printf '{"api":"lines-v1"}\n' > "$proof/request.json"
+cat > "$proof/bin/getconf" <<'EOF'
+#!/bin/sh
+[ "$1" = DARWIN_USER_CACHE_DIR ] || exit 1
+printf '%s/\n' "$PROOF_TEST_CACHE_ROOT"
+EOF
+cat > "$proof/bin/footplate" <<'EOF'
+#!/bin/sh
+store=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --store) store=$2; shift 2 ;;
+        *) shift ;;
+    esac
+done
+render="$store/signalbox-0.1.0/Render.app/Contents/MacOS/render"
+mkdir -p "$(dirname "$render")"
+cat > "$render" <<'RENDER'
+#!/usr/bin/env python3
+import json
+import os
+import struct
+import sys
+head = json.dumps({"size": [1, 1]}).encode()
+sys.stdout.buffer.write(struct.pack("<I", len(head)) + head + bytes(4))
+sys.stdout.flush()
+os.makedirs(os.environ["PROOF_TEST_CACHE"], exist_ok=True)
+with open(os.path.join(os.environ["PROOF_TEST_CACHE"], "generated"), "w") as cache:
+    cache.write("generated cache\n")
+RENDER
+chmod +x "$render"
+printf 'simulated install and frame\n'
+EOF
+chmod +x "$proof/bin/getconf" "$proof/bin/footplate"
+(
+    cd "$proof"
+    PATH="$proof/bin:$PATH" TMPDIR="$proof" \
+        PROOF_TEST_CACHE_ROOT="$proof/cache" PROOF_TEST_CACHE="$proof_cache" \
+        "$root/scripts/proof-view-install-mac.sh" \
+        bin/footplate view.fpview test.pub request.json proof-results
+)
+[ -f "$proof/proof-results/arms.txt" ] || fail "a relative proof output path was lost after cd"
+grep -q -F 'simulated install and frame' "$proof/proof-results/arms.txt" \
+    || fail "the proof script recorded no arm output"
+grep -q -F 'uncaged cold: request to first frame 1x1' "$proof/proof-results/arms.txt" \
+    || fail "the proof script did not measure an uncaged first frame"
+[ -f "$proof_cache/original" ] || fail "the proof script did not restore the Metal cache"
+[ ! -e "$proof_cache/generated" ] || fail "the proof script left its benchmark cache behind"
+left=$(find "$proof" -mindepth 1 -maxdepth 1 -name 'tmp.*' -print -quit)
+[ -z "$left" ] || fail "the proof script left its temporary work directory: $left"
+ok "the Mac install proof keeps relative output, restores Metal cache and removes temporary files"
+
 echo "test-gate.sh: pass ($n cases)"

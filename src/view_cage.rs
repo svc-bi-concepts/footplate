@@ -10,6 +10,9 @@ fn launcher_failed(reader: &mut impl std::io::Read) -> std::io::Result<bool> {
 
 #[cfg(target_os = "macos")]
 pub use mac::dispatch;
+// The install proof (view_install.rs) starts its view through this cage.
+#[cfg(target_os = "macos")]
+pub(crate) use mac::launch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Profile {
@@ -206,8 +209,8 @@ mod mac {
         Ok(checks.verify()?)
     }
 
-    struct View {
-        child: Child,
+    pub(crate) struct View {
+        pub(crate) child: Child,
         _scratch: tempfile::TempDir,
     }
 
@@ -220,7 +223,7 @@ mod mac {
         }
     }
 
-    fn launch(name: &str, package: &Path) -> Result<View> {
+    pub(crate) fn launch(name: &str, package: &Path) -> Result<View> {
         Profile::parse(name)?;
         let check = checker()?;
         let home = home()?;

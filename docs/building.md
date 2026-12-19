@@ -861,6 +861,25 @@ worktree is removed when its bead lands: under the yard's
 beside it (`mkdir -p <that directory>/src && git archive <commit> scripts |
 tar -x -C <that directory>/src`) and run from there.
 
+To time a signed package from its download to its first frame under the
+cage, build Footplate for release and run, with a new output directory,
+
+    scripts/proof-view-install-mac.sh target/release/footplate \
+      dist/arm-signed/signalbox-0.1.0-macos-aarch64.fpview \
+      dist/arm-signed/test.pub request.json dist/install-proof
+
+`request.json` is one lines-v1 request line. The script serves the package
+on a free loopback port and installs it four ways: expanded once into a
+read-only directory or on each launch, each with the quarantine flag set
+or not. It starts the view twice for each and writes `arms.txt`. It ends
+with the view run uncaged, with its Metal cache moved aside and then warm.
+A process started from a terminal app that is a Developer Tool skips the
+exec-time Gatekeeper check (the log says `allowed via dev tool
+environment`). So run it once more as a launchd job, with
+`launchctl submit -l <label> -- <a script that runs it once and then
+launchctl remove <label>>`, since a submitted job is started again when
+it exits.
+
 ### The page check (Linux)
 
 On Linux a kept page is painted by the system's WPE WebKit on a thread of

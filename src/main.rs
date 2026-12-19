@@ -74,6 +74,8 @@ mod tray;
 mod unlock;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
+#[cfg(any(target_os = "macos", test))]
+mod view_install;
 // The voice session: its rules, its hand-written socket and its thread,
 // tested on any system. The window's button plugs into it next (the devices
 // are audio's), so until it lands only its tests reach the session's handle.
@@ -181,6 +183,8 @@ fn main() {
     // The view trampoline must run before any thread starts.
     #[cfg(target_os = "macos")]
     view_cage::dispatch();
+    #[cfg(target_os = "macos")]
+    view_install::dispatch();
     // Before the environment is read or anything is drawn. The console is
     // attached first, since a line said before it would go nowhere.
     if asks_version(std::env::args_os().skip(1)) {
