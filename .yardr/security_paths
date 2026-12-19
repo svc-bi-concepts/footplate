@@ -39,6 +39,9 @@ build.rs
 scripts/release*
 scripts/bundle-mac.sh
 scripts/codesign-retry.sh
+scripts/notarize.sh
+scripts/sign-view-mac.sh
+scripts/proof-view-mac.py
 packaging/**
 .github/workflows/**
 # The page cage: the web views, the proof and what it counts with. Of

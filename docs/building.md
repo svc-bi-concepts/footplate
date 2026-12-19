@@ -810,6 +810,51 @@ The temporary PNG is removed after attachment; evidence is never left in
 /tmp. The yard's /private/tmp was emptied on 13 Oct, cause unknown — the
 note's file is the record.
 
+### Measuring a Mac Lines view
+
+This proof needs a Signalbox checkout with the `signalbox-view` binary
+target, Python 3 and minisign. Set `signalbox` to the checkout's path.
+Use fresh directories for each bundle and package. The build leaves the
+checkout alone and optimizes for size on both architectures.
+
+    build=$PWD/dist/view-build
+    CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+      cargo build --locked --release --manifest-path "$signalbox/Cargo.toml" \
+      -p yard_view --bin signalbox-view --target-dir "$build" \
+      --target aarch64-apple-darwin --target x86_64-apple-darwin
+    arm=$build/aarch64-apple-darwin/release/signalbox-view
+    view=$signalbox/crates/yard_view
+    scripts/proof-view-mac.py bundle "$view" "$arm" dist/arm
+    scripts/sign-view-mac.sh --dry-run dist/arm/Render.app
+    scripts/proof-view-mac.py pack dist/arm dist/arm-unsigned
+
+Only Apple silicon is for the preview. For the size comparison alone,
+combine both slices and pack a second copy with the same assets.
+
+    lipo -create "$arm" "$build/x86_64-apple-darwin/release/signalbox-view" -output "$build/universal"
+    scripts/proof-view-mac.py bundle "$view" "$build/universal" dist/universal
+    scripts/proof-view-mac.py pack dist/universal dist/universal-unsigned
+
+The renderer reads `assets` under `BEVY_ASSET_ROOT`. Set that variable to
+the unpacked app's absolute `Contents/Resources` path when running it.
+The assets are inside the bundle so the signature seals them.
+
+The signing step is separate from a Footplate release. After reviewing the
+bundle, the person with the Developer ID Application identity and notary
+profile sets both `FOOTPLATE_RELEASE_SIGN_IDENTITY` and
+`FOOTPLATE_RELEASE_NOTARY_PROFILE` as for a release and runs
+
+    scripts/sign-view-mac.sh dist/arm/Render.app
+    scripts/proof-view-mac.py pack dist/arm dist/arm-signed
+
+The script signs in place with the hardened runtime, a secure timestamp
+and no entitlements. It submits a temporary zip to Apple, staples the ticket
+to the app and checks it with `xcrun stapler validate` and
+`spctl -a -t exec -vv`. Pack again after stapling to include the ticket.
+Each pack signs its one-entry catalog with a fresh test key and discards
+the secret key. It keeps `test.pub` and reports the whole `.fpview` size
+even over the 25 MiB limit. These packages are for local tests only.
+
 ### The page check (Linux)
 
 On Linux a kept page is painted by the system's WPE WebKit on a thread of

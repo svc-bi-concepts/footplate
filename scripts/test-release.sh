@@ -53,6 +53,7 @@ make_checkout() {
     cp "$script" "$1/scripts/release.sh"
     cp "$lib" "$1/scripts/linux-container.sh"
     cp "$retry" "$1/scripts/codesign-retry.sh"
+    cp "$script_dir/notarize.sh" "$1/scripts/"
     cp "$bundle" "$1/scripts/bundle-mac.sh"
     chmod +x "$1/scripts/release.sh" "$1/scripts/bundle-mac.sh"
     printf '[package]\nname = "footplate"\nversion = "%s"\n' "$2" > "$1/Cargo.toml"
@@ -514,11 +515,12 @@ case "$1 $2" in
                 ;;
             *)
                 kind=zip
-                tar -tf "$3" | grep -q -x 'Footplate.app/Contents/_CodeSignature/CodeResources' || {
+                app=${STANDIN_APP:-Footplate.app}
+                tar -tf "$3" | grep -F -q -x "$app/Contents/_CodeSignature/CodeResources" || {
                     echo "the submission is not of a signed app" >&2
                     exit 1
                 }
-                if tar -tf "$3" | grep -q -x 'Footplate.app/Contents/CodeResources'; then
+                if tar -tf "$3" | grep -F -q -x "$app/Contents/CodeResources"; then
                     echo "the submission holds a ticket already" >&2
                     exit 1
                 fi
@@ -544,7 +546,15 @@ case "$1 $2" in
         fi
         echo "The staple and validate action worked!"
         ;;
+    "stapler validate")
+        [ -f "$3/Contents/CodeResources" ] || exit 1
+        ;;
 esac
+EOF
+cat >"$bin/spctl" <<'EOF'
+#!/bin/sh
+echo "spctl $*" >>"$CALLS"
+[ -f "$5/Contents/CodeResources" ]
 EOF
 chmod +x "$bin"/*
 # The checksums are checked with the tool the release made them with.
@@ -1268,5 +1278,46 @@ entitled_apps 1
 bundle_asks_for_the_microphone
 bundle_icon_sizes
 lack "xcrun"
+
+# A view is signed by hand. Even with both variables set a dry run
+# touches neither the bundle nor Apple's tools.
+name=view
+calls=$tmp/$name.calls
+app="$tmp/a view/Render.app"
+mkdir -p "$app/Contents/MacOS"
+echo plist >"$app/Contents/Info.plist"
+echo binary >"$app/Contents/MacOS/render"
+chmod +x "$app/Contents/MacOS/render"
+view_run() {
+    env PATH="$bin:$PATH" CALLS="$calls" FOOTPLATE_RELEASE_SIGN_IDENTITY="$1" \
+        FOOTPLATE_RELEASE_NOTARY_PROFILE="$2" STANDIN_APP=Render.app \
+        "$script_dir/sign-view-mac.sh" ${3:+"$3"} "$app"
+}
+text=$(view_run "$signer" "$notary" --dry-run) || fail "view dry run failed"
+case "$text" in
+    *"$app"*"notarytool submit"*) ;;
+    *) fail "dry run did not name the app and submission: $text" ;;
+esac
+case "$text" in
+    *"$signer"*|*"$notary"*) fail "dry run repeated signing settings" ;;
+esac
+if view_run "" "" 2>/dev/null || view_run "$signer" "" 2>/dev/null || view_run "" "$notary" 2>/dev/null; then
+    fail "view signing took incomplete settings"
+fi
+ln -s / "$app/Contents/link"
+if view_run "$signer" "$notary" 2>/dev/null; then
+    fail "view signing took a symlink"
+fi
+rm "$app/Contents/link"
+[ ! -s "$calls" ] || fail "unexpected call before signing: $(cat "$calls")"
+view_run "$signer" "$notary" || fail "view signing failed"
+want "codesign --force --options runtime --timestamp --sign $signer $app"
+want "codesign --verify --strict $app"
+lack "--entitlements"
+want "Render.zip --keychain-profile $notary --wait --output-format json"
+want "xcrun stapler validate $app"
+want "spctl -a -t exec -vv $app"
+[ "$(steps)" = "$(printf '%s\n' 'codesign sign' 'codesign verify' ditto 'notarytool submit' 'stapler staple' 'stapler validate')" ] ||
+    fail "view signing order: $(cat "$calls")"
 
 echo "test-release.sh: pass"

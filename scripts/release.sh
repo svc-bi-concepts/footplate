@@ -67,6 +67,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 . ./scripts/linux-container.sh
 . ./scripts/codesign-retry.sh
+. ./scripts/notarize.sh
 
 number=${version#v}
 toml=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
@@ -175,11 +176,6 @@ zip_app() {
     (cd "$1" && ditto -c -k --keepParent --norsrc --noextattr Footplate.app "$2")
 }
 
-# The string field $1 of notarytool's JSON answer $2.
-notary_field() {
-    printf '%s\n' "$2" | sed -n 's/.*"'"$1"'" *: *"\([^"]*\)".*/\1/p' | head -n 1
-}
-
 # The app as the disk image a Mac mounts: the app and a link to /Applications
 # beside it, for the drag that installs it. The image holds what the directory
 # $1 holds, which is the app and nothing else, so the link is made there, once
@@ -247,36 +243,6 @@ assert_no_yardr() {
         exit 1
     fi
     echo "release.sh: $2: lists $count members, none of yardr" >&2
-}
-
-# Has Apple notarize the signed file $2 and staples the ticket to $3, so that
-# it opens without asking Apple. For an app, $2 is its zip and $3 the app, and
-# the zip that ships is made again from it, to hold the ticket; for a disk
-# image both are the image, which is the file that ships. $1 names what is
-# notarized in the messages, as each arch has two submissions.
-notarize() {
-    echo "release.sh: $1: signed; waiting for Apple's notary service (minutes, as a rule)" >&2
-    # json, as the normal format is for reading: the id and the status are
-    # taken from it. A refusal is a status, which notarytool need not exit
-    # non-zero for, and some versions exit non-zero along with a finished
-    # submission: the answer is read either way, so that a refusal still
-    # gets its log.
-    submit_exit=0
-    answer=$(xcrun notarytool submit "$2" --keychain-profile "$profile" --wait --output-format json) || submit_exit=$?
-    status=$(notary_field status "$answer")
-    id=$(notary_field id "$answer")
-    if [ "$submit_exit" -ne 0 ] || [ "$status" != Accepted ]; then
-        echo "release.sh: $1: Apple did not notarize it (status \"$status\", submission $id); its log:" >&2
-        if [ -n "$id" ]; then
-            xcrun notarytool log "$id" --keychain-profile "$profile" >&2 || true
-        else
-            echo "release.sh: $1: notarytool submit failed (exit $submit_exit)" >&2
-            printf '%s\n' "$answer" >&2
-        fi
-        exit 1
-    fi
-    echo "release.sh: $1: notarized (submission $id)" >&2
-    xcrun stapler staple "$3" >&2
 }
 
 # The field $1, a string or a number, of the JSON $2 that gh prints.
@@ -423,7 +389,7 @@ for triple in aarch64-apple-darwin x86_64-apple-darwin; do
         # Apple takes the zip as it stands. The ticket it answers with goes to
         # the app, and the zip is made again from the stapled app, so that
         # the one that ships, and its line in checksums.txt, holds the ticket.
-        notarize "macOS $arch app" "$zip" "$work/mac-$arch/Footplate.app"
+        notarize "macOS $arch app" "$zip" "$work/mac-$arch/Footplate.app" "$profile"
         echo "release.sh: macOS $arch: zipping the stapled app again" >&2
         zip_app "$work/mac-$arch" "$zip"
     fi
@@ -439,7 +405,7 @@ for triple in aarch64-apple-darwin x86_64-apple-darwin; do
         # is of it. The hardened runtime is for code, which an image is not.
         codesign_retry --force --sign "$identity" --timestamp "$dmg" >&2
         codesign --verify --strict "$dmg" >&2
-        notarize "macOS $arch disk image" "$dmg" "$dmg"
+        notarize "macOS $arch disk image" "$dmg" "$dmg" "$profile"
     fi
     # Listed last, as the file that ships, ticket and all.
     assert_no_yardr "$dmg" "macOS $arch disk image"

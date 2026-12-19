@@ -1470,6 +1470,11 @@ Setup, release and tests:
   its tag, bumps `packaging/arch/footplate-bin` to what yardr.dev's
   `latest.json` names and pushes both packages, committing nothing back
   here.
+- Mac Lines view proof: `scripts/proof-view-mac.py` bundles Signalbox as
+  `Render.app` and measures a test-key `.fpview`. Between those steps a
+  person can run `scripts/sign-view-mac.sh`, which shares
+  `scripts/codesign-retry.sh` and `scripts/notarize.sh` with the release.
+  The commands are in `docs/building.md`.
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
   makes `yard/<bead>` at the base where the depot has none, moves one that
   nobody committed on (its head an ancestor of the base, and not the base) up
