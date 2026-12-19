@@ -48,6 +48,9 @@ src/webview.rs
 src/wpe.rs
 src/netns.rs
 src/cage_proof.rs
+src/view_cage.rs
+scripts/view-cage-mac.c
+scripts/test-view-cage-mac.py
 src/cage_proof/**
 src/fixtures/page-cage.html
 src/window/pages.rs

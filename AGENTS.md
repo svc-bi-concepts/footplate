@@ -1273,6 +1273,11 @@ Platform surface:
   functions: `Input`, the `MODIFIER_*` and `BUTTON_*` of `WPEEvent.h`,
   `keysym` (gpui's key name and character to an XKB keysym by `NAMED_KEYS`)
   and `scroll` (gpui's pixels and lines to WPE's deltas).
+- `src/view_cage.rs` is the Mac Lines view proof. Before the window,
+  `--view-proof` starts the host and `--view-cage` its Seatbelt trampoline.
+  The host waits for the status pipe and checks the child's sandbox before
+  giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
+  with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
