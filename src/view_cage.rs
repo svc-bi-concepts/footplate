@@ -373,7 +373,7 @@ mod mac {
     impl View {
         // Normal shutdown reports cleanup errors to the caller. Drop remains
         // the fallback for every early return and still reports a failure.
-        pub(crate) fn finish(&mut self) -> Result<ExitStatus> {
+        pub(crate) fn finish(&mut self) -> io::Result<ExitStatus> {
             let status = self.child.wait()?;
             if let Some(cache) = &mut self._cache {
                 cache.clear()?;
