@@ -1,0 +1,9 @@
+# One Mac Lines view, titled "<view> vX.Y.Z". A person starts the build
+# and signs the catalog. scripts/view-stage builds and verifies. A bad
+# signature asks again, anything else waits for a decision. Nothing ships.
+backlog -> build
+build -> sign on done | decide on failed | decide on question
+sign -> verify on done
+verify -> packed on done | sign on failed | decide on question
+decide -> backlog | build | sign | verify
+packed terminal

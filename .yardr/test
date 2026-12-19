@@ -48,6 +48,7 @@ maybe_skip_uncompiled() {
     [ -e build.rs ] && set -- "$@" build.rs
     n=0
     compiled=
+    view_changed=
     git_failed=
     while IFS= read -r path; do
         [ -n "$path" ] || continue
@@ -57,6 +58,9 @@ maybe_skip_uncompiled() {
             break
         fi
         case "$path" in
+            .yardr/flows/type/view.flow|.yardr/flows/type/view/*|scripts/view-stage|scripts/test-view-stage.sh|scripts/proof-view-mac.py|scripts/sign-view-mac.sh|scripts/codesign-retry.sh|scripts/notarize.sh)
+                view_changed=1
+                ;;
             src/*|assets/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
                 compiled="$path"
                 break
@@ -83,6 +87,10 @@ EOF
     if [ -n "$compiled" ]; then
         echo "test: full run (compiled change since $base: $compiled)"
         return 0
+    fi
+    # A view flow or script can change without touching compiled code.
+    if [ -n "$view_changed" ]; then
+        sh scripts/test-view-stage.sh
     fi
     echo "test: nothing compiled changed since $base ($n files): fmt, clippy, tests and build skipped"
     exit 0
@@ -226,6 +234,7 @@ cargo build --locked
 # so this check does not run the gate's own test recursively inside one.
 if [ -f scripts/test-gate.sh ]; then
     sh scripts/test-gate.sh
+    sh scripts/test-view-stage.sh
 fi
 # The gate passed: clean footplate out of this worktree's target, and leave the
 # dependencies for the next fresh worktree. Each compile of footplate leaves

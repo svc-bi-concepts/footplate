@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run by hand on a freshly built view, before making its .fpview. The
+# Run by view-stage or by hand, before making the view's .fpview. The
 # renderer gets no entitlements. In particular it has no use for Footplate's
 # microphone. --dry-run never consults the keychain or contacts Apple.
 set -eu

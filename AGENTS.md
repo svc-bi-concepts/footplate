@@ -1485,6 +1485,11 @@ Setup, release and tests:
   `scripts/codesign-retry.sh` and `scripts/notarize.sh` with the release.
   The commands are in `docs/building.md`, as is the install proof,
   `scripts/proof-view-install-mac.sh`.
+- Mac view builds: `.yardr/flows/type/view.flow` and `scripts/view-stage`
+  build a named source commit and sign and notarize the app. The packer's
+  `pack --unsigned` leaves the ZIP and catalog for a person to sign. Verify
+  checks the signature and calls `finish` before checking the unpacked app.
+  See `docs/building.md`, "Cutting a view with the yard".
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
   makes `yard/<bead>` at the base where the depot has none, moves one that
   nobody committed on (its head an ancestor of the base, and not the base) up
@@ -1527,8 +1532,9 @@ Setup, release and tests:
 - Tests live in-file (`mod tests`), run with no yard, no network and
   no screen: the client against `src/fake.rs`, the window on gpui's
   test platform. Fixtures live in `src/fixtures/`. Shell tests are
-  `scripts/test-*.sh`, run directly; `scripts/test-gate.sh` is the exception,
-  run by the gate itself. Ignored tests needing the net or a
+  `scripts/test-*.sh`, run directly. The gate itself runs `scripts/test-gate.sh`
+  and `scripts/test-view-stage.sh` on a full run, and the latter also for
+  changes to the view flow or its scripts that skip cargo. Ignored tests needing the net or a
   real yardr say so where they are defined. A test probes no port of its
   machine that it did not open itself: the usual web view and sandbox
   origin are not asked in a test (`rail::reaches`), since the person's own

@@ -42,6 +42,7 @@ scripts/bundle-mac.sh
 scripts/codesign-retry.sh
 scripts/notarize.sh
 scripts/sign-view-mac.sh
+scripts/view-stage
 scripts/proof-view-mac.py
 packaging/**
 .github/workflows/**

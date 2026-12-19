@@ -1,0 +1,189 @@
+#!/bin/sh
+# The view flow's exec group runs scripts/view-stage $YARDR_STAGE.
+# A person approves the source before build and signs the catalog between
+# build and verify. Neither stage publishes anything.
+set -u
+export LC_ALL=C GIT_TERMINAL_PROMPT=0
+MODE=${1:-}
+: "${YARDR_BEAD:?not run by an exec group}"
+Y=${YARDR_BIN:-yardr}
+BEAD=$YARDR_BEAD
+PUBKEY=RWSzUPGBbv7MDqH+nnbNmYdOm20UTkuk7eC5e6XuVtYRwZtaEZRlV/WB
+
+# The person reviews a commit, not the source repository's hooks or
+# fsmonitor: neither may run on the signing Mac.
+src_git() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$repo" "$@"
+}
+
+# A move can stop the runner immediately. Remove the checkout before
+# reporting any outcome, even when cargo or signing failed.
+tmp=
+tree=
+cleanup() {
+  if [ -n "$tree" ]; then
+    src_git worktree remove --force "$tree" || return 1
+    tree=
+  fi
+  if [ -n "$tmp" ]; then
+    rm -rf "${tmp:?}" || return 1
+    tmp=
+  fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# As in release-stage, ask prime before moving. Hold if the flow has
+# changed under us or the move could not be made.
+has_outcome() {
+  "$Y" prime --bead "$BEAD" --json |
+    sed -n '/^  "next": {/,/^  }/p' |
+    sed -n '/^    "outcomes": \[/,/^    \]/p' |
+    grep -q "^        \"name\": \"$1\""
+}
+hold() {
+  echo "== hold $BEAD: $1"
+  "$Y" bead note "$BEAD" "$MODE: $1"
+  "$Y" bead hold "$BEAD"
+  exit 0
+}
+done_with() {
+  outcome=$1
+  note=$2
+  cleanup || hold "Could not clean up $tmp. $note"
+  echo "== $BEAD $outcome: $note"
+  if has_outcome "$outcome"; then
+    set -- bead "done" "$BEAD"
+    if [ "$outcome" != "done" ]; then set -- "$@" --outcome "$outcome"; fi
+    printf '%s\n' "$MODE: $note" | "$Y" "$@" --note - && exit 0
+  fi
+  hold "$note"
+}
+fail() {
+  message=$2
+  if [ -n "${3:-}" ]; then
+    # Keep Apple's refusal and submission log, without copying the group's
+    # identity or profile into the bead if a tool prints either.
+    reason=$(printf '%s\n' "$3" | python3 -I -c '
+import os, sys
+text = sys.stdin.read()
+for key in ("FOOTPLATE_RELEASE_SIGN_IDENTITY", "FOOTPLATE_RELEASE_NOTARY_PROFILE"):
+    if os.environ.get(key):
+        text = text.replace(os.environ[key], "[redacted]")
+print(text)')
+    message="$message
+$reason"
+  fi
+  done_with "$1" "$message"
+}
+
+case "$MODE" in
+build | verify) ;;
+*) hold "Run scripts/view-stage \$YARDR_STAGE at build or verify." ;;
+esac
+command -v jq >/dev/null 2>&1 || fail question "The view group needs jq on PATH."
+show=$("$Y" bead show "$BEAD" --json) || fail question "Could not read the bead."
+# Only a single, safe directory name may reach the signing commands.
+title=$(printf '%s' "$show" | jq -er '.title | select(test("\\A[a-z0-9-]{1,48} v[0-9]+\\.[0-9]+\\.[0-9]+\\z"))') ||
+  fail question 'Title the bead "<view> v<major>.<minor>.<patch>".'
+id=${title% *}
+version=${title##* v}
+source_line=$(printf '%s' "$show" | jq -er '.body | split("\n")[0] |
+  select(test("\\Asource: /[^[:cntrl:]]+ [0-9a-f]{7,64}\\z"))') ||
+  fail question 'Start the body with "source: <absolute git directory> <commit hash>".'
+repo=${source_line#source: }
+repo=${repo% *}
+rev=${source_line##* }
+out=$HOME/.yardr/artifacts/views/$id-$version
+name=$id-$version-macos-aarch64
+cd "${YARDR_DEPOT_PATH:-.}" || fail question "Could not enter the Footplate depot."
+proof=scripts/proof-view-mac.py
+
+build() {
+  if [ -e "$out" ] || [ -L "$out" ]; then
+    fail question "Move $out aside before rebuilding, or return to sign for the existing build."
+  fi
+  commit=$(src_git rev-parse --verify "$rev^{commit}" 2>/dev/null) ||
+    fail question "Cannot find commit $rev in $repo."
+  case "$commit" in
+    "$rev"*) ;;
+    *) fail question "Use the commit hash itself in the source line." ;;
+  esac
+  tmp=$(mktemp -d) || fail failed "Could not make a build directory."
+  src_git worktree add --detach "$tmp/source" "$commit" ||
+    fail failed "Could not check out $commit in a detached worktree."
+  tree=$tmp/source
+  view=$tree/crates/yard_view
+  jq -e --arg id "$id" --arg v "$version" '.id == $id and .version == $v' "$view/view.json" >/dev/null ||
+    fail question "The view.json at $commit does not name $title."
+  target=aarch64-apple-darwin
+  if ! (
+    cd "$tree" || exit 1
+    unset FOOTPLATE_RELEASE_SIGN_IDENTITY FOOTPLATE_RELEASE_NOTARY_PROFILE
+    CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+      "$Y" compute -- cargo build --locked --release -p yard_view --bin "$id-view" \
+      --target-dir "$tmp/target" --target "$target"
+  ) >"$tmp/build.log" 2>&1; then
+    fail failed "Building $title at $commit failed." "$(tail -n 30 "$tmp/build.log")"
+  fi
+  answer=$("$proof" bundle "$view" "$tmp/target/$target/release/$id-view" "$tmp/bundle" 2>&1) ||
+    fail failed "Could not bundle $title." "$answer"
+  src_git worktree remove --force "$tree" || fail failed "Could not remove $tree."
+  tree=
+  answer=$(scripts/sign-view-mac.sh "$tmp/bundle/Render.app" 2>&1) ||
+    fail failed "Signing or notarizing $title failed." "$answer"
+  answer=$("$proof" pack --unsigned "$tmp/bundle" "$tmp/packed" 2>&1) ||
+    fail failed "Could not pack $title." "$answer"
+  # Bind this directory to this bead across the manual step. A changed
+  # title or source must not pick up a different build of the same view.
+  if [ -f "$tmp/packed/$name.zip" ] &&
+    printf '%s\n' "$BEAD" "$source_line" >"$tmp/packed/build" &&
+    mkdir -p "${out%/*}" && mkdir "$out"; then
+    mv "$tmp/packed/"* "$out/" || fail failed "Could not save the build in $out."
+  else
+    fail failed "Could not put $title in $out."
+  fi
+  dir="\$HOME/.yardr/artifacts/views/$id-$version"
+  done_with "done" "$title built from $commit. Render.app is signed, notarized and stapled.
+Check the entry and compare the ZIP's size and SHA-256 with it before signing. Run on the signing Mac:
+
+cat \"$dir/catalog.json\"
+wc -c < \"$dir/$name.zip\"
+shasum -a 256 \"$dir/$name.zip\"
+minisign -S -s ~/.minisign/yardr-release.key -m \"$dir/catalog.json\"
+minisign -V -P $PUBKEY -m \"$dir/catalog.json\"
+
+Choose Done once the signature checks out."
+}
+
+verify() {
+  printf '%s\n' "$BEAD" "$source_line" | cmp -s - "$out/build" ||
+    fail question "No matching build of $title for this bead and source in $out."
+  command -v minisign >/dev/null 2>&1 || fail question "The view group needs minisign on PATH."
+  tmp=$(mktemp -d "$out/.verify.XXXXXX") || fail question "Could not make a verification directory."
+  cp "$out/catalog.json" "$tmp/" || fail question "Missing catalog for $title."
+  [ -f "$out/catalog.json.minisig" ] ||
+    fail failed "Missing catalog signature. Run the commands in the build note and choose Done again."
+  cp "$out/catalog.json.minisig" "$tmp/" || fail question "Could not read the catalog signature."
+  answer=$(minisign -V -P "$PUBKEY" -m "$tmp/catalog.json" 2>&1) ||
+    fail failed "Bad catalog signature for $title. Sign again." "$answer"
+  report=$("$proof" finish "$out/$name.zip" "$tmp" 2>&1) ||
+    fail question "Could not assemble $title." "$report"
+  app=$tmp/Render.app
+  answer=$(xcrun stapler validate "$app" 2>&1) ||
+    fail question "The unpacked Render.app failed stapler validate." "$answer"
+  answer=$(spctl -a -t exec -vv "$app" 2>&1) ||
+    fail question "Gatekeeper refused the unpacked Render.app." "$answer"
+  printf '%s\n' "$answer" | grep -Fxq 'source=Notarized Developer ID' ||
+    fail question "Gatekeeper did not name Notarized Developer ID." "$answer"
+  package=$out/$name.fpview
+  mv "$tmp/$name.fpview" "$package" || fail question "Could not save $package."
+  done_with "done" "$package
+$report
+The release key verifies the catalog and the ZIP matches it. The unpacked Render.app passed xcrun stapler validate and spctl -a -t exec -vv (source=Notarized Developer ID)."
+}
+
+case "$MODE" in
+build) build ;;
+verify) verify ;;
+esac

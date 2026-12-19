@@ -60,6 +60,10 @@ in `src/` or `build.rs`, and no deleted file, `.yardr/test` prints a skip line
 and exits 0 without seeding, running cargo or writing the cache (a missing
 base, git failure or empty diff runs in full).
 
+The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
+only the Mac view flow or its scripts changed. It uses git, jq and Python 3
+with stand-ins for the yard, cargo, minisign and the Mac tools.
+
 For a full run, `.yardr/test` asks `yardr compute` for one ticket before
 touching the cache. It shares a ticket the caller already holds. A landing
 asks with `--class landing` and leaves the time in the queue out of its
@@ -290,6 +294,70 @@ holds (yardr's `docs/groups.md`, "Outbound credentials"):
 Without them the release is made, with the apps signed ad hoc and the images
 unsigned. The build's note says which it was, so it shows before the
 checksums are signed.
+
+### Cutting a view with the yard
+
+One `view` bead builds one version of a Mac Lines view for Apple silicon.
+The flow ends with a local `.fpview`. It publishes nothing.
+
+After the flow lands, the yardmaster brings these commands to mckean for
+approval on the signing Mac. Set up the group and routes **before moving
+the first view to build**. Otherwise the yard's default build and verify
+routes pick the Footplate release group.
+
+    yardr group add footplate-views --runner exec --limit 1 \
+      --set cmd='scripts/view-stage $YARDR_STAGE' \
+      --set env_file="$HOME/.yardr/groups/footplate-release.env" \
+      --set log="$HOME/.yardr/logs/views-footplate.log"
+    yardr route add --depot footplate --type view --stage build --group footplate-views
+    yardr route add --depot footplate --type view --stage verify --group footplate-views
+    yardr route add --depot footplate --type view --stage sign --group decisions
+    yardr flow show footplate
+
+Check that `type/view` shows `footplate-views` at build and verify and
+`decisions` at sign and decide. The group shares the release's private
+environment file and unlocked login keychain. Both signing settings are
+required. The Mac needs the release's signing and notary tools, Rust with
+the `aarch64-apple-darwin` target, git, jq, Python 3 and minisign.
+
+For Signalbox 0.1.0, set `signalbox` to the absolute path of the local
+checkout. Review the commit and its build scripts first. Advancing the
+bead authorizes running that code on the signing Mac and signing the
+result unattended.
+
+    commit=$(git -C "$signalbox" rev-parse HEAD)
+    yardr bead create "signalbox v0.1.0" -t view -d footplate \
+      -b "source: $signalbox $commit"
+    yardr bead advance <id> --to build
+
+Title the bead `<view> v<major>.<minor>.<patch>` using the id and version
+in `crates/yard_view/view.json`. The first line of the body must read
+`source: <git directory> <commit hash>`. The build uses a temporary
+detached worktree of that commit. It builds the `yard_view` package's
+`<view>-view` binary under `yardr compute`, bundles it with its assets,
+and removes the checkout. `scripts/sign-view-mac.sh` signs, notarizes and
+staples `Render.app`. Then `scripts/proof-view-mac.py pack --unsigned`
+writes the ZIP and the one-entry `catalog.json` without a catalog signature.
+
+At **sign**, mckean runs the five commands in the build note. Check the
+entry, ZIP size and SHA-256 before signing with
+`~/.minisign/yardr-release.key`. Choose Done after minisign verifies
+`catalog.json.minisig` against the release public key.
+
+**Verify** checks that signature again, matches the ZIP to the signed
+entry, assembles the envelope and enforces the 25 MiB limit. The unpacked
+app must pass `xcrun stapler validate` and `spctl -a -t exec -vv` with
+`source=Notarized Developer ID`. Only then does the package join the
+catalog and ZIP in `~/.yardr/artifacts/views/<view>-<version>/`. The bead
+ends in **packed** with the path, checks, sizes and SHA-256 hashes of the
+package and its renderer.
+
+A missing or bad signature returns to sign. Other failures wait in decide
+with a note, including Apple's log on a refusal. Retry verify to repeat
+the checks. Before rebuilding the same version, move its existing output
+directory aside. A changed source needs a fresh build.
+
+### Taking pictures of the window
 
 A builder with a bead to prove takes a picture of the window with
 `scripts/shot-linux.sh`, from the worktree, after the last commit:
@@ -851,7 +919,7 @@ The script signs in place with the hardened runtime, a secure timestamp
 and no entitlements. It submits a temporary zip to Apple, staples the ticket
 to the app and checks it with `xcrun stapler validate` and
 `spctl -a -t exec -vv`. Pack again after stapling to include the ticket.
-Each pack signs its one-entry catalog with a fresh test key and discards
+Each proof pack above signs its one-entry catalog with a fresh test key and discards
 the secret key. It keeps `test.pub` and reports the whole `.fpview` size
 even over the 25 MiB limit. These packages are for local tests only.
 
