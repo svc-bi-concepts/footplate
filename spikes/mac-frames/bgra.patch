@@ -1,0 +1,210 @@
+--- a/src/metal_renderer.rs
++++ b/src/metal_renderer.rs
+@@ -44,6 +44,11 @@
+
+ pub type Context = Arc<Mutex<InstanceBufferPool>>;
+ pub type Renderer = MetalRenderer;
++
++// A single window, one new frame in flight. Arm from the canvas, so an
++// unsolicited repaint can't be counted as another response.
++type Probe = std::sync::mpsc::Sender<std::time::Instant>;
++pub static NEXT_DRAW: Mutex<Option<Probe>> = Mutex::new(None);
+
+ pub fn new_renderer(
+     context: self::Context,
+@@ -131,6 +136,7 @@
+     underlines_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    bgra_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+@@ -336,6 +342,15 @@
+             "polychrome_sprites",
+             "polychrome_sprite_vertex",
+             "polychrome_sprite_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            true,
++        )?;
++        let bgra_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "BGRA",
++            "surface_vertex",
++            "bgra_fragment",
+             MTLPixelFormat::BGRA8Unorm,
+             true,
+         )?;
+@@ -398,6 +413,7 @@
+             underlines_pipeline_state,
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
++            bgra_pipeline_state,
+             surfaces_pipeline_state,
+             native_views_pipeline_state,
+             depth_write_state,
+@@ -455,6 +471,7 @@
+     }
+
+     pub fn draw(&mut self, scene: &Scene) {
++        let start = std::time::Instant::now();
+         let layer = match &self.layer {
+             Some(l) => l.clone(),
+             None => {
+@@ -494,6 +511,25 @@
+             }
+         };
+
++        let probe = NEXT_DRAW.lock().take();
++        if let Some(tx) = probe.clone() {
++            tx.send(start).unwrap();
++            let block = RcBlock::new(
++                move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++                    // SAFETY: Metal passes this callback the completed buffer.
++                    assert!(
++                        unsafe { buffer.as_ref() }.status()
++                            == objc2_metal::MTLCommandBufferStatus::Completed
++                    );
++                    let _ = tx.send(std::time::Instant::now());
++                },
++            );
++            // SAFETY: Metal copies the block, which owns its sender.
++            unsafe {
++                command_buffer.addCompletedHandler(RcBlock::as_ptr(&block));
++            }
++        }
++
+         if self.presents_with_transaction {
+             command_buffer.commit();
+             command_buffer.waitUntilScheduled();
+@@ -1181,7 +1217,6 @@
+             return Ok(());
+         }
+
+-        command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
+         // SAFETY: The SurfaceBounds instances match the shader layout and slot.
+         // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
+         unsafe {
+@@ -1200,16 +1235,26 @@
+             );
+
+             let pixel_format = CVPixelBufferGetPixelFormatType(image_buffer);
++            let bgra = pixel_format == objc2_core_video::kCVPixelFormatType_32BGRA;
+             anyhow::ensure!(
+-                pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
++                bgra || pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                 "unsupported surface pixel format: {pixel_format:#x}"
+             );
+
+             let plane_texture = |plane, format| -> Result<CFRetained<CVMetalTexture>> {
+-                let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
+-                let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
++                let (width, height) = if bgra {
++                    (
++                        CVPixelBufferGetWidth(image_buffer),
++                        CVPixelBufferGetHeight(image_buffer),
++                    )
++                } else {
++                    (
++                        CVPixelBufferGetWidthOfPlane(image_buffer, plane),
++                        CVPixelBufferGetHeightOfPlane(image_buffer, plane),
++                    )
++                };
+                 let mut texture = ptr::null_mut();
+-                // SAFETY: The buffer has two planes matching these formats and dimensions, and the output pointer is writable.
++                // SAFETY: The plane matches this format and dimensions, and the output pointer is writable.
+                 let status = unsafe {
+                     CVMetalTextureCache::create_texture_from_image(
+                         None,
+@@ -1232,31 +1277,52 @@
+                 // SAFETY: The successful create call transfers ownership of this non-null texture.
+                 Ok(unsafe { CFRetained::from_raw(texture) })
+             };
+-            let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
+-            let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
+-            let y_metal_texture =
+-                CVMetalTextureGetTexture(&y_texture).context("retrieving luma Metal texture")?;
+-            let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
+-                .context("retrieving chroma Metal texture")?;
++            if bgra {
++                command_encoder.setRenderPipelineState(&self.bgra_pipeline_state);
++                let texture = plane_texture(0, MTLPixelFormat::BGRA8Unorm)?;
++                let metal = CVMetalTextureGetTexture(&texture).context("BGRA texture")?;
++                // SAFETY: Same vertex inputs as YUV, a single BGRA texture at slot zero.
++                // Keep its CV wrapper alive through command completion too.
++                unsafe {
++                    command_encoder.setVertexBytes_length_atIndex(
++                        ptr::NonNull::from(&texture_size).cast(),
++                        mem::size_of_val(&texture_size),
++                        SurfaceInputIndex::TextureSize as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&metal),
++                        SurfaceInputIndex::YTexture as usize,
++                    );
++                }
++                surface_textures.push(texture);
++            } else {
++                command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
++                let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
++                let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
++                let y_metal_texture = CVMetalTextureGetTexture(&y_texture)
++                    .context("retrieving luma Metal texture")?;
++                let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
++                    .context("retrieving chroma Metal texture")?;
+
+-            // SAFETY: The size is copied from a live value, and both planes match their shader texture slots.
+-            // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
+-            unsafe {
+-                command_encoder.setVertexBytes_length_atIndex(
+-                    ptr::NonNull::from(&texture_size).cast(),
+-                    mem::size_of_val(&texture_size),
+-                    SurfaceInputIndex::TextureSize as usize,
+-                );
+-                command_encoder.setFragmentTexture_atIndex(
+-                    Some(&y_metal_texture),
+-                    SurfaceInputIndex::YTexture as usize,
+-                );
+-                command_encoder.setFragmentTexture_atIndex(
+-                    Some(&cb_cr_metal_texture),
+-                    SurfaceInputIndex::CbCrTexture as usize,
+-                );
++                // SAFETY: The size is copied from a live value, and both planes match their shader texture slots.
++                // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
++                unsafe {
++                    command_encoder.setVertexBytes_length_atIndex(
++                        ptr::NonNull::from(&texture_size).cast(),
++                        mem::size_of_val(&texture_size),
++                        SurfaceInputIndex::TextureSize as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&y_metal_texture),
++                        SurfaceInputIndex::YTexture as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&cb_cr_metal_texture),
++                        SurfaceInputIndex::CbCrTexture as usize,
++                    );
++                }
++                surface_textures.extend([y_texture, cb_cr_texture]);
+             }
+-            surface_textures.extend([y_texture, cb_cr_texture]);
+
+             // SAFETY: This draws one instance within the uploaded scene's surface range.
+             unsafe {
+--- a/src/shaders.metal
++++ b/src/shaders.metal
+@@ -948,6 +948,12 @@
+   return SurfaceVertexOutput{
+       device_position,
+       texture_position};
++}
++
++fragment float4 bgra_fragment(SurfaceFragmentInput input [[stage_in]],
++                              texture2d<float> color [[texture(SurfaceInputIndex_YTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear);
++  return color.sample(linear_sampler, input.texture_position);
+ }
+
+ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],

@@ -31,7 +31,9 @@ takes it, each its own cargo package and its own workspace,
 so that neither the gate nor a release sees it: `spikes/voice-harness/` is the
 GPT-Live voice session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run
 by a person with a key (its `RUN.md` has the command); it is deleted when
-`src/voice.rs` and `src/audio.rs` take what it proved.
+`src/voice.rs` and `src/audio.rs` take what it proved. `spikes/mac-frames/`
+is the Mac Lines frame transport proof (footplate-607m). Its `RUN.md`
+describes the local gpui patch, Signalbox checkout and measurements.
 
 The window, its state and the yard:
 
