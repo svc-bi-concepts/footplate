@@ -68,6 +68,7 @@ use super::ui::{
     lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
     track_glyph,
 };
+use super::views::View;
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -975,6 +976,7 @@ impl Footplate {
         // opening changes, so leave no page or in-flight state on the next
         // yard's screen.
         self.pages = super::pages::Pages::default();
+        self.panel.leave();
         // A voice session is of the conversation it was started in, in the
         // yard that is left: it ends, and is held with nothing.
         self.end_voice(cx);
@@ -4815,6 +4817,14 @@ impl Footplate {
     }
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.plugin.is_some()
+            && let Selected::Line(name) = &sel
+            && self.model.as_ref().is_some_and(|m| {
+                !m.quiet_expanded() && m.depot(name).is_some_and(|d| d.travelling == 0)
+            })
+        {
+            self.toggle_quiet(cx);
+        }
         self.shut_sheets();
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
@@ -4900,6 +4910,9 @@ impl Footplate {
         if self.agents_shown() {
             return self.step_agents(by, cx);
         }
+        if self.panel.plugin.is_some() && !self.sheet_open() {
+            return self.step_panel(by, window, cx);
+        }
         // The list is not drawn while Build is open: there are no rows to
         // step, and a step would leave Build for a row nobody can see.
         if self.model.as_ref().is_some_and(Model::building) {
@@ -4914,8 +4927,7 @@ impl Footplate {
     /// Steps the rail to the mode `by` on from the open one, around the
     /// ends: the brackets, from anywhere.
     pub(crate) fn step_mode(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.mode().step(by);
-        self.set_mode(mode, window, cx);
+        self.show_view(self.next_view(by), window, cx);
     }
 
     /// Opens `mode`: the row it was left on, where that is still there,
@@ -4926,6 +4938,10 @@ impl Footplate {
         let from = self.mode();
         if self.model.is_none() {
             return;
+        }
+        if self.panel.plugin.is_some() {
+            self.panel.leave();
+            cx.notify();
         }
         if from == mode {
             // The row and scroll are still in place under the sheet.
@@ -5001,6 +5017,9 @@ impl Footplate {
         }
         if self.about.is_some() {
             return self.shut_about(cx);
+        }
+        if self.settings_open && self.plugins.removing.is_some() {
+            return self.cancel_remove(cx);
         }
         if self.feedback.is_some() {
             return self.shut_feedback(window, cx);
@@ -5265,6 +5284,9 @@ impl Footplate {
         self.agents_open = false;
         self.pages.open = false;
         self.sheet_changed(cx);
+        if self.settings_open && self.settings.section == Section::Plugins {
+            self.check_plugins(cx);
+        }
         // Voice opens onto its section: the microphones it offers are read,
         // so that the one chosen shows by its name.
         if self.settings_open && self.settings.section == Section::Voice {
@@ -5938,6 +5960,9 @@ impl Footplate {
             },
             cx,
         );
+        if section == Section::Plugins {
+            self.check_plugins(cx);
+        }
         if section == Section::Voice {
             self.read_inputs(cx);
         }
@@ -6697,6 +6722,7 @@ impl Footplate {
                                     Section::Notifications => vec![notifications],
                                     Section::Yards => vec![yard],
                                     Section::Voice => vec![voice],
+                                    Section::Plugins => self.plugin_settings(palette, cx),
                                 }),
                         ),
                     )
@@ -7316,7 +7342,7 @@ impl Footplate {
     /// the modes' panes do and is no mode's: while it shows, only its own
     /// tile is lit.
     pub(crate) fn tile_lit(&self, m: Mode) -> bool {
-        self.model.is_some() && m == self.mode() && !self.agents_shown()
+        self.model.is_some() && View::Mode(m) == self.rail_view() && !self.agents_shown()
     }
 
     /// The rail on the window's far left: the open yard's chip on top,
@@ -7417,27 +7443,49 @@ impl Footplate {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(letters),
         );
-        for (n, m) in Mode::ALL.into_iter().enumerate() {
-            let open = self.tile_lit(m);
+        let mut tiles = div()
+            .id("rail modes")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .overflow_y_scroll();
+        for (n, m) in self.plugin_rail().into_iter().enumerate() {
+            let hover = m.clone();
+            let click = m.clone();
+            let name = m.name().to_owned();
+            let open = match m {
+                View::Mode(mode) => self.tile_lit(mode),
+                View::Plugin(_) => live && self.rail_view() == m && !self.sheet_open(),
+            };
             // The open tile reads in the text colour on the open
             // ground: the accent is kept for what waits on the person
             // reading, and the open mode is not that.
-            let color = match (open, live && self.rail_hover == Some(m), live) {
+            let color = match (open, live && self.rail_hover.as_ref() == Some(&m), live) {
                 (true, _, _) => palette.text,
                 (_, _, false) => palette.faint,
                 (_, true, _) => palette.text,
                 _ => palette.faint,
             };
             let glyph: AnyElement = match m {
-                Mode::Chat => lamp_glyph(color).into_any_element(),
-                Mode::Decisions => semaphore_glyph(color).into_any_element(),
-                Mode::Timetable => track_glyph(color).into_any_element(),
+                View::Mode(Mode::Chat) => lamp_glyph(color).into_any_element(),
+                View::Mode(Mode::Decisions) => semaphore_glyph(color).into_any_element(),
+                View::Mode(Mode::Timetable) => track_glyph(color).into_any_element(),
+                View::Plugin(ref p) if p.icon == "cabin" => {
+                    super::ui::signalbox_glyph(color).into_any_element()
+                }
+                View::Plugin(_) => track_glyph(color).into_any_element(),
             };
             // The tile's badge: the count's label at its top right,
             // and the count in words in its tooltip. A tile may have
             // its words and no badge. The beads to move stand in
             // Decide's tooltip and call the person with no number.
-            let said = counts.and_then(|counts| counts.rail(m));
+            let said = match m {
+                View::Mode(mode) => counts.and_then(|counts| counts.rail(mode)),
+                View::Plugin(_) => None,
+            };
             let tip = match live {
                 true => format!("{} ({}+[ or {}+])", m.label(), SECONDARY, SECONDARY),
                 false => "the yard is away".to_string(),
@@ -7452,89 +7500,92 @@ impl Footplate {
             let tile = div();
             #[cfg(all(debug_assertions, unix))]
             let tile = tile.when(
-                m == Mode::Chat
+                m == View::Mode(Mode::Chat)
                     && self.pages_shown()
                     && matches!(self.pages.page, Some((_, super::pages::Read::Here(_)))),
                 crate::shot::crew_tile,
             );
-            rail =
-                rail.child(
-                    tile.id(SharedString::from(id.clone()))
-                        .debug_selector(move || id.clone())
-                        .w(px(RAIL_TILE))
-                        .rounded_md()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .py_1()
-                        .gap_1()
-                        .when(n == 0, |el| el.mt_2())
-                        .when(n > 0, |el| el.mt_1())
-                        .when(open, |el| el.bg(palette.open))
-                        .when(live, |el| {
-                            let entity = cx.entity();
-                            el.cursor_pointer()
-                                .on_hover(move |hovered, _, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.rail_hover = match hovered {
-                                            true => Some(m),
-                                            false => None,
-                                        };
-                                        cx.notify();
-                                    });
+            tiles = tiles.child(
+                tile.flex_none()
+                    .id(SharedString::from(id.clone()))
+                    .debug_selector(move || id.clone())
+                    .w(px(RAIL_TILE))
+                    .rounded_md()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .py_1()
+                    .gap_1()
+                    .when(n == 0, |el| el.mt_2())
+                    .when(n > 0, |el| el.mt_1())
+                    .when(open, |el| el.bg(palette.open))
+                    .when(live, |el| {
+                        let entity = cx.entity();
+                        el.cursor_pointer()
+                            .on_hover(move |hovered, _, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.rail_hover = match hovered {
+                                        true => Some(hover.clone()),
+                                        false => None,
+                                    };
+                                    cx.notify();
+                                });
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_view(click.clone(), window, cx)
+                            }))
+                    })
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .child(glyph)
+                    .child(
+                        div()
+                            .debug_selector(move || label.clone())
+                            .flex_none()
+                            .w(px(RAIL_TILE))
+                            .text_center()
+                            .whitespace_nowrap()
+                            .text_size(px(RAIL_LABEL))
+                            .text_color(color)
+                            .child(m.label().to_owned()),
+                    )
+                    // The badge stands at the tile's top right. Mail
+                    // and decisions wait on the person reading, so
+                    // theirs read in the accent, as the jump button's
+                    // count does; changed beads ask nothing of them,
+                    // so Lines' badge stays muted, as the yard row's.
+                    .children(badge.map(|label| {
+                        let waiting = m != View::Mode(Mode::Timetable);
+                        div()
+                            .debug_selector(move || format!("rail badge {}", name))
+                            .absolute()
+                            .top(px(0.))
+                            .right(px(0.))
+                            .h(px(16.))
+                            .min_w(px(16.))
+                            .px(px(4.))
+                            .rounded_full()
+                            .when(waiting, |el| {
+                                el.bg(palette.accent).text_color(palette.on_accent)
+                            })
+                            .when(!waiting, |el| {
+                                el.bg(Rgba {
+                                    a: 0.25,
+                                    ..palette.faint
                                 })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.set_mode(m, window, cx)
-                                }))
-                        })
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .child(glyph)
-                        .child(
-                            div()
-                                .debug_selector(move || label.clone())
-                                .flex_none()
-                                .text_size(px(RAIL_LABEL))
-                                .text_color(color)
-                                .child(m.label()),
-                        )
-                        // The badge stands at the tile's top right. Mail
-                        // and decisions wait on the person reading, so
-                        // theirs read in the accent, as the jump button's
-                        // count does; changed beads ask nothing of them,
-                        // so Lines' badge stays muted, as the yard row's.
-                        .children(badge.map(|label| {
-                            let waiting = m != Mode::Timetable;
-                            div()
-                                .debug_selector(move || format!("rail badge {}", m.name()))
-                                .absolute()
-                                .top(px(0.))
-                                .right(px(0.))
-                                .h(px(16.))
-                                .min_w(px(16.))
-                                .px(px(4.))
-                                .rounded_full()
-                                .when(waiting, |el| {
-                                    el.bg(palette.accent).text_color(palette.on_accent)
-                                })
-                                .when(!waiting, |el| {
-                                    el.bg(Rgba {
-                                        a: 0.25,
-                                        ..palette.faint
-                                    })
-                                    .text_color(palette.text)
-                                })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(label)
-                        })),
-                );
+                                .text_color(palette.text)
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label)
+                    })),
+            );
         }
-        rail = rail.child(div().flex_1().min_h_0());
+        rail = rail.child(tiles);
         // The foot: Feedback where it is offered, then the Yard for every
         // window with a yard open, then the settings' gear with its
         // label. The two places stand together, Yard right above the gear;
@@ -7683,6 +7734,11 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if matches!(self.rail_view(), View::Plugin(_)) {
+            return self
+                .list_panel(model, palette, top, window, cx)
+                .into_any_element();
+        }
         match self.mode() {
             Mode::Chat => self
                 .list_chat(model, palette, top, window, cx)
@@ -8068,6 +8124,9 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if matches!(self.rail_view(), View::Plugin(_)) {
+            return self.view_pane(model, palette, cx).into_any_element();
+        }
         match model.selected() {
             Some(Selected::Conversation(with)) => self
                 .talk_conversation(model, with, Thread::Pane, palette, cx)

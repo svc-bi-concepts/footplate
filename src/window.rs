@@ -42,18 +42,22 @@ mod firstrun;
 mod invite;
 mod keys;
 mod line;
+mod line_view;
 mod metrics;
 mod pages;
 mod painted;
 mod panel;
+mod plugin_settings;
 mod providers;
 mod rail;
+mod renderer;
 mod route_edit;
 mod screen;
 mod shellcards;
 mod stagefile;
 mod state;
 mod ui;
+mod views;
 mod waiting;
 mod words;
 mod yard;
@@ -182,7 +186,9 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
     crate::theme::kit_ensure(cx);
+    line_view::bind_keys(cx);
     for context in [
+        line_view::CONTEXT,
         CONTEXT,
         NO_LINE_CONTEXT,
         AGENTS_CONTEXT,
@@ -657,7 +663,10 @@ pub struct Footplate {
     feedback: Option<Feedback>,
     /// The rail's mode icon the pointer stands on, if any: its glyph
     /// brightens, as quiet text does.
-    rail_hover: Option<Mode>,
+    rail_hover: Option<views::View>,
+    panel: line_view::Panel,
+    installed: Vec<Arc<crate::plugins::Plugin>>,
+    plugins: plugin_settings::Manager,
     /// The mail the pointer stands on, by seq, and the piece of it, if
     /// any: its bar of reactions to tap floats over it.
     react_hover: Option<(u64, Piece)>,
@@ -1318,8 +1327,11 @@ impl Footplate {
         Self::on_app_action::<Yard9>(window, cx, |this, w, cx| this.switch_nth(8, w, cx));
         // What arrives on the open row of a window in front is read there,
         // and the system tells of the rest.
-        cx.observe_window_activation(window, |this, window, _| {
-            this.front = window.is_window_active()
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.front = window.is_window_active();
+            if this.panel.plugin.is_some() {
+                cx.notify();
+            }
         })
         .detach();
         // WebKit paints nothing while the platform is not presenting the
@@ -1463,6 +1475,9 @@ impl Footplate {
             about: None,
             feedback: None,
             rail_hover: None,
+            panel: Default::default(),
+            installed: crate::plugins::installed(),
+            plugins: Default::default(),
             react_hover: None,
             declining: None,
             secret,
@@ -1606,6 +1621,7 @@ impl Footplate {
     /// Stop work that must not outlive the window. Windows calls this before
     /// removing the native parent so WebView2 can close its child controller.
     pub(crate) fn prepare_to_close(&mut self, cx: &mut Context<Self>) {
+        self.panel.leave();
         self.end_voice(cx);
         #[cfg(windows)]
         self.drop_page_view();
@@ -1708,6 +1724,7 @@ impl Render for Footplate {
         // text is in rems, and the text itself is seven eighths of one.
         window.set_rem_size(self.settings.rem());
         let palette = Palette::now(window, cx);
+        self.sync_panel(window, palette, cx);
         // The kit's theme follows the look and the text size from here,
         // since every change of either draws the window again.
         crate::theme::kit_follow(palette, self.settings.rem(), cx);
@@ -1849,6 +1866,7 @@ impl Render for Footplate {
             {
                 CONTEXT
             }
+            _ if self.panel.plugin.is_some() && self.drawer.is_none() => line_view::CONTEXT,
             _ => NO_LINE_CONTEXT,
         };
         let root = div()
@@ -1985,6 +2003,7 @@ impl Render for Footplate {
         // window's top moves it, and the band across the rail and the list
         // leaves that strip to the traffic lights.
         let root = self.title_strip(root, window, cx);
+        let root = line_view::actions(root, cx);
         let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
         // The rail stands on the window's far left whatever shows: the
         // modes answer where a yard's rows are there, and the foot's
@@ -16133,7 +16152,8 @@ yardr.dev
                 "Appearance",
                 "Notifications",
                 "Yards",
-                "Voice"
+                "Voice",
+                "Plugins"
             ]
         );
         assert!(!drawn(cx, "settings section telemetry"));
@@ -25876,7 +25896,8 @@ yardr.dev
                 metrics::RAIL_WORD_TILE
             );
         }
-        assert_eq!(WINDOW_MIN_H, 360. + 2. * metrics::RAIL_WORD_TILE);
+        let base = 360. + 2. * metrics::RAIL_WORD_TILE;
+        assert_eq!(WINDOW_MIN_H, base);
         assert!(
             (providers.size.height - tile.size.height).abs() < px(1.),
             "the two word tiles differ: {providers:?} {tile:?}"
@@ -29034,21 +29055,23 @@ yardr.dev
             }
             // From each sheet, click the mode underneath, then another
             // mode. The brackets step from the mode under the sheet too.
-            for mode in Mode::ALL {
-                assert_eq!(rail_mode(&view, cx), mode);
-                for target in [mode, mode.step(1)] {
+            for m in Mode::ALL {
+                let mode = super::views::View::Mode(m);
+                let next = super::views::View::Mode(m.step(1));
+                assert_eq!(view.read_with(cx, |v, _| v.rail_view()), mode);
+                for target in [mode.clone(), next.clone()] {
                     click_on(cx, tile);
                     showing(cx, tile);
                     click_on(cx, &format!("rail {}", target.name()));
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
-                    assert_eq!(rail_mode(&view, cx), target);
+                    assert_eq!(view.read_with(cx, |v, _| v.rail_view()), target);
                 }
-                for (bracket, target) in [("secondary-[", mode), ("secondary-]", mode.step(1))] {
+                for (bracket, target) in [("secondary-[", mode), ("secondary-]", next)] {
                     cx.simulate_keystrokes(key);
                     showing(cx, tile);
                     cx.simulate_keystrokes(bracket);
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
-                    assert_eq!(rail_mode(&view, cx), target);
+                    assert_eq!(view.read_with(cx, |v, _| v.rail_view()), target);
                 }
             }
         }
@@ -29737,6 +29760,29 @@ yardr.dev
                     ))
             }) && drawn(cx, "flow strip default")
         });
+
+        // A view shares that choice. A launch refusal must reach the pane
+        // through the worker even if it arrives before the first request.
+        let dir = tempfile::tempdir().unwrap();
+        let installed = crate::plugins::tests::installed_fixture(dir.path());
+        view.update(cx, |v, cx| {
+            v.installed = installed;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let flow = open_of(&view, cx);
+        click_on(cx, "rail stops");
+        wait(cx, "the Lines view's refusal", |cx| {
+            drawn(cx, "line view status")
+                && view.read_with(cx, |v, _| {
+                    v.panel.failure.as_deref()
+                        == Some("This build has no launcher for views on this system")
+                })
+        });
+        assert_eq!(open_of(&view, cx), flow);
+        click_on(cx, "rail timetable");
+        assert!(drawn(cx, "flow strip default"));
+        assert!(!drawn(cx, "line view status"));
     }
 
     /// A flow's list groups its beads by stage: the crumbs with the

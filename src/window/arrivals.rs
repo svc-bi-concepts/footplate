@@ -328,7 +328,7 @@ impl Footplate {
 
     /// A flow's name, disambiguated where its depot serves that name
     /// for more than one type. An empty type is the depot's own flow.
-    fn flow_label(depot: &FlowDepot, flow: &Flow) -> String {
+    pub(super) fn flow_label(depot: &FlowDepot, flow: &Flow) -> String {
         let same_name = depot
             .flows
             .iter()
@@ -488,7 +488,7 @@ impl Footplate {
     /// under its own, indented: the moving ones first, then the quiet ones.
     /// A depot not open has none under it, so the list stays one row a
     /// depot while the open one shows its lines.
-    fn open_depot_flows(
+    pub(super) fn open_depot_flows(
         &self,
         model: &Model,
         depot: &FlowDepot,

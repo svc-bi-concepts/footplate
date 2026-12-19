@@ -45,6 +45,7 @@ mod fetch;
 mod log;
 mod markdown;
 mod model;
+mod plugins;
 // The Linux proof's namespace, whose every route ends at a counting sink:
 // every Linux build's, as the proof is, and its rules are tested on any
 // system.

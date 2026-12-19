@@ -828,6 +828,7 @@ impl Mode {
     }
 
     /// The mode `by` steps on from this one, around the ends.
+    #[cfg(test)]
     pub fn step(self, by: isize) -> Mode {
         let n = Self::ALL.len() as isize;
         Self::ALL[(self.index() as isize + by).rem_euclid(n) as usize]

@@ -1,0 +1,655 @@
+//! The signed Lines catalog and package format shared by Settings and
+//! the Mac install proof. A package must match its signed catalog entry
+//! before any of its files are expanded.
+
+use crate::{api::Address, fetch};
+use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    env,
+    fs::{self, File},
+    io::{self, Cursor, Read, Write},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+};
+use tempfile::{NamedTempFile, TempDir};
+
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const RELEASE: &str = "RWSzUPGBbv7MDqH+nnbNmYdOm20UTkuk7eC5e6XuVtYRwZtaEZRlV/WB";
+pub(crate) const MAX: u64 = 25 * 1024 * 1024;
+const INDEX: u64 = 256 * 1024;
+const SIGNATURE: u64 = 8192;
+const UNPACKED: u64 = 128 * 1024 * 1024;
+const FILES: usize = 512;
+pub(crate) const RENDER: &str = "Render.app/Contents/MacOS/render";
+
+fn key() -> &'static str {
+    #[cfg(debug_assertions)]
+    if let Some(k) = option_env!("FOOTPLATE_DEMO_PLUGIN_KEY") {
+        return k;
+    }
+    RELEASE
+}
+
+const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
+
+/// Only opening the view needs a launcher. Its signed package can still
+/// be inspected, installed and managed.
+pub fn supported() -> std::result::Result<(), &'static str> {
+    Err(NO_LAUNCHER)
+}
+
+fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err("Choose a regular package file.".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err("The file is too large.".into());
+    }
+    Ok(bytes)
+}
+
+fn get(name: &str, limit: u64) -> Result<Vec<u8>> {
+    #[cfg(debug_assertions)]
+    if option_env!("FOOTPLATE_DEMO_PLUGIN_KEY").is_some() {
+        return read(
+            &env::current_exe()?.with_file_name("catalog").join(name),
+            limit,
+        );
+    }
+    if cfg!(test) {
+        return Err("No network in tests".into());
+    }
+    let site = Address::parse(fetch::SITE)?;
+    Ok(fetch::get(
+        &site,
+        &format!("/footplate/plugins/v1/{name}"),
+        limit,
+    )?)
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    manifest: u32,
+    api: String,
+    pub id: String,
+    pub version: String,
+    pub label: String,
+    pub description: String,
+    pub icon: String,
+    permissions: Vec<String>,
+}
+
+impl Manifest {
+    pub(crate) fn allows(&self, capability: &str) -> bool {
+        self.permissions.iter().any(|p| p == capability)
+    }
+
+    pub fn newer_than(&self, old: &Self) -> bool {
+        semver::Version::parse(&self.version).unwrap()
+            > semver::Version::parse(&old.version).unwrap()
+    }
+    pub(crate) fn valid(&self) -> bool {
+        let base = ["rail.view", "selection.read", "lines.read", "beads.read"];
+        self.manifest == 1
+            && self.api == "lines-v1"
+            && (1..=48).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !matches!(self.id.as_str(), "chat" | "decisions" | "timetable")
+            && matches!(self.icon.as_str(), "cabin" | "track")
+            && !self.label.trim().is_empty()
+            && self.label.chars().count() <= 12
+            && self.description.len() <= 256
+            && !self.description.trim().is_empty()
+            && !self
+                .label
+                .chars()
+                .chain(self.description.chars())
+                .any(char::is_control)
+            && semver::Version::parse(&self.version)
+                .is_ok_and(|v| v.pre.is_empty() && v.build.is_empty())
+            && base.iter().all(|p| self.allows(p))
+            && self
+                .permissions
+                .iter()
+                .all(|p| base.contains(&p.as_str()) || matches!(p.as_str(), "beads.open" | "gpu"))
+            && self.permissions.iter().collect::<HashSet<_>>().len() == self.permissions.len()
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub view: Manifest,
+    platform: String,
+    pub size: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Catalog {
+    catalog: u32,
+    entries: Vec<Entry>,
+}
+
+/// Whether a catalog's platform is this system's. Rust's `ARCH` on Apple
+/// silicon is `aarch64`, which B1's packages carry.
+fn compatible(platform: &str, os: &str, arch: &str) -> bool {
+    match os {
+        "linux" | "macos" => platform == format!("{os}-{arch}"),
+        _ => false,
+    }
+}
+
+fn verify(data: &[u8], sig: &[u8], pin: &str) -> Result<Vec<Entry>> {
+    use minisign_verify::{PublicKey, Signature};
+    let signature =
+        Signature::decode(std::str::from_utf8(sig)?).map_err(|_| "Invalid view signature.")?;
+    PublicKey::from_base64(pin)?
+        .verify(data, &signature, false)
+        .map_err(|_| "Could not verify the view signature.")?;
+    let c: Catalog = serde_json::from_slice(data)?;
+    let mut seen = HashSet::new();
+    if c.catalog != 1
+        || c.entries.iter().any(|e| {
+            !e.view.valid()
+                || !seen.insert((&e.view.id, &e.platform))
+                || !(1..=MAX).contains(&e.size)
+                || e.sha256.len() != 64
+                || !e
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    {
+        return Err("Invalid catalog or unsupported view API.".into());
+    }
+    Ok(c.entries)
+}
+
+pub fn available() -> Result<Vec<Entry>> {
+    let list = verify(
+        &get("catalog.json", INDEX)?,
+        &get("catalog.json.minisig", SIGNATURE)?,
+        key(),
+    )?;
+    Ok(list
+        .into_iter()
+        .filter(|e| compatible(&e.platform, env::consts::OS, env::consts::ARCH))
+        .collect())
+}
+
+/// The envelope: a magic, two lengths and the entry's index (LE u32), the
+/// exact catalog, its detached signature, then the ZIP that entry names.
+/// Listing installed views only reads this signed header.
+fn header(mut file: impl Read, total: u64, pin: &str, os: &str, arch: &str) -> Result<Entry> {
+    let mut head = [0; 20];
+    if total < 20 {
+        return Err("Invalid .fpview package.".into());
+    }
+    file.read_exact(&mut head)?;
+    let number = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as u64;
+    let (n, s, i) = (number(8), number(12), number(16));
+    if &head[..8] != b"FPLVIEW1" || total > MAX || n > INDEX || s > SIGNATURE || n + s + 20 >= total
+    {
+        return Err("Invalid .fpview package.".into());
+    }
+    let mut proof = vec![0; (n + s) as usize];
+    file.read_exact(&mut proof)?;
+    let (data, sig) = proof.split_at(n as usize);
+    let e = verify(data, sig, pin)?
+        .into_iter()
+        .nth(i as usize)
+        .ok_or("Missing view entry.")?;
+    if !compatible(&e.platform, os, arch) {
+        return Err("This view is for another platform.".into());
+    }
+    if n + s + 20 + e.size != total {
+        return Err("Incomplete view package.".into());
+    }
+    Ok(e)
+}
+
+/// Check the payload too, before any use of the ZIP.
+pub(crate) fn checked<'a>(
+    bytes: &'a [u8],
+    pin: &str,
+    os: &str,
+    arch: &str,
+) -> Result<(Entry, &'a [u8])> {
+    let e = header(bytes, bytes.len() as u64, pin, os, arch)?;
+    let zip = &bytes[bytes.len() - e.size as usize..];
+    if fetch::sha256(zip) != e.sha256 {
+        return Err("View checksum mismatch.".into());
+    }
+    Ok((e, zip))
+}
+
+pub fn inspect(path: &Path) -> Result<Entry> {
+    Ok(checked(&read(path, MAX)?, key(), env::consts::OS, env::consts::ARCH)?.0)
+}
+
+/// The names a package may hold. Linux's are the executable and its
+/// assets. The Mac's are the manifest and the one bundle, whose assets
+/// live inside it so that its code signature seals them.
+fn safe_name(name: &str, os: &str) -> bool {
+    let shape = match os {
+        "linux" => matches!(name, "render" | "view.json") || name.starts_with("assets/"),
+        "macos" => name == "view.json" || name.starts_with("Render.app/Contents/"),
+        _ => false,
+    };
+    shape
+        && !name.contains(['\\', '\0', ':'])
+        && name.split('/').all(|p| !matches!(p, "" | "." | ".."))
+}
+
+/// Only the view's executable runs.
+#[cfg(any(unix, test))]
+pub(crate) fn mode(name: &str) -> u32 {
+    match name {
+        RENDER => 0o755,
+        "render" => 0o700,
+        _ => 0o644,
+    }
+}
+
+/// Expands a view package's ZIP into `dir`, which must be empty. Only
+/// regular files are taken, so no symbolic link, and so no framework, can
+/// come in. The manifest must be the catalog's.
+pub(crate) fn expand(dir: &Path, zip: &[u8], view: &Manifest, os: &str) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip))?;
+    if archive.len() > FILES {
+        return Err("Too many view files.".into());
+    }
+    let mut left = UNPACKED;
+    for i in 0..archive.len() {
+        let file = archive.by_index(i)?;
+        let name = file.name()?.into_owned();
+        if !safe_name(&name, os) || file.unix_mode().is_some_and(|m| m & 0o170000 != 0o100000) {
+            return Err("Unexpected path or file type in view.".into());
+        }
+        let path = dir.join(&name);
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut output = File::create_new(&path)?;
+        let n = io::copy(&mut file.take(left + 1), &mut output)?;
+        left = left
+            .checked_sub(n)
+            .ok_or("View exceeds unpacked size limit.")?;
+        #[cfg(unix)]
+        fs::set_permissions(
+            &path,
+            std::os::unix::fs::PermissionsExt::from_mode(mode(&name)),
+        )?;
+    }
+    let manifest: Manifest = serde_json::from_slice(&read(&dir.join("view.json"), 4096)?)?;
+    let executable = if os == "macos" { RENDER } else { "render" };
+    if &manifest != view || !dir.join(executable).is_file() {
+        return Err("View contents differ from the catalog.".into());
+    }
+    Ok(())
+}
+
+// On forced exit the worker cannot run TempDir's destructor. Reclaim
+// abandoned staging directories on the next change or launch. Only our
+// marked directories qualify. Other Footplate windows hold their own leases.
+pub struct Stage {
+    _dir: TempDir,
+    _lease: File,
+}
+
+fn reclaim(root: &Path) -> Result<()> {
+    for item in fs::read_dir(root)?.flatten() {
+        if item.file_name().to_string_lossy().starts_with(".stage-")
+            && item.file_type().is_ok_and(|t| t.is_dir())
+            && let Ok(lease) = File::options().write(true).open(item.path().join(".lease"))
+            && lease.try_lock().is_ok()
+        {
+            let _ = fs::remove_dir_all(item.path());
+        }
+    }
+    Ok(())
+}
+
+fn unpack(root: &Path, zip: &[u8], view: &Manifest, os: &str) -> Result<Stage> {
+    let guard = lock(root)?;
+    reclaim(root)?;
+    let dir = tempfile::Builder::new()
+        .prefix(".stage-")
+        .tempdir_in(root)?;
+    let lease = File::create_new(dir.path().join(".lease"))?;
+    lease.try_lock()?;
+    drop(guard);
+    expand(dir.path(), zip, view, os)?;
+    Ok(Stage {
+        _dir: dir,
+        _lease: lease,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub entry: Entry,
+    pub enabled: bool,
+    path: PathBuf,
+}
+
+impl std::ops::Deref for Plugin {
+    type Target = Manifest;
+    fn deref(&self) -> &Manifest {
+        &self.entry.view
+    }
+}
+
+fn root() -> Result<PathBuf> {
+    if cfg!(test) {
+        return Err("Use a temporary plugin store in tests".into());
+    }
+    let absolute = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let data = match env::consts::OS {
+        "macos" => absolute("HOME").map(|p| p.join("Library/Application Support")),
+        "windows" => absolute("LOCALAPPDATA"),
+        _ => absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share"))),
+    }
+    .ok_or("Cannot find the view directory.")?;
+    Ok(data.join("footplate/plugins/v1"))
+}
+
+/// The same trust and platform checks apply to a listing, a replacement
+/// and a change. Tests use a discarded key and the fixtures' target.
+#[derive(Clone, Copy)]
+struct Packages {
+    pin: &'static str,
+    os: &'static str,
+    arch: &'static str,
+}
+
+fn packages() -> Packages {
+    Packages {
+        pin: key(),
+        os: env::consts::OS,
+        arch: env::consts::ARCH,
+    }
+}
+
+impl Packages {
+    fn installed_at(self, path: &Path) -> Result<Plugin> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err("Expected a regular view file.".into());
+        }
+        let entry = header(File::open(path)?, meta.len(), self.pin, self.os, self.arch)?;
+        if path.file_stem() != Some(entry.view.id.as_ref()) {
+            return Err("Incorrect view filename.".into());
+        }
+        Ok(Plugin {
+            enabled: !path.with_extension("disabled").try_exists()?,
+            entry,
+            path: path.into(),
+        })
+    }
+
+    fn installed(self, root: &Path) -> Vec<Arc<Plugin>> {
+        let mut views = vec![];
+        if let Ok(dir) = fs::read_dir(root) {
+            for item in dir.flatten() {
+                let path = item.path();
+                if path.extension() == Some("fpview".as_ref())
+                    && let Ok(p) = self.installed_at(&path)
+                {
+                    views.push(Arc::new(p));
+                }
+            }
+        }
+        views.sort_by(|a, b| a.id.cmp(&b.id));
+        views
+    }
+
+    fn store(self, dir: &Path, bytes: &[u8], expected: &Entry) -> Result<()> {
+        let (e, zip) = checked(bytes, self.pin, self.os, self.arch)?;
+        if &e != expected {
+            return Err("The package changed. Check again.".into());
+        }
+        unpack(dir, zip, &e.view, self.os)?;
+        let _lock = lock(dir)?;
+        let path = dir.join(format!("{}.fpview", e.view.id));
+        if path.try_exists()? && !e.view.newer_than(&self.installed_at(&path)?.entry.view) {
+            return Err("Only a newer version can replace this view.".into());
+        }
+        let mut tmp = NamedTempFile::new_in(dir)?;
+        tmp.write_all(bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+}
+
+pub fn installed() -> Vec<Arc<Plugin>> {
+    root()
+        .map(|dir| packages().installed(&dir))
+        .unwrap_or_default()
+}
+
+fn lock(dir: &Path) -> Result<File> {
+    fs::create_dir_all(dir)?;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(".lock"))?;
+    file.try_lock()
+        .map_err(|_| "Another window is changing views. Try again.")?;
+    Ok(file)
+}
+
+pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
+    let bytes = if let Some(path) = local {
+        read(path, MAX)?
+    } else {
+        get(
+            &format!("{}-{}-{}.fpview", e.view.id, e.view.version, e.platform),
+            MAX,
+        )?
+    };
+    packages().store(&root()?, &bytes, e)
+}
+
+impl Plugin {
+    // None removes the package. A disabled marker survives updates.
+    fn change_at(&self, enabled: Option<bool>, source: Packages) -> Result<()> {
+        let _lock = lock(self.path.parent().unwrap())?;
+        if source.installed_at(&self.path)?.entry != self.entry {
+            return Err("The view changed. Check again.".into());
+        }
+        let marker = self.path.with_extension("disabled");
+        if enabled == Some(false) {
+            File::create_new(marker)?;
+        } else {
+            if enabled.is_none() {
+                fs::remove_file(&self.path)?;
+                reclaim(self.path.parent().unwrap())?;
+            }
+            if marker.try_exists()? {
+                fs::remove_file(marker)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn change(&self, enabled: Option<bool>) -> Result<()> {
+        self.change_at(enabled, packages())
+    }
+
+    pub fn command(&self) -> Result<(Command, Stage)> {
+        Err(NO_LAUNCHER.into())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    #[test]
+    fn a_platform_is_its_own_system_and_arch() {
+        assert!(compatible("macos-aarch64", "macos", "aarch64"));
+        assert!(compatible("linux-x86_64", "linux", "x86_64"));
+        for (platform, os, arch) in [
+            ("macos-x86_64", "macos", "aarch64"),
+            ("macos-universal", "macos", "aarch64"),
+            ("linux-aarch64", "macos", "aarch64"),
+            ("macos-aarch64", "linux", "aarch64"),
+            ("windows-x86_64", "windows", "x86_64"),
+            ("macos-aarch64", "ios", "aarch64"),
+        ] {
+            assert!(!compatible(platform, os, arch), "{platform} on {os}-{arch}");
+        }
+    }
+
+    #[test]
+    fn each_system_takes_its_own_names() {
+        for name in [
+            "view.json",
+            "Render.app/Contents/Info.plist",
+            "Render.app/Contents/MacOS/render",
+            "Render.app/Contents/CodeResources",
+            "Render.app/Contents/_CodeSignature/CodeResources",
+            "Render.app/Contents/Resources/assets/kit/city/building-m.glb",
+        ] {
+            assert!(safe_name(name, "macos"), "{name}");
+        }
+        for name in ["render", "assets/a.png"] {
+            assert!(safe_name(name, "linux"), "{name}");
+            assert!(!safe_name(name, "macos"), "{name}");
+        }
+        for name in [
+            "Render.app/Contents/../../x",
+            "Render.app/Contents//MacOS/render",
+            "Render.app/Contents/./render",
+            "Render.app/Info.plist",
+            "Render.app/Contents",
+            "Other.app/Contents/MacOS/render",
+            "Render.app/Contents/a:b",
+            "Render.app/Contents/a\\b",
+            "/view.json",
+        ] {
+            assert!(!safe_name(name, "macos"), "{name}");
+        }
+        assert!(!safe_name("view.json", "windows"));
+    }
+
+    #[test]
+    fn an_envelope_is_refused_before_its_signature_is_read() {
+        let pin = "RWQVgBVd1juHWSdIynZoOF1Yh89aYoZRt8q69UQcvD4Wh2Et2hyhnqd/";
+        for bad in [
+            Vec::new(),
+            b"FPLVIEW1".to_vec(),
+            [b"FPLVIEW2".as_slice(), &[0; 40]].concat(),
+            [b"FPLVIEW1".as_slice(), &u32::MAX.to_le_bytes(), &[0; 40]].concat(),
+        ] {
+            assert_eq!(
+                checked(&bad, pin, "macos", "aarch64")
+                    .unwrap_err()
+                    .to_string(),
+                "Invalid .fpview package."
+            );
+        }
+    }
+    // Only the public part of a discarded fixture key. Never trusted by a build.
+    const TEST: &str = "RWTjZAdanprjnIeZPXkiTPmv65ikZAPX0M0ayUy5Ejd43s2OT90A6f+v";
+    const OLD: &[u8] = include_bytes!("plugins/old.fpview");
+    const NEW: &[u8] = include_bytes!("plugins/new.fpview");
+    const SOURCE: Packages = Packages {
+        pin: TEST,
+        os: "linux",
+        arch: "x86_64",
+    };
+    pub(crate) fn installed_fixture(dir: &Path) -> Vec<Arc<Plugin>> {
+        let entry = checked(OLD, TEST, SOURCE.os, SOURCE.arch).unwrap().0;
+        SOURCE.store(dir, OLD, &entry).unwrap();
+        SOURCE.installed(dir)
+    }
+
+    #[test]
+    fn signed_install_update_and_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join("stops.fpview");
+        let old = checked(OLD, TEST, "linux", "x86_64").unwrap().0;
+        let new = checked(NEW, TEST, "linux", "x86_64").unwrap().0;
+        let listed = installed_fixture(dir);
+        let p = SOURCE.installed_at(&path).unwrap();
+        assert!(p.enabled);
+        assert_eq!(listed[0].as_ref(), &p);
+        assert_eq!(supported().unwrap_err(), NO_LAUNCHER);
+        assert_eq!(p.command().err().unwrap().to_string(), NO_LAUNCHER);
+        assert!(checked(OLD, TEST, "macos", "aarch64").is_err());
+        p.change_at(Some(false), SOURCE).unwrap();
+        assert!(SOURCE.store(dir, NEW, &old).is_err());
+        assert_eq!(fs::read(&path).unwrap(), OLD);
+        SOURCE.store(dir, NEW, &new).unwrap();
+        assert!(SOURCE.store(dir, OLD, &old).is_err());
+        assert!(SOURCE.store(dir, NEW, &new).is_err());
+        assert!(p.change_at(None, SOURCE).is_err());
+        let p = SOURCE.installed_at(&path).unwrap();
+        assert!(!p.enabled);
+        p.change_at(Some(true), SOURCE).unwrap();
+        assert!(SOURCE.installed_at(&path).unwrap().enabled);
+        p.change_at(None, SOURCE).unwrap();
+        assert!(!path.exists());
+        assert!(SOURCE.installed(dir).is_empty());
+    }
+    #[test]
+    fn staging_survives_another_launch_and_is_reclaimed_after_a_crash() {
+        let root = tempfile::tempdir().unwrap();
+        let (e, zip) = checked(NEW, TEST, "linux", "x86_64").unwrap();
+        let stage = unpack(root.path(), zip, &e.view, "linux").unwrap();
+        reclaim(root.path()).unwrap();
+        assert!(stage._dir.path().join("render").exists());
+        let path = stage._dir.keep();
+        drop(stage._lease);
+        reclaim(root.path()).unwrap();
+        assert!(!path.exists());
+    }
+    #[test]
+    fn rejects_tampering_wrong_signer_and_unsafe_paths() {
+        assert!(checked(NEW, RELEASE, "linux", "x86_64").is_err());
+        for i in [0, 10, 15, 19, 45, NEW.len() - 1] {
+            let mut bad = NEW.to_vec();
+            bad[i] ^= 1;
+            assert!(checked(&bad, TEST, "linux", "x86_64").is_err());
+        }
+        for path in [
+            "../render",
+            "assets/a/../../etc",
+            "/render",
+            "assets/a\\x",
+            "assets//x",
+            "assets/./x",
+            "secret",
+        ] {
+            assert!(!safe_name(path, "linux"));
+        }
+        let (mut e, zip) = checked(NEW, TEST, "linux", "x86_64").unwrap();
+        assert!(e.view.valid());
+        e.view.permissions.push("yard.write".into());
+        assert!(!e.view.valid());
+        let root = tempfile::tempdir().unwrap();
+        assert!(unpack(root.path(), zip, &e.view, "linux").is_err());
+        e.view.permissions.pop();
+        e.view.api = "lines-v2".into();
+        assert!(!e.view.valid());
+        e.platform = "other".into();
+        assert!(!compatible(&e.platform, "linux", "x86_64"));
+    }
+}

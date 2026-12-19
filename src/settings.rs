@@ -284,9 +284,9 @@ pub fn host_of(address: &str) -> String {
     host.split('.').next().unwrap_or_default().to_string()
 }
 
-/// One of the settings' five sections, as the sheet's side list shows
+/// One of the settings' six sections, as the sheet's side list shows
 /// them: this window, how it looks, what the system tells of, the yards
-/// it shows, and talking with the yard by voice. Kept as the open one,
+/// it shows, voice and plugins. Kept as the open one,
 /// this window where none was chosen. A file naming one that is gone (the
 /// crew's, from before it went, or Agents & you's, Connection's or
 /// Telemetry's, which the Yard view holds now) opens the first: the rest
@@ -305,6 +305,8 @@ pub enum Section {
     Yards,
     #[serde(rename = "voice")]
     Voice,
+    #[serde(rename = "plugins")]
+    Plugins,
 }
 
 impl From<String> for Section {
@@ -317,19 +319,21 @@ impl From<String> for Section {
             "notifications" => Section::Notifications,
             "yards" => Section::Yards,
             "voice" => Section::Voice,
+            "plugins" => Section::Plugins,
             _ => Section::default(),
         }
     }
 }
 
 impl Section {
-    /// The five, as the side list shows them.
-    pub const ALL: [Section; 5] = [
+    /// The six, as the side list shows them.
+    pub const ALL: [Section; 6] = [
         Section::ThisWindow,
         Section::Appearance,
         Section::Notifications,
         Section::Yards,
         Section::Voice,
+        Section::Plugins,
     ];
 
     /// The section's name, as the side list and the file say it.
@@ -340,6 +344,7 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Yards => "yards",
             Section::Voice => "voice",
+            Section::Plugins => "plugins",
         }
     }
 
@@ -351,6 +356,7 @@ impl Section {
             Section::Notifications => "Notifications",
             Section::Yards => "Yards",
             Section::Voice => "Voice",
+            Section::Plugins => "Plugins",
         }
     }
 
@@ -1310,7 +1316,7 @@ mod tests {
 
     #[test]
     fn voice_is_off_until_chosen_and_the_file_holds_no_key() {
-        // The section stands after Yards, at the end.
+        // The section stands after Yards.
         assert_eq!(Section::Voice.name(), "voice");
         assert_eq!(Section::Voice.title(), "Voice");
         assert_eq!(
@@ -1321,6 +1327,7 @@ mod tests {
                 Section::Notifications,
                 Section::Yards,
                 Section::Voice,
+                Section::Plugins,
             ]
         );
         assert_eq!(Section::from("voice".to_string()), Section::Voice);

@@ -999,3 +999,28 @@ impl Picker {
         });
     }
 }
+
+/// A raised signal cabin above the track, on the rail's 24-unit grid.
+pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(1.8 * s));
+        for (x, y, u, v) in [
+            (2., 8., 12., 2.),
+            (12., 2., 22., 8.),
+            (4., 8., 20., 8.),
+            (5., 8., 5., 15.),
+            (19., 8., 19., 15.),
+            (4., 15., 20., 15.),
+            (10., 8., 10., 15.),
+            (14., 8., 14., 15.),
+            (7., 15., 7., 21.),
+            (17., 15., 17., 21.),
+            (3., 21., 21., 21.),
+        ] {
+            glyph_line(&mut path, o, s, x, y, u, v);
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}

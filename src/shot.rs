@@ -5563,6 +5563,40 @@ fn populate(yard: &Yard, state: &str) {
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             _ => served,
         };
+        if state == "lines-flow" {
+            // A wagon opens the real drawer. Give each one its own answer.
+            let flows: crate::api::Flows =
+                serde_json::from_value(served["result"].clone()).unwrap();
+            for depot in flows.depots {
+                for flow in depot.flows {
+                    for stage in flow.stages {
+                        for b in stage.beads {
+                            yard.answer_for(
+                                "Bead",
+                                "bead",
+                                &b.bead,
+                                &json!({"result": {
+                                    "id": b.bead, "title": b.title, "stage":stage.stage,
+                                    "depot":depot.name, "body": b.remark
+                                }})
+                                .to_string(),
+                            );
+                        }
+                    }
+                    for b in flow.landings {
+                        yard.answer_for(
+                            "Bead",
+                            "bead",
+                            &b.bead,
+                            &json!({"result": {
+                                "id":b.bead, "title":b.title, "stage":"merged", "depot":depot.name
+                            }})
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         yard.answer("Flows", &served.to_string());
     }
     if state == "lines-board" {

@@ -1,219 +1,27 @@
 //! The Mac Lines view install proof (B4 of
 //! docs/design/2026-12-18-footplate-ge80-plugins-mac.md). It is the
 //! reference install path: the signed catalog, the `FPLVIEW1` envelope,
-//! the checksum and the unpack. Three things are added: the Mac's
-//! `compatible` and `safe_name` arms, and a code-signature check of the
-//! bundle after minisign's. It installs a package in one of the two
-//! layouts of open question 3 and, by open question 2, quarantines it or
-//! not. It then starts the view twice through B2's cage and times each
-//! step from the download to the first frame read whole. The rules are
-//! plain functions, tested on any system; what needs the Mac is in `mac`.
+//! the checksum and the unpack, all shared with Settings in `plugins`.
+//! The proof checks the bundle's code signature after minisign's.
+//! It tries the two layouts of open question 3, with and without
+//! quarantine (open question 2). It starts the view twice through B2's
+//! cage and times each step from download to the first complete frame.
+//! The rules are tested on any system. Mac-only calls live in `mac`.
 
-use serde::Deserialize;
-use std::{
-    collections::HashSet,
-    fs::{self, File},
-    io::{self, Cursor},
-    path::Path,
-};
+use crate::plugins::Manifest;
+#[cfg(unix)]
+use crate::plugins::expand;
+#[cfg(target_os = "macos")]
+use crate::plugins::{MAX, Result, checked};
+#[cfg(all(test, unix))]
+use std::io::Cursor;
+#[cfg(unix)]
+use std::{fs, io, path::Path};
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-const MAX: u64 = 25 * 1024 * 1024;
-const INDEX: u64 = 256 * 1024;
-const SIGNATURE: u64 = 8192;
-const UNPACKED: u64 = 128 * 1024 * 1024;
-const FILES: usize = 512;
 /// mckean's Developer ID team: B1's `Render.app` is signed by it.
 const TEAM: &str = "BEV9284CFF";
+#[cfg(target_os = "macos")]
 const BUNDLE: &str = "Render.app";
-const RENDER: &str = "Render.app/Contents/MacOS/render";
-
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    manifest: u32,
-    api: String,
-    id: String,
-    version: String,
-    label: String,
-    description: String,
-    icon: String,
-    permissions: Vec<String>,
-}
-
-impl Manifest {
-    fn allows(&self, capability: &str) -> bool {
-        self.permissions.iter().any(|p| p == capability)
-    }
-
-    fn valid(&self) -> bool {
-        let base = ["rail.view", "selection.read", "lines.read", "beads.read"];
-        self.manifest == 1
-            && self.api == "lines-v1"
-            && (1..=48).contains(&self.id.len())
-            && self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !matches!(self.id.as_str(), "chat" | "decisions" | "timetable")
-            && matches!(self.icon.as_str(), "cabin" | "track")
-            && !self.label.trim().is_empty()
-            && self.label.chars().count() <= 12
-            && self.description.len() <= 256
-            && !self.description.trim().is_empty()
-            && !self
-                .label
-                .chars()
-                .chain(self.description.chars())
-                .any(char::is_control)
-            && semver::Version::parse(&self.version)
-                .is_ok_and(|v| v.pre.is_empty() && v.build.is_empty())
-            && base.iter().all(|p| self.allows(p))
-            && self
-                .permissions
-                .iter()
-                .all(|p| base.contains(&p.as_str()) || matches!(p.as_str(), "beads.open" | "gpu"))
-            && self.permissions.iter().collect::<HashSet<_>>().len() == self.permissions.len()
-    }
-}
-
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    view: Manifest,
-    platform: String,
-    size: u64,
-    sha256: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    catalog: u32,
-    entries: Vec<Entry>,
-}
-
-/// Whether a catalog's platform is this system's. Rust's `ARCH` on Apple
-/// silicon is `aarch64`, which B1's packages carry.
-fn compatible(platform: &str, os: &str, arch: &str) -> bool {
-    match os {
-        "linux" | "macos" => platform == format!("{os}-{arch}"),
-        _ => false,
-    }
-}
-
-fn verify(data: &[u8], sig: &[u8], pin: &str) -> Result<Vec<Entry>> {
-    use minisign_verify::{PublicKey, Signature};
-    let signature =
-        Signature::decode(std::str::from_utf8(sig)?).map_err(|_| "Invalid view signature.")?;
-    PublicKey::from_base64(pin)?
-        .verify(data, &signature, false)
-        .map_err(|_| "Could not verify the view signature.")?;
-    let c: Catalog = serde_json::from_slice(data)?;
-    let mut seen = HashSet::new();
-    if c.catalog != 1
-        || c.entries.iter().any(|e| {
-            !e.view.valid()
-                || !seen.insert((&e.view.id, &e.platform))
-                || !(1..=MAX).contains(&e.size)
-                || e.sha256.len() != 64
-                || !e
-                    .sha256
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
-        return Err("Invalid catalog or unsupported view API.".into());
-    }
-    Ok(c.entries)
-}
-
-/// The envelope: a magic, two lengths and the entry's index (LE u32), the
-/// exact catalog, its detached signature, then the ZIP that entry names.
-/// Answers the entry and the ZIP, checked against the catalog's checksum.
-fn checked<'a>(bytes: &'a [u8], pin: &str, os: &str, arch: &str) -> Result<(Entry, &'a [u8])> {
-    let total = bytes.len() as u64;
-    let head = bytes.get(..20).ok_or("Invalid .fpview package.")?;
-    let number = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as u64;
-    let (n, s, i) = (number(8), number(12), number(16));
-    if &head[..8] != b"FPLVIEW1" || total > MAX || n > INDEX || s > SIGNATURE || n + s + 20 >= total
-    {
-        return Err("Invalid .fpview package.".into());
-    }
-    let (data, sig) = bytes[20..(20 + n + s) as usize].split_at(n as usize);
-    let e = verify(data, sig, pin)?
-        .into_iter()
-        .nth(i as usize)
-        .ok_or("Missing view entry.")?;
-    if !compatible(&e.platform, os, arch) {
-        return Err("This view is for another platform.".into());
-    }
-    if n + s + 20 + e.size != total {
-        return Err("Incomplete view package.".into());
-    }
-    let zip = &bytes[(total - e.size) as usize..];
-    if crate::fetch::sha256(zip) != e.sha256 {
-        return Err("View checksum mismatch.".into());
-    }
-    Ok((e, zip))
-}
-
-/// The names a package may hold. Linux's are the executable and its
-/// assets. The Mac's are the manifest and the one bundle, whose assets
-/// live inside it so that its code signature seals them.
-fn safe_name(name: &str, os: &str) -> bool {
-    let shape = match os {
-        "linux" => matches!(name, "render" | "view.json") || name.starts_with("assets/"),
-        "macos" => name == "view.json" || name.starts_with("Render.app/Contents/"),
-        _ => false,
-    };
-    shape
-        && !name.contains(['\\', '\0', ':'])
-        && name.split('/').all(|p| !matches!(p, "" | "." | ".."))
-}
-
-/// The mode a file of a Mac package is written with: only the bundle's
-/// executable runs.
-fn mode(name: &str) -> u32 {
-    if name == RENDER { 0o755 } else { 0o644 }
-}
-
-/// Expands a Mac package's ZIP into `dir`, which must be empty. Only
-/// regular files are taken, so no symbolic link, and so no framework, can
-/// come in. The manifest must be the catalog's.
-fn expand(dir: &Path, zip: &[u8], view: &Manifest) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip))?;
-    if archive.len() > FILES {
-        return Err("Too many view files.".into());
-    }
-    let mut left = UNPACKED;
-    for i in 0..archive.len() {
-        let file = archive.by_index(i)?;
-        let name = file.name()?.into_owned();
-        if !safe_name(&name, "macos") || file.unix_mode().is_some_and(|m| m & 0o170000 != 0o100000)
-        {
-            return Err("Unexpected path or file type in view.".into());
-        }
-        let path = dir.join(&name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        let mut output = File::create_new(&path)?;
-        let n = io::copy(&mut io::Read::take(file, left + 1), &mut output)?;
-        left = left
-            .checked_sub(n)
-            .ok_or("View exceeds unpacked size limit.")?;
-        #[cfg(unix)]
-        fs::set_permissions(
-            &path,
-            std::os::unix::fs::PermissionsExt::from_mode(mode(&name)),
-        )?;
-    }
-    let manifest: Manifest = serde_json::from_slice(&fs::read(dir.join("view.json"))?)?;
-    if &manifest != view || !dir.join(RENDER).is_file() {
-        return Err("View contents differ from the catalog.".into());
-    }
-    Ok(())
-}
 
 /// Makes an expanded view read-only, deepest first, so that its own
 /// directories close last.
@@ -530,7 +338,7 @@ mod mac {
                 let aside = tempfile::Builder::new()
                     .prefix(".install-")
                     .tempdir_in(&plan.store)?;
-                expand(aside.path(), zip, &entry.view)?;
+                expand(aside.path(), zip, &entry.view, os)?;
                 let expanded = ms(step);
                 if plan.quarantined {
                     quarantine(aside.path(), &flag)?;
@@ -563,7 +371,7 @@ mod mac {
                     stage = tempfile::Builder::new()
                         .prefix(".stage-")
                         .tempdir_in(&plan.store)?;
-                    expand(stage.path(), zip, &entry.view)?;
+                    expand(stage.path(), zip, &entry.view, os)?;
                     if plan.quarantined {
                         quarantine(stage.path(), &flag)?;
                     }
@@ -635,6 +443,9 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::{RENDER, mode};
+    #[cfg(unix)]
+    use std::fs::File;
 
     fn view() -> Manifest {
         serde_json::from_str(
@@ -644,54 +455,6 @@ mod tests {
             "beads.read","beads.open","gpu"]}"#,
         )
         .unwrap()
-    }
-
-    #[test]
-    fn a_platform_is_its_own_system_and_arch() {
-        assert!(compatible("macos-aarch64", "macos", "aarch64"));
-        assert!(compatible("linux-x86_64", "linux", "x86_64"));
-        for (platform, os, arch) in [
-            ("macos-x86_64", "macos", "aarch64"),
-            ("macos-universal", "macos", "aarch64"),
-            ("linux-aarch64", "macos", "aarch64"),
-            ("macos-aarch64", "linux", "aarch64"),
-            ("windows-x86_64", "windows", "x86_64"),
-            ("macos-aarch64", "ios", "aarch64"),
-        ] {
-            assert!(!compatible(platform, os, arch), "{platform} on {os}-{arch}");
-        }
-    }
-
-    #[test]
-    fn each_system_takes_its_own_names() {
-        for name in [
-            "view.json",
-            "Render.app/Contents/Info.plist",
-            "Render.app/Contents/MacOS/render",
-            "Render.app/Contents/CodeResources",
-            "Render.app/Contents/_CodeSignature/CodeResources",
-            "Render.app/Contents/Resources/assets/kit/city/building-m.glb",
-        ] {
-            assert!(safe_name(name, "macos"), "{name}");
-        }
-        for name in ["render", "assets/a.png"] {
-            assert!(safe_name(name, "linux"), "{name}");
-            assert!(!safe_name(name, "macos"), "{name}");
-        }
-        for name in [
-            "Render.app/Contents/../../x",
-            "Render.app/Contents//MacOS/render",
-            "Render.app/Contents/./render",
-            "Render.app/Info.plist",
-            "Render.app/Contents",
-            "Other.app/Contents/MacOS/render",
-            "Render.app/Contents/a:b",
-            "Render.app/Contents/a\\b",
-            "/view.json",
-        ] {
-            assert!(!safe_name(name, "macos"), "{name}");
-        }
-        assert!(!safe_name("view.json", "windows"));
     }
 
     #[test]
@@ -710,6 +473,7 @@ mod tests {
         assert!(view().valid());
     }
 
+    #[cfg(unix)]
     fn zipped(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         let mut zip = zip::ZipWriter::new(&mut out);
@@ -746,7 +510,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let into = dir.path().join("signalbox-0.1.0");
         fs::create_dir(&into).unwrap();
-        expand(&into, &good, &view()).unwrap();
+        expand(&into, &good, &view(), "macos").unwrap();
         let mode = |name: &str| fs::metadata(into.join(name)).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(RENDER), 0o755);
         assert_eq!(mode("Render.app/Contents/Resources/assets/a.png"), 0o644);
@@ -775,25 +539,7 @@ mod tests {
             zipped(&[(RENDER, b"code", 0o755), ("view.json", b"{}", 0o644)]),
         ] {
             let into = tempfile::tempdir().unwrap();
-            assert!(expand(into.path(), &bad, &view()).is_err());
-        }
-    }
-
-    #[test]
-    fn an_envelope_is_refused_before_its_signature_is_read() {
-        let pin = "RWQVgBVd1juHWSdIynZoOF1Yh89aYoZRt8q69UQcvD4Wh2Et2hyhnqd/";
-        for bad in [
-            Vec::new(),
-            b"FPLVIEW1".to_vec(),
-            [b"FPLVIEW2".as_slice(), &[0; 40]].concat(),
-            [b"FPLVIEW1".as_slice(), &u32::MAX.to_le_bytes(), &[0; 40]].concat(),
-        ] {
-            assert_eq!(
-                checked(&bad, pin, "macos", "aarch64")
-                    .unwrap_err()
-                    .to_string(),
-                "Invalid .fpview package."
-            );
+            assert!(expand(into.path(), &bad, &view(), "macos").is_err());
         }
     }
 }

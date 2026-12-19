@@ -452,6 +452,13 @@ The window, its state and the yard:
     `key` (building a `KeyBinding` whose keys may say `secondary`, re-exported
     by `src/window.rs` for `src/main.rs`), and the tables the cheatsheet names
     for each view.
+  - `src/window/views.rs` adds enabled Lines views to the rail and its
+    bracket keys. `src/window/plugin_settings.rs` handles Settings → Plugins
+    and refreshes the rail after a change. `src/window/line_view.rs` shares
+    Lines' depot and flow selection, projects the data for a view and draws
+    the pane and hit targets. `src/window/renderer.rs` owns the worker,
+    bounded lines-v1 pipe and frame checks. The `lines-flow` shot serves a
+    bead for each wagon. See `docs/line-views.md`.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
     Served-by picker (`line_served`), which the context drawer's Group tab
     draws under its stage's rule, naming the rule, its scope and filters
@@ -1278,10 +1285,13 @@ Platform surface:
   The host waits for the status pipe and checks the child's sandbox before
   giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
   with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
+- `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
+  platform, checksum and paths, and stages a Lines view before replacing
+  its package. Only debug builds can use a demo key. Launching is separate
+  from installing. No system has a launcher in this build.
 - `src/view_install.rs` is the Mac Lines view install proof (footplate-g4cn).
-  `--view-install` runs the reference install path: the signed catalog, the
-  `FPLVIEW1` envelope and the checksum. It adds the Mac's `compatible` and
-  `safe_name` arms and a `SecStaticCodeCheckValidity` check against the view's
+  `--view-install` uses `plugins` and adds a `SecStaticCodeCheckValidity`
+  check against the view's
   code requirement (`requirement`). It expands once, read-only, into a
   directory of the view's own, or on each launch. It quarantines or not, and
   starts the view through `view_cage::launch`. It times each step from the
