@@ -24519,11 +24519,15 @@ yardr.dev
         // of it. The program is not rewritten below, only `says`: a
         // rewritten program is assessed again, a rewritten data file is not.
         // Its answer is dropped: the harness does not catch a child's output.
-        let _ = std::process::Command::new(bin.join("yardr"))
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .status();
+        fetch::started(
+            std::process::Command::new(bin.join("yardr"))
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null()),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
         cx.dispatch_action(OpenAbout);
         wait(cx, "the card, told which yardr is there", |cx| {
             kept_of(&view, cx) == Some(Some(says("v0.14.0 (cbceebd22919)")))

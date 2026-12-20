@@ -450,14 +450,15 @@ fn login_shell(shell: &Path, within: Duration) -> Option<PathBuf> {
 /// None for a shell that fails or takes too long, or says nothing.
 #[cfg(unix)]
 fn login_shell_says(shell: &Path, ask: &str, within: Duration) -> Option<String> {
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", ask])
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = started(
+        Command::new(shell)
+            .args(["-l", "-c", ask])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     let Some(mut out) = child.stdout.take() else {
         stop_group(&mut child);
         return None;
@@ -2096,14 +2097,16 @@ mod tests {
     #[test]
     fn a_program_written_a_moment_ago_is_started_once_nothing_writes_it() {
         let dir = tempfile::tempdir().unwrap();
-        let script = keep(dir.path(), "script", b"#!/bin/sh\nexit 7\n").unwrap();
+        let script = keep(dir.path(), "zsh", b"#!/bin/sh\necho /usr/bin:/bin\n").unwrap();
         let open = OpenOptions::new().append(true).open(&script).unwrap();
         let closing = thread::spawn(move || {
             thread::sleep(Duration::from_millis(200));
             drop(open);
         });
-        let status = started(&mut Command::new(&script)).unwrap().wait().unwrap();
-        assert_eq!(status.code(), Some(7));
+        // A login shell must use the same busy-file handling as an installer
+        // or a version check. A failed spawn would look like an absent PATH.
+        let path = login_shell_says(&script, PATH_ASKS, Duration::from_secs(60));
+        assert_eq!(path.as_deref(), Some("/usr/bin:/bin"));
         closing.join().unwrap();
     }
 

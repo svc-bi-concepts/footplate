@@ -3240,11 +3240,13 @@ mod tests {
             &format!("echo /usr/bin:{}", bin.display()),
         );
         assert_eq!(reach(&machine(&on), &yardr, &doctor, true), None);
+        assert_eq!(asks(dir.path(), "zsh"), 2);
         assert!(!zshrc.exists());
 
         // A shell that fails or takes too long has not said it is there.
         let failing = login_shell(dir.path(), "zsh", "exit 1");
         assert!(reach(&machine(&failing), &yardr, &doctor, true).is_some());
+        assert_eq!(asks(dir.path(), "zsh"), 3);
 
         // A comment is no entry.
         fs::write(&zshrc, "# export PATH=$HOME/bin:$HOME/.local/bin:$PATH\n").unwrap();
