@@ -44,20 +44,37 @@ cat > bin/bwrap <<'EOF'
 #!/bin/sh
 [ "$1" = --version ] && echo 'bubblewrap 1.0'
 EOF
-# The gate does not require a signing tool. Where present, use it.
-if command -v minisign >/dev/null; then
-    ln -s "$(command -v minisign)" bin/minisign
-else
-    cat > bin/minisign <<'EOF'
+# Exercise the 2.x key choice even on a Mac with minisign 0.12.
+cat > bin/minisign <<'EOF'
 #!/bin/sh
-case "$1" in
-    -G) printf 'comment\nprobe-key\n' > "$4"; touch "$6" ;;
-    -S) test -e "$4" && echo signature > "$6.minisig" ;;
-    *) exit 1 ;;
+set -eu
+ed25519=no
+while getopts hGSEWp:s:m:x: flag; do
+    case "$flag" in
+        h) echo '-E    use an Ed25519 key instead of an SLH-DSA key' >&2; exit 2 ;;
+        G|S) action=$flag ;;
+        E) ed25519=yes ;;
+        W) ;;
+        p) public=$OPTARG ;;
+        s) secret=$OPTARG ;;
+        m) message=$OPTARG ;;
+        x) signature=$OPTARG ;;
+        *) exit 1 ;;
+    esac
+done
+case "$action" in
+    G)
+        test "$ed25519" = yes
+        printf 'comment\nprobe-key\n' > "$public"
+        touch "$secret" ;;
+    S)
+        test -f "$secret"
+        test -f "$message"
+        test "$signature" = "$message.minisig"
+        echo signature > "$signature" ;;
 esac
 EOF
-    chmod +x bin/minisign
-fi
+chmod +x bin/minisign
 cat > bin/footplate <<'EOF'
 #!/usr/bin/python3
 import errno
@@ -129,6 +146,10 @@ check_proof() {
             exit 1
         }
 }
+if command -v minisign >/dev/null; then
+    check_proof stand-in 0 PASS
+    ln -sf "$(command -v minisign)" bin/minisign
+fi
 check_proof good 0 PASS
 grep -Fq '8x6 (192 BGRA bytes)' good/report.md
 grep -Fq 'bubblewrap 1.0' good/report.md

@@ -65,10 +65,11 @@ def pack(work, profile):
                  sha256=hashlib.sha256(data).hexdigest())
     catalog = work / (profile + ".json")
     catalog.write_text(json.dumps(dict(catalog=1, entries=[entry])))
-    subprocess.run(["minisign", "-S", "-W", "-s", work / "probe.key", "-m", catalog],
+    sigfile = Path(str(catalog) + ".minisig")
+    subprocess.run(["minisign", "-S", "-W", "-s", work / "probe.key", "-x", sigfile, "-m", catalog],
                    check=True, stdout=subprocess.DEVNULL)
     doc = catalog.read_bytes()
-    signature = Path(str(catalog) + ".minisig").read_bytes()
+    signature = sigfile.read_bytes()
     package = work / (profile + ".fpview")
     header = struct.pack("<8sIII", b"FPLVIEW1", len(doc), len(signature), 0)
     package.write_bytes(header + doc + signature + data)
@@ -158,7 +159,10 @@ def run(work, listener):
     subprocess.run(["cc", scripts / "view-cage-linux.c", "-o", work / "render"], check=True)
     step = "probe key"
     key = work / "probe.pub"
-    subprocess.run(["minisign", "-G", "-W", "-p", key, "-s", work / "probe.key"],
+    # Minisign 2 defaults to SLH-DSA. Older versions only make Ed25519 keys.
+    usage = subprocess.run(["minisign", "-h"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    ed25519 = ["-E"] if b"-E" in usage.stdout.split() else []
+    subprocess.run(["minisign", "-G", *ed25519, "-W", "-p", key, "-s", work / "probe.key"],
                    check=True, stdout=subprocess.DEVNULL)
     message = work / "probe.json"
     message.write_text('{"api":"lines-v1","id":1,"screen":[1,1,1]}\n')
