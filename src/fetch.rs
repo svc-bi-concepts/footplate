@@ -450,14 +450,15 @@ fn login_shell(shell: &Path, within: Duration) -> Option<PathBuf> {
 /// None for a shell that fails or takes too long, or says nothing.
 #[cfg(unix)]
 fn login_shell_says(shell: &Path, ask: &str, within: Duration) -> Option<String> {
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", ask])
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = started(
+        Command::new(shell)
+            .args(["-l", "-c", ask])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     let Some(mut out) = child.stdout.take() else {
         stop_group(&mut child);
         return None;
@@ -1636,7 +1637,12 @@ mod tests {
         let at = there.display();
         let ask = |line: &str| login_shell(&stage.shell(line), Duration::from_secs(60));
 
-        assert_eq!(ask(&format!("echo {at}")), Some(there.clone()));
+        // A fork elsewhere may still hold the shell open for writing.
+        let shell = stage.shell(&format!("echo {at}"));
+        let closing = hold_open(&shell);
+        let found = login_shell(&shell, Duration::from_secs(60));
+        closing.join().unwrap();
+        assert_eq!(found, Some(there.clone()));
         assert_eq!(
             ask(&format!("echo Welcome back; echo {at}; echo")),
             Some(there.clone())
@@ -2090,6 +2096,15 @@ mod tests {
             Seen::Silent { why, .. } if why.contains("No such file")
         ));
     }
+
+    fn hold_open(path: &Path) -> thread::JoinHandle<()> {
+        let open = OpenOptions::new().append(true).open(path).unwrap();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            drop(open);
+        })
+    }
+
     /// A program that is still open for writing somewhere when it is
     /// started, as one is on Linux while another process is on its way to
     /// being its own program, is started once that has passed.
@@ -2097,11 +2112,7 @@ mod tests {
     fn a_program_written_a_moment_ago_is_started_once_nothing_writes_it() {
         let dir = tempfile::tempdir().unwrap();
         let script = keep(dir.path(), "script", b"#!/bin/sh\nexit 7\n").unwrap();
-        let open = OpenOptions::new().append(true).open(&script).unwrap();
-        let closing = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            drop(open);
-        });
+        let closing = hold_open(&script);
         let status = started(&mut Command::new(&script)).unwrap().wait().unwrap();
         assert_eq!(status.code(), Some(7));
         closing.join().unwrap();
