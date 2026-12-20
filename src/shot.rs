@@ -1455,7 +1455,7 @@ const PAGE_UNSET_HASH_2: &str = "34343434343434343434343434343434343434343434343
 /// The fake yard and its private socket directory, which go away with the
 /// screenshot run.
 pub(super) struct ShotYard {
-    yard: std::sync::Arc<Yard>,
+    yard: Option<std::sync::Arc<Yard>>,
     directory: PathBuf,
     /// The hosted yard and the edge in front of it, for `signedout` and
     /// `screen-hosted` alone: the window opens the yard
@@ -1487,12 +1487,28 @@ impl ShotYard {
                 ))
             })?;
         let socket = directory.join("yard.sock");
-        let yard = Yard::start_at(&socket);
-        populate(&yard, state);
+        // Even a stopped yard needs a private home for the switch's commands.
+        let yard = if matches!(
+            state,
+            "stopped"
+                | "refusal"
+                | "setup"
+                | "setup-terminal"
+                | "setup-other"
+                | "setup-linux"
+                | "setup-copy"
+                | "hosted"
+        ) {
+            None
+        } else {
+            let yard = Yard::start_at(&socket);
+            populate(&yard, state);
+            Some(std::sync::Arc::new(yard))
+        };
         Ok((
             socket,
             ShotYard {
-                yard: std::sync::Arc::new(yard),
+                yard,
                 directory,
                 edge: None,
                 extra: Vec::new(),
@@ -1503,11 +1519,25 @@ impl ShotYard {
 
 impl Drop for ShotYard {
     fn drop(&mut self) {
-        self.yard.stop();
+        if let Some(yard) = &self.yard {
+            yard.stop();
+        }
         for extra in &self.extra {
             extra.stop();
         }
         let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+// Only startup knows which directory we made. Settings and the inherited
+// yardr environment can both name real yards, even in a shot.
+static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(super) fn command_home() -> Result<Option<&'static Path>, String> {
+    match HOME.get() {
+        Some(home) if home.is_absolute() && home.is_dir() => Ok(Some(home)),
+        None if std::env::var_os("FOOTPLATE_SHOT").is_none() => Ok(None),
+        _ => Err("This demo can't change a real yard.".into()),
     }
 }
 
@@ -1570,7 +1600,8 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
         let _ = TALKING.set(stand_voice());
     }
     let (env, shot) = start_for_state(env, &state);
-    (env, shot)
+    HOME.set(shot.directory.clone()).expect("one shot per run");
+    (env, Some(shot))
 }
 
 /// The size a shot's window opens at, in pixels, when `SHOT_SIZE` names one
@@ -1715,25 +1746,7 @@ fn stand_voice() -> Talking {
 /// the browser's address at the edge saved as its web view: the mail's row
 /// carries Open in the first, and the settings stand on Connection in the
 /// second.
-fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
-    if matches!(
-        state,
-        "stopped"
-            | "refusal"
-            | "setup"
-            | "setup-terminal"
-            | "setup-other"
-            | "setup-linux"
-            | "setup-copy"
-            | "hosted"
-    ) {
-        let mut env = env;
-        env.socket = std::env::temp_dir().join(format!(
-            "footplate-shot-{}-{state}/yard.sock",
-            std::process::id()
-        ));
-        return (env, None);
-    }
+fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
     let (socket, mut shot) = match ShotYard::start(&std::env::temp_dir(), state) {
         Ok(shot) => shot,
         Err(error) => {
@@ -1858,7 +1871,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         // whatever that is. The event before the stop only marks the
         // stream as heard, so the window notices the stop at once: mail
         // read elsewhere, by nobody shown, changes nothing.
-        let yard = shot.yard.clone();
+        let yard = shot.yard.clone().expect("reconnecting starts a yard");
         std::thread::spawn(move || {
             for _ in 0..600 {
                 if !yard.asked("Conversation").is_empty() {
@@ -1876,7 +1889,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
     }
     let mut env = env;
     env.socket = socket;
-    (env, Some(shot))
+    (env, shot)
 }
 
 /// The look the shot script asks for in `SHOT_LOOK`, `light` or `dark`, for
@@ -7263,7 +7276,8 @@ mod tests {
                     ..Env::default()
                 };
                 let (env, shot) = start_for_state(env, state);
-                assert!(shot.is_none(), "{state}");
+                assert!(shot.yard.is_none(), "{state}");
+                assert!(shot.directory.is_dir());
                 assert!(!env.socket.exists(), "{state}");
                 if matches!(*state, "setup" | "setup-terminal") {
                     // The canned doctor the second step stands with: two
@@ -9181,7 +9195,68 @@ mod tests {
 
     #[test]
     fn screenshot_yards_use_private_directories_and_remove_them_on_drop() {
-        let root = tempfile::tempdir().unwrap();
+        use crate::setup::{Yardr, standin};
+
+        // Run startup in its own process: both the environment and the
+        // shot's home belong to the whole run, including background work.
+        if std::env::var_os("SHOT_COMMAND_TEST").is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            let machine = crate::fetch::Machine {
+                home: Some(dir.path().to_path_buf()),
+                path: dir.path().as_os_str().to_owned(),
+                ..Default::default()
+            };
+            let program = standin::make(&dir.path().join(".local/bin"));
+            let mut cli = Yardr {
+                program: machine.yardr().unwrap().0,
+                path: std::env::var_os("PATH").unwrap(),
+                home: None,
+                actor: None,
+            };
+            let refusal = "This demo can't change a real yard.";
+            assert_eq!(cli.run(&["up"], &[]).unwrap_err(), refusal);
+            assert!(standin::calls(&program).is_empty());
+
+            let (env, shot) = start_if_asked(Env::read());
+            assert!(env.socket.exists());
+            let home = env.socket.parent().unwrap().display();
+            let _ = machine.seen();
+            cli.run(&["up"], &[]).unwrap();
+            cli.home = Some(dir.path().join("other"));
+            cli.actor = Some("jo".into());
+            cli.run(&["down"], &[]).unwrap();
+            cli.run(&["flow", "set"], &["approved"]).unwrap();
+            assert_eq!(
+                standin::calls(&program),
+                [
+                    format!("[--version] [--home] [{home}]"),
+                    format!("[up] [--json] [--home] [{home}]"),
+                    format!("[down] [--json] [--home] [{home}] [--actor=jo]"),
+                    format!("[flow] [set] [--json] [--home] [{home}] [--actor=jo] [--] [approved]"),
+                ]
+            );
+            fs::remove_file(&program).unwrap();
+            assert!(machine.yardr().is_err());
+            assert!(cli.run(&["up"], &[]).is_err());
+            drop(shot);
+            assert_eq!(cli.run(&["up"], &[]).unwrap_err(), refusal);
+            return;
+        }
+
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env_clear()
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("config"))
+            .env("XDG_STATE_HOME", root.path().join("state"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("FOOTPLATE_SHOT", "build-rest")
+            .env("SHOT_COMMAND_TEST", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
         let (first_socket, first) = ShotYard::start(root.path(), "plain").unwrap();
         let (second_socket, second) = ShotYard::start(root.path(), "run").unwrap();
         let first_directory = first_socket.parent().unwrap().to_path_buf();
