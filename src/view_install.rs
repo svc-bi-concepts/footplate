@@ -843,7 +843,10 @@ mod tests {
         assert_eq!(mode(RENDER), 0o555);
         assert_eq!(mode("Render.app/Contents/Resources/assets/a.png"), 0o444);
         assert_eq!(mode("Render.app/Contents"), 0o555);
-        assert!(File::create_new(into.join("more")).is_err());
+        // No file mode holds root.
+        if !crate::yard::running_as_root() {
+            assert!(File::create_new(into.join("more")).is_err());
+        }
         matches_package(&into, &good).unwrap();
         fs::set_permissions(&into, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches_package(&into, &good).is_err());
