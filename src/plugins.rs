@@ -1,5 +1,5 @@
 //! The signed Lines catalog and package format shared by Settings and
-//! the Mac install proof. A package must match its signed catalog entry
+//! the install proofs. A package must match its signed catalog entry
 //! before any of its files are expanded.
 
 use crate::{api::Address, fetch};
@@ -73,7 +73,7 @@ impl Drop for View {
     }
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     if !path.symlink_metadata()?.is_file() {
         return Err("Choose a regular package file.".into());
     }
@@ -410,13 +410,13 @@ fn root() -> Result<PathBuf> {
 /// The same trust and platform checks apply to a listing, a replacement
 /// and a change. Tests use a discarded key and the fixtures' target.
 #[derive(Clone, Copy)]
-struct Packages {
-    pin: &'static str,
+struct Packages<'a> {
+    pin: &'a str,
     os: &'static str,
     arch: &'static str,
 }
 
-fn packages() -> Packages {
+fn packages() -> Packages<'static> {
     Packages {
         pin: key(),
         os: env::consts::OS,
@@ -424,7 +424,7 @@ fn packages() -> Packages {
     }
 }
 
-impl Packages {
+impl Packages<'_> {
     fn installed_at(self, path: &Path) -> Result<Plugin> {
         let meta = path.symlink_metadata()?;
         if !meta.is_file() {
@@ -514,9 +514,31 @@ pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
     packages().store(&root()?, &bytes, e)
 }
 
+// The proof supplies its own signing key and directory. Keep both local
+// to this install and its launches, including the second payload check.
+#[cfg(target_os = "linux")]
+pub(crate) fn proof_install<'a>(
+    dir: &Path,
+    bytes: &[u8],
+    entry: &Entry,
+    pin: &'a str,
+) -> Result<impl Fn() -> Result<View> + 'a> {
+    let source = Packages { pin, ..packages() };
+    source.store(dir, bytes, entry)?;
+    let plugin = source.installed_at(&dir.join(format!("{}.fpview", entry.view.id)))?;
+    Ok(move || plugin.launch_from(source, || false))
+}
+
+#[cfg(target_os = "linux")]
+impl View {
+    pub(crate) fn stage(&self) -> &Path {
+        self._stage._dir.path()
+    }
+}
+
 impl Plugin {
     // None removes the package. A disabled marker survives updates.
-    fn change_at(&self, enabled: Option<bool>, source: Packages) -> Result<()> {
+    fn change_at(&self, enabled: Option<bool>, source: Packages<'_>) -> Result<()> {
         let _lock = lock(self.path.parent().unwrap())?;
         if source.installed_at(&self.path)?.entry != self.entry {
             return Err("The view changed. Check again.".into());
@@ -547,7 +569,7 @@ impl Plugin {
     // Listing checks just the signed header. A replacement since then
     // must never run with the listed view's permissions or projection.
     #[cfg(any(target_os = "macos", target_os = "linux", test))]
-    fn payload<'a>(&self, source: Packages, bytes: &'a [u8]) -> Result<&'a [u8]> {
+    fn payload<'a>(&self, source: Packages<'_>, bytes: &'a [u8]) -> Result<&'a [u8]> {
         let (entry, zip) = checked(bytes, source.pin, source.os, source.arch)?;
         if entry != self.entry
             || !self.enabled
@@ -561,7 +583,7 @@ impl Plugin {
     #[cfg(any(target_os = "linux", test))]
     fn command(
         &self,
-        source: Packages,
+        source: Packages<'_>,
         nodes: &[String],
     ) -> Result<(std::process::Command, Stage)> {
         let bytes = read(&self.path, MAX)?;
@@ -572,6 +594,10 @@ impl Plugin {
     }
 
     pub fn launch(&self, closed: impl Fn() -> bool) -> Result<View> {
+        self.launch_from(packages(), closed)
+    }
+
+    fn launch_from(&self, source: Packages<'_>, closed: impl Fn() -> bool) -> Result<View> {
         if closed() {
             return Err("The view was closed.".into());
         }
@@ -587,7 +613,7 @@ impl Plugin {
         {
             let lease = crate::view_cage::lease(&self.id, std::time::Duration::from_secs(15))?;
             let bytes = read(&self.path, MAX)?;
-            let zip = self.payload(packages(), &bytes)?;
+            let zip = self.payload(source, &bytes)?;
             let dir = self.path.with_file_name(&self.id);
             crate::view_install::verify(&dir, zip, &self.id)?;
             // A pane can close during the lease wait or the disk check.
@@ -610,7 +636,7 @@ impl Plugin {
             } else {
                 Vec::new()
             };
-            let (mut command, stage) = self.command(packages(), &nodes)?;
+            let (mut command, stage) = self.command(source, &nodes)?;
             linux::check()?;
             if closed() {
                 return Err("The view was closed.".into());
@@ -621,7 +647,10 @@ impl Plugin {
             })
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        Err(NO_LAUNCHER.into())
+        {
+            let _ = source;
+            Err(NO_LAUNCHER.into())
+        }
     }
 }
 
@@ -662,7 +691,16 @@ mod linux {
     // the probe or waits for another worker to finish it.
     #[cfg(target_os = "linux")]
     pub(super) fn supported() -> Result<(), &'static str> {
-        if !Path::new(BWRAP).is_file() {
+        // Only the presence check can be made to fail. Neither command
+        // ever takes its executable from the environment.
+        let path = BWRAP;
+        #[cfg(debug_assertions)]
+        let path = if std::env::var_os("FOOTPLATE_VIEW_BWRAP_MISSING").is_some() {
+            "/dev/null/bwrap"
+        } else {
+            path
+        };
+        if !Path::new(path).is_file() {
             return Probe::Missing.result();
         }
         PROBE.get().map_or(Ok(()), Probe::result)
@@ -866,7 +904,7 @@ pub(crate) mod tests {
         }
     }
     const NEW: &[u8] = include_bytes!("plugins/new.fpview");
-    const SOURCE: Packages = Packages {
+    const SOURCE: Packages<'static> = Packages {
         pin: TEST,
         os: "linux",
         arch: "x86_64",

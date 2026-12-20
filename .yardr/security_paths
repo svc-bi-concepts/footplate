@@ -63,6 +63,9 @@ src/cage_proof.rs
 src/view_cage.rs
 scripts/proof-view-install-mac.sh
 scripts/view-cage-mac.c
+scripts/proof-view-linux.sh
+scripts/view-cage-linux.c
+scripts/test-view-linux.sh
 scripts/test-view-cage-mac.py
 src/cage_proof/**
 src/fixtures/page-cage.html

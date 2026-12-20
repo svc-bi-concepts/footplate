@@ -515,4 +515,7 @@ left=$(find "$proof" -mindepth 1 -maxdepth 1 -name 'tmp.*' -print -quit)
 [ -z "$left" ] || fail "the proof script left its temporary work directory: $left"
 ok "the Mac install proof keeps relative output, restores Metal cache and removes temporary files"
 
+sh "$root/scripts/test-view-linux.sh"
+ok "the Linux view proof checks both profiles, frame size, refusal and stage cleanup"
+
 echo "test-gate.sh: pass ($n cases)"

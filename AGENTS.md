@@ -1312,6 +1312,12 @@ Platform surface:
   starts the view through `view_cage::launch`. It times each step from the
   download to the first frame read whole. `scripts/proof-view-install-mac.sh`
   runs its four arms and the Metal cache cold and warm.
+  On Linux the same flag takes a local package or URL. It uses
+  `plugins::proof_install` to store and launch with the supplied key.
+  `scripts/proof-view-linux.sh` signs `scripts/view-cage-linux.c` for
+  both profiles, checks a Signalbox frame, the missing-bubblewrap refusal
+  (debug builds only) and stage cleanup. `scripts/test-view-linux.sh`
+  drives the script with stand-ins in the gate.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from

@@ -75,7 +75,7 @@ mod tray;
 mod unlock;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod view_install;
 #[cfg(target_os = "macos")]
 mod view_surface;
@@ -186,7 +186,7 @@ fn main() {
     // The view trampoline must run before any thread starts.
     #[cfg(target_os = "macos")]
     view_cage::dispatch();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     view_install::dispatch();
     // Before the environment is read or anything is drawn. The console is
     // attached first, since a line said before it would go nowhere.
