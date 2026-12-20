@@ -17,7 +17,7 @@ pub(super) struct Manager {
     local: Option<(Entry, PathBuf)>,
     pub(super) removing: Option<String>,
     busy: Option<&'static str>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     // Opening Settings shuts the worker and resets the pane. Keep the
     // last refusal with its installed version until a frame succeeds.
     refusals: Vec<(Arc<Plugin>, String)>,

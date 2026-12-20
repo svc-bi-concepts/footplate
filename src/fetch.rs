@@ -101,6 +101,21 @@ pub enum Refusal {
     Unreadable { what: String, why: String },
 }
 
+impl Refusal {
+    /// The caller knows what the failed download was for. Display is
+    /// the whole sentence for yardr's installer.
+    pub fn cause(&self) -> String {
+        match self {
+            Self::NoHome | Self::NoSystem { .. } => self.to_string().trim_end_matches('.').into(),
+            Self::Down { site, err } => format!("{site} does not answer ({err})"),
+            Self::Answered { site, path, status } => {
+                format!("{site} did not serve {path} directly (status {status})")
+            }
+            Self::Unreadable { what, why } => format!("footplate cannot read {what}: {why}"),
+        }
+    }
+}
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2470,6 +2485,32 @@ mod tests {
     fn the_site_is_yardr_dev_over_tls() {
         let site = Address::parse(SITE).unwrap();
         assert_eq!(site.to_string(), "https://yardr.dev");
+    }
+
+    #[test]
+    fn a_fetch_cause_leaves_the_consequence_to_the_caller() {
+        let site = "https://example.org";
+        let missing = Refusal::Answered {
+            site: site.into(),
+            path: "/file".into(),
+            status: 404,
+        };
+        let down = Refusal::Down {
+            site: site.into(),
+            err: io::ErrorKind::ConnectionRefused.into(),
+        };
+        assert_eq!(
+            missing.cause(),
+            "https://example.org did not serve /file directly (status 404)"
+        );
+        assert_eq!(
+            down.cause(),
+            "https://example.org does not answer (connection refused)"
+        );
+        assert_eq!(
+            unreadable("/file", "too large").cause(),
+            "footplate cannot read /file: too large"
+        );
     }
 
     #[test]

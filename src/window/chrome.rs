@@ -202,6 +202,13 @@ impl Footplate {
             this.settings_open = true;
             this.settings.section = section;
         }
+        // Picking Plugins through the settings would start a real fetch.
+        #[cfg(debug_assertions)]
+        if let Some(why) = crate::plugins::shot_catalog_error() {
+            this.settings_open = true;
+            this.settings.section = Section::Plugins;
+            this.plugins.error = Some(why);
+        }
         // The notifications shot shows the kind checkboxes as well as
         // the master control, in a state where they apply.
         // The Shell cards confirm shot opens the popover at the switch, as

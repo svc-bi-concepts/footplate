@@ -723,6 +723,9 @@ namespace refusal), `settings-view-refused` (the same refusal under Stops in
 Settings → Plugins). Both shots use the embedded Stops fixture and simulate
 the refusal before the worker can launch a renderer. They work on Linux
 and macOS without bubblewrap or a catalog fetch.
+In Settings → Plugins, `settings-catalog-missing` shows a 404 for
+`catalog.json` and `settings-catalog-down` shows a refused connection.
+Both simulate the failure without fetching the catalog.
 
 `lines-board` (footplate's
 board over its pull-request flow: one bead past triage, two terminals, two landings under

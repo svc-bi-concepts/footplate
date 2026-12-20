@@ -85,7 +85,17 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn get(name: &str, limit: u64) -> Result<Vec<u8>> {
+const NO_CATALOG: &str = "the list of views could not be read. Install from file… still works";
+
+fn not_installed(label: &str) -> String {
+    format!("{label} was not installed")
+}
+
+fn fetch_error(refusal: &fetch::Refusal, then: &str) -> String {
+    format!("{}, so {then}.", refusal.cause())
+}
+
+fn get(name: &str, limit: u64, then: &str) -> Result<Vec<u8>> {
     #[cfg(debug_assertions)]
     if option_env!("FOOTPLATE_DEMO_PLUGIN_KEY").is_some() {
         return read(
@@ -97,11 +107,8 @@ fn get(name: &str, limit: u64) -> Result<Vec<u8>> {
         return Err("No network in tests".into());
     }
     let site = Address::parse(fetch::SITE)?;
-    Ok(fetch::get(
-        &site,
-        &format!("/footplate/plugins/v1/{name}"),
-        limit,
-    )?)
+    fetch::get(&site, &format!("/footplate/plugins/v1/{name}"), limit)
+        .map_err(|refusal| fetch_error(&refusal, then).into())
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -216,8 +223,8 @@ fn verify(data: &[u8], sig: &[u8], pin: &str) -> Result<Vec<Entry>> {
 
 pub fn available() -> Result<Vec<Entry>> {
     let list = verify(
-        &get("catalog.json", INDEX)?,
-        &get("catalog.json.minisig", SIGNATURE)?,
+        &get("catalog.json", INDEX, NO_CATALOG)?,
+        &get("catalog.json.minisig", SIGNATURE, NO_CATALOG)?,
         key(),
     )?;
     Ok(list
@@ -509,6 +516,7 @@ pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
         get(
             &format!("{}-{}-{}.fpview", e.view.id, e.view.version, e.platform),
             MAX,
+            &not_installed(&e.view.label),
         )?
     };
     packages().store(&root()?, &bytes, e)
@@ -831,6 +839,33 @@ const TEST: &str = "RWTjZAdanprjnIeZPXkiTPmv65ikZAPX0M0ayUy5Ejd43s2OT90A6f+v";
 #[cfg(any(test, all(debug_assertions, unix)))]
 const OLD: &[u8] = include_bytes!("plugins/old.fpview");
 
+#[cfg(any(test, debug_assertions))]
+fn missing_catalog() -> fetch::Refusal {
+    fetch::Refusal::Answered {
+        site: fetch::SITE.into(),
+        path: "/footplate/plugins/v1/catalog.json".into(),
+        status: 404,
+    }
+}
+
+#[cfg(any(test, debug_assertions))]
+fn site_down() -> fetch::Refusal {
+    fetch::Refusal::Down {
+        site: fetch::SITE.into(),
+        err: io::ErrorKind::ConnectionRefused.into(),
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn shot_catalog_error() -> Option<String> {
+    let refusal = match env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("settings-catalog-missing") => missing_catalog(),
+        Ok("settings-catalog-down") => site_down(),
+        _ => return None,
+    };
+    Some(fetch_error(&refusal, NO_CATALOG))
+}
+
 #[cfg(all(debug_assertions, unix))]
 pub(crate) fn shot_view() -> Arc<Plugin> {
     Arc::new(Plugin {
@@ -847,6 +882,20 @@ pub(crate) fn shot_view() -> Arc<Plugin> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_fetch_names_the_list_or_the_view() {
+        assert_eq!(
+            fetch_error(&missing_catalog(), NO_CATALOG),
+            "https://yardr.dev did not serve /footplate/plugins/v1/catalog.json directly (status 404), \
+             so the list of views could not be read. Install from file… still works."
+        );
+        assert_eq!(
+            fetch_error(&site_down(), &not_installed("Stops")),
+            "https://yardr.dev does not answer (connection refused), so Stops was not installed."
+        );
+    }
+
     #[test]
     fn a_platform_is_its_own_system_and_arch() {
         assert!(compatible("macos-aarch64", "macos", "aarch64"));

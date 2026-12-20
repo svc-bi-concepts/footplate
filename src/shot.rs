@@ -340,6 +340,8 @@ pub const STATES: &[&str] = &[
     "lines-folded",
     "lines-view-refused",
     "settings-view-refused",
+    "settings-catalog-missing",
+    "settings-catalog-down",
     "lines-board",
     "lines-context",
     "lines-served",
@@ -2766,6 +2768,8 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-check-failed"
         | "settings"
         | "settings-appearance"
+        | "settings-catalog-missing"
+        | "settings-catalog-down"
         | "settings-yards"
         | "settings-yards-rename"
         | "yard-agents-you"
@@ -7370,6 +7374,8 @@ mod tests {
                 | "pages-check-failed"
                 | "settings"
                 | "settings-appearance"
+                | "settings-catalog-missing"
+                | "settings-catalog-down"
                 | "settings-yards"
                 | "settings-yards-rename"
                 | "yard-agents-you"
