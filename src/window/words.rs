@@ -218,10 +218,21 @@ pub(crate) struct LineCounts {
     pub(crate) lamp: &'static str,
 }
 
-/// The counts and the lamp of a flow's head. The lamp is the worst of its
-/// stages' states, fault over `you` over `turn` over moving, and reads
-/// the stages the panel draws a cell for: the backlog is a count, so a
-/// lamp of its own would burn in the head with none beneath it.
+/// Another person's turn on one stage or flow should not hide work
+/// running on another. A fault or the reader's own turn still comes first.
+fn stronger_lamp(a: &'static str, b: &'static str) -> &'static str {
+    match (a, b) {
+        ("fault", _) | (_, "fault") => "fault",
+        ("you", _) | (_, "you") => "you",
+        ("moving", _) | (_, "moving") => "moving",
+        ("turn", _) | (_, "turn") => "turn",
+        _ => "none",
+    }
+}
+
+/// A flow's head counts the beads and gives priority to `fault`, then
+/// `you`, `moving` and `turn`. Only stages with a panel cell contribute
+/// a lamp. The backlog is a count alone.
 pub(crate) fn line_counts(
     flow: &Flow,
     on_you: &HashSet<&str>,
@@ -234,10 +245,9 @@ pub(crate) fn line_counts(
         .filter(|bead| bead.working)
         .count();
     let beads: usize = stages().map(|stage| stage.beads.len()).sum();
-    let lamp = ["fault", "you", "turn", "moving"]
-        .into_iter()
-        .find(|lamp| stages().any(|stage| stage_state(stage, on_you, me, waiting_too_old) == *lamp))
-        .unwrap_or("none");
+    let lamp = stages()
+        .map(|stage| stage_state(stage, on_you, me, waiting_too_old))
+        .fold("none", stronger_lamp);
     LineCounts {
         working,
         waiting: beads - working,
@@ -251,25 +261,19 @@ pub(crate) fn flow_words(flows: usize) -> String {
     plural(flows, "", "flow", "flows")
 }
 
-/// The lamp a depot's tree row burns: the worst of its flows' lamps,
-/// fault over `you` over `turn` over moving.
+/// A depot's tree row gives `fault` priority over `you`, then `moving`
+/// and `turn` across its flows, just as a flow does across its stages.
 pub(crate) fn depot_lamp(
     depot: &FlowDepot,
     on_you: &HashSet<&str>,
     me: &str,
     waiting_too_old: bool,
 ) -> &'static str {
-    let mut lamp = "none";
-    for flow in &depot.flows {
-        lamp = match (lamp, line_counts(flow, on_you, me, waiting_too_old).lamp) {
-            ("fault", _) | (_, "fault") => "fault",
-            ("you", _) | (_, "you") => "you",
-            ("turn", _) | (_, "turn") => "turn",
-            ("moving", _) | (_, "moving") => "moving",
-            _ => "none",
-        };
-    }
-    lamp
+    depot
+        .flows
+        .iter()
+        .map(|flow| line_counts(flow, on_you, me, waiting_too_old).lamp)
+        .fold("none", stronger_lamp)
 }
 
 /// What a depot's tree row says of its flows: how many move and how
@@ -544,15 +548,15 @@ pub(crate) fn remark_color(
     }
 }
 
-/// The colour of a lamp dot: red for fault, rust for the reader's own
-/// turn (`you`), the quiet strong tone for another person's turn
-/// (`turn`), the running green for moving, and none where none burns.
+/// In priority order, flow and depot dots show red for `fault`, rust for
+/// the reader's turn (`you`), green for `moving`, then quiet strong for
+/// another person's `turn`. No dot where no lamp burns.
 pub(crate) fn lamp_color(lamp: &str, palette: Palette) -> Option<Rgba> {
     match lamp {
         "fault" => Some(palette.warn),
         "you" => Some(palette.accent),
-        "turn" => Some(palette.strong),
         "moving" => Some(palette.ok),
+        "turn" => Some(palette.strong),
         _ => None,
     }
 }

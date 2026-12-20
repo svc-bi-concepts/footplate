@@ -34091,9 +34091,11 @@ mod tests {
     fn the_queue_lists_an_ask_as_it_was_while_it_is_open_or_put_aside() {
         let mut m = with_a_run_ask(&[]);
         assert!(m.listed_open("yd-link", 2710));
+        assert!(m.on_you_beads().contains("yd-link"));
         assert!(!m.listed_open("yd-link", 2711));
         m.deferred("yd-link", 2710);
         assert!(m.listed_open("yd-link", 2710));
+        assert!(!m.on_you_beads().contains("yd-link"));
         m.decided[0].state = "declined".into();
         assert!(!m.listed_open("yd-link", 2710));
         m.decided.clear();

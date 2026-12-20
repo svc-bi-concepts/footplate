@@ -711,7 +711,9 @@ list grouped by stage, the siding's head saying its one waiting bead against
 its fold, `1 · people · 1 of 4 to fold`), `lines-arrivals` (the arrivals
 pane over the rich yard: the depot tree with its nested flows, the head's
 stats, each moving flow a track of stations with its beads' chips, the quiet
-flows as one line each),
+flows as one line each), `lines-lamps` (the same yard with footplate open
+in the tree, two beads worked in default and another person's turn in
+contributors.pr),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
 stage, the empty stages folded), `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,

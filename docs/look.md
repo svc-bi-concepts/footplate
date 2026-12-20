@@ -387,7 +387,9 @@ of them each a card under Elsewhere. A flow's stages as columns with a card
 for each bead are its Board's. Rust on a depot or stage lamp is for the reader's
 own waits alone (an open ask or a bead parked for their move, or a remark
 naming them on an older yard); a stage waiting on another person's turn draws
-quietly in the strong dot. The No flow row stands last while beads travel
+quietly in the strong dot. Depot and flow lamps show a fault first, then
+the reader's wait, then running work in green. Another person's turn shows
+only when none of those applies. The No flow row stands last while beads travel
 with none, then the Quiet depots head (`N`), folded until pressed, its
 chevron at its right. A depot's row opens the depot's page, a flow's card
 or quiet row in the pane its list.

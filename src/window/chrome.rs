@@ -8501,7 +8501,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
-        Ok("lines-board") => return Some(Selected::Line("footplate".into())),
+        Ok("lines-board" | "lines-lamps") => return Some(Selected::Line("footplate".into())),
         Ok("lines-flow" | "lines-folded" | "lines-view-refused" | "settings-view-refused") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }

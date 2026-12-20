@@ -335,6 +335,7 @@ pub const STATES: &[&str] = &[
     "lines-departures",
     "lines-siding",
     "lines-arrivals",
+    "lines-lamps",
     "lines-flow",
     "lines-folded",
     "lines-view-refused",
@@ -2421,14 +2422,11 @@ pub(crate) fn view_refused() -> bool {
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
-    // The window folds the backlog or opens Stops over the same flow.
-    let state = if matches!(
-        state,
-        "lines-folded" | "lines-view-refused" | "settings-view-refused"
-    ) {
-        "lines-flow"
-    } else {
-        state
+    // These shots differ only in what the window opens over the same yard.
+    let state = match state {
+        "lines-lamps" => "lines-arrivals",
+        "lines-folded" | "lines-view-refused" | "settings-view-refused" => "lines-flow",
+        _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
     // the yard's operator, and the login name is no user of it, so the
@@ -7752,6 +7750,7 @@ mod tests {
                     );
                 }
                 "lines-arrivals"
+                | "lines-lamps"
                 | "lines-flow"
                 | "lines-folded"
                 | "lines-view-refused"

@@ -23146,20 +23146,23 @@ yardr.dev
             let waiting_too_old = model.waiting_too_old();
             assert!(!model.waiting_too_old());
             assert!(on_you.is_empty());
+            // Triage is someone else's turn. It stays grey beside the
+            // green default flow without hiding the work at the depot.
+            let dot = |moving| Some(if moving { palette.ok } else { palette.strong });
             for depot in model.depots() {
-                assert_ne!(
+                assert_eq!(
                     lamp_color(depot_lamp(depot, &on_you, me, waiting_too_old), palette),
-                    Some(palette.accent),
+                    dot(depot.name == "yardr"),
                     "depot {}",
                     depot.name
                 );
                 for flow in &depot.flows {
-                    assert_ne!(
+                    assert_eq!(
                         lamp_color(
                             line_counts(flow, &on_you, me, waiting_too_old).lamp,
                             palette
                         ),
-                        Some(palette.accent),
+                        dot(flow.name == "default"),
                         "flow {}",
                         flow.name
                     );
@@ -23515,28 +23518,21 @@ yardr.dev
             flow_status(&waiting, 0),
             ("2 waiting".to_string(), "waiting")
         );
-        // The depot burns the worst of its flows' lamps: fault over
-        // you over turn over moving.
+        // The reader's wait in another flow wins over running work,
+        // and a fault wins over both.
         let empty = HashSet::new();
-        let on_you: HashSet<&str> = ["yd-a"].into_iter().collect();
-        let depot = FlowDepot {
-            flows: vec![flow.clone(), waiting.clone()],
+        let mut depot = FlowDepot {
+            flows: vec![waiting.clone()],
             ..FlowDepot::default()
         };
-        assert_eq!(depot_lamp(&depot, &empty, "jo", false), "turn");
+        depot.flows[0].stages[0].beads[0].bead = "yd-ask".into();
+        assert_eq!(depot_lamp(&depot, &empty, "jo", false), "none");
+        depot.flows.push(flow);
+        assert_eq!(depot_lamp(&depot, &empty, "jo", false), "moving");
+        let on_you = HashSet::from(["yd-ask"]);
         assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "you");
-        assert_eq!(
-            depot_lamp(
-                &FlowDepot {
-                    flows: vec![waiting.clone()],
-                    ..FlowDepot::default()
-                },
-                &empty,
-                "jo",
-                false
-            ),
-            "none"
-        );
+        depot.flows[1].stages[2].lamp = "fault".into();
+        assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "fault");
         // Lamp and rule colours: rust for reader-side `you` alone,
         // quiet strong for another person's `turn`.
         let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
@@ -23552,6 +23548,7 @@ yardr.dev
         // A chip waits on the reader unworked, from the on-you set
         // alone on a yard serving Waiting; on an old yard the remark
         // rule still fills it. A worked chip never does.
+        let on_you = HashSet::from(["yd-a"]);
         assert!(chip_you(&bead(false, "waits for jo"), "jo", &on_you, false));
         assert!(chip_you(&bead(false, ""), "jo", &on_you, false));
         assert!(!chip_you(&bead(false, ""), "jo", &empty, false));
@@ -24087,8 +24084,8 @@ yardr.dev
     }
 
     /// A line's head counts what is worked and what waits on its stages
-    /// but the backlog's, and the backlog; its lamp is the worst of those
-    /// stages': fault over `you` over `turn` over moving, and none where
+    /// but the backlog's, and the backlog. Its lamp gives priority to
+    /// fault, then `you`, then moving, then `turn`, and stays unlit where
     /// nothing stands. The backlog's own lamp burns nowhere, since the
     /// panel draws it as a count.
     #[test]
@@ -24126,20 +24123,21 @@ yardr.dev
                 lamp: "moving"
             }
         );
-        // Priority: fault over you over turn over moving.
+        // Running work beats someone else's turn, but not the reader's.
         let lamp = |stages: Vec<FlowStage>, you: &HashSet<&str>| {
             line_counts(&flow(stages), you, "jo", false).lamp
         };
+        assert_eq!(lamp(vec![stage("review", "turn", 0, 1)], &empty), "turn");
         assert_eq!(
             lamp(
                 vec![stage("new", "none", 1, 0), stage("review", "turn", 0, 1)],
                 &empty
             ),
-            "turn"
+            "moving"
         );
         assert_eq!(
             lamp(
-                vec![stage("new", "turn", 0, 1), stage("review", "none", 0, 1),],
+                vec![stage("new", "none", 1, 0), stage("review", "turn", 0, 1)],
                 &on_you
             ),
             "you"
