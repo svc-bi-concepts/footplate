@@ -81,7 +81,7 @@ impl Profile {
     // permits that directory alone. Property reads and executable mappings
     // need explicit denials even with deny default. `cache` is the number of
     // directories above the view's Metal cache (`UP0`..), where it has one.
-    fn text(self, cache: Option<usize>) -> String {
+    fn text(self, cache: Option<usize>, surfaces: bool) -> String {
         let mut rules = String::from(
             r#"(version 1)
 (deny default)
@@ -92,6 +92,13 @@ impl Profile {
 (allow file-read* file-write* (subpath (param "SCRATCH")))
 "#,
         );
+        if surfaces {
+            rules.push_str(
+                r#"(allow mach-lookup (global-name (param "SERVICE")))
+(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))
+"#,
+            );
+        }
         // Rust needs the page size for its stack guard, objc2 the OS
         // version, and AGX the memory size and its driver bundle. Signalbox
         // drew without IOSurface or the rest of /System (M4, macOS 26.5.1).
@@ -248,6 +255,7 @@ mod mac {
     use std::ptr;
 
     use crate::plugins::Result;
+    use crate::view_surface::Service;
     type Init = unsafe extern "C" fn(*const i8, u64, *const *const i8, *mut *mut i8) -> i32;
     type Check = unsafe extern "C" fn(libc::pid_t, *const i8, i32, ...) -> i32;
 
@@ -430,6 +438,7 @@ mod mac {
 
     pub(crate) struct View {
         pub(crate) child: Child,
+        pub(crate) service: Option<Service>,
         _scratch: tempfile::TempDir,
         _cache: Option<Cache>,
         // Fields drop in order, after Drop has reaped the child.
@@ -457,12 +466,25 @@ mod mac {
         }
     }
 
+    fn environment(command: &mut Command, dir: &Path, fd: RawFd, service: Option<&str>) {
+        command
+            .env_clear()
+            .env("HOME", dir)
+            .env("TMPDIR", dir)
+            .env("PATH", "/usr/bin:/bin")
+            .env(STATUS, fd.to_string());
+        if let Some(name) = service {
+            command.env(SERVICE, name);
+        }
+    }
+
     /// A GPU view with a lease gets its own Metal cache. The cage proof
     /// has no catalog id and gets no cache.
     pub(crate) fn launch(
         name: &str,
         package: &Path,
         lease: Option<Lease>,
+        service: Option<Service>,
         stderr: Stdio,
     ) -> Result<View> {
         let profile = Profile::parse(name)?;
@@ -497,15 +519,16 @@ mod mac {
         command
             .arg("--")
             .arg(render)
-            .env_clear()
-            .env("HOME", &dir)
-            .env("TMPDIR", &dir)
-            .env("PATH", "/usr/bin:/bin")
-            .env(STATUS, fd.to_string())
             .current_dir(&package)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr);
+        environment(
+            &mut command,
+            &dir,
+            fd,
+            service.as_ref().map(|s| s.name.as_str()),
+        );
         // The writer must survive just the first exec. Change its flag
         // only in the forked child so another spawn cannot inherit it.
         unsafe {
@@ -518,6 +541,7 @@ mod mac {
         }
         let mut view = View {
             child: command.spawn()?,
+            service,
             _scratch: scratch,
             _cache: cache,
             _lease: lease,
@@ -541,6 +565,7 @@ mod mac {
 
     const RENDER: &str = "Render.app/Contents/MacOS/render";
     const BUNDLE: &str = "Render.app";
+    const SERVICE: &str = "FOOTPLATE_CAGE_SERVICE";
     const STATUS: &str = "FOOTPLATE_CAGE_STATUS";
 
     // The descriptor limit can be lowered after opening a file. Inspect
@@ -600,6 +625,12 @@ mod mac {
             (c"RENDER".to_owned(), path(&render)?),
             (c"SCRATCH".to_owned(), path(&scratch)?),
         ];
+        // The launcher starts with env_clear. Only the host sets this
+        // parameter, and the final exec's environment omits it.
+        let service = env::var_os(SERVICE);
+        if let Some(name) = &service {
+            named.push((c"SERVICE".to_owned(), CString::new(name.as_bytes())?));
+        }
         let mut ups = None;
         if let Some(cache) = cache {
             let cache = Path::new(cache);
@@ -625,7 +656,7 @@ mod mac {
             .flat_map(|(key, value)| [key.as_ptr(), value.as_ptr()])
             .collect();
         params.push(ptr::null());
-        let rules = CString::new(profile.text(ups))?;
+        let rules = CString::new(profile.text(ups, service.is_some()))?;
         let init = unsafe {
             std::mem::transmute::<*mut libc::c_void, Init>(symbol(c"sandbox_init_with_parameters")?)
         };
@@ -664,7 +695,7 @@ mod mac {
         if flag != "--package" {
             return Err("Expected --package DIR.".into());
         }
-        let mut view = launch(name, Path::new(package), None, Stdio::inherit())?;
+        let mut view = launch(name, Path::new(package), None, None, Stdio::inherit())?;
         let mut line = String::new();
         io::stdin().read_line(&mut line)?;
         view.child
@@ -729,11 +760,16 @@ mod mac {
 
     #[test]
     fn an_uncaged_child_is_refused_before_the_first_request() {
-        let mut child = Command::new("/bin/cat")
-            .env_clear()
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut command = Command::new("/bin/cat");
+        for service in [Some("dev.yardr.footplate.lines.1.2"), None] {
+            environment(&mut command, Path::new("/scratch"), 3, service);
+            let lookup = command
+                .get_envs()
+                .find(|(key, _)| *key == SERVICE)
+                .and_then(|(_, value)| value);
+            assert_eq!(lookup, service.map(OsStr::new));
+        }
+        let mut child = command.env_clear().stdin(Stdio::piped()).spawn().unwrap();
         let result = verify(
             checker().unwrap(),
             &child,
@@ -775,6 +811,7 @@ mod mac {
             let child = Command::new(format!("/usr/bin/{name}")).spawn().unwrap();
             let mut view = View {
                 child,
+                service: None,
                 _scratch: tempfile::tempdir().unwrap(),
                 _cache: Some(Cache { dir: cache.clone() }),
                 _lease: None,
@@ -798,7 +835,15 @@ mod tests {
             ("gpu", None),
             ("gpu", Some(2)),
         ] {
-            let rules = Profile::parse(name).unwrap().text(cache);
+            let profile = Profile::parse(name).unwrap();
+            let rules = profile.text(cache, false);
+            let extra = concat!(
+                "(allow mach-lookup (global-name (param \"SERVICE\")))\n",
+                "(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))\n"
+            );
+            assert!(!rules.contains("SERVICE"));
+            assert_eq!(profile.text(cache, true).replacen(extra, "", 1), rules);
+            assert!(profile.text(cache, true).contains(extra));
             assert!(rules.starts_with("(version 1)\n(deny default)"));
             assert!(rules.contains(r#"(allow process-exec (literal (param "RENDER")))"#));
             // A GPU view with a cache writes there as well, and stats only

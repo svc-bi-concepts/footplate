@@ -11,7 +11,7 @@ use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
 use crate::theme::{Palette, TYPE_META, TYPE_TITLE};
 use gpui::{
-    Context, Corners, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
+    Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
     prelude::*, px, rems,
 };
 use gpui_kit::component::tooltip::Tooltip;
@@ -288,8 +288,8 @@ impl Panel {
                     .update(cx, |this, cx| {
                         let panel = &mut this.panel;
                         if panel.run == run && panel.generation == generation {
-                            if let Some(old) = panel.painted.take() {
-                                cx.drop_image(old.image, None);
+                            if let Some(old) = panel.painted.take().and_then(|p| p.image.atlas()) {
+                                cx.drop_image(old, None);
                             }
                             this.plugins.refusal(&plugin, None);
                             panel.waiting = false;
@@ -308,8 +308,8 @@ impl Panel {
                     this.plugins.refusal(&plugin, Some(&reason));
                     this.panel.failure = Some(reason);
                     this.panel.worker = None;
-                    if let Some(old) = this.panel.painted.take() {
-                        cx.drop_image(old.image, None);
+                    if let Some(old) = this.panel.painted.take().and_then(|p| p.image.atlas()) {
+                        cx.drop_image(old, None);
                     }
                     cx.notify();
                 }
@@ -507,8 +507,8 @@ impl Footplate {
             if panel.requested.is_some() {
                 panel.reset();
             }
-            if let Some(old) = panel.painted.take() {
-                let _ = window.drop_image(old.image);
+            if let Some(old) = panel.painted.take().and_then(|p| p.image.atlas()) {
+                let _ = window.drop_image(old);
             }
             return;
         }
@@ -549,8 +549,8 @@ impl Footplate {
         panel.generation += 1;
         panel.requested = None;
         panel.failure = None;
-        if let Some(old) = panel.painted.take() {
-            let _ = window.drop_image(old.image);
+        if let Some(old) = panel.painted.take().and_then(|p| p.image.atlas()) {
+            let _ = window.drop_image(old);
         }
         let Some((depot, flow)) = selected else {
             panel.reset();
@@ -684,7 +684,7 @@ impl Footplate {
                 if last == Some(screen)
                     && let Some(image) = image
                 {
-                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                    image.paint(bounds, window);
                 }
             },
         )

@@ -77,6 +77,8 @@ mod unlock;
 mod view_cage;
 #[cfg(any(target_os = "macos", test))]
 mod view_install;
+#[cfg(target_os = "macos")]
+mod view_surface;
 // The voice session: its rules, its hand-written socket and its thread,
 // tested on any system. The window's button plugs into it next (the devices
 // are audio's), so until it lands only its tests reach the session's handle.

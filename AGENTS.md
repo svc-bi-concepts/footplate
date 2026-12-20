@@ -15,8 +15,9 @@ Before changing what the window shows, and when reviewing such a change, read `.
 
 ## Layout
 
-Top level: `src/` the program, `build.rs` (the Windows stack size, nothing
-else), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
+Top level: `src/` the program, `vendor/gpui-pre-apple/` the pinned Apple
+renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the Windows stack size and
+the Mac Lines Mach helper), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
 `scripts/` release, screenshot, hand-out/back and shell-test helpers,
 `assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
 the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
@@ -457,7 +458,10 @@ The window, its state and the yard:
     and refreshes the rail after a change. `src/window/line_view.rs` shares
     Lines' depot and flow selection, projects the data for a view and draws
     the pane and hit targets. `src/window/renderer.rs` owns the worker,
-    bounded lines-v1 pipe and frame checks. The `lines-flow` shot serves a
+    bounded lines-v1 pipe and frame checks. On the Mac, `src/view_surface.rs`
+    and `src/view_surface.c` own the one-name bootstrap handoff and the
+    optional three-slot IOSurface ring. Each frame returns its slot on
+    last CoreVideo release, including gpui's scene and Metal command. The `lines-flow` shot serves a
     bead for each wagon. See `docs/line-views.md`.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
     Served-by picker (`line_served`), which the context drawer's Group tab
@@ -1581,8 +1585,8 @@ Setup, release and tests:
   targets of the debug profile and on the lib and bins of the release one,
   where what only debug builds and tests use is dead, `cargo test`,
   `cargo build`). When nothing compiled changed since `$YARDR_BASE` (else
-  `origin/main`): nothing under `src/`, `assets/` or `.cargo/`, none of
-  `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
+  `origin/main`): nothing under `src/`, `assets/`, `vendor/gpui-pre-apple/`
+  or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
   or `scripts/test-gate.sh`, no file named in `src/` or `build.rs`, and no
   deleted file, it prints a skip line and exits 0 without seeding, running
   cargo or writing the cache (a missing base, git failure or empty diff runs

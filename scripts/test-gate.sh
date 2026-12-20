@@ -401,7 +401,14 @@ said skip "test: nothing compiled changed since main (1 files): fmt, clippy, tes
     || fail "an unreferenced docs change did not print the skip line"
 [ ! -e "$tmp/skip/target" ] || fail "a skipped gate seeded target/"
 [ -e "$cache/kept" ] || fail "a skipped gate replaced the warm cache"
-ok "a change to an unreferenced docs file skips without calling cargo or seeding"
+# Cargo also compiles the local Apple renderer outside src/. A shader
+# change alone must reach the build, even on a branch with no Rust edits.
+mkdir -p "$tmp/skip/vendor/gpui-pre-apple/src"
+: > "$tmp/skip/vendor/gpui-pre-apple/src/shaders.metal"
+(YARDR_BASE=HEAD gate_in skip shader)
+said shader "compiled change since HEAD: vendor/gpui-pre-apple/src/shaders.metal" \
+    || fail "a change to a vendored Metal shader skipped the gate"
+ok "an unreferenced doc skips the gate and a vendored shader runs it"
 
 # A change to a file named by include_str! in src/ counts as compiled and runs
 # the gate in full.

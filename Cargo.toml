@@ -141,6 +141,11 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 cpal = "=0.18.2"
 
+# build.rs itself is built for the host even when checking another
+# target on a Mac. Only a Mac target builds the Mach helper.
+[build-dependencies]
+cc = "1"
+
 # gpui's window options have no icon: on macOS the dock's is set on the
 # application, with the bindings gpui itself is built on. So is the number
 # on it (dock.rs), which gpui has no call for either, the item in the
@@ -154,6 +159,9 @@ cpal = "=0.18.2"
 # windows (main.rs): gpui-pre-macos and gpui-pre-apple both turn them on,
 # and footplate names them itself so it does not rely on that.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The Lines surface is the same retained CoreVideo type gpui paints.
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVPixelBuffer", "CVImageBuffer", "CVBuffer"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
@@ -253,3 +261,7 @@ libc = ">=0.2.170"
 # scripts/release.sh refuses an archive over that.
 [profile.release]
 strip = "symbols"
+
+# BGRA CVPixelBuffers in the Mac Lines pane. See vendor/README.md.
+[patch.crates-io]
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }

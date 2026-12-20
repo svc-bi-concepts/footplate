@@ -139,6 +139,34 @@ overlap. Always send all four arrays, even if empty. Metadata is limited to
 1 MiB and 8192 entries combined. The renderer cannot request yard operations
 over this protocol. The executable itself remains trusted local code.
 
+## Optional IOSurface frames on macOS
+
+The first request can include `"transports":["pipe","iosurface"]`. Ignore
+it to keep replying with pixels on stdout. To accept, keep the snapshot
+and send the usual header with empty arrays and `"transport":"iosurface"`.
+Flush without writing pixels. Only this first reply may choose a transport.
+
+The next request has a new ID and three extra fields. For example,
+`"surfaces":3,"service":"dev.yardr.footplate.lines.1234.1","slot":0`.
+When `surfaces` appears, look up that bootstrap service once. Send an
+empty Mach message with a send-once reply right. Footplate checks the
+sender PID, sends the three IOSurface send rights in one complex reply
+in slot order and closes the service. Import the surfaces and release the
+rights. The sandbox allows lookup of that one name and access to
+`IOSurfaceRootUserClient` only on launches offering this transport.
+
+Every frame request names the one writable slot. Write opaque BGRA at the
+requested device size, respecting the surface stride. Finish GPU work or
+unlock the CPU write before replying. Send the usual projection header
+with `"surface":0` for slot 0, for example, and no pixel bytes. Wait for
+a new grant before writing again. Footplate returns a slot after the last
+scene and GPU command using it have let go. A missing, early, out-of-range
+or ungranted slot ends the view.
+
+When the device dimensions change, replace the entire ring using the
+new request's `surfaces` and `service` fields, even if the service name
+is unchanged. Release the old surfaces on replacement and exit.
+
 ## Optional animation
 
 Include a `motion` array of logical rectangles `[left, top, width, height]`

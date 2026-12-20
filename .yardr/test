@@ -61,7 +61,7 @@ maybe_skip_uncompiled() {
             .yardr/flows/type/view.flow|.yardr/flows/type/view/*|scripts/view-stage|scripts/test-view-stage.sh|scripts/proof-view-mac.py|scripts/sign-view-mac.sh|scripts/codesign-retry.sh|scripts/notarize.sh)
                 view_changed=1
                 ;;
-            src/*|assets/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
+            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh)
                 compiled="$path"
                 break
                 ;;

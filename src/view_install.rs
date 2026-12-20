@@ -539,6 +539,7 @@ mod mac {
                     &entry.view.id,
                     std::time::Duration::from_secs(15),
                 )?),
+                None,
                 std::process::Stdio::inherit(),
             )?;
             let caged = ms(step);

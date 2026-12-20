@@ -30,6 +30,8 @@ src/notify.rs
 # Data sent to a Lines view, the child process and the frames it supplies.
 src/window/line_view.rs
 src/window/renderer.rs
+src/view_surface.rs
+src/view_surface.c
 # Files written, and what is kept on disk.
 src/save.rs
 src/settings.rs
@@ -38,6 +40,7 @@ src/log.rs
 # Dependencies and the toolchain.
 Cargo.toml
 Cargo.lock
+vendor/gpui-pre-apple/**
 rust-toolchain.toml
 build.rs
 # What builds, signs and ships a release.

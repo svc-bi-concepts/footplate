@@ -553,6 +553,7 @@ impl Plugin {
                 self.profile(),
                 &dir,
                 Some(lease),
+                crate::view_surface::Service::open(),
                 std::process::Stdio::null(),
             )
         }

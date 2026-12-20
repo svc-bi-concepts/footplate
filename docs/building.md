@@ -53,8 +53,8 @@ so a gate that passes cleans footplate out of the worktree's `target` before
 it takes the copy, and you run `cargo build` again before you run a binary
 there. Deleting the cache loses nothing but time: the next gate run builds
 from nothing and leaves a fresh copy behind it. When nothing compiled changed
-since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/` or
-`.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
+since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
+`vendor/gpui-pre-apple/` or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml`, `.yardr/test` or `scripts/test-gate.sh`, no file named
 in `src/` or `build.rs`, and no deleted file, `.yardr/test` prints a skip line
 and exits 0 without seeding, running cargo or writing the cache (a missing
