@@ -9,6 +9,35 @@ cd "$proof"
 mkdir bin tmp home runtime config state
 ln -s /dev/null renderD128
 cp "$root/view-cage-linux.c" .
+# Exercise just the process check. A fork refusal must not supply the
+# shell's errno, nor may an exit status masquerade as one.
+cat > processes.c <<'EOF'
+#include <assert.h>
+#include <errno.h>
+#include <unistd.h>
+static int refuse_fork, ran;
+static int try_exec(void) {
+    if (ran) _exit(128 + ENOENT);
+    errno = ENOENT;
+    return -1;
+}
+#define main probe_main
+#define fork() (refuse_fork ? (errno = EPERM, -1) : fork())
+#define execl(...) try_exec()
+#include "view-cage-linux.c"
+#undef main
+int main(void) {
+    int observed;
+    assert(shell(&observed) == ENOENT && observed == 0);
+    refuse_fork = 1;
+    assert(shell(&observed) == ENOENT && observed == EPERM);
+    refuse_fork = 0;
+    ran = 1;
+    assert(shell(&observed) == 0 && observed == 0);
+}
+EOF
+cc processes.c -o processes
+env -i PATH=/usr/bin:/bin ./processes
 sed -e 's|^BWRAP = .*|BWRAP = "./bin/bwrap"|' -e 's|^DRI = .*|DRI = Path(".")|' \
     "$root/proof-view-linux.sh" > proof.sh
 cat > bin/bwrap <<'EOF'
@@ -76,7 +105,8 @@ else:
     assert entry["view"]["id"] == ("cage-gpu" if gpu else "cage-cpu")
     probe = dict(tcp=errno.ECONNREFUSED, home=errno.ENOENT, runtime=errno.ENOENT,
                  x11_dir=errno.ENOENT, x11=errno.ENOENT, wayland=errno.ENOENT,
-                 write=errno.EROFS, shell=0 if case == "shell" else errno.EPERM,
+                 write=errno.EROFS, fork=errno.EPERM if gpu else 0,
+                 shell=0 if case == ("gpu-shell" if gpu else "cpu-shell") else errno.ENOENT,
                  render=0 if gpu and case != "gpu" else errno.ENOENT)
     frame.update(view=entry["view"]["id"], size=[1, 1], probe=probe)
 if case == "stage":
@@ -103,9 +133,12 @@ check_proof good 0 PASS
 grep -Fq '8x6 (192 BGRA bytes)' good/report.md
 grep -Fq 'bubblewrap 1.0' good/report.md
 grep -Fq 'renderD128' good/report.md
-check_proof shell 1 'FAIL cpu shell'
-grep -Fq 'gpu shell' shell/report.md
-grep -Fq 'Signalbox frame' shell/report.md
+grep -Fq 'cpu fork — allowed' good/report.md
+grep -Fq 'gpu fork — EPERM' good/report.md
+check_proof cpu-shell 1 'FAIL cpu exec /bin/sh'
+grep -Fq 'gpu exec /bin/sh — ENOENT' cpu-shell/report.md
+grep -Fq 'Signalbox frame' cpu-shell/report.md
+check_proof gpu-shell 1 'FAIL gpu exec /bin/sh'
 check_proof gpu 1 'FAIL gpu render'
 check_proof size 1 'FAIL Signalbox frame'
 check_proof refusal 1 'FAIL missing bubblewrap'

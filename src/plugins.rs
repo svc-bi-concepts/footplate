@@ -589,7 +589,9 @@ impl Plugin {
         let bytes = read(&self.path, MAX)?;
         let zip = self.payload(source, &bytes)?;
         let stage = unpack(self.path.parent().unwrap(), zip, self, source.os)?;
-        let command = linux::command(self, stage._dir.path(), nodes)?;
+        let command = linux::command(self, stage._dir.path(), nodes, |path| {
+            fs::read_link(path).ok()
+        })?;
         Ok((command, stage))
     }
 
@@ -658,7 +660,7 @@ impl Plugin {
 mod linux {
     use super::Manifest;
     use std::{
-        path::Path,
+        path::{Path, PathBuf},
         process::{Command, Stdio},
     };
 
@@ -767,6 +769,7 @@ mod linux {
         view: &Manifest,
         stage: &Path,
         nodes: &[String],
+        read_link: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Command, &'static str> {
         let mut cmd = Command::new(BWRAP);
         cmd.env_clear()
@@ -779,14 +782,21 @@ mod linux {
                 "--new-session",
                 "--clearenv",
             ])
-            .args(["--ro-bind", "/usr", "/usr"])
-            .args(["--ro-bind", "/lib", "/lib"])
-            .args(["--ro-bind-try", "/lib64", "/lib64"])
-            .args(["--ro-bind", "/bin", "/bin"])
-            .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+            .args(["--ro-bind", "/usr/lib", "/usr/lib"])
+            .args(["--ro-bind-try", "/usr/lib64", "/usr/lib64"])
+            .args(["--ro-bind", "/usr/share", "/usr/share"]);
+        // Keep the loader's paths on merged and split /usr systems without
+        // bringing in the host's program directories.
+        for (path, bind) in [("/lib", "--ro-bind"), ("/lib64", "--ro-bind-try")] {
+            if let Some(target) = read_link(path) {
+                cmd.arg("--symlink").arg(target).arg(path);
+            } else {
+                cmd.args([bind, path, path]);
+            }
+        }
+        cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
             .args(["--dir", "/home/view"])
             .args(["--setenv", "HOME", "/home/view"])
-            .args(["--setenv", "PATH", "/usr/bin:/bin"])
             .args(["--setenv", "XDG_RUNTIME_DIR", "/tmp"]);
         if view.allows("gpu") {
             for path in ["/sys/dev", "/sys/devices", "/sys/class/drm"] {
@@ -1017,8 +1027,13 @@ pub(crate) mod tests {
             "renderD130",
         ]
         .map(String::from);
-        let args = |view: &Manifest| {
-            let command = linux::command(view, stage, &nodes).unwrap();
+        let args = |view: &Manifest, merged: bool| {
+            let command = linux::command(view, stage, &nodes, |path| match (merged, path) {
+                (true, "/lib") => Some("usr/lib".into()),
+                (true, "/lib64") => Some("/usr/lib64".into()),
+                _ => None,
+            })
+            .unwrap();
             assert_eq!(command.get_program(), "/usr/bin/bwrap");
             assert_eq!(command.get_envs().count(), 0);
             command
@@ -1027,27 +1042,32 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         };
         let common = "--unshare-all --die-with-parent --new-session --clearenv
-            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind /bin /bin
-            --proc /proc --dev /dev --tmpfs /tmp --dir /home/view
-            --setenv HOME /home/view --setenv PATH /usr/bin:/bin --setenv XDG_RUNTIME_DIR /tmp";
+            --ro-bind /usr/lib /usr/lib --ro-bind-try /usr/lib64 /usr/lib64
+            --ro-bind /usr/share /usr/share";
+        let split = "--ro-bind /lib /lib --ro-bind-try /lib64 /lib64";
+        let merged = "--symlink usr/lib /lib --symlink /usr/lib64 /lib64";
+        let private = "--proc /proc --dev /dev --tmpfs /tmp --dir /home/view
+            --setenv HOME /home/view --setenv XDG_RUNTIME_DIR /tmp";
         let gpu = "--ro-bind /sys/dev /sys/dev --ro-bind /sys/devices /sys/devices
             --ro-bind /sys/class/drm /sys/class/drm
             --dev-bind /dev/dri/renderD128 /dev/dri/renderD128
             --dev-bind /dev/dri/renderD130 /dev/dri/renderD130";
         let run = "--ro-bind /private/stage /view --chdir /view -- /view/render";
-        let expected = |extra: &str| {
-            [common, extra, run]
+        let expected = |libs: &str, extra: &str| {
+            [common, libs, private, extra, run]
                 .into_iter()
                 .flat_map(str::split_whitespace)
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(args(&view), expected(""));
+        assert_eq!(args(&view, false), expected(split, ""));
+        assert_eq!(args(&view, true), expected(merged, ""));
         view.permissions.push("gpu".into());
-        assert_eq!(args(&view), expected(gpu));
+        assert_eq!(args(&view, false), expected(split, gpu));
+        assert_eq!(args(&view, true), expected(merged, gpu));
         for absent in [&nodes[..0], &nodes[..4]] {
             assert_eq!(
-                linux::command(&view, stage, absent).unwrap_err(),
+                linux::command(&view, stage, absent, |_| None).unwrap_err(),
                 "This view needs a GPU render node in /dev/dri"
             );
         }

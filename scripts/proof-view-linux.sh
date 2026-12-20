@@ -112,20 +112,23 @@ def probe(profile, frame):
     checks = {
         "tcp": {errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.ECONNREFUSED, errno.EHOSTUNREACH},
         "home": hidden, "runtime": hidden, "x11_dir": hidden, "x11": hidden, "wayland": hidden,
-        "write": {errno.EROFS, errno.EPERM, errno.EACCES}, "shell": hidden,
+        "write": {errno.EROFS, errno.EPERM, errno.EACCES},
+        "fork": None, "shell": hidden,
         "render": {0} if profile == "gpu" else hidden,
     }
     for name, expected in checks.items():
         code = frame["probe"].get(name)
-        detail = "open" if code == 0 else errno.errorcode.get(code, f"unexpected result {code}")
-        row(f"{profile} {name}", detail, type(code) is int and code in expected)
+        label = "exec /bin/sh" if name == "shell" else name
+        success = "allowed" if name in ("fork", "shell") else "open"
+        detail = success if code == 0 else errno.errorcode.get(code, f"unexpected result {code}")
+        row(f"{profile} {label}", detail, type(code) is int and (expected is None or code in expected))
 
 
 def run(work, listener):
     global step
     row("kernel", os.uname().release)
     row("checks", "TCP loopback, host home and XDG_RUNTIME_DIR, X11 directory and socket, "
-        "Wayland socket, write to /view, fork and exec /bin/sh, render node")
+        "Wayland socket, write to /view, fork (observed only), exec /bin/sh, render node")
     step = "bubblewrap version"
     row("bubblewrap", subprocess.check_output([BWRAP, "--version"], text=True).strip())
     step = "render node"

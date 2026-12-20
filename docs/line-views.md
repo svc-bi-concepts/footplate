@@ -20,11 +20,18 @@ problem to run the check again.
 
 Each Linux launch checks the signed package and checksum again and
 expands it into a fresh directory. The view runs as `/view/render` with
-its package mounted read-only at `/view`. It can read `/usr`, `/bin`,
-`/lib` and, where present, `/lib64`. It has its own `/proc`, a minimal
+its package mounted read-only at `/view`. For libraries and driver data
+it can read `/usr/lib`, `/usr/share`, `/lib` and, where present, `/usr/lib64`
+and `/lib64`. It has its own `/proc`, a minimal
 `/dev`, a scratch home at `/home/view` and a private `/tmp` for temporary
 files and `XDG_RUNTIME_DIR`. It has no access to the host network, your
 home directory or your display sockets.
+
+The view can fork inside the same sandbox and run `/view/render` again.
+Footplate supplies no `PATH` and mounts none of the host's standard program
+directories, so the view cannot run `/bin/sh`. Linux limits what the view
+can run by which files it can see. Executables in the library and data
+directories may still run.
 
 Only a view with the `gpu` permission gets the GPU render nodes
 (`/dev/dri/renderD<number>`) and read-only access to `/sys/dev`,
@@ -32,7 +39,8 @@ Only a view with the `gpu` permission gets the GPU render nodes
 to start.
 
 On an Apple silicon Mac, Footplate starts the view in a fresh Seatbelt sandbox
-and checks the sandbox before sending the first request. A view with the
+and checks the sandbox before sending the first request. Seatbelt denies
+fork and allows exec only for the view's own renderer. A view with the
 gpu permission gets Metal and its own shader cache. Footplate empties the
 cache before launch and again when the view stops. Only one copy of a view
 can run at a time. A second window waits up to 15 seconds for it to close.
