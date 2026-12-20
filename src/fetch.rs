@@ -582,9 +582,14 @@ fn seen_on(os: &str, machine: &Machine) -> Seen {
 /// It is started with no shell and nothing on its input, and one that has
 /// not ended in `within` is stopped.
 fn version_of(path: &Path, within: Duration) -> Result<String, String> {
+    let mut command = Command::new(path);
+    command.arg("--version");
+    #[cfg(all(debug_assertions, unix))]
+    if let Some(home) = crate::shot::command_home()? {
+        command.arg("--home").arg(home);
+    }
     let mut child = started(
-        Command::new(path)
-            .arg("--version")
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),

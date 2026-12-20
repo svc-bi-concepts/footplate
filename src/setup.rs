@@ -84,10 +84,13 @@ impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
     /// title that starts with a dash is a title.
-    fn command(&self, words: &[&str], names: &[&str]) -> Command {
+    fn command(&self, words: &[&str], names: &[&str]) -> Result<Command, String> {
         let mut command = Command::new(&self.program);
         command.args(words).arg("--json");
-        if let Some(home) = &self.home {
+        let home = self.home.as_deref();
+        #[cfg(all(debug_assertions, unix))]
+        let home = crate::shot::command_home()?.or(home);
+        if let Some(home) = home {
             command.arg("--home").arg(home);
         }
         if let Some(actor) = &self.actor {
@@ -97,7 +100,7 @@ impl Yardr {
             command.arg("--").args(names);
         }
         command.env("PATH", &self.path);
-        command
+        Ok(command)
     }
 
     /// Runs one command to its end, with nothing to read, and reads the
@@ -105,7 +108,7 @@ impl Yardr {
     pub fn run(&self, words: &[&str], names: &[&str]) -> Result<Ran, String> {
         let what = words.first().copied().unwrap_or_default();
         let mut child = started(
-            self.command(words, names)
+            self.command(words, names)?
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null()),
@@ -1561,7 +1564,7 @@ impl Login {
     pub fn start(yardr: &Yardr, kind: &str) -> Result<Login, String> {
         let mut child = started(
             yardr
-                .command(&["harness", "login"], &[kind])
+                .command(&["harness", "login"], &[kind])?
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null()),
