@@ -945,7 +945,12 @@ mod tests {
         );
         assert!(lock("another").is_ok());
         drop(held);
-        assert!(lock("signalbox").is_ok());
+        // A child forked by another test can keep the lock until exec.
+        exclusive(
+            &dir.path().join(cache_name("signalbox")),
+            Duration::from_secs(5),
+        )
+        .unwrap();
 
         // (r) of footplate-qxxb: /var, /private, down to C, and no more.
         let ups = lookups(&cache, &[Path::new("/var").to_path_buf()]);
