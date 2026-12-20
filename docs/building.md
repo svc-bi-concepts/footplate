@@ -697,7 +697,14 @@ flows as one line each),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
 stage, the empty stages folded), `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,
-and the stages after it stand where its rows were), `lines-board` (footplate's
+and the stages after it stand where its rows were),
+`lines-view-refused` (Stops on yardr's default flow with the Linux user
+namespace refusal), `settings-view-refused` (the same refusal under Stops in
+Settings → Plugins). Both shots use the embedded Stops fixture and simulate
+the refusal before the worker can launch a renderer. They work on Linux
+and macOS without bubblewrap or a catalog fetch.
+
+`lines-board` (footplate's
 board over its pull-request flow: one bead past triage, two terminals, two landings under
 merged alone), `lines-context` (that pane with a stage's
 context drawer open on footplate's default flow at new, over the pane),

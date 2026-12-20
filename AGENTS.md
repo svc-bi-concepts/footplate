@@ -1292,7 +1292,13 @@ Platform surface:
 - `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
   platform, checksum and paths, and stages a Lines view before replacing
   its package. Only debug builds can use a demo key. Launching is separate
-  from installing. On Apple silicon `Plugin::launch` takes the view's
+  from installing. On Linux `Plugin::launch` calls `Plugin::command` to
+  check the package again and unpack it for this launch. `linux::command`
+  builds the bubblewrap arguments from the manifest, stage and device
+  names. Only the worker runs `linux::check`'s namespace probe. The pane
+  and Settings read its cached result through `supported`. The watchdog's
+  `View` holds the stage until it reaps the child.
+  On Apple silicon `Plugin::launch` takes the view's
   lease, checks the signed payload again and verifies the sealed tree and
   bundle before `view_cage::launch`. The watchdog owns the cage through
   child exit and cache cleanup. The lease outlives both.

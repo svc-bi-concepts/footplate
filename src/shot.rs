@@ -337,6 +337,8 @@ pub const STATES: &[&str] = &[
     "lines-arrivals",
     "lines-flow",
     "lines-folded",
+    "lines-view-refused",
+    "settings-view-refused",
     "lines-board",
     "lines-context",
     "lines-served",
@@ -2408,13 +2410,22 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
     .expect("the setup-linux shot's doctor")
 }
 
+/// Both pictures use the worker's refusal, even on a Mac without bubblewrap.
+pub(crate) fn view_refused() -> bool {
+    matches!(
+        std::env::var("FOOTPLATE_SHOT").as_deref(),
+        Ok("lines-view-refused" | "settings-view-refused")
+    )
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
-    // `lines-folded` is `lines-flow` with the backlog's group folded to its
-    // head, which the window does on its own when the state is read
-    // (`Footplate::told`): the yard serves the same.
-    let state = if state == "lines-folded" {
+    // The window folds the backlog or opens Stops over the same flow.
+    let state = if matches!(
+        state,
+        "lines-folded" | "lines-view-refused" | "settings-view-refused"
+    ) {
         "lines-flow"
     } else {
         state
@@ -7740,7 +7751,11 @@ mod tests {
                         "{state}"
                     );
                 }
-                "lines-arrivals" | "lines-flow" | "lines-folded" => {
+                "lines-arrivals"
+                | "lines-flow"
+                | "lines-folded"
+                | "lines-view-refused"
+                | "settings-view-refused" => {
                     // The rich flows with a quiet flow on yardr, the
                     // arrivals board over the shared one, two open asks
                     // on yardr's default flow and two beads parked for

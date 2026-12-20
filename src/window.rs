@@ -29775,12 +29775,7 @@ yardr.dev
         wait(cx, "the Lines view's refusal", |cx| {
             drawn(cx, "line view status")
                 && view.read_with(cx, |v, _| {
-                    v.panel.failure.as_deref()
-                        == Some(
-                            crate::plugins::supported()
-                                .err()
-                                .unwrap_or("This view is for another platform."),
-                        )
+                    v.panel.failure.as_deref() == Some(crate::plugins::tests::fixture_refusal())
                 })
         });
         assert_eq!(open_of(&view, cx), flow);

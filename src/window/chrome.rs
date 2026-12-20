@@ -1400,6 +1400,12 @@ impl Footplate {
                 // And the providers, as of a held yard.
                 effects.extend(model.ask_agents());
                 model.fold_stages(&kept.folded_stages);
+                #[cfg(all(debug_assertions, unix))]
+                if fresh && crate::shot::view_refused() {
+                    let view = crate::plugins::shot_view();
+                    self.installed = vec![view.clone()];
+                    self.panel.plugin = Some(view);
+                }
                 // The folded shot is the flow's list with its backlog
                 // folded to its head, as a press on it leaves it: a debug
                 // build's alone, as the row above.
@@ -8496,7 +8502,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow") | Ok("lines-folded") => {
+        Ok("lines-flow" | "lines-folded" | "lines-view-refused" | "settings-view-refused") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         // The typed Build shots stand on the design flow, a flow of a bead

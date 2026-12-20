@@ -32,11 +32,23 @@ fn key() -> &'static str {
     RELEASE
 }
 
+#[cfg(not(target_os = "linux"))]
 const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
+
+#[cfg(any(target_os = "linux", test, all(debug_assertions, unix)))]
+const NAMESPACES_REFUSED: &str =
+    "The kernel or a security module refused user namespaces for bubblewrap";
 
 /// Only opening the view needs a launcher. Its signed package can still
 /// be inspected, installed and managed.
 pub fn supported() -> std::result::Result<(), &'static str> {
+    #[cfg(all(debug_assertions, unix))]
+    if crate::shot::view_refused() {
+        return Err(NAMESPACES_REFUSED);
+    }
+    #[cfg(target_os = "linux")]
+    return linux::supported();
+    #[cfg(not(target_os = "linux"))]
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Ok(())
     } else {
@@ -49,6 +61,16 @@ use crate::view_cage::View;
 #[cfg(not(target_os = "macos"))]
 pub(crate) struct View {
     pub child: std::process::Child,
+    #[cfg(target_os = "linux")]
+    _stage: Stage,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for View {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -356,6 +378,8 @@ pub struct Plugin {
     pub entry: Entry,
     pub enabled: bool,
     path: PathBuf,
+    #[cfg(test)]
+    launch_refusal: Option<&'static str>,
 }
 
 impl std::ops::Deref for Plugin {
@@ -414,6 +438,8 @@ impl Packages {
             enabled: !path.with_extension("disabled").try_exists()?,
             entry,
             path: path.into(),
+            #[cfg(test)]
+            launch_refusal: None,
         })
     }
 
@@ -520,18 +546,38 @@ impl Plugin {
 
     // Listing checks just the signed header. A replacement since then
     // must never run with the listed view's permissions or projection.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     fn payload<'a>(&self, source: Packages, bytes: &'a [u8]) -> Result<&'a [u8]> {
         let (entry, zip) = checked(bytes, source.pin, source.os, source.arch)?;
-        if entry != self.entry || self.path.with_extension("disabled").try_exists()? {
+        if entry != self.entry
+            || !self.enabled
+            || self.path.with_extension("disabled").try_exists()?
+        {
             return Err("The view changed. Check again.".into());
         }
         Ok(zip)
     }
 
+    #[cfg(any(target_os = "linux", test))]
+    fn command(
+        &self,
+        source: Packages,
+        nodes: &[String],
+    ) -> Result<(std::process::Command, Stage)> {
+        let bytes = read(&self.path, MAX)?;
+        let zip = self.payload(source, &bytes)?;
+        let stage = unpack(self.path.parent().unwrap(), zip, self, source.os)?;
+        let command = linux::command(self, stage._dir.path(), nodes)?;
+        Ok((command, stage))
+    }
+
     pub fn launch(&self, closed: impl Fn() -> bool) -> Result<View> {
         if closed() {
             return Err("The view was closed.".into());
+        }
+        #[cfg(test)]
+        if let Some(why) = self.launch_refusal {
+            return Err(why.into());
         }
         supported()?;
         if !compatible(&self.entry.platform, env::consts::OS, env::consts::ARCH) {
@@ -557,9 +603,197 @@ impl Plugin {
                 std::process::Stdio::null(),
             )
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let nodes = if self.allows("gpu") {
+                linux::render_nodes()
+            } else {
+                Vec::new()
+            };
+            let (mut command, stage) = self.command(packages(), &nodes)?;
+            linux::check()?;
+            if closed() {
+                return Err("The view was closed.".into());
+            }
+            Ok(View {
+                child: command.spawn()?,
+                _stage: stage,
+            })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         Err(NO_LAUNCHER.into())
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+mod linux {
+    use super::Manifest;
+    use std::{
+        path::Path,
+        process::{Command, Stdio},
+    };
+
+    const BWRAP: &str = "/usr/bin/bwrap";
+
+    pub(super) enum Probe {
+        Ready,
+        Missing,
+        Refused,
+        TimedOut,
+        Failed,
+    }
+
+    impl Probe {
+        pub(super) fn result(&self) -> Result<(), &'static str> {
+            match self {
+                Self::Ready => Ok(()),
+                Self::Missing => Err("Install bubblewrap at /usr/bin/bwrap to run views"),
+                Self::Refused => Err(super::NAMESPACES_REFUSED),
+                Self::TimedOut => Err("The bubblewrap check timed out"),
+                Self::Failed => Err("Could not run the bubblewrap check"),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    static PROBE: std::sync::OnceLock<Probe> = std::sync::OnceLock::new();
+
+    // Settings and the pane ask while drawing. Only the worker starts
+    // the probe or waits for another worker to finish it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn supported() -> Result<(), &'static str> {
+        if !Path::new(BWRAP).is_file() {
+            return Probe::Missing.result();
+        }
+        PROBE.get().map_or(Ok(()), Probe::result)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn check() -> Result<(), &'static str> {
+        PROBE.get_or_init(probe).result()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn probe() -> Probe {
+        use std::time::{Duration, Instant};
+
+        let mut child = match Command::new(BWRAP)
+            .env_clear()
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--ro-bind",
+                "/",
+                "/",
+                "/bin/true",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Probe::Missing,
+            Err(_) => return Probe::Failed,
+        };
+        let start = Instant::now();
+        let failure = loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Probe::Ready,
+                Ok(Some(_)) => return Probe::Refused,
+                Ok(None) if start.elapsed() >= Duration::from_secs(3) => break Probe::TimedOut,
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => break Probe::Failed,
+            }
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        failure
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn render_nodes() -> Vec<String> {
+        use std::os::unix::fs::FileTypeExt;
+
+        let Ok(entries) = std::fs::read_dir("/dev/dri") else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|item| item.file_type().is_ok_and(|t| t.is_char_device()))
+            .filter_map(|item| item.file_name().into_string().ok())
+            .collect()
+    }
+
+    pub(super) fn command(
+        view: &Manifest,
+        stage: &Path,
+        nodes: &[String],
+    ) -> Result<Command, &'static str> {
+        let mut cmd = Command::new(BWRAP);
+        cmd.env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--clearenv",
+            ])
+            .args(["--ro-bind", "/usr", "/usr"])
+            .args(["--ro-bind", "/lib", "/lib"])
+            .args(["--ro-bind-try", "/lib64", "/lib64"])
+            .args(["--ro-bind", "/bin", "/bin"])
+            .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+            .args(["--dir", "/home/view"])
+            .args(["--setenv", "HOME", "/home/view"])
+            .args(["--setenv", "PATH", "/usr/bin:/bin"])
+            .args(["--setenv", "XDG_RUNTIME_DIR", "/tmp"]);
+        if view.allows("gpu") {
+            for path in ["/sys/dev", "/sys/devices", "/sys/class/drm"] {
+                cmd.args(["--ro-bind", path, path]);
+            }
+            let mut found = false;
+            for name in nodes {
+                if name
+                    .strip_prefix("renderD")
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    let path = format!("/dev/dri/{name}");
+                    cmd.args(["--dev-bind", &path, &path]);
+                    found = true;
+                }
+            }
+            if !found {
+                return Err("This view needs a GPU render node in /dev/dri");
+            }
+        }
+        cmd.arg("--ro-bind")
+            .arg(stage)
+            .args(["/view", "--chdir", "/view", "--", "/view/render"]);
+        Ok(cmd)
+    }
+}
+
+// The discarded fixture key checks only the embedded Stops package in
+// a shot. Neither the store nor the launcher accepts it.
+#[cfg(any(test, all(debug_assertions, unix)))]
+const TEST: &str = "RWTjZAdanprjnIeZPXkiTPmv65ikZAPX0M0ayUy5Ejd43s2OT90A6f+v";
+#[cfg(any(test, all(debug_assertions, unix)))]
+const OLD: &[u8] = include_bytes!("plugins/old.fpview");
+
+#[cfg(all(debug_assertions, unix))]
+pub(crate) fn shot_view() -> Arc<Plugin> {
+    Arc::new(Plugin {
+        entry: checked(OLD, TEST, "linux", "x86_64").unwrap().0,
+        enabled: true,
+        path: root()
+            .expect("the shot's private store")
+            .join("stops.fpview"),
+        #[cfg(test)]
+        launch_refusal: None,
+    })
 }
 
 #[cfg(test)]
@@ -631,9 +865,6 @@ pub(crate) mod tests {
             );
         }
     }
-    // Only the public part of a discarded fixture key. Never trusted by a build.
-    const TEST: &str = "RWTjZAdanprjnIeZPXkiTPmv65ikZAPX0M0ayUy5Ejd43s2OT90A6f+v";
-    const OLD: &[u8] = include_bytes!("plugins/old.fpview");
     const NEW: &[u8] = include_bytes!("plugins/new.fpview");
     const SOURCE: Packages = Packages {
         pin: TEST,
@@ -643,7 +874,25 @@ pub(crate) mod tests {
     pub(crate) fn installed_fixture(dir: &Path) -> Vec<Arc<Plugin>> {
         let entry = checked(OLD, TEST, SOURCE.os, SOURCE.arch).unwrap().0;
         SOURCE.store(dir, OLD, &entry).unwrap();
-        SOURCE.installed(dir)
+        let mut installed = SOURCE.installed(dir);
+        for plugin in &mut installed {
+            Arc::get_mut(plugin).unwrap().launch_refusal = Some(fixture_refusal());
+        }
+        installed
+    }
+
+    // Keep the UI fixture's refusal stable without starting bubblewrap.
+    pub(crate) fn fixture_refusal() -> &'static str {
+        #[cfg(target_os = "linux")]
+        return NAMESPACES_REFUSED;
+        #[cfg(not(target_os = "linux"))]
+        supported()
+            .err()
+            .unwrap_or(if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                "Could not verify the view signature."
+            } else {
+                "This view is for another platform."
+            })
     }
 
     #[test]
@@ -656,18 +905,22 @@ pub(crate) mod tests {
         let listed = installed_fixture(dir);
         let p = SOURCE.installed_at(&path).unwrap();
         assert!(p.enabled);
-        assert_eq!(listed[0].as_ref(), &p);
-        let refusal = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            "This view is for another platform."
-        } else {
-            NO_LAUNCHER
-        };
+        assert_eq!(listed[0].entry, p.entry);
+        assert_eq!(listed[0].enabled, p.enabled);
+        assert_eq!(listed[0].path, p.path);
         assert_eq!(p.profile(), "cpu");
         assert_eq!(
             p.launch(|| true).err().unwrap().to_string(),
             "The view was closed."
         );
-        assert_eq!(p.launch(|| false).err().unwrap().to_string(), refusal);
+        assert_eq!(
+            listed[0].launch(|| false).err().unwrap().to_string(),
+            fixture_refusal()
+        );
+        let (command, stage) = p.command(SOURCE, &[]).unwrap();
+        assert!(stage._dir.path().join("render").is_file());
+        assert!(command.get_args().any(|a| a == stage._dir.path()));
+        drop(stage);
         assert!(p.payload(SOURCE, OLD).is_ok());
         assert!(p.payload(SOURCE, NEW).is_err());
         let mut damaged = OLD.to_vec();
@@ -675,13 +928,13 @@ pub(crate) mod tests {
         fs::write(&path, &damaged).unwrap();
         assert_eq!(SOURCE.installed_at(&path).unwrap(), p);
         assert_eq!(
-            p.payload(SOURCE, &damaged).unwrap_err().to_string(),
+            p.command(SOURCE, &[]).err().unwrap().to_string(),
             "View checksum mismatch."
         );
         fs::write(&path, OLD).unwrap();
         assert!(checked(OLD, TEST, "macos", "aarch64").is_err());
         p.change_at(Some(false), SOURCE).unwrap();
-        assert!(p.payload(SOURCE, OLD).is_err());
+        assert!(p.command(SOURCE, &[]).is_err());
         assert!(SOURCE.store(dir, NEW, &old).is_err());
         assert_eq!(fs::read(&path).unwrap(), OLD);
         SOURCE.store(dir, NEW, &new).unwrap();
@@ -691,10 +944,75 @@ pub(crate) mod tests {
         let p = SOURCE.installed_at(&path).unwrap();
         assert!(!p.enabled);
         p.change_at(Some(true), SOURCE).unwrap();
+        assert!(p.command(SOURCE, &[]).is_err());
+        assert!(listed[0].command(SOURCE, &[]).is_err());
         assert!(SOURCE.installed_at(&path).unwrap().enabled);
         p.change_at(None, SOURCE).unwrap();
         assert!(!path.exists());
         assert!(SOURCE.installed(dir).is_empty());
+    }
+
+    #[test]
+    fn bubblewrap_refusals_say_which_check_failed() {
+        use linux::Probe;
+        assert_eq!(Probe::Ready.result(), Ok(()));
+        for (outcome, words) in [
+            (Probe::Missing, "Install bubblewrap at /usr/bin/bwrap"),
+            (Probe::Refused, "refused user namespaces"),
+            (Probe::TimedOut, "timed out"),
+            (Probe::Failed, "Could not run"),
+        ] {
+            assert!(outcome.result().unwrap_err().contains(words));
+        }
+    }
+
+    #[test]
+    fn only_a_gpu_view_gets_render_nodes_and_it_needs_one() {
+        let mut view = checked(OLD, TEST, SOURCE.os, SOURCE.arch).unwrap().0.view;
+        let stage = Path::new("/private/stage");
+        let nodes = [
+            "card0",
+            "renderD",
+            "renderD+1",
+            "renderD0/foo",
+            "renderD128",
+            "renderD130",
+        ]
+        .map(String::from);
+        let args = |view: &Manifest| {
+            let command = linux::command(view, stage, &nodes).unwrap();
+            assert_eq!(command.get_program(), "/usr/bin/bwrap");
+            assert_eq!(command.get_envs().count(), 0);
+            command
+                .get_args()
+                .map(|a| a.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let common = "--unshare-all --die-with-parent --new-session --clearenv
+            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind /bin /bin
+            --proc /proc --dev /dev --tmpfs /tmp --dir /home/view
+            --setenv HOME /home/view --setenv PATH /usr/bin:/bin --setenv XDG_RUNTIME_DIR /tmp";
+        let gpu = "--ro-bind /sys/dev /sys/dev --ro-bind /sys/devices /sys/devices
+            --ro-bind /sys/class/drm /sys/class/drm
+            --dev-bind /dev/dri/renderD128 /dev/dri/renderD128
+            --dev-bind /dev/dri/renderD130 /dev/dri/renderD130";
+        let run = "--ro-bind /private/stage /view --chdir /view -- /view/render";
+        let expected = |extra: &str| {
+            [common, extra, run]
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(args(&view), expected(""));
+        view.permissions.push("gpu".into());
+        assert_eq!(args(&view), expected(gpu));
+        for absent in [&nodes[..0], &nodes[..4]] {
+            assert_eq!(
+                linux::command(&view, stage, absent).unwrap_err(),
+                "This view needs a GPU render node in /dev/dri"
+            );
+        }
     }
     #[test]
     fn staging_survives_another_launch_and_is_reclaimed_after_a_crash() {

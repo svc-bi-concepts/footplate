@@ -7,16 +7,35 @@ when you choose Check for updates. Update accepts only a newer version and
 keeps the switch as you left it. The switch shows or hides the view below
 Lines. Remove… asks once before deleting the package and its switch state.
 
-On an Apple silicon Mac, selecting an enabled view opens the current depot
-or flow in its pane. Footplate starts the view in a fresh Seatbelt sandbox
+On Linux and Apple silicon Macs, selecting an enabled view opens the
+current depot or flow in its pane. If a check fails, the pane and the
+installed row in Settings show why. Where the pane offers Retry, press
+0 to try again. There are no packages for Intel Macs or Windows.
+
+On Linux, install bubblewrap at `/usr/bin/bwrap`. Footplate checks that
+bubblewrap can create the required namespaces on the first launch and
+keeps the result until you quit. If the check times out or the system
+refuses it, the view stays closed. Restart Footplate after fixing the
+problem to run the check again.
+
+Each Linux launch checks the signed package and checksum again and
+expands it into a fresh directory. The view runs as `/view/render` with
+its package mounted read-only at `/view`. It can read `/usr`, `/bin`,
+`/lib` and, where present, `/lib64`. It has its own `/proc`, a minimal
+`/dev`, a scratch home at `/home/view` and a private `/tmp` for temporary
+files and `XDG_RUNTIME_DIR`. It has no access to the host network, your
+home directory or your display sockets.
+
+Only a view with the `gpu` permission gets the GPU render nodes
+(`/dev/dri/renderD<number>`) and read-only access to `/sys/dev`,
+`/sys/devices` and `/sys/class/drm`. It needs at least one render node
+to start.
+
+On an Apple silicon Mac, Footplate starts the view in a fresh Seatbelt sandbox
 and checks the sandbox before sending the first request. A view with the
 gpu permission gets Metal and its own shader cache. Footplate empties the
 cache before launch and again when the view stops. Only one copy of a view
 can run at a time. A second window waits up to 15 seconds for it to close.
-
-If a check fails, the pane and the installed row in Settings show why.
-Press 0 in the pane to retry. Linux can manage packages but has no launcher
-in this build. There are no packages for Intel Macs or Windows.
 
 ## Package store
 

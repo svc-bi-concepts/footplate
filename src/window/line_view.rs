@@ -308,6 +308,13 @@ impl Panel {
                     this.plugins.refusal(&plugin, Some(&reason));
                     this.panel.failure = Some(reason);
                     this.panel.worker = None;
+                    // Wait for the worker's refusal before showing the row.
+                    // A catalog fetch would replace the shot's fixture.
+                    #[cfg(all(debug_assertions, unix))]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-view-refused") {
+                        this.settings_open = true;
+                        this.settings.section = crate::settings::Section::Plugins;
+                    }
                     if let Some(old) = this.panel.painted.take().and_then(|p| p.image.atlas()) {
                         cx.drop_image(old, None);
                     }
