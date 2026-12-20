@@ -20,7 +20,15 @@ src_git() {
 # reporting any outcome, even when cargo or signing failed.
 tmp=
 tree=
+container=
+remove_container() {
+  if [ -n "$container" ]; then
+    docker rm -f "$container" >/dev/null || return 1
+    container=
+  fi
+}
 cleanup() {
+  remove_container || return 1
   if [ -n "$tree" ]; then
     src_git worktree remove --force "$tree" || return 1
     tree=
@@ -96,8 +104,34 @@ repo=${repo% *}
 rev=${source_line##* }
 out=$HOME/.yardr/artifacts/views/$id-$version
 name=$id-$version-macos-aarch64
+linux_name=$id-$version-linux-x86_64
 cd "${YARDR_DEPOT_PATH:-.}" || fail question "Could not enter the Footplate depot."
 proof=scripts/proof-view-mac.py
+
+# The reviewed commit supplies the Debian setup. Keep its shell variables
+# (including linux_provision's name) and the signing settings apart.
+# shellcheck disable=SC2034
+build_linux() (
+  set -e
+  unset FOOTPLATE_RELEASE_SIGN_IDENTITY FOOTPLATE_RELEASE_NOTARY_PROFILE
+  root=$tree
+  platform=linux/amd64
+  cargo_vol=footplate-views-linux-cargo
+  target_vol=footplate-views-linux-target
+  cargo_home=/cargo
+  target_dir=/target
+  cpus='' extra_bins='' extra_pkgs='' mount_root=yes
+  # shellcheck source=/dev/null
+  . "$tree/scripts/linux-container.sh"
+  linux_provision "$container"
+  target=x86_64-unknown-linux-gnu
+  "$Y" compute -- docker exec -w /src \
+    -e CARGO_PROFILE_RELEASE_STRIP=symbols -e CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+    "$container" cargo build --locked --release -p yard_view --bin "$id-view" --target "$target"
+  mkdir "$tmp/linux"
+  docker cp "$container:$target_dir/$target/release/$id-view" "$tmp/linux/render"
+  cp -R "$view/view.json" "$view/assets" "$tmp/linux/"
+)
 
 build() {
   if [ -e "$out" ] || [ -L "$out" ]; then
@@ -109,6 +143,10 @@ build() {
     "$rev"*) ;;
     *) fail question "Use the commit hash itself in the source line." ;;
   esac
+  command -v docker >/dev/null 2>&1 || fail question "The view group needs docker on PATH."
+  if ! arch=$(docker run --rm --platform linux/amd64 debian:13 uname -m) || [ "$arch" != x86_64 ]; then
+    fail question "Docker must run debian:13 with linux/amd64 emulation and report x86_64."
+  fi
   tmp=$(mktemp -d) || fail failed "Could not make a build directory."
   src_git worktree add --detach "$tmp/source" "$commit" ||
     fail failed "Could not check out $commit in a detached worktree."
@@ -128,32 +166,47 @@ build() {
   fi
   answer=$("$proof" bundle "$view" "$tmp/target/$target/release/$id-view" "$tmp/bundle" 2>&1) ||
     fail failed "Could not bundle $title." "$answer"
+  container=footplate-view-${tmp##*/}
+  # Calling the subshell in an if condition would disable its set -e.
+  build_linux >"$tmp/linux.log" 2>&1
+  # shellcheck disable=SC2181
+  if [ "$?" -ne 0 ]; then
+    fail failed "Building $title for Linux at $commit failed." "$(tail -n 30 "$tmp/linux.log")"
+  fi
+  remove_container || fail failed "Could not remove $container."
   src_git worktree remove --force "$tree" || fail failed "Could not remove $tree."
   tree=
   answer=$(scripts/sign-view-mac.sh "$tmp/bundle/Render.app" 2>&1) ||
     fail failed "Signing or notarizing $title failed." "$answer"
-  answer=$("$proof" pack --unsigned "$tmp/bundle" "$tmp/packed" 2>&1) ||
+  answer=$("$proof" pack --unsigned --linux "$tmp/linux" "$tmp/bundle" "$tmp/packed" 2>&1) ||
     fail failed "Could not pack $title." "$answer"
   # Bind this directory to this bead across the manual step. A changed
   # title or source must not pick up a different build of the same view.
-  if [ -f "$tmp/packed/$name.zip" ] &&
+  if [ -f "$tmp/packed/$name.zip" ] && [ -f "$tmp/packed/$linux_name.zip" ] &&
     printf '%s\n' "$BEAD" "$source_line" >"$tmp/packed/build" &&
     mkdir -p "${out%/*}" && mkdir "$out"; then
     mv "$tmp/packed/"* "$out/" || fail failed "Could not save the build in $out."
   else
     fail failed "Could not put $title in $out."
   fi
-  dir="\$HOME/.yardr/artifacts/views/$id-$version"
+  if ! catalog=$(cat "$out/catalog.json") || ! checksum=$(shasum -a 256 <"$out/catalog.json"); then
+    fail failed "Could not read or hash $out/catalog.json."
+  fi
   done_with "done" "$title built from $commit. Render.app is signed, notarized and stapled.
-Check the entry and compare the ZIP's size and SHA-256 with it before signing. Run on the signing Mac:
+Check the view, version, sizes and ZIP hashes in $out/catalog.json.
 
-cat \"$dir/catalog.json\"
-wc -c < \"$dir/$name.zip\"
-shasum -a 256 \"$dir/$name.zip\"
-minisign -S -s ~/.minisign/yardr-release.key -m \"$dir/catalog.json\"
-minisign -V -P $PUBKEY -m \"$dir/catalog.json\"
+$catalog
 
-Choose Done once the signature checks out."
+catalog.json SHA-256 ${checksum%% *}
+
+Copy catalog.json to a new directory on your laptop. In that directory, check that this prints the SHA-256 above before signing.
+
+shasum -a 256 catalog.json
+
+minisign -S -s ~/.minisign/yardr-release.key -x catalog.json.minisig -m catalog.json
+minisign -V -P $PUBKEY -x catalog.json.minisig -m catalog.json
+
+Once the signature verifies, put catalog.json.minisig on this Mac at $out/catalog.json.minisig and choose Done."
 }
 
 verify() {
@@ -165,7 +218,7 @@ verify() {
   [ -f "$out/catalog.json.minisig" ] ||
     fail failed "Missing catalog signature. Run the commands in the build note and choose Done again."
   cp "$out/catalog.json.minisig" "$tmp/" || fail question "Could not read the catalog signature."
-  answer=$(minisign -V -P "$PUBKEY" -m "$tmp/catalog.json" 2>&1) ||
+  answer=$(minisign -V -P "$PUBKEY" -x "$tmp/catalog.json.minisig" -m "$tmp/catalog.json" 2>&1) ||
     fail failed "Bad catalog signature for $title. Sign again." "$answer"
   report=$("$proof" finish "$out/$name.zip" "$tmp" 2>&1) ||
     fail question "Could not assemble $title." "$report"
@@ -176,11 +229,9 @@ verify() {
     fail question "Gatekeeper refused the unpacked Render.app." "$answer"
   printf '%s\n' "$answer" | grep -Fxq 'source=Notarized Developer ID' ||
     fail question "Gatekeeper did not name Notarized Developer ID." "$answer"
-  package=$out/$name.fpview
-  mv "$tmp/$name.fpview" "$package" || fail question "Could not save $package."
-  done_with "done" "$package
-$report
-The release key verifies the catalog and the ZIP matches it. The unpacked Render.app passed xcrun stapler validate and spctl -a -t exec -vv (source=Notarized Developer ID)."
+  mv "$tmp/"*.fpview "$out/" || fail question "Could not save the packages in $out."
+  done_with "done" "$report
+The release key verifies the catalog and each ZIP matches its entry. The unpacked Render.app passed xcrun stapler validate and spctl -a -t exec -vv (source=Notarized Developer ID)."
 }
 
 case "$MODE" in

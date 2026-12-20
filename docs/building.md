@@ -61,8 +61,8 @@ and exits 0 without seeding, running cargo or writing the cache (a missing
 base, git failure or empty diff runs in full).
 
 The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
-only the Mac view flow or its scripts changed. It uses git, jq and Python 3
-with stand-ins for the yard, cargo, minisign and the Mac tools.
+only the view flow or its scripts changed. It uses git, jq and Python 3
+with stand-ins for the yard, cargo, Docker, minisign and the Mac tools.
 
 For a full run, `.yardr/test` asks `yardr compute` for one ticket before
 touching the cache. It shares a ticket the caller already holds. A landing
@@ -297,11 +297,12 @@ checksums are signed.
 
 ### Cutting a view with the yard
 
-One `view` bead builds one version of a Mac Lines view for Apple silicon.
-The flow ends with a local `.fpview`. It publishes nothing.
+One `view` bead builds one version of a Lines view for Apple silicon
+(`macos-aarch64`) and Linux (`linux-x86_64`). The two local `.fpview`
+packages share one catalog and one release signature. Nothing is published.
 
 After the flow lands, the yardmaster brings these commands to mckean for
-approval on the signing Mac. Set up the group and routes **before moving
+approval on the build Mac. Set up the group and routes **before moving
 the first view to build**. Otherwise the yard's default build and verify
 routes pick the Footplate release group.
 
@@ -318,12 +319,17 @@ Check that `type/view` shows `footplate-views` at build and verify and
 `decisions` at sign and decide. The group shares the release's private
 environment file and unlocked login keychain. Both signing settings are
 required. The Mac needs the release's signing and notary tools, Rust with
-the `aarch64-apple-darwin` target, git, jq, Python 3 and minisign.
+the `aarch64-apple-darwin` target, git, jq, Python 3, minisign and Docker
+with amd64 emulation. Check that the group can run
+`docker run --rm --platform linux/amd64 debian:13 uname -m` and gets
+`x86_64`. Docker creates and reuses the named volumes
+`footplate-views-linux-cargo` and `footplate-views-linux-target` for the
+toolchain, dependencies and build output. Reserve both for this flow.
 
 For Signalbox 0.1.0, set `signalbox` to the absolute path of the local
-checkout. Review the commit and its build scripts first. Advancing the
-bead authorizes running that code on the signing Mac and signing the
-result unattended.
+checkout. Review the commit and its build scripts first, including
+`scripts/linux-container.sh`. Advancing the bead authorizes running that
+code on the build Mac and signing the Mac renderer unattended.
 
     commit=$(git -C "$signalbox" rev-parse HEAD)
     yardr bead create "signalbox v0.1.0" -t view -d footplate \
@@ -334,23 +340,35 @@ Title the bead `<view> v<major>.<minor>.<patch>` using the id and version
 in `crates/yard_view/view.json`. The first line of the body must read
 `source: <git directory> <commit hash>`. The build uses a temporary
 detached worktree of that commit. It builds the `yard_view` package's
-`<view>-view` binary under `yardr compute`, bundles it with its assets,
-and removes the checkout. `scripts/sign-view-mac.sh` signs, notarizes and
-staples `Render.app`. Then `scripts/proof-view-mac.py pack --unsigned`
-writes the ZIP and the one-entry `catalog.json` without a catalog signature.
+`<view>-view` binary under `yardr compute` twice, first on the Mac, then
+in the view's Debian 13 container for `x86_64-unknown-linux-gnu`. Both
+release builds strip symbols and optimize for size. The Linux ZIP holds
+`view.json`, `render` and `assets/`. On the Mac, `scripts/sign-view-mac.sh`
+signs, notarizes and staples `Render.app`. Then
+`scripts/proof-view-mac.py pack --unsigned --linux <folder>` writes both
+ZIPs and `catalog.json`, Mac first, under
+`~/.yardr/artifacts/views/<view>-<version>/`.
 
-At **sign**, mckean runs the five commands in the build note. Check the
-entry, ZIP size and SHA-256 before signing with
-`~/.minisign/yardr-release.key`. Choose Done after minisign verifies
-`catalog.json.minisig` against the release public key.
+At **sign**, mckean checks the view, version, sizes and ZIP hashes in the
+build note. Copy the build's `catalog.json` to a new directory on the
+laptop that holds `~/.minisign/yardr-release.key`. In that directory,
+check that `shasum -a 256 catalog.json` matches the catalog hash in the
+note. If it matches, run the note's minisign commands to sign once and
+verify with the release public key. Both name the signature with
+`-x catalog.json.minisig`. Put that file at the full path in the note on
+the build Mac, beside the catalog, then choose Done.
 
-**Verify** checks that signature again, matches the ZIP to the signed
-entry, assembles the envelope and enforces the 25 MiB limit. The unpacked
-app must pass `xcrun stapler validate` and `spctl -a -t exec -vv` with
-`source=Notarized Developer ID`. Only then does the package join the
-catalog and ZIP in `~/.yardr/artifacts/views/<view>-<version>/`. The bead
-ends in **packed** with the path, checks, sizes and SHA-256 hashes of the
-package and its renderer.
+**Verify** checks the signature once and matches each ZIP's size,
+SHA-256 and manifest to its entry. It checks the Linux paths and ELF64
+x86-64 header. The unpacked Mac app must pass `xcrun stapler validate`
+and `spctl -a -t exec -vv` with `source=Notarized Developer ID`. Only
+then do both packages join the ZIPs. The bead ends in **packed** with
+both paths, sizes, SHA-256 hashes and the results of the checks.
+
+Each **whole package** must fit in 25 MiB (26214400 bytes). Leave room
+above the ZIP for the 20-byte header, catalog and signature. If either
+ZIP is too large, stop at **decide** and review what took the space
+before rebuilding. Signing again cannot shrink the ZIP.
 
 A missing or bad signature returns to sign. Other failures wait in decide
 with a note, including Apple's log on a refusal. Retry verify to repeat

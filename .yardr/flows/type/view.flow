@@ -1,4 +1,4 @@
-# One Mac Lines view, titled "<view> vX.Y.Z". A person starts the build
+# One Lines view for Mac and Linux, titled "<view> vX.Y.Z". A person starts the build
 # and signs the catalog. scripts/view-stage builds and verifies. A bad
 # signature asks again, anything else waits for a decision. Nothing ships.
 backlog -> build

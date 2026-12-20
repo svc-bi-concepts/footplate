@@ -1516,10 +1516,11 @@ Setup, release and tests:
   `scripts/codesign-retry.sh` and `scripts/notarize.sh` with the release.
   The commands are in `docs/building.md`, as is the install proof,
   `scripts/proof-view-install-mac.sh`.
-- Mac view builds: `.yardr/flows/type/view.flow` and `scripts/view-stage`
-  build a named source commit and sign and notarize the app. The packer's
-  `pack --unsigned` leaves the ZIP and catalog for a person to sign. Verify
-  checks the signature and calls `finish` before checking the unpacked app.
+- View builds: `.yardr/flows/type/view.flow` and `scripts/view-stage`
+  build a named source commit for Apple silicon and Linux x86-64 in Docker.
+  After signing and notarizing the Mac app, `pack --unsigned --linux` leaves
+  both ZIPs and one catalog for mckean to sign on his laptop. Verify checks
+  the signature and calls `finish` before checking the unpacked app.
   See `docs/building.md`, "Cutting a view with the yard".
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
   makes `yard/<bead>` at the base where the depot has none, moves one that
