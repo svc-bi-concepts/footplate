@@ -5190,16 +5190,19 @@ impl Client {
         marked: bool,
         timeout: Option<Duration>,
     ) -> Result<(u16, Refuser, Body)> {
-        let Way::Listener {
-            address,
-            session,
-            edge_yard,
-            ..
-        } = &self.way
-        else {
-            return Err(Error::Protocol(
-                "a sealed call of a yard with no address".into(),
-            ));
+        let (address, session, edge_yard) = match &self.way {
+            Way::Listener {
+                address,
+                session,
+                edge_yard,
+                ..
+            } => (address, session, edge_yard),
+            #[cfg(unix)]
+            Way::Socket(_) => {
+                return Err(Error::Protocol(
+                    "a sealed call of a yard with no address".into(),
+                ));
+            }
         };
         let sent = Sent {
             verb: "POST",
@@ -14417,6 +14420,11 @@ mod tests {
         let missing = Client::new(dir.path().join("yard.sock"));
         assert!(matches!(missing.head(), Err(Error::Down(_))));
         assert!(matches!(missing.events(0, QUIET), Err(Error::Down(_))));
+        // A sealed call needs an address before it can try to connect.
+        assert!(matches!(
+            missing.outer_post(&[], None, false, None),
+            Err(Error::Protocol(why)) if why == "a sealed call of a yard with no address"
+        ));
         // The file is there and nothing listens: the server is down.
         let yard = Yard::start();
         let client = yard.client();
