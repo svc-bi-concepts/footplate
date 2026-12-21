@@ -1389,6 +1389,25 @@ pub struct Notice {
     pub fault: bool,
     pub approval: Option<ApprovalNotice>,
     pub restore_flow: Option<Box<FlowRestore>>,
+    pub restore_worker: Option<Box<WorkerRestore>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerRestore {
+    pub depot: String,
+    pub stage: String,
+    pub group: String,
+    pub routes: Vec<PreviousWorker>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviousWorker {
+    /// The chain Save left, including conditions, fallback groups and note.
+    pub expected: serde_json::Value,
+    pub depot: String,
+    pub id: String,
+    /// None for a new depot override. Undo removes only the returned ID.
+    pub previous: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12514,6 +12533,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
         text: approval_state(ran, &command),
         fault: ran.failed,
         restore_flow: None,
+        restore_worker: None,
         approval: Some(ApprovalNotice {
             headline,
             command,

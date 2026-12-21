@@ -1082,6 +1082,7 @@ impl Footplate {
         // left.
         self.build_cmd = None;
         self.build_plus = None;
+        self.build_worker = None;
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
@@ -3839,6 +3840,16 @@ impl Footplate {
                     .max_h(window.viewport_size().height / 3.)
                     .overflow_y_scroll(),
             )
+            .when_some(notice.restore_worker.clone(), |el, undo| {
+                el.child(
+                    card_kit_button("toast undo worker".into(), true)
+                        .outline()
+                        .label("Undo")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.undo_worker(*undo.clone(), cx)),
+                        ),
+                )
+            })
             .when_some(notice.restore_flow.clone(), |el, edit| {
                 el.child(
                     card_kit_button("toast undo deletion".into(), true)

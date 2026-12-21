@@ -349,7 +349,12 @@ The window, its state and the yard:
     and reread. Undo uses `build_set_flow` to restore the flow before
     `Yardr::remove_route` removes only the IDs returned to this Add
     (`AddedStation::route_ids`). The group stays. For an existing
-    station only the local operator on a store flow sees ×
+    station, `src/window/build/worker.rs` shares Add’s `WorkerFields` on
+    the local operator’s store flow. Save checks the route plan again,
+    sets depot routes by ID and adds depot overrides for defaults.
+    `Notice::restore_worker` records the old first groups and the new
+    route IDs for Undo. A refusal rolls back completed writes in reverse
+    order. A new group stays. Only the local operator on a store flow sees ×
     (`build_delete_button`). A grey × opens `question_box` with
     `build_delete_held`'s reason and OK.
     It centres `confirm_popover` under the station (`kit_hang_aligned`).

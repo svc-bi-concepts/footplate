@@ -80,6 +80,8 @@ impl Ran {
     }
 }
 
+pub const BUILD_ROUTE_NOTE: &str = "added in Build";
+
 impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
@@ -158,27 +160,40 @@ impl Yardr {
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
+        self.add_worker_route(stage, depot, group, &[])
+    }
+
+    pub fn set_worker(&self, id: &str, group: &str) -> Result<(), String> {
+        self.run(&["route", "set", "--group", group], &[id])?
+            .done("route set")
+            .map(|_| ())
+    }
+
+    pub fn add_worker_route(
+        &self,
+        stage: &str,
+        depot: &str,
+        group: &str,
+        filters: &[String],
+    ) -> Result<String, String> {
         // An empty --depot would give the worker a yard-wide route.
         if depot.is_empty() {
             return Err("Choose a depot.".into());
         }
-        let saved = self
-            .run(
-                &[
-                    "route",
-                    "add",
-                    "--stage",
-                    stage,
-                    "--depot",
-                    depot,
-                    "--group",
-                    group,
-                    "--note",
-                    "added in Build",
-                ],
-                &[],
-            )?
-            .done("route add")?;
+        let mut words = vec![
+            "route",
+            "add",
+            "--stage",
+            stage,
+            "--depot",
+            depot,
+            "--group",
+            group,
+            "--note",
+            BUILD_ROUTE_NOTE,
+        ];
+        words.extend(filters.iter().map(String::as_str));
+        let saved = self.run(&words, &[])?.done("route add")?;
         saved["id"]
             .as_str()
             .filter(|id| !id.is_empty())

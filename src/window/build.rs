@@ -77,7 +77,9 @@ pub(crate) struct BuildCmd {
 }
 
 mod add;
+mod worker;
 pub(crate) use add::BuildPlus;
+pub(crate) use worker::WorkerEdit;
 
 /// A glyph's size in a disc, as the kit draws it.
 const GLYPH: f32 = 18.;
@@ -146,6 +148,7 @@ impl Footplate {
         if self.sheet_open() {
             return;
         }
+        self.sync_worker(window, cx);
         self.sync_add(window, cx);
         let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
             model.building().then(|| {
@@ -201,11 +204,15 @@ impl Footplate {
     /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
-        self.build_cmd
+        self.build_worker
             .as_ref()
-            .is_some_and(|edit| focused(&edit.field))
+            .is_some_and(|edit| focused(&edit.fields.group) || edit.fields.list_open(cx))
+            || self
+                .build_cmd
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
             || self.build_plus.as_ref().is_some_and(|edit| {
-                focused(&edit.field) || focused(&edit.group) || edit.list_open(cx)
+                focused(&edit.field) || focused(&edit.fields.group) || edit.fields.list_open(cx)
             })
     }
 
@@ -1647,30 +1654,39 @@ impl Footplate {
             .gap(px(6.))
             .child(label("Type"))
             .child(div().flex().flex_row().gap(px(8.)).children(tiles));
-        let who_col = div()
-            .w(px(who_wide))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(label(works))
-            .child(
-                div()
-                    .debug_selector(|| "build works name".to_string())
-                    .mt(px(6.))
-                    .min_h(px(32.))
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .text_size(rems(TYPE_BODY))
-                    .child(div().min_w_0().truncate().overflow_hidden().child(served)),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "build works meta".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(meta),
-            );
+        let worker = self.build_worker.as_ref().filter(|edit| {
+            edit.pick.depot == depot
+                && edit.pick.flow == flow.name
+                && edit.pick.flow_type == flow.flow_type
+                && edit.pick.stage == stage.stage
+        });
+        let who_col = match worker {
+            Some(edit) => edit.picker(palette, meta).w(px(who_wide)),
+            None => div()
+                .w(px(who_wide))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(label(works))
+                .child(
+                    div()
+                        .debug_selector(|| "build works name".to_string())
+                        .mt(px(6.))
+                        .min_h(px(32.))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .text_size(rems(TYPE_BODY))
+                        .child(div().min_w_0().truncate().overflow_hidden().child(served)),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "build works meta".to_string())
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(meta),
+                ),
+        };
         let top = match set {
             BuildHead::Row => div()
                 .flex()
@@ -1771,6 +1787,7 @@ impl Footplate {
                     }])
             })
             .child(top)
+            .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx)))
             .child(body);
         match notch {
             // Under the track, in from the pane's sides, with its notch over

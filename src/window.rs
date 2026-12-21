@@ -568,6 +568,7 @@ pub struct Footplate {
     /// The naming of a stage a "+" was pressed for, while one stands: where
     /// the stage will stand and the field its name is typed in.
     build_plus: Option<build::BuildPlus>,
+    build_worker: Option<build::WorkerEdit>,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1452,6 +1453,7 @@ impl Footplate {
             build_delete_posed: false,
             build_cmd: None,
             build_plus: None,
+            build_worker: None,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -30766,7 +30768,8 @@ yardr.dev
         );
         yard.answer(
             "Routes",
-            r#"{"result":[{"id":"old","stage":"approve","group":"people"},
+            r#"{"result":[{"id":"r-1","stage":"review","group":"reviewers","depot":"yardr"},
+            {"id":"old","stage":"approve","group":"people"},
             {"id":"own","stage":"approve","group":"people","depot":"tools"},
             {"id":"script","stage":"run","group":"checks"},
             {"id":"ai","stage":"inspect","group":"checkers"},
@@ -30915,6 +30918,60 @@ yardr.dev
             calls[4],
             "[route] [rm] [--json] [--actor=jo] [--] [created]"
         );
+        wait(cx, "restored line", |cx| {
+            drawn(cx, "build stage review") && !drawn(cx, "build stage check")
+        });
+        click_on(cx, "build stage review");
+        let choose = |cx: &mut VisualTestContext| {
+            click_on(cx, "build worker");
+            click_on(cx, "worker people");
+            assert!(drawn(cx, "build worker save"));
+        };
+        choose(cx);
+        standin::answers(&program, "route-set", 0, &json!({}));
+        standin::answers(&program, "route-add", 1, &json!({"error":"tools refused"}));
+        click_on(cx, "build worker save");
+        wait(cx, "rolled back", |cx| {
+            notice(&view, cx).contains("Earlier routes restored")
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[5],
+            "[route] [set] [--group] [people] [--json] [--actor=jo] [--] [r-1]"
+        );
+        assert!(calls[6].contains("[--depot] [tools]"));
+        assert!(calls[6].contains("[--type] [task] [--originator] [jo]"));
+        assert_eq!(
+            calls[7],
+            "[route] [set] [--group] [reviewers] [--json] [--actor=jo] [--] [r-1]"
+        );
+        wait(cx, "worker again", |cx| drawn(cx, "build worker"));
+        choose(cx);
+        let mut changed = panel_line(&numbered("the check", 12));
+        changed["result"]["flows"][0]["stages"][1]["route"]["chain"][0] =
+            json!({"name":"people","runner":"manual","members":["jo"]});
+        yard.answer_for("Line", "depot", "yardr", &changed.to_string());
+        standin::answers(&program, "route-add", 0, &json!({"id":"tools-review"}));
+        click_on(cx, "build worker save");
+        wait(cx, "changed worker", |cx| {
+            drawn(cx, "toast undo worker") && drawn(cx, "build type manual on")
+        });
+        yard.answer("Routes", r#"{"result":[{"id":"r-1","stage":"review","group":"people","depot":"yardr"},
+            {"id":"tools-review","stage":"review","group":"people","depot":"tools","type":"task","note":"added in Build"}]}"#);
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        click_on(cx, "toast undo worker");
+        wait(cx, "worker restored", |cx| drawn(cx, "build type herdr on"));
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[10],
+            "[route] [rm] [--json] [--actor=jo] [--] [tools-review]"
+        );
+        assert_eq!(calls[11], calls[7]);
         assert!(yard.asked("Mail").is_empty());
     }
 

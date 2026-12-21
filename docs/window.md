@@ -1140,10 +1140,26 @@ The panel of the picked stage stands under the track, in from the pane's
 sides by 40 pixels (16 where the pane is under 600), with a notch at the
 stage's disc. It names the stage and shows the three types the yard has as
 tiles, Agents (herdr), Command (exec) and A person (manual), the stage's own
-filled; no press changes a type here. Under them it says who works it, over
-the serving group's name and its words: `Works it` for a herdr group, `Runs
-it` for a script's, `Answered by` for a person's, `Served by` for another
-yard's. What the stage reads stands under that, each text in place and folded
+filled. The tiles show the current worker’s type.
+
+If you’re the operator on the yard’s machine, pick **Who works it** on a
+store flow to change a station’s worker. Choose an AI group, people or a
+script, or use **New group…** as you would when adding a station. **Save**
+changes the first group on the station’s routes in every depot using this
+flow. The filters, conditions and fallback groups stay in place. A yard
+default stays as it was and the depot gets its own route. If only some
+beads match, the others still have no route. Where the flow has no route
+at all for a binding, Build adds one for the operator’s beads only.
+The track shows the new worker when Build reads the line again.
+
+**Undo** restores the previous groups and removes the routes this save
+added. A new group stays available. If a depot refuses a change, Build
+stops, tries to restore the earlier routes and tells you what stayed.
+Stations that close a bead have no picker. On repository flows and remote
+yards, the panel still shows the serving group under `Works it`, `Runs it`,
+`Answered by` or `Served by`.
+
+What the stage reads stands under that, each text in place and folded
 at eight lines behind "N more lines · Show the whole file", which opens that
 text whole until another view is chosen (the context drawer folds at 30):
 
