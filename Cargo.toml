@@ -254,6 +254,15 @@ socket2 = { version = "0.6", features = ["all"] }
 [target.'cfg(unix)'.dev-dependencies]
 libc = ">=0.2.170"
 
+# Unoptimized dependencies pushed the macOS debug test binary's __eh_frame
+# past Apple ld's 16 MiB compact unwind limit (16.46 MiB), making ld fall back
+# to DWARF unwind with a warning. Compiling dependencies at opt-level = 1 in
+# dev (which test inherits) brings __eh_frame down to ~10.4 MiB while keeping
+# footplate itself unoptimized, sharing one set of dependency builds between
+# dev and test, and leaving release builds unchanged.
+[profile.dev.package."*"]
+opt-level = 1
+
 # Linux release binaries carry no symbol table: the tables were a third of
 # the v0.12.0 binary and nothing reads them at run time. A panic's backtrace
 # shows addresses instead of names. With those tables, the Linux archives

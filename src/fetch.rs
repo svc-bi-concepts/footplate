@@ -1642,7 +1642,12 @@ mod tests {
         let at = there.display();
         let ask = |line: &str| login_shell(&stage.shell(line), Duration::from_secs(60));
 
-        assert_eq!(ask(&format!("echo {at}")), Some(there.clone()));
+        // A fork elsewhere may still hold the shell open for writing.
+        let shell = stage.shell(&format!("echo {at}"));
+        let closing = hold_open(&shell);
+        let found = login_shell(&shell, Duration::from_secs(60));
+        closing.join().unwrap();
+        assert_eq!(found, Some(there.clone()));
         assert_eq!(
             ask(&format!("echo Welcome back; echo {at}; echo")),
             Some(there.clone())
@@ -2096,20 +2101,36 @@ mod tests {
             Seen::Silent { why, .. } if why.contains("No such file")
         ));
     }
+
+    fn hold_open(path: &Path) -> thread::JoinHandle<()> {
+        let open = OpenOptions::new().append(true).open(path).unwrap();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            drop(open);
+        })
+    }
+
     /// A program that is still open for writing somewhere when it is
     /// started, as one is on Linux while another process is on its way to
     /// being its own program, is started once that has passed.
     #[test]
     fn a_program_written_a_moment_ago_is_started_once_nothing_writes_it() {
         let dir = tempfile::tempdir().unwrap();
+        let script = keep(dir.path(), "script", b"#!/bin/sh\nexit 7\n").unwrap();
+        let closing = hold_open(&script);
+        let status = started(&mut Command::new(&script)).unwrap().wait().unwrap();
+        assert_eq!(status.code(), Some(7));
+        closing.join().unwrap();
+    }
+
+    /// A login shell started while its program is still open for writing
+    /// waits as any other program does: a failed start would read as a
+    /// login shell that says no PATH.
+    #[test]
+    fn a_login_shell_written_a_moment_ago_is_heard_once_nothing_writes_it() {
+        let dir = tempfile::tempdir().unwrap();
         let script = keep(dir.path(), "zsh", b"#!/bin/sh\necho /usr/bin:/bin\n").unwrap();
-        let open = OpenOptions::new().append(true).open(&script).unwrap();
-        let closing = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            drop(open);
-        });
-        // A login shell must use the same busy-file handling as an installer
-        // or a version check. A failed spawn would look like an absent PATH.
+        let closing = hold_open(&script);
         let path = login_shell_says(&script, PATH_ASKS, Duration::from_secs(60));
         assert_eq!(path.as_deref(), Some("/usr/bin:/bin"));
         closing.join().unwrap();
