@@ -39,6 +39,8 @@ const CHIP_HIGH: f32 = 30.;
 const DIAL: f32 = 26. / 16.;
 const DIAL_RING: f32 = 0.11;
 const DIAL_NUMBER: f32 = 9.5 / 16.;
+/// A provider's logo, in rems.
+const LOGO: f32 = 14. / 16.;
 const METER_HIGH: f32 = 4.;
 /// The room a window's percent has after its bar, so the bars end together.
 const AMOUNT_WIDE: f32 = 3.5;
@@ -64,6 +66,86 @@ pub(crate) struct UsageOf {
     /// window every model draws from. A model's windows stand under its
     /// name in the panel, their labels without it.
     pub models: Vec<String>,
+    /// The provider's word, which its logo is drawn by ([`provider_logo`]).
+    pub word: String,
+    /// The maker's label alone, and the login's words where the yard told
+    /// several of the provider (else empty): the panel's head says the two
+    /// apart, with the account between them.
+    pub name: String,
+    pub login: String,
+    /// The kind of account the plan is, as a tag: `Max 20x`, `Team`,
+    /// `Personal` ([`account_tag`]); empty where the yard told no plan.
+    pub account: String,
+}
+
+/// A plan as the kind of account it is, in a word or two: the tier the plan
+/// names (`max/default_claude_max_20x` is `Max 20x`, `Individual` is
+/// `Personal`), so that two logins of one provider are told apart by what
+/// they are. A plan that names no tier known here stands as it came.
+pub(crate) fn account_tag(plan: &str) -> String {
+    let lower = plan.trim().to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '+'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |word: &str| words.contains(&word);
+    // A multiple of the plain tier, as `20x`.
+    let times = words.iter().find(|word| {
+        word.len() > 1 && word.ends_with('x') && word[..word.len() - 1].parse::<u32>().is_ok()
+    });
+    let tier = [
+        ("enterprise", "Enterprise"),
+        ("team", "Team"),
+        ("teams", "Team"),
+        ("business", "Business"),
+        ("edu", "Edu"),
+        ("max", "Max"),
+        ("ultra", "Ultra"),
+        ("pro+", "Pro+"),
+        ("pro", "Pro"),
+        ("plus", "Plus"),
+        ("individual", "Personal"),
+        ("personal", "Personal"),
+        ("free", "Free"),
+    ]
+    .into_iter()
+    .find(|(word, _)| has(word))
+    .map(|(_, tier)| tier);
+    match (tier, times) {
+        (Some(tier), Some(times)) => format!("{tier} {times}"),
+        (Some(tier), None) => tier.to_string(),
+        (None, _) => plan.trim().to_string(),
+    }
+}
+
+/// A provider's logo by its word, or its maker's: the mark's SVG, one path
+/// drawn in the text's colour. `assets/providers/README.md` says where each
+/// is from. None for a provider with no mark here, whose short name stands
+/// in its place.
+pub(crate) fn provider_logo(word: &str) -> Option<&'static [u8]> {
+    let logo: &'static [u8] = match word.trim().to_lowercase().as_str() {
+        "claude" | "anthropic" => include_bytes!("../../assets/providers/claude.svg"),
+        "codex" | "openai" | "chatgpt" => include_bytes!("../../assets/providers/codex.svg"),
+        "kimi" | "moonshot" => include_bytes!("../../assets/providers/kimi.svg"),
+        "agy" | "google" | "antigravity" => include_bytes!("../../assets/providers/agy.svg"),
+        "gemini" => include_bytes!("../../assets/providers/gemini.svg"),
+        "copilot" | "github" => include_bytes!("../../assets/providers/copilot.svg"),
+        "muse" | "meta" => include_bytes!("../../assets/providers/muse.svg"),
+        "grok" | "xai" => include_bytes!("../../assets/providers/grok.svg"),
+        _ => return None,
+    };
+    Some(logo)
+}
+
+/// A provider's logo at `size` rems in `color`, where it has one.
+fn logo(word: &str, size: f32, color: gpui::Rgba) -> Option<gpui::Svg> {
+    provider_logo(word).map(|bytes| {
+        gpui::svg()
+            .data(bytes)
+            .flex_none()
+            .size(rems(size))
+            .text_color(color)
+    })
 }
 
 /// How many letters a provider's short name keeps.
@@ -132,6 +214,13 @@ where
                 windows,
                 short: short_name(word),
                 models,
+                word: word.to_string(),
+                name: name.to_string(),
+                login: match several {
+                    true => login_words(&limits.login).to_string(),
+                    false => String::new(),
+                },
+                account: account_tag(&limits.plan),
             })
         })
         .collect()
@@ -145,6 +234,11 @@ pub(crate) const METERS: usize = 3;
 /// words under the pointer, as `Claude · 5h 62%`.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Meter {
+    /// The provider's word, for its logo, and the short name that stands
+    /// where it has none.
+    pub word: String,
+    /// The kind of account, after the dial; empty where the yard told none.
+    pub account: String,
     pub label: String,
     /// What stands in the dial: the percent's digits, or nothing where the
     /// provider says none.
@@ -178,6 +272,8 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
             let row = &rows[at];
             match peak(row) {
                 Some((window, model)) => Meter {
+                    word: row.word.clone(),
+                    account: row.account.clone(),
                     label: row.short.clone(),
                     number: match (window.used_up, window.percent) {
                         (true, _) => "100".to_string(),
@@ -195,6 +291,8 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
                     ),
                 },
                 None => Meter {
+                    word: row.word.clone(),
+                    account: row.account.clone(),
                     label: row.short.clone(),
                     number: String::new(),
                     filled: 0.,
@@ -454,14 +552,28 @@ impl Footplate {
                     .items_center()
                     .gap_1p5()
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    // The provider's logo says whose the dial is, its short
+                    // name where it has none; the account's kind after it
+                    // tells two logins of one provider apart.
+                    .map(|el| match logo(&meter.word, LOGO, palette.text) {
+                        Some(logo) => el.child(logo),
+                        None => el.child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(meter.label),
+                        ),
+                    })
                     .child(dial(meter.filled, meter.number, fill, palette))
-                    .child(
+                    .children((!meter.account.is_empty()).then(|| {
                         div()
+                            .debug_selector(move || format!("usage meter {at} account"))
                             .flex_none()
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(meter.label),
-                    ),
+                            .child(meter.account)
+                    })),
             );
         }
         if more > 0 {
@@ -557,17 +669,44 @@ impl Footplate {
                         div()
                             .flex()
                             .flex_row()
-                            .items_baseline()
+                            .items_center()
                             .gap_2()
+                            .children(logo(&row.word, LOGO, palette.text))
                             .child(
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(row.name.clone()),
+                            )
+                            .children((!row.account.is_empty()).then(|| {
+                                // The plan whole, as the yard told it, is
+                                // under the pointer.
+                                let plan = format!("plan {}", row.plan.trim());
+                                div()
+                                    .id(("usage account", at))
+                                    .debug_selector(move || format!("usage account {at}"))
+                                    .flex_none()
+                                    .px_1p5()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(palette.strong)
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(palette.faint)
+                                    .whitespace_nowrap()
+                                    .child(row.account.clone())
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(plan.clone()).build(window, cx)
+                                    })
+                            }))
+                            .children((!row.login.is_empty()).then(|| {
                                 div()
                                     .min_w_0()
                                     .truncate()
                                     .overflow_hidden()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.label.clone()),
-                            )
-                            .children((!row.plan.is_empty()).then(|| faint(row.plan.clone())))
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(palette.faint)
+                                    .child(row.login.clone())
+                            }))
                             .child(div().flex_1())
                             .children((!row.as_of.is_empty()).then(|| faint(row.as_of.clone()))),
                     )
@@ -606,6 +745,55 @@ impl Footplate {
 mod tests {
     use super::*;
     use crate::api::{LimitWindow, ProviderLimits};
+
+    #[test]
+    fn a_plan_is_tagged_by_the_kind_of_account_it_is() {
+        for (plan, tag) in [
+            ("max/default_claude_max_20x", "Max 20x"),
+            ("Max", "Max"),
+            ("Max 5x", "Max 5x"),
+            ("default_claude_team", "Team"),
+            ("Enterprise", "Enterprise"),
+            ("Pro", "Pro"),
+            ("Pro+", "Pro+"),
+            ("Plus", "Plus"),
+            ("Individual", "Personal"),
+            ("personal", "Personal"),
+            ("free", "Free"),
+            // No tier known here: as it came. `provider` holds no `pro`.
+            ("provider credits", "provider credits"),
+            ("", ""),
+        ] {
+            assert_eq!(account_tag(plan), tag, "{plan}");
+        }
+    }
+
+    /// Every logo is one SVG of paths alone, so that it draws in the text's
+    /// colour and carries nothing that runs or loads.
+    #[test]
+    fn a_provider_s_logo_is_plain_paths() {
+        for word in [
+            "claude", "codex", "kimi", "agy", "gemini", "copilot", "muse", "grok",
+        ] {
+            let logo = std::str::from_utf8(provider_logo(word).expect(word)).unwrap();
+            assert!(
+                logo.starts_with("<svg ") && logo.contains("<path "),
+                "{word}"
+            );
+            for no in [
+                "<script",
+                "href",
+                "<image",
+                "<use",
+                "<style",
+                "<foreignObject",
+            ] {
+                assert!(!logo.contains(no), "{word} has {no}");
+            }
+        }
+        assert_eq!(provider_logo("Anthropic"), provider_logo("claude"));
+        assert!(provider_logo("unheard").is_none());
+    }
 
     #[test]
     fn the_chip_has_a_dial_for_the_providers_used_furthest() {
@@ -654,6 +842,14 @@ mod tests {
         );
         assert!(!meters[0].used_up && meters[1].filled == 0.12);
         assert_eq!(short_name("anthropic"), "Anthro");
+        assert_eq!(
+            (meters[0].word.as_str(), meters[0].account.as_str()),
+            ("claude", "Max")
+        );
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].login.as_str()),
+            ("claude", "")
+        );
 
         // What the provider does not say is left out of a window's note.
         assert_eq!(
@@ -712,6 +908,8 @@ mod tests {
             .push(limits("claude", "env:abc", vec![window("5h", Some(5.))]));
         let rows = usage_rows(&status, None, &now);
         assert_ne!(rows[0].label, rows[3].label);
+        assert_eq!(rows[0].name, rows[3].name);
+        assert_ne!(rows[0].login, rows[3].login);
         assert!(rows[0].label.starts_with("claude "));
 
         // Past three, the ones used furthest keep a dial, in the yard's

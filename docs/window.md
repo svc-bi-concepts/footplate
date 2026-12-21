@@ -1026,21 +1026,26 @@ when this one is opened again, and is not written to disk, so it goes with
 the window. The Board and Build have no fold.
 
 Where you're the yard's operator, the head also says how far the LLM
-providers are used, before the three views: a small dial for each of up
-to three providers, with its short name (`Claude`, `Codex`). The dial's
-ring fills clockwise to its window used furthest, with that percent in
-the middle; it is grey, in the ink once past its pace and in the
-warning's colour once used up. With more than three, the ones used
-furthest keep a dial and `+N` counts the rest. The pointer on a dial
-says its provider, window and percent. Press the dials for every
-provider: its plan, when the yard last told of it, and each window (5h,
-weekly) with its bar, the pace's tick and the percent, `pace 50%`, `over
-pace` or `used up` after its label, and at the right when it resets
-(`resets 14:30`, or `until 14:30` while it is used up). A window that
-counts for one model alone stands under that model's name, as Fable's
-weekly does. A provider the yard could not read says so in the yard's
-words. **Providers →** opens the [Yard](#yard) view's Providers page.
-Esc or a press outside shuts the panel.
+providers are used, before the three views: for each of up to three
+providers its logo, a small dial and the kind of account it is (`Max
+20x`, `Team`, `Pro`, `Personal`), read from the plan the yard told, so
+that two logins of one provider are told apart. A provider with no logo
+here has its short name (`Kimi`) in the logo's place, and one whose plan
+the yard did not tell has no account after it. The dial's ring fills
+clockwise to its window used furthest, with that percent in the middle;
+it is grey, in the ink once past its pace and in the warning's colour
+once used up. With more than three, the ones used furthest keep a dial
+and `+N` counts the rest. The pointer on a dial says its provider,
+window and percent. Press the dials for every provider: its logo, name
+and account (the plan whole under the pointer), which login it is where
+the yard told several, when the yard last told of it, and each window
+(5h, weekly) with its bar, the pace's tick and the percent, `pace 50%`,
+`over pace` or `used up` after its label, and at the right when it
+resets (`resets 14:30`, or `until 14:30` while it is used up). A window
+that counts for one model alone stands under that model's name, as
+Fable's weekly does. A provider the yard could not read says so in the
+yard's words. **Providers →** opens the [Yard](#yard) view's Providers
+page. Esc or a press outside shuts the panel.
 
 Build draws the depot's line as one track of round stages, read
 through `Line` as the context drawer reads it ([A depot's line](#a-depots-line)),

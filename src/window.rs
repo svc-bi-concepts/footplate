@@ -31589,6 +31589,8 @@ yardr.dev
             drawn(cx, "usage chip") && drawn(cx, "usage meter 0")
         });
         assert!(!drawn(cx, "usage meter 1") && !drawn(cx, "usage more"));
+        // The account's kind stands after the dial.
+        assert!(drawn(cx, "usage meter 0 account"));
         assert!(!drawn(cx, "usage panel"));
         click_on(cx, "usage chip");
         wait(cx, "the panel", |cx| {
@@ -31599,6 +31601,7 @@ yardr.dev
         // for Fable alone stands under the model's name.
         assert!(drawn(cx, "usage window 0 0 reset") && drawn(cx, "usage window 0 1 reset"));
         assert!(drawn(cx, "usage model 0 Fable"));
+        assert!(drawn(cx, "usage account 0"));
         // It floats: the track under it stays where it stood.
         assert!(drawn(cx, "build stage new"));
         cx.simulate_keystrokes("escape");

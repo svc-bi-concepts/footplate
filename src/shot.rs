@@ -3022,6 +3022,9 @@ fn populate(yard: &Yard, state: &str) {
                     .as_array_mut()
                     .unwrap()
                     .push(fable);
+                // The second login is another kind of account, which the
+                // chip and the panel tell apart.
+                status["result"]["limits"][1]["plan"] = "default_claude_team".into();
                 yard.answer("ProviderStatus", &status.to_string());
             }
             if state == "agents-ledger" {

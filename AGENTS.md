@@ -497,8 +497,10 @@ The window, its state and the yard:
     operator's window alone has it: a dial for each of up to `METERS`
     providers (`usage_meters`: the ones used furthest, in the yard's order,
     `+N` for the rest), drawn by `dial` (a canvas ring with the percent in
-    it) beside the provider's `short_name`; no logo is drawn, since the
-    kit ships none. A press floats `usage_panel` from it by `agents.rs`'s
+    it) between the provider's logo (`provider_logo`: an SVG of
+    `assets/providers/`, embedded and drawn by gpui's `svg().data`, in the
+    text's colour; its `short_name` where it has none) and the kind of
+    account its plan is (`account_tag`: `Max 20x`, `Team`, `Personal`). A press floats `usage_panel` from it by `agents.rs`'s
     `kit_hang` (`Footplate::usage_open`; Esc or a press outside shuts it):
     each provider's plan, age and windows (`usage_rows`, drawn by
     `usage_window` with `window_note`'s pace and reset words), a model's
