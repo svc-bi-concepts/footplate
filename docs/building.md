@@ -766,13 +766,11 @@ with the stage's change box and the flow as a route strip), `build-delete-confir
 (the question under approved, with beads going from review to merged),
 `build-delete-confirm-shared` (the same question naming the footplate
 depot too), `build-delete-held` (three beads in review, with OK),
-`build-deleted-toast` (approved gone and Undo in the toast), `build-plus-types`
-(the "+" after review pressed: its four type tiles), `build-plus-ready` (AI
-picked: "Write a new one" over the ready stages of two lines),
-`build-plus-pick` (the first ready stage picked: its name, its first outcome
-led to approved, and the line's group chosen as a new group), `build-typed`
-(the design flow, a flow of a bead type, open in Build: the "+" after each of
-its four stages, as the default's has them) and `build-typed-added` (a stage,
+`build-deleted-toast` (approved gone and Undo in the toast), `build-add-box`
+(the form between review and merged with an existing worker),
+`build-add-new-group` (a new people group with jo selected),
+`build-added-toast` (approve in place with Undo), `build-typed`
+(the design flow, a flow of a bead type, open in Build: the "+" between connected stages) and `build-typed-added` (a stage,
 `brand`, added there after `critique`: dashed and proposed, the head with
 `1 change`),
 `crew-context` (the yardmaster's conversation with the member's context

@@ -1069,68 +1069,45 @@ not fit, the track scrolls sideways and a › at its edge says so.
 The track draws what a stage's outcomes do, and only those: a stage's other
 moves are ones a person makes by hand. The
 outcome that goes straight on to the next stage is the track itself, with
-its name over it where the stage has a choice (`done`). One that goes back
+its name over it where the stage has a choice, except for `done` over a +. One that goes back
 is a dashed curve under the track with its words, `changes: back to new`,
 and one that goes on past the next stage is the same curve, `failed: on to
 decide`. Curves that would cross stand in levels. The stages stand in the
 order the yard serves them, and a stage is always on the row.
 
-A "+" stands on the track after every stop, 28 pixels across and round, on the
-line: halfway to the next stop, and half a step past the last, where the line
-runs on to it, with a halo of the pane's ground round it that cuts the line.
-Under the pointer it fills at once with the button's fill, and nothing moves.
-A press asks, in a row under the track (`New stage after review`), who works
-the stage first: four tiles, AI, Person, Script and Linked yard, each with its
-glyph, and Cancel. A tile shows "Write a new one" first: the window's field,
-what Add does or why it is held, Cancel and Add. A name is held while it is
-blank, breaks the yard's rule for a stage's name (letters, digits and `. _ /
--`, starting with a letter or a digit, so none has a space) or is one of the
-flow's stages already; Enter adds where Add is not held. Back steps back to the
-tiles. The stage stands where the "+" was, with a dashed accent ring and the
-`proposed` pill, with no moves, no stage file and no group yet, so the stage
-before it still goes on past it (its outcome is the curve it was) and the flow
-brings no bead to the new one until a move is made to it. Nothing opens a panel
-for it, and a press on it does nothing. A second "+" adds a second stage to the
-same change.
+If you’re the operator on the yard’s machine, a **+** appears between
+connected stops of a store flow. Press it to open **New station between
+review and merged**, for example. Enter a name using letters, digits and
+dashes, starting with a letter or digit. **Who works it** lists the yard’s
+AI groups, people with their groups, and scripts. A route left by a
+deleted station selects its group when you reuse the name. You can also
+pick a ready-made station to fill the name and an available group.
 
-Under "Write a new one" stand the "Ready stages" of that type: every reusable
-stage of every line the yard knows (`ReadyStages`), under each line's name,
-each row the stage's name and its stage file's first line. "Reading the yard's
-lines…" stands while they are read, and each pick of a tile reads them again.
-A yard without the call shows "Write a new one" alone, and is not asked again.
-A press on a row asks three things: the stage's name, the line's in the field
-and editable, held as a written one is; where each of its outcomes leads, a
-stage of this flow or None, as a row of choices for each; and who works it, a
-group of the line that runs stages of that type, or New group, the line's
-group added under a name the person can edit (it starts as the line's). New
-group is offered only where the card can carry the group: an AI group whose
-prompt was read, or a script's with a command of one word; never a person's or
-a linked yard's, since the card carries no members and no peer. Add is held
-while who works it is unchosen, or a new group's name is blank, breaks the
-rule, or is a group's of the line already.
+**New group…** offers two types. For **AI**, choose a group under
+**Works like** to copy its harness, model and prompt. The new group starts
+with a limit of one. Build can’t safely copy extra arguments because they
+could expose secrets on the command line. To keep those arguments, select
+the existing group under **Who works it**. For **People**, pick at least one user
+under **Who**. A group name must be free. If another group already works
+the station, the box names it.
 
-Add puts up to four changes on the line: the stage with the moves its outcomes
-were led along, on the flow's change; its stage file, the line's text whole,
-where it has one; the new group, with its kind, its command and its prompt
-(the group's role, never the stage file: the two texts are never copied into
-each other); and a route card where no rule of the line sends a stage of that
-name to the group that works it. Undo takes the stage back with all that came
-with it. Save mails them as parts in the order they are filed: the group, the
-flow, the stage file, the route, each saying what it needs filed before it. A
-store flow's stage file is the `flow set-stage <flow> <stage> --digest none`
-card; a repository flow's rides in the same depot bead as the flow file, at
-`.yardr/flows/<flow>/<stage>.md`, and is no card of its own.
+The last line shows where beads will go. **Cancel** leaves the yard alone.
+**Add** or Enter applies the change immediately. Every move from review
+to merged now goes to the new station, whose `done` leads to merged.
+Review’s other outcomes stay as they were. No stage file is required.
 
-A "+" is drawn on the flows a card or a bead can be filed for, wherever the
-flow is kept and whatever bead type it governs: a store flow, a line's and a
-repository's, the flow of a type (an issue's, a release's) as the depot's own;
-a directory depot's flow, which is the folder's file, has none, nor has a flow
-of a source this version does not know. A type's flow takes the same door as
-the depot's own and is named by its own name. A store type flow files its
-stages and stage file in cards for that flow; a repository type flow carries
-both in the depot bead over its own files, `.yardr/flows/type/<type>.flow` and
-`.yardr/flows/type/<type>/<stage>.md`. Its route change is the route card for
-the stage and group, as on the depot's own flow.
+If several depots use this flow, the station appears in all of them.
+Build checks their routes before making any changes. It creates any new
+group first, then adds a route in each depot that needs one. An AI group
+can use an existing yard default. People and scripts need a route in
+each depot. Build never creates a yard default.
+
+Build writes the flow last. A refusal stops the remaining steps. The
+toast gives the reason and names any new group and routes that remain.
+**Undo** in the success toast restores the previous flow, then removes
+only the routes Add created. The group stays available. If a bead has
+already entered the station, the yard can refuse to restore the flow
+and the route stays in place.
 
 Build shows the one flow. Another flow of the depot opens from its row under
 the depot in the list, or from the depot picker in the head. At the window's
@@ -1256,52 +1233,16 @@ The stage file, route and group stay in place. If yardr refuses, for
 example because a bead entered the station, the toast gives its reason.
 Existing stations on repository flows or remote yards have no ×.
 
-Save mails nothing. It lays out the cards the changes will ask the yardmaster
-for, in a view in the sheet's place, one for each change that is not mailed, each
-with its weight line in the accent's text, its question and what it is, and its
-command block: what approving runs, whole, in the code face; the change box,
-with what it says of itself over it; and the yard's sentences for what approving
-does. The change box is the review's, with one line either side of a change where
-the review shows three: a command's old line and new, a flow's stage names (the
-stages of a flow, with the new one a line put in). The cards are drafts in the
-yard's own words: a command of one word is the group set card, and one of
-several words the general card (`code`, shown whole and unchecked, good for an
-hour once it is filed, its words numbered); a store flow's stage is the flow
-card (`yardr flow set <flow>`), and a repository flow's the bead the depot
-files, which no card weighs; a type's flow is filed by its own name, a type's
-repository flow over its own file (`type/<type>.flow`). The cards scroll between the words
-over them and the buttons under them, Close and Mail the yardmaster, which stand
-at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
+For proposed command changes, **Save** opens a review of each card,
+with the command, its weight and a diff. Close or Esc returns to Build.
+**Mail the yardmaster** sends the requests together. A one-word command
+uses a group set card. A longer command uses a general card. Approve
+the cards in Decide. The proposals stay marked until the line is read
+again and the new commands appear. **Read again** checks the line and
+**Clear** forgets what was mailed.
 
-Mail the yardmaster mails once, with every change of the depot that is not
-mailed, each as its own kind of mail has it, one line first saying that each is
-filed on its own where there are several. A command of one word asks for the
-group set card (`yardr group set <group> cmd=<command>`), with the depot, the
-group and the command it was read as and the one proposed; one of several words
-asks for a general card with one `G:` line for each word of `group set <group>
-cmd=<the whole line>`, the line itself one word; a store flow sends the whole
-flow as its flow card carries it, and a repository flow the depot bead's mail. Each becomes its own card in
-Decide (or a bead in the depot), and this window approves nothing. The view
-shuts once the mail has gone, the head says `Filed · waits in Decide`, and under
-the line's name stand the words of the mail (`Mailed the yardmaster to file
-the group set card… The card will stand in Decide; this window approves
-nothing.`), the yardmaster's next mail as the answer, Read again and Clear. A
-change that was mailed stays marked until a later read of the line says what
-became of it, which Read again makes, as does opening Build anew (leaving it for
-Decide to approve the card and coming back reads the line again): if the line
-now reads what was proposed (the command, the flow's stages), the card was
-approved and the mark goes with the change; if it reads another, the change
-moved, the mark goes, and the panel says the command changed since it was
-proposed (for a flow, the line's name does), with Clear.
-Clear under the line's name lets go of what was mailed. The stages added to one
-flow are one change, since its card carries the whole flow, so Undo takes them
-back together.
-
-Build files nothing but that mail. Its other writes are a stage file's and a
-group's prompt, each saved in place as the drawer saves them. Changing a stage's type, moving and
-removing stages and the yardmaster's column are other beads'; a stage's
-group is chosen in the drawer's Group tab (Served by), and the yard's
-default routes in [Yard](#yard)'s Routing.
+To change an existing station’s group, use **Served by** on the drawer’s
+Group tab. Edit default routes under [Yard](#yard) in Routing.
 
 ## Pages
 

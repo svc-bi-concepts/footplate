@@ -364,9 +364,9 @@ pub const STATES: &[&str] = &[
     "build-delete-confirm",
     "build-delete-confirm-shared",
     "build-deleted-toast",
-    "build-plus-types",
-    "build-plus-ready",
-    "build-plus-pick",
+    "build-add-box",
+    "build-add-new-group",
+    "build-added-toast",
     "build-typed",
     "build-typed-added",
     "crew-context",
@@ -2679,6 +2679,30 @@ fn populate(yard: &Yard, state: &str) {
             });
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
+            let mut groups = json!({"result":[
+                {"name":"builders","runner":"herdr","config":{"kind":"claude","model":"opus"}},
+                {"name":"checkers","runner":"herdr","config":{"kind":"claude","model":"opus"}},
+                {"name":"reviewers","runner":"herdr","config":{"kind":"codex","model":"gpt"}},
+                {"name":"assembly","runner":"exec","config":{"cmd":"scripts/assemble"}},
+                {"name":"decisions","runner":"manual","members":["jo"]}
+            ]});
+            if matches!(state, "build-add-box" | "build-added-toast") {
+                groups["result"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":"approvers","runner":"manual","members":["jo"]}));
+            }
+            yard.answer("Groups", &groups.to_string());
+            let stage = if state == "build-added-toast" {
+                "approve"
+            } else {
+                "approved"
+            };
+            yard.answer(
+                "Routes",
+                &json!({"result":[{"id":"r-approved","stage":stage,"group":"approvers","depot":"yardr"}]})
+                    .to_string(),
+            );
         }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
@@ -2850,9 +2874,9 @@ fn populate(yard: &Yard, state: &str) {
         | "build-delete-confirm"
         | "build-delete-confirm-shared"
         | "build-deleted-toast"
-        | "build-plus-types"
-        | "build-plus-ready"
-        | "build-plus-pick"
+        | "build-add-box"
+        | "build-add-new-group"
+        | "build-added-toast"
         | "build-typed"
         | "build-typed-added"
         | "crew-context"
@@ -5798,9 +5822,9 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
             | "build-deleted-toast"
-            | "build-plus-types"
-            | "build-plus-ready"
-            | "build-plus-pick"
+            | "build-add-box"
+            | "build-add-new-group"
+            | "build-added-toast"
             | "build-typed"
             | "build-typed-added"
     )
@@ -6020,7 +6044,16 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         ],
     );
     let mut default = default;
-    if state == "build-deleted-toast" {
+    if state == "build-added-toast" {
+        default["stages"][3]["stage"] = json!("approve");
+        default["stages"][3]["outcomes"] = json!([{"name":"done","to":"merged"}]);
+        default["stages"][2]["next"][0] = json!("approve");
+        default["stages"][2]["outcomes"][0]["to"] = json!("approve");
+    }
+    if matches!(
+        state,
+        "build-deleted-toast" | "build-add-box" | "build-add-new-group"
+    ) {
         default["stages"].as_array_mut().unwrap().remove(3);
         default["stages"][2]["next"][0] = json!("merged");
         default["stages"][2]["outcomes"][0]["to"] = json!("merged");
@@ -7944,9 +7977,9 @@ mod tests {
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
                 | "build-deleted-toast"
-                | "build-plus-types"
-                | "build-plus-ready"
-                | "build-plus-pick"
+                | "build-add-box"
+                | "build-add-new-group"
+                | "build-added-toast"
                 | "build-typed"
                 | "build-typed-added" => {
                     if matches!(
@@ -7954,6 +7987,9 @@ mod tests {
                         "build-delete-confirm"
                             | "build-delete-confirm-shared"
                             | "build-deleted-toast"
+                            | "build-add-box"
+                            | "build-add-new-group"
+                            | "build-added-toast"
                     ) {
                         for id in ["yd-zulu", "yd-alpha", "footplate-p512"] {
                             assert_eq!(yard.client().bead(id).unwrap().id, id, "{state}");
@@ -8044,9 +8080,7 @@ mod tests {
                             .join(format!("footplate-shot-{}-0", std::process::id()));
                         fs::create_dir(&home).unwrap();
                         std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
-                        let set = |stages: &[crate::api::LineStage]| {
-                            let file = tmp.path().join("flow");
-                            fs::write(&file, crate::model::line_flow_json(stages)).unwrap();
+                        let run = |args: &[&str]| {
                             let out = std::process::Command::new("/bin/sh")
                                 .env_clear()
                                 .env("TMPDIR", tmp.path())
@@ -8056,12 +8090,25 @@ mod tests {
                                     env!("CARGO_MANIFEST_DIR"),
                                     "/scripts/shot-yardr.sh"
                                 ))
-                                .args(["flow", "set", "-f"])
-                                .arg(file)
-                                .args(["--json", "--actor=jo", "--", "default"])
+                                .args(args)
                                 .output()
                                 .unwrap();
                             assert!(out.status.success(), "{out:?}");
+                            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+                        };
+                        let set = |stages: &[crate::api::LineStage]| {
+                            let file = tmp.path().join("flow");
+                            fs::write(&file, crate::model::line_flow_json(stages)).unwrap();
+                            run(&[
+                                "flow",
+                                "set",
+                                "-f",
+                                file.to_str().unwrap(),
+                                "--json",
+                                "--actor=jo",
+                                "--",
+                                "default",
+                            ]);
                             yard.client().line("yardr").unwrap()
                         };
                         let flow = &line.flows[0];
@@ -8080,6 +8127,68 @@ mod tests {
                             );
                         }
                         assert_eq!(yard.client().head().unwrap(), 22);
+                        // Try the whole demo path, including the launcher shim.
+                        run(&[
+                            "group",
+                            "add",
+                            "--runner",
+                            "manual",
+                            "--members",
+                            "jo",
+                            "--json",
+                            "--actor=jo",
+                            "--",
+                            "approvers",
+                        ]);
+                        let client = yard.client();
+                        let added = run(&[
+                            "route",
+                            "add",
+                            "--stage",
+                            "approve",
+                            "--depot",
+                            "yardr",
+                            "--group",
+                            "approvers",
+                            "--note",
+                            "added in Build",
+                            "--json",
+                            "--actor=jo",
+                        ]);
+                        let id = added["id"].as_str().unwrap();
+                        assert!(client.routes().unwrap().iter().any(|r| r.id == id
+                            && r.stage == "approve"
+                            && r.depot.as_deref() == Some("yardr")
+                            && r.group == "approvers"));
+                        let wired = crate::model::insert_stage(
+                            &removed,
+                            "review",
+                            "approve",
+                            Some("merged"),
+                        )
+                        .unwrap();
+                        let read = set(&wired);
+                        let station = &read.flows[0].stages[3];
+                        assert_eq!(station.stage, "approve");
+                        assert_eq!(station.next, ["merged"]);
+                        assert_eq!(station.route.as_ref().unwrap().chain[0].members, ["jo"]);
+                        assert_eq!(set(&removed).flows[0].stages, removed);
+                        run(&["route", "rm", "--json", "--actor=jo", "--", id]);
+                        assert!(yard.asked("PutRoute").is_empty());
+                        assert!(
+                            client
+                                .groups()
+                                .unwrap()
+                                .iter()
+                                .any(|g| g.name == "approvers")
+                        );
+                        assert!(
+                            !client
+                                .routes()
+                                .unwrap()
+                                .iter()
+                                .any(|r| r.stage == "approve")
+                        );
                     }
                     let stages = &line.flows[0].stages;
                     let open = std::collections::HashSet::new();
@@ -8088,7 +8197,7 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
-                        "build-deleted-toast" => {
+                        "build-deleted-toast" | "build-add-box" | "build-add-new-group" => {
                             assert_eq!(stages.len(), 4);
                             assert_eq!(stages[2].next, ["merged", "new"]);
                             assert_eq!(stages[2].outcomes[0].to, "merged");
@@ -8130,9 +8239,9 @@ mod tests {
                                     | "build-delete-confirm"
                                     | "build-delete-confirm-shared"
                                     | "build-deleted-toast"
-                                    | "build-plus-types"
-                                    | "build-plus-ready"
-                                    | "build-plus-pick"
+                                    | "build-add-box"
+                                    | "build-add-new-group"
+                                    | "build-added-toast"
                                     | "build-typed"
                                     | "build-typed-added"
                             );

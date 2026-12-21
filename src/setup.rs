@@ -151,6 +151,47 @@ impl Yardr {
         })
     }
 
+    pub fn add_group(&self, name: &str, options: &[String]) -> Result<(), String> {
+        let mut words = vec!["group", "add"];
+        words.extend(options.iter().map(String::as_str));
+        self.run(&words, &[name])?.done("group add").map(|_| ())
+    }
+
+    pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
+        // An empty --depot would give the worker a yard-wide route.
+        if depot.is_empty() {
+            return Err("Choose a depot.".into());
+        }
+        let saved = self
+            .run(
+                &[
+                    "route",
+                    "add",
+                    "--stage",
+                    stage,
+                    "--depot",
+                    depot,
+                    "--group",
+                    group,
+                    "--note",
+                    "added in Build",
+                ],
+                &[],
+            )?
+            .done("route add")?;
+        saved["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("The route in {depot} was made but yardr returned no ID."))
+    }
+
+    pub fn remove_route(&self, id: &str) -> Result<(), String> {
+        self.run(&["route", "rm"], &[id])?
+            .done("route rm")
+            .map(|_| ())
+    }
+
     /// Keep the whole flow off the command line and the file alive only
     /// until yardr has read it. The name follows -- like the other names.
     pub fn set_flow(&self, name: &str, text: &str) -> Result<(), String> {

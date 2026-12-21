@@ -1593,6 +1593,17 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     let mut state = shared.state.lock().unwrap();
     let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     state.asked.push((method.to_string(), args.clone()));
+    if !listener
+        && state.shot_line.is_some()
+        && matches!(method, "ShotGroupAdd" | "ShotRouteAdd" | "ShotRouteRm")
+    {
+        let answer = shot_worker(&mut state, method, body);
+        return Some(Reply {
+            status: if answer.is_some() { 200 } else { 400 },
+            body: answer.unwrap_or_default().to_string(),
+            chunk: None,
+        });
+    }
     if !listener && let Some(name) = method.strip_prefix("ShotFlowSet/") {
         let ok = shot_flow_set(&mut state, name, &args).is_some();
         if ok {
@@ -1679,9 +1690,75 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     }))
 }
 
+fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
+    let args = std::str::from_utf8(body)
+        .ok()?
+        .split_terminator('\0')
+        .collect::<Vec<_>>();
+    if method != "ShotGroupAdd" {
+        let reply = state.answers.get_mut("Routes")?;
+        let mut routes: Value = serde_json::from_str(&reply.body).ok()?;
+        let rows = routes["result"].as_array_mut()?;
+        let route = if method == "ShotRouteRm" {
+            let id = *args.last()?;
+            rows.remove(rows.iter().position(|r| r["id"] == id)?)
+        } else {
+            let [
+                "--stage",
+                stage,
+                "--depot",
+                depot,
+                "--group",
+                group,
+                "--note",
+                note,
+                ..,
+            ] = args.as_slice()
+            else {
+                return None;
+            };
+            let route = serde_json::json!({"id":format!("r-{depot}-{stage}"),"stage":stage,"depot":depot,"group":group,"note":note});
+            rows.insert(0, route.clone());
+            route
+        };
+        reply.body = routes.to_string();
+        return Some(route);
+    }
+    let mut group = serde_json::json!({"name":args.last()?,"limit":1,"config":{}});
+    for pair in args.as_chunks::<2>().0 {
+        match pair[0] {
+            "--runner" => group["runner"] = pair[1].into(),
+            "--members" => {
+                group["members"] = serde_json::json!(pair[1].split(',').collect::<Vec<_>>())
+            }
+            "--set" => {
+                let (k, v) = pair[1].split_once('=')?;
+                group["config"][k] = v.into();
+            }
+            "--limit" => {}
+            _ => break,
+        }
+    }
+    let reply = state.answers.get_mut("Groups")?;
+    let mut groups: Value = serde_json::from_str(&reply.body).ok()?;
+    groups["result"].as_array_mut()?.push(group);
+    reply.body = groups.to_string();
+    Some(serde_json::json!({}))
+}
+
 /// Only the shot's local yardr sends this. Publish the changed Line and
 /// its event together, before the command returns to the window.
 fn shot_flow_set(state: &mut State, name: &str, rules: &Value) -> Option<()> {
+    let rows = |key: &str| {
+        state
+            .answers
+            .get(key)
+            .and_then(|a| serde_json::from_str::<Value>(&a.body).ok())
+            .and_then(|v| v["result"].as_array().cloned())
+            .unwrap_or_default()
+    };
+    let routes = rows("Routes");
+    let groups = rows("Groups");
     let original = state.shot_line.as_ref()?["result"]["flows"]
         .as_array()?
         .iter()
@@ -1699,8 +1776,14 @@ fn shot_flow_set(state: &mut State, name: &str, rules: &Value) -> Option<()> {
         let mut stage = original["stages"]
             .as_array()?
             .iter()
-            .find(|s| s["stage"] == *key)?
-            .clone();
+            .find(|s| s["stage"] == *key)
+            .cloned().or_else(||{
+                let route=routes.iter().find(|r|r["stage"]==*key && (r["depot"].is_null() || r["depot"]=="yardr"))?;
+                let scope = if route["depot"].is_null() {"yard-wide"} else {"this depot's own"};
+                let g=groups.iter().find(|g|g["name"]==route["group"])?;
+                let chain=serde_json::json!({"name":g["name"],"runner":g["runner"],"members":g["members"].as_array().cloned().unwrap_or_default(),"kind":g["config"]["kind"].as_str().unwrap_or_default(),"model":g["config"]["model"].as_str().unwrap_or_default(),"cmd":g["config"]["cmd"].as_str().unwrap_or_default()});
+                Some(serde_json::json!({"stage":key,"open":0,"other_routes":[],"route":{"id":route["id"],"scope":scope,"chain":[chain],"limit":1}}))
+            })?;
         let key = key.as_str()?;
         stage["next"] = rules["transitions"]
             .get(key)

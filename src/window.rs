@@ -30257,6 +30257,7 @@ yardr.dev
             assert!(drawn(cx, view), "{view}");
         }
         assert!(yard.asked("Line").is_empty());
+        view.update(cx, |v, _| v.switch_program = Some("unused-yardr".into()));
         click_on(cx, "flow build");
         wait(cx, "the line", |cx| drawn(cx, "build stage s0"));
         assert_eq!(yard.asked("Line"), vec![json!({"depot": "yardr"})]);
@@ -30284,12 +30285,12 @@ yardr.dev
             assert!(!drawn(cx, &format!("build stage {folded}")), "{folded}");
         }
         // The stops fit the pane: no mark at its edge. A "+" stands after
-        // each of the three, the fold's too, and none after a fourth.
+        // each stop except the last.
         assert!(!drawn(cx, "build more"));
-        for at in 0..3 {
+        for at in 0..2 {
             assert!(drawn(cx, &format!("build plus {at}")), "{at}");
         }
-        assert!(!drawn(cx, "build plus 3"));
+        assert!(!drawn(cx, "build plus 2"));
         // A press on the stop opens its run in place: twelve discs, in order.
         click_on(cx, "build fold s1");
         wait(cx, "the opened run", |cx| drawn(cx, "build stage s10"));
@@ -30299,10 +30300,9 @@ yardr.dev
         assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
         view.read_with(cx, |v, _| assert_eq!(v.build_open.len(), 1));
         // A "+" is 28 across and round, on the line the discs stand on,
-        // halfway between a disc and the next, and the last half a step on
-        // past the last disc: the line runs on to it.
+        // halfway between a disc and the next.
         let step = lefts[1] - lefts[0];
-        for at in 0..12 {
+        for at in 0..11 {
             let (plus, disc) = (
                 bounds_of(cx, &format!("build plus {at}")),
                 bounds_of(cx, &format!("build stage s{at}")),
@@ -30312,7 +30312,7 @@ yardr.dev
             let apart = plus.center().x - disc.center().x - step / 2.;
             assert!(apart.abs() < px(0.5), "{at}: {apart:?}");
         }
-        assert!(!drawn(cx, "build plus 12"));
+        assert!(!drawn(cx, "build plus 11"));
         // The twelve stand open and run on past the pane: a › says so.
         assert!(drawn(cx, "build more"));
         // A press on a disc picks it, and another on it lets it go.
@@ -30712,18 +30712,23 @@ yardr.dev
         ], "crew": []}})
     }
 
-    /// The "+" asks who works the stage first, as four type tiles; a tile
-    /// then shows "Write a new one" and, under it, the ready stages of that
-    /// type the yard reads from its lines, under each line's name. A ready
-    /// stage picked stands with its name in the field, where each of its
-    /// outcomes leads and who works it: a group of the line of its type, or
-    /// the line's group as new under a name that can be changed. Add puts
-    /// the stage with its file, its group and its route on the line.
+    #[cfg(unix)]
     #[gpui::test]
-    fn the_plus_asks_the_type_then_write_a_new_one_or_a_ready_stage(cx: &mut TestAppContext) {
+    fn the_plus_wires_the_station_after_its_worker_is_ready(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+        let dir = tempfile::tempdir().unwrap();
+        let program = standin::make(dir.path());
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Flows", &panel_flows());
+        let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+        let mut other = flows["result"]["depots"][0].clone();
+        other["name"] = json!("tools");
+        other["flows"][0]["type"] = json!("task");
+        flows["result"]["depots"]
+            .as_array_mut()
+            .unwrap()
+            .push(other);
+        yard.answer("Flows", &flows.to_string());
         yard.answer_for(
             "Line",
             "depot",
@@ -30745,109 +30750,172 @@ yardr.dev
             ]})
             .to_string(),
         );
+        yard.answer(
+            "Groups",
+            &json!({"result": [
+                {"name":"checkers","runner":"herdr",
+                 "config":{"kind":"codex","model":"gpt","args":[],"prompt":"role.md"}},
+                {"name":"people","runner":"manual","members":["jo"]},
+                {"name":"checks","runner":"exec"},
+                {"name":"with-flags","runner":"herdr",
+                 "config":{"args":["--token","synthetic-secret"]}},
+                {"name":"with-string","runner":"herdr",
+                 "config":{"args":"--token=synthetic-secret"}},
+            ]})
+            .to_string(),
+        );
+        yard.answer(
+            "Routes",
+            r#"{"result":[{"id":"old","stage":"approve","group":"people"},
+            {"id":"own","stage":"approve","group":"people","depot":"tools"},
+            {"id":"script","stage":"run","group":"checks"},
+            {"id":"ai","stage":"inspect","group":"checkers"},
+            {"id":"other","stage":"taken","group":"people","depot":"tools"},
+            {"id":"shared","stage":"check","group":"checkers","depot":"tools"}]}"#,
+        );
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
-        };
-
+        view.update(cx, |v, cx| {
+            v.switch_program = Some(program.clone());
+            v.switch_path = Some("/usr/bin:/bin".into());
+            cx.notify();
+        });
+        wait(cx, "local plus", |cx| drawn(cx, "build plus 1"));
         click_on(cx, "build plus 1");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        for kind in ["ai", "human", "script", "peer"] {
-            assert!(drawn(cx, &format!("build plus type {kind}")), "{kind}");
-        }
-        assert!(!drawn(cx, "build write new"));
-        click_on(cx, "build plus type ai");
         wait(cx, "the ready stages", |cx| {
             drawn(cx, "build ready starter default check")
         });
-        assert!(drawn(cx, "build write new") && drawn(cx, "build naming field"));
+        assert!(drawn(cx, "build naming field"));
         assert!(drawn(cx, "build ready starter default polish"));
         let ready_label = view.read_with(cx, |v, _| {
-            let row = &v
-                .model
-                .as_ref()
-                .unwrap()
-                .ready_stages(model::StageType::Ai)
-                .unwrap()[0];
+            let row = &v.model.as_ref().unwrap().ready_stages().unwrap()[0];
             let first = model::ready_first_line(row);
             build::ready_accessibility_label(row, first.as_deref())
         });
         assert_eq!(ready_label, "starter, default, check: Check the bead");
-        let (write, ready) = (
-            bounds_of(cx, "build write new"),
-            bounds_of(cx, "build ready"),
-        );
-        assert!(ready.top() >= write.bottom(), "{ready:?} under {write:?}");
-        assert_eq!(
-            yard.asked("ReadyStages")
-                .last()
-                .and_then(|args| args["type"].as_str().map(str::to_string))
-                .as_deref(),
-            Some("ai")
-        );
-
-        // A ready stage: its name in the field, its outcomes led nowhere at
-        // first, and the line's first agents' group working it.
+        assert_eq!(yard.asked("ReadyStages"), [json!({})]);
+        wait(cx, "workers and routes", |cx| {
+            view.read_with(cx, |v, _| {
+                let m = v.model.as_ref().unwrap();
+                m.groups().is_some() && m.routes().is_some()
+            })
+        });
+        view.update_in(cx, |v, w, cx| v.check_add_form(w, cx));
+        // Existing scripts can work a station, but Add cannot create one.
+        assert!(drawn(cx, "build type People on"));
+        assert!(drawn(cx, "build type AI off"));
+        assert!(!drawn(cx, "build type Script off"));
+        click_on(cx, "build type AI off");
+        assert!(drawn(cx, "build type AI on"));
+        assert!(drawn(cx, "build type People off"));
+        assert!(!drawn(cx, "build type Script off"));
+        click_on(cx, "build naming cancel");
+        assert!(!drawn(cx, "build naming"));
+        click_on(cx, "build plus 1");
+        wait(cx, "ready again", |cx| {
+            drawn(cx, "build ready starter default check")
+        });
         click_on(cx, "build ready starter default check");
-        wait(cx, "the questions", |cx| drawn(cx, "build ready outcomes"));
-        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, cx| {
+        // Pressing the same + again refocuses the draft without clearing it.
+        click_on(cx, "build plus 1");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
                 v.build_plus
                     .as_ref()
-                    .map(|plus| plus.field.read(cx).value().to_string())
-            })
-        };
-        assert_eq!(typed(&view, cx).as_deref(), Some("check"));
-        assert!(drawn(cx, "build lead done none on"));
-        assert!(drawn(cx, "build works builders on"));
-        assert!(drawn(cx, "build works new off"));
-        click_on(cx, "build lead done approved off");
-        click_on(cx, "build works new off");
-        wait(cx, "the new group's name", |cx| {
-            drawn(cx, "build works name")
+                    .unwrap()
+                    .field
+                    .read(cx)
+                    .value()
+                    .as_str(),
+                "check"
+            )
         });
-        view.read_with(cx, |v, cx| {
-            let ready = v.build_plus.as_ref().unwrap().ready.as_ref().unwrap();
-            assert_eq!(ready.group.read(cx).value(), "checkers");
-            assert_eq!(
-                ready.outcomes,
-                [
-                    ("done".to_string(), Some("approved".to_string())),
-                    ("question".to_string(), None)
-                ]
-            );
-        });
-        // Add is held while the name is a stage's of the flow.
-        click_on(cx, "build naming field");
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("review");
+        assert!(yard.asked("PutRoute").is_empty());
+        assert!(standin::calls(&program).is_empty());
+        let mut line = panel_line(&numbered("the check", 12));
+        let stages = &mut line["result"]["flows"][0]["stages"];
+        stages[1]["next"] = json!(["check"]);
+        let mut check = panel_stage(
+            "check",
+            &["approved"],
+            Some(json!({"name":"checkers","runner":"herdr"})),
+            None,
+        );
+        check["outcomes"] = json!([{"name":"done","to":"approved"}]);
+        stages.as_array_mut().unwrap().insert(2, check);
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        standin::answers(&program, "flow-set", 0, &json!({}));
+        standin::answers(&program, "route-add", 0, &json!({"id":"created"}));
+        standin::answers(&program, "route-rm", 0, &json!({}));
         click_on(cx, "build naming add");
-        assert_eq!(counts(&view, cx), (0, 0));
-        click_on(cx, "build naming field");
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("check");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| {
-            drawn(cx, "build stage proposed check")
-        });
         view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
-        assert_eq!(counts(&view, cx), (4, 0));
+        wait(cx, "added", |cx| {
+            drawn(cx, "build stage check") && drawn(cx, "toast undo deletion")
+        });
+        assert!(yard.asked("PutRoute").is_empty());
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0],
+            "[route] [add] [--stage] [check] [--depot] [yardr] [--group] [checkers] [--note] [added in Build] [--json] [--actor=jo]"
+        );
+        assert!(calls[1].starts_with("[flow] [set]"));
+        let written: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("flow")).unwrap()).unwrap();
+        assert_eq!(written["transitions"]["review"], json!(["check"]));
+        assert_eq!(
+            written["outcomes"]["check"],
+            json!([{"name":"done","to":"approved"}])
+        );
         view.read_with(cx, |v, _| {
-            let keys: Vec<model::ChangeKey> = v
-                .model
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "check added between review and approved."
+            )
+        });
+        let restore = view.read_with(cx, |v, _| {
+            v.model
                 .as_ref()
                 .unwrap()
-                .changes("yardr")
-                .map(|change| change.key.clone())
-                .collect();
-            assert_eq!(keys.len(), 4);
-            assert!(keys.contains(&model::ChangeKey::GroupAdd {
-                name: "checkers".into(),
-                runner: "herdr".into(),
-                kind: "claude".into(),
-                cmd: String::new(),
-            }));
+                .notice
+                .restore_flow
+                .clone()
+                .unwrap()
         });
+        standin::answers(
+            &program,
+            "flow-set",
+            1,
+            &json!({"error":"check holds yd-a"}),
+        );
+        click_on(cx, "toast undo deletion");
+        wait(cx, "refused undo", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().notice.text == "Undo failed: check holds yd-a."
+            })
+        });
+        assert_eq!(standin::calls(&program).len(), 3);
+        standin::answers(&program, "flow-set", 0, &json!({}));
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        view.update(cx, |v, cx| v.build_set_flow(*restore, true, cx));
+        wait(cx, "undone", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().notice.text == "check removed."
+            })
+        });
+        assert!(yard.asked("PutRoute").is_empty());
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 5);
+        assert!(calls[3].starts_with("[flow] [set]"));
+        assert_eq!(
+            calls[4],
+            "[route] [rm] [--json] [--actor=jo] [--] [created]"
+        );
+        assert!(yard.asked("Mail").is_empty());
     }
 
     /// The Agents view opened over Build's line steps its entries by tab,
@@ -31423,18 +31491,9 @@ yardr.dev
     /// A group's prompt is edited in place from Build, in a sheet, and saves
     /// as the drawer's does: no change stands on the line and nothing is
     /// mailed; a depot's own role file has the same sheet, and its save
-    /// files a bead. What Build proposes beside it: a command of several words,
-    /// and a stage added at a "+", whose name a question under the track
-    /// asks for. Each stands on the line marked proposed. Save lays out the
-    /// two cards the yardmaster will be asked for, each with its weight line,
-    /// its command block and its change box, and mails nothing; Mail the
-    /// yardmaster then mails once, with both, and approves nothing. A
-    /// repository flow's stage is a bead the depot files, and the card for
-    /// it says so.
+    /// files a bead. Command edits still use cards.
     #[gpui::test]
-    fn build_saves_a_prompt_in_place_and_lays_out_a_command_and_a_stage_as_cards(
-        cx: &mut TestAppContext,
-    ) {
+    fn build_saves_a_prompt_and_deletes_a_station_in_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         // Review is empty when Delete is offered. The fake CLI below
@@ -31677,206 +31736,24 @@ yardr.dev
         });
         assert_eq!(counts(&view, cx), (1, 0));
 
-        // A "+" after review asks for a name under the track. Add is held
-        // while the name is blank, breaks the yard's rule for a stage's
-        // name, or is one of a stage of the flow; Enter adds the stage where
-        // it is not held, and it stands between review and approved, dashed
-        // with its pill, and takes no pick.
-        // The question asks who works it first, as four type tiles; a tile
-        // shows "Write a new one", and this yard, which has no ReadyStages
-        // call, lists no ready stages under it.
-        click_on(cx, "build plus 1");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        for kind in ["ai", "human", "script", "peer"] {
-            assert!(drawn(cx, &format!("build plus type {kind}")), "{kind}");
-        }
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        assert!(drawn(cx, "build write new"));
-        assert!(drawn(cx, "build naming says") && drawn(cx, "build naming cancel"));
-        // "Reading the yard's lines…" stood under it until the refusal, so
-        // the list's selector stays in the frame buffer: the model says it.
-        wait(cx, "the call refused", |cx| {
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().ready_unserved())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            assert_eq!(model.ready_stages(model::StageType::Ai), None);
-            assert_eq!(model.ready_notice(), None);
-        });
-        let (track, naming) = (bounds_of(cx, "build row"), bounds_of(cx, "build naming"));
-        assert!(naming.top() >= track.bottom(), "{naming:?} under {track:?}");
-        for held in ["", "security review", "review"] {
-            click_on(cx, "build naming field");
-            cx.simulate_keystrokes("secondary-a");
-            cx.simulate_input(held);
-            click_on(cx, "build naming add");
-            assert_eq!(counts(&view, cx), (1, 0), "{held:?}");
-            view.read_with(cx, |v, _| assert!(v.build_plus.is_some(), "{held:?}"));
-        }
-        click_on(cx, "build naming field");
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("lint");
-        cx.simulate_keystrokes("enter");
-        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
-        view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
-        assert_eq!(counts(&view, cx), (2, 0));
-        let (review, lint, approved) = (
-            bounds_of(cx, "build stage review").center().x,
-            bounds_of(cx, "build stage lint").center().x,
-            bounds_of(cx, "build stage approved").center().x,
-        );
-        assert!(
-            review < lint && lint < approved,
-            "{review:?} {lint:?} {approved:?}"
-        );
-        assert!(bounds_of(cx, "build delete lint").bottom() <= bounds_of(cx, "build plus 2").top());
-        click_on(cx, "build stage lint");
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.build_pick.as_ref().map(|pick| pick.stage.as_str()),
-                Some("merged")
-            )
-        });
-
-        // Save lays the two out and mails nothing: a card for each change,
-        // with its weight line, its command block and its change box, and
-        // under them Mail the yardmaster and Close.
         click_on(cx, "build save");
-        wait(cx, "the cards", |cx| drawn(cx, "build card 1"));
+        wait(cx, "command card", |cx| drawn(cx, "build card 0"));
         assert!(carded(&view, cx));
-        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
-        for n in 0..2 {
-            for part in [
-                "build card",
-                "build card weight",
-                "build card question",
-                "build card command",
-                "build card words",
-            ] {
-                assert!(drawn(cx, &format!("{part} {n}")), "{part} {n}");
-            }
-            assert!(drawn(cx, &format!("build card {n} change diff")), "{n}");
-        }
-        assert!(drawn(cx, "build card strip 1"));
-        assert!(drawn(cx, "build cards mail") && drawn(cx, "build cards close"));
-        let (sheet, foot) = (
-            bounds_of(cx, "build cards"),
-            bounds_of(cx, "build cards mail"),
-        );
-        assert!(sheet.contains(&foot.center()), "{foot:?} in {sheet:?}");
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            let asked: Vec<&str> = cards.iter().map(|card| card.question.as_str()).collect();
-            assert_eq!(
-                asked,
-                ["Change what assembly runs?", "Add lint to default?"]
-            );
-            assert_eq!(
-                cards[0].command,
-                "yardr group set assembly 'cmd=scripts/assemble --squash'"
-            );
-            assert_eq!(cards[1].command, "yardr flow set default");
-            assert!(cards.iter().all(|card| card.weight.is_some()));
-        });
-
-        // Mail the yardmaster mails once, with both, and shuts the view.
+        assert!(!drawn(cx, "build card 1"));
         click_on(cx, "build cards mail");
         wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
         let mail = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
         assert!(
-            mail.starts_with(
-                "depot: yardr\n2 changes to the line, each filed on its own, as its own part below says.\n\n"
-            ),
-            "{mail}"
-        );
-        assert_eq!(mail.matches("\n\n---\n\n").count(), 1);
-        // The prompt was saved in place: no part of the mail is its.
-        assert!(!mail.contains("prompt file:"), "{mail}");
-        assert!(
             mail.contains("\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
         );
-        assert!(
-            mail.contains("depot: yardr\nflow: default\n\nFile the flow card flow set default")
-        );
-        assert!(
-            mail.contains("\"stages\":[\"new\",\"review\",\"lint\",\"approved\",\"merged\"]"),
-            "{mail}"
-        );
-        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
-        assert!(!carded(&view, cx));
-        assert_eq!(counts(&view, cx), (0, 2));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.line_filed.as_ref().unwrap().words,
-                "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
-            );
-        });
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-
-        // A repository flow's stage is a bead in the depot, which no card
-        // weighs: its view says so and its mail asks for the bead.
-        view.update_in(cx, |v, window, cx| {
-            v.select(
-                Selected::Flow("yardr".into(), "repo".into(), String::new()),
-                window,
-                cx,
-            )
-        });
-        wait(cx, "the repository flow", |cx| drawn(cx, "build plus 0"));
-        click_on(cx, "build plus 0");
-        click_on(cx, "build plus type ai");
-        view.read_with(cx, |v, _| {
-            assert!(
-                v.build_plus
-                    .as_ref()
-                    .is_some_and(|plus| plus.kind.is_some())
-            )
-        });
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| carded(&view, cx));
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].weight, None);
-            assert_eq!(cards[0].question, "Add lint to repo?");
-            assert_eq!(
-                cards[0].command,
-                "a bead in yardr that carries .yardr/flows/repo.flow"
-            );
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
-        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
-        assert!(
-            bead.starts_with("depot: yardr\nflow: repo\nflow file: .yardr/flows/repo.flow\n\nFile a bead in depot yardr"),
-            "{bead}"
-        );
-        assert!(
-            bead.contains("# stage lint: added here, with no moves yet\n"),
-            "{bead}"
-        );
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+        assert!(!mail.contains("prompt file:"));
+        assert!(yard.asked("ApproveAsk").is_empty());
     }
 
-    /// A "+" stands where a card or a bead can be filed for the flow, which
-    /// the flow's source says: a store flow, a line's and a repository's have
-    /// one, and the bead type a flow governs makes no difference. A directory
-    /// depot's flow is the folder's file, and a source this version does not
-    /// know has no door, typed or not, so neither has one. A stage added to a
-    /// type's flow stands marked proposed, and Save's mail names that flow: the
-    /// flow card `flow set <its name>` for a store flow, its own file
-    /// (`type/<type>.flow`) as a bead of the depot for a repository's, never
-    /// the depot's default.
     #[gpui::test]
-    fn a_plus_stands_where_the_flow_s_source_has_a_door_whatever_its_type(cx: &mut TestAppContext) {
+    fn a_plus_only_stands_between_connected_stations_of_a_local_store_flow(
+        cx: &mut TestAppContext,
+    ) {
         let stage = |name: &str| {
             json!({"stage": name, "group": "builders", "human": false, "lamp": "none",
                    "beads": [{"bead": "yd-a", "title": "A", "expected": "1h", "remark": "",
@@ -31956,220 +31833,25 @@ yardr.dev
             );
         }
 
-        // A store flow of a bead type has them, after each stage as a store
-        // flow of the depot's own has: a press asks who works the stage and
-        // then for its name, the stage stands in the flow dashed with its
-        // pill, and Save lays out its card and mails the yardmaster for the
-        // flow's own card.
+        view.update(cx, |v, cx| {
+            v.switch_program = Some("unused-yardr".into());
+            cx.notify();
+        });
+        for (name, ty) in [("type/release", "release"), ("contributors.issue", "issue")] {
+            open(&view, cx, name, ty);
+            assert!(!drawn(cx, "build plus 0"));
+        }
+        view.update(cx, |v, _| {
+            v.env.yard = Some("https://remote.example".into())
+        });
         open(&view, cx, "yardr.design", "design");
-        wait(cx, "the typed store flow's plus", |cx| {
-            drawn(cx, "build plus 1")
+        assert!(!drawn(cx, "build plus 0"));
+        view.update(cx, |v, cx| {
+            v.env.yard = None;
+            cx.notify();
         });
-        assert!(drawn(cx, "build plus 0"));
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
-        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
-        };
-        assert_eq!(counts(&view, cx), (1, 0));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].question, "Add lint to design · yardr.design?");
-            assert_eq!(cards[0].command, "yardr flow set yardr.design");
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the flow card's mail", |_| {
-            yard.asked("Mail").len() == 1
-        });
-        let card = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
-        assert!(
-            card.starts_with(
-                "depot: yardr\nflow: yardr.design\n\nFile the flow card flow set yardr.design"
-            ),
-            "{card}"
-        );
-        assert!(
-            card.contains("\"stages\":[\"new\",\"lint\",\"done\"]"),
-            "{card}"
-        );
-        assert!(!card.contains("flow file:"), "{card}");
-        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
-        assert_eq!(counts(&view, cx), (0, 1));
-
-        // A repository flow of a bead type is a bead in the depot over its
-        // own file, `type/<type>.flow`, which no card weighs.
-        open(&view, cx, "type/release", "release");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the stage", |cx| counts(&view, cx) == (1, 1));
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].weight, None);
-            assert_eq!(cards[0].question, "Add lint to release · type/release?");
-            assert_eq!(
-                cards[0].command,
-                "a bead in yardr that carries .yardr/flows/type/release.flow"
-            );
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
-        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
-        assert!(
-            bead.starts_with(
-                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
-            ),
-            "{bead}"
-        );
-        assert!(
-            bead.contains("# stage lint: added here, with no moves yet\n"),
-            "{bead}"
-        );
-        assert!(
-            !bead.contains("default.flow") && !bead.contains("flow set"),
-            "{bead}"
-        );
-
-        // A ready stage goes to a bead type's pack flow as it does to the
-        // depot's own: its stage file, its route and the line's group as a
-        // new one are the cards of that flow, by its name, filed with its
-        // flow card.
-        open(&view, cx, "contributors.issue", "issue");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the ready stages", |cx| {
-            drawn(cx, "build ready starter default check")
-        });
-        click_on(cx, "build ready starter default check");
-        wait(cx, "the questions", |cx| drawn(cx, "build ready outcomes"));
-        click_on(cx, "build naming add");
-        wait(cx, "the stage and what came with it", |cx| {
-            counts(&view, cx) == (4, 2)
-        });
-        click_on(cx, "build save");
-        wait(cx, "the cards", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(
-                cards
-                    .iter()
-                    .map(|card| card.question.as_str())
-                    .collect::<Vec<_>>(),
-                [
-                    "Add the group checkers?",
-                    "Add check to issue · contributors.issue?",
-                    "Give check its stage file?",
-                    "Send check to checkers?"
-                ]
-            );
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the ready stage's mail", |_| {
-            yard.asked("Mail").len() == 3
-        });
-        let ready = yard.asked("Mail")[2]["text"].as_str().unwrap().to_string();
-        let parts: Vec<&str> = ready.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 4, "{ready}");
-        assert!(
-            parts[1].contains("depot: yardr\nflow: contributors.issue\n\nFile the flow card flow set contributors.issue"),
-            "{ready}"
-        );
-        assert!(
-            parts[2].contains("flow set-stage contributors.issue check --digest none"),
-            "{ready}"
-        );
-        assert!(
-            parts[3].contains("route add --stage check --group checkers for depot yardr"),
-            "{ready}"
-        );
-
-        // A store flow the line reads twice, as the depot's own and as the
-        // flow of a type, is one flow: a stage added through each reading
-        // stands in the one change, both tracks show both, and Save files
-        // one flow card that names them both.
-        let shown = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ty: &str| {
-            view.read_with(cx, |v, _| {
-                let model = v.model.as_ref().unwrap();
-                let flow = model
-                    .line_read_for("yardr")
-                    .unwrap()
-                    .flows
-                    .iter()
-                    .find(|flow| flow.name == "default" && flow.flow_type == ty)
-                    .unwrap();
-                model::line_flow_names(&model.build_flow("yardr", flow).stages)
-            })
-        };
-        open(&view, cx, "default", "");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("lint");
-        click_on(cx, "build naming add");
-        wait(cx, "the own reading's stage", |cx| counts(&view, cx).0 == 1);
-        assert_eq!(shown(&view, cx, "task"), "new\nlint\ndone");
-        open(&view, cx, "default", "task");
-        click_on(cx, "build plus 0");
-        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
-        click_on(cx, "build plus type ai");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
-        cx.simulate_input("check");
-        click_on(cx, "build naming add");
-        wait(cx, "the twin reading's stage", |cx| {
-            shown(&view, cx, "task") == "new\ncheck\nlint\ndone"
-        });
-        assert_eq!(counts(&view, cx).0, 1);
-        assert_eq!(shown(&view, cx, ""), "new\ncheck\nlint\ndone");
-        click_on(cx, "build save");
-        wait(cx, "the card", |cx| {
-            view.read_with(cx, |v, _| v.build_cards.is_some())
-        });
-        view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            let line = model.line_read_for("yardr").unwrap();
-            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
-            assert_eq!(cards.len(), 1);
-            assert_eq!(cards[0].command, "yardr flow set default");
-        });
-        click_on(cx, "build cards mail");
-        wait(cx, "the twin flow's mail", |_| {
-            yard.asked("Mail").len() == 4
-        });
-        let twin = yard.asked("Mail")[3]["text"].as_str().unwrap().to_string();
-        assert_eq!(twin.matches("flow set default").count(), 1, "{twin}");
-        assert!(
-            twin.contains("\"stages\":[\"new\",\"check\",\"lint\",\"done\"]"),
-            "{twin}"
-        );
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+        wait(cx, "local plus", |cx| drawn(cx, "build plus 0"));
+        assert!(!drawn(cx, "build plus 1"));
     }
 
     /// A repository flow's stage files are not the yard's own, and Build says
