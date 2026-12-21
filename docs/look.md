@@ -565,7 +565,24 @@ the body role), a ready stage under them is the kit's `ListItem`, and each
 choice of where an outcome leads and who works it is the kit's small `Button`,
 outlined, and filled as the primary one where it is chosen. A stage that is added stands on the
 track with the dashed ring and the pill, and an empty disc, since no group
-works it yet; it takes no press.
+works it yet. Its × takes the addition back.
+
+On a store flow on this machine, the operator sees × beside an existing
+disc on hover or selection. A grey × opens the reason below the station
+with one button, OK. The first stage, terminal stages, the last stage
+between them and stages with open beads stay in place. The reason gives
+the bead count.
+A stage needs an exit to another stage.
+
+The × centres a popover below the station. Only that disc has the
+selection ring. Under `Delete approved?` it says `Beads that finish
+review will go straight to merged.` With several incoming stations it says
+`Beads that would come to approved will go to merged instead.` A final line names
+any other depots that use this flow, with types only where a depot
+uses it more than once. Cancel or Esc closes it.
+Delete applies the change immediately. The station disappears and the
+toast says `approved deleted.` with Undo, or `Not deleted:` and the yard’s reason.
+Only proposed additions use the dashed disc and Save for stage changes.
 
 A group's prompt is edited in the same sheet as a stage file, its kicker chip
 `prompt` and its group in the title role: the editor's field takes the height

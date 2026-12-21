@@ -1244,6 +1244,18 @@ laid out in Save's cards, and nothing is mailed. The editor is the window's one:
 a prompt's editor opened in the drawer stands in Build too,
 as the sheet, over a flow that has a stage the group serves.
 
+If you're the operator on the yard's machine, press × beside a station
+on a store flow. The question below the station says where beads will
+go (its `done` outcome or first exit) and names any other depots that
+use the flow. Cancel or Esc leaves it alone. Press a grey × to see why
+the station must stay. OK closes the explanation.
+
+**Delete** runs `yardr flow set` as you. The track refreshes and the
+station disappears. **Undo** in the toast writes the previous flow back.
+The stage file, route and group stay in place. If yardr refuses, for
+example because a bead entered the station, the toast gives its reason.
+Existing stations on repository flows or remote yards have no ×.
+
 Save mails nothing. It lays out the cards the changes will ask the yardmaster
 for, in a view in the sheet's place, one for each change that is not mailed, each
 with its weight line in the accent's text, its question and what it is, and its

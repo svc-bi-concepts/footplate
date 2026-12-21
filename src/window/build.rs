@@ -142,6 +142,7 @@ impl Footplate {
             self.build_whole.clear();
             self.build_cmd = None;
             self.build_plus = None;
+            self.build_delete = None;
             self.build_cards = None;
         }
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -380,6 +381,89 @@ impl Footplate {
             .filter(|pick| (&pick.depot, &pick.flow, &pick.flow_type) == (depot, flow, flow_type))
             .map_or("", |pick| pick.stage.as_str());
         model::on_line(&["Build", depot, flow, stage])
+    }
+
+    /// Both presses replace one store flow as the local operator. Keep
+    /// the old text only for the lifetime of the deletion's toast.
+    pub(crate) fn build_set_flow(
+        &mut self,
+        edit: model::FlowRestore,
+        undo: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut yardr) = self.switch_yardr() else {
+            return;
+        };
+        let Some(model) = &self.model else { return };
+        if self.line_filing || self.reconnecting() || !model.is_operator() {
+            return;
+        }
+        let name = edit.flow.clone();
+        let text = if undo {
+            edit.text.clone()
+        } else {
+            edit.after.clone()
+        };
+        if let Some(line) = model.line_read_for(&edit.depot) {
+            let expected = if undo { &edit.after } else { &edit.text };
+            if !line.flows.iter().any(|flow| {
+                flow.source == "store"
+                    && flow.name == name
+                    && model::line_flow_json(&flow.stages) == *expected
+            }) {
+                self.notice(format!("{name} changed. Read the flow again."), cx);
+                return;
+            }
+        }
+        yardr.actor = Some(model.me().to_string());
+        self.line_filing = true;
+        cx.notify();
+        let session = self.session;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { yardr.set_flow(&name, &text) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.session == session {
+                    this.line_filing = false;
+                    if result.is_ok()
+                        && !undo
+                        && this.build_pick.as_ref().is_some_and(|pick| {
+                            pick.depot == edit.depot
+                                && pick.flow == edit.flow
+                                && pick.stage == edit.stage
+                        })
+                    {
+                        this.build_pick = None;
+                        this.build_cmd = None;
+                    }
+                } else if let Some(held) = this.held.values_mut().find(|h| h.session == session) {
+                    held.line_filing = false;
+                }
+                match result {
+                    Ok(()) => this.change_in(session, cx, |m| {
+                        let effects = m.reread_line(&edit.depot);
+                        m.notice = if undo {
+                            model::Notice::done(format!("{} restored", edit.stage))
+                        } else {
+                            edit.deleted()
+                        };
+                        effects
+                    }),
+                    Err(why) => {
+                        let action = if undo { "Not restored" } else { "Not deleted" };
+                        this.notice_in(
+                            session,
+                            format!("{action}: {}.", why.trim_end_matches('.')),
+                            cx,
+                        );
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Mail the yardmaster, from the view of the cards: mails once with
@@ -1330,6 +1414,110 @@ impl Footplate {
             })
     }
 
+    pub(crate) fn cancel_build_delete(&mut self, cx: &mut Context<Self>) {
+        self.build_delete = None;
+        cx.notify();
+    }
+
+    fn build_delete_button(
+        &self,
+        pick: BuildPick,
+        added: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<(Button, Option<gpui::Div>)> {
+        let model = self.model.as_ref()?;
+        let read = model
+            .line_read_for(&pick.depot)?
+            .flows
+            .iter()
+            .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
+        if !added
+            && (read.source != "store" || !model.is_operator() || self.switch_yardr().is_none())
+        {
+            return None;
+        }
+        let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
+        let selector = format!("build delete {}", pick.stage);
+        let panel = if self.build_delete.as_ref() != Some(&pick) {
+            None
+        } else if let Some(why) = &reason {
+            let ok = Button::new("build held ok")
+                .debug_selector(|| "build held ok".into())
+                .outline()
+                .label("OK")
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_build_delete(cx)));
+            Some(
+                super::agents::question_box(
+                    "build held".into(),
+                    why.clone(),
+                    div().flex().justify_end().child(ok),
+                    palette,
+                    cx,
+                    Self::cancel_build_delete,
+                )
+                .w(px(super::agents::EDIT_WIDE)),
+            )
+        } else if !added {
+            let question =
+                model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
+            let edit = model::FlowRestore {
+                depot: pick.depot.clone(),
+                flow: pick.flow.clone(),
+                stage: pick.stage.clone(),
+                text: model::line_flow_json(&read.stages),
+                after: model::line_flow_json(&model::without_stage(read, &pick.stage)?),
+            };
+            Some(
+                super::agents::confirm_popover(
+                    "build confirm".into(),
+                    "delete",
+                    question,
+                    "Delete",
+                    palette,
+                    cx,
+                    Self::cancel_build_delete,
+                    move |this, cx| {
+                        this.cancel_build_delete(cx);
+                        this.build_set_flow(edit.clone(), false, cx);
+                    },
+                )
+                .w(px(super::agents::EDIT_WIDE)),
+            )
+        } else {
+            None
+        };
+        let button = Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .accessibility_label(format!("Delete {}", pick.stage))
+            .small()
+            .outline()
+            .label("×")
+            .rounded_full()
+            .size(px(BUILD_PLUS))
+            .p_0()
+            .disabled(!added && (self.line_filing || self.reconnecting()))
+            .when(reason.is_some(), |el| el.opacity(0.5))
+            .tooltip(
+                reason
+                    .clone()
+                    .unwrap_or_else(|| format!("Delete {}", pick.stage)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.build_plus = None;
+                if added && reason.is_none() {
+                    this.change(cx, |model| {
+                        model.build_remove_stage(&pick.depot, &pick.flow, &pick.stage);
+                        Vec::new()
+                    });
+                } else {
+                    this.build_delete = Some(pick.clone());
+                    cx.notify();
+                }
+            }));
+        Some((button, panel))
+    }
+
     /// One stage's column on the track: its disc, with its runner's glyph,
     /// and its name and who works it under it, set where the track puts it.
     #[allow(clippy::too_many_arguments)]
@@ -1350,7 +1538,7 @@ impl Footplate {
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        let picked = self.build_pick.as_ref() == Some(&pick);
+        let picked = self.build_delete.as_ref().or(self.build_pick.as_ref()) == Some(&pick);
         // A change on the line, or mailed and waiting, marks every stage the
         // group serves, and where it is a command the words under the disc
         // are the command it proposes, in the code face as a command is. A
@@ -1366,6 +1554,10 @@ impl Footplate {
             code = true;
         }
         let proposed = marked.is_some() || added;
+        let hover = SharedString::from(format!("build hover {}", stage.stage));
+        let (delete, panel) = self
+            .build_delete_button(pick.clone(), added, palette, cx)
+            .map_or((None, None), |(button, panel)| (Some(button), panel));
         let name = stage.stage.clone();
         let lit = picked || proposed;
         let tint = match lit {
@@ -1438,34 +1630,57 @@ impl Footplate {
                 )
             });
         let name_selector = format!("build name {name}");
-        column(x, ty, room)
-            .child(disc)
-            .child(
-                div()
-                    .debug_selector({
-                        let name_selector = name_selector.clone();
-                        move || name_selector.clone()
-                    })
-                    .max_w_full()
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .mt(px(NAME_BELOW))
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(match lit {
-                        true => palette.text_accent,
-                        false => palette.text,
-                    })
-                    .child(text_measured(&name_selector, name.clone())),
-            )
-            .child(who_words)
-            .children(
-                proposed.then(|| {
+        // Keep the hover target continuous up to the × and clear of
+        // the neighbouring + even at the smallest step.
+        let station =
+            column(x, ty, room)
+                .top_0()
+                .pt(px(ty - BUILD_DISC / 2.))
+                .group(hover.clone())
+                .child(disc)
+                .children(delete.map(|button| {
+                    div()
+                        .absolute()
+                        .left(px(room / 2. + 4.))
+                        .top_0()
+                        .when(!picked && !added, |el| {
+                            el.invisible().group_hover(hover, |style| style.visible())
+                        })
+                        .child(button)
+                }))
+                .child(
+                    div()
+                        .debug_selector({
+                            let name_selector = name_selector.clone();
+                            move || name_selector.clone()
+                        })
+                        .max_w_full()
+                        .min_w_0()
+                        .truncate()
+                        .overflow_hidden()
+                        .mt(px(NAME_BELOW))
+                        .text_size(rems(TYPE_TITLE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(match lit {
+                            true => palette.text_accent,
+                            false => palette.text,
+                        })
+                        .child(text_measured(&name_selector, name.clone())),
+                )
+                .child(who_words)
+                .children(proposed.then(|| {
                     proposed_tag(format!("build stage proposed {name}"), palette).mt(px(4.))
-                }),
-            )
-            .into_any_element()
+                }));
+        // Anchor below the whole station so the question leaves both
+        // the station and its destination visible.
+        super::agents::kit_hang_aligned(
+            station,
+            format!("build delete {name}"),
+            &self.panel_spots,
+            panel,
+            gpui_kit::base::Align::Center,
+        )
+        .into_any_element()
     }
 
     /// A fold stop's column: the stop, carrying how many stages it folds,

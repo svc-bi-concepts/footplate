@@ -542,6 +542,7 @@ pub struct Footplate {
     /// another on it lets it go. Its panel stands under the track, and its
     /// stage file is edited in a sheet.
     build_pick: Option<build::BuildPick>,
+    build_delete: Option<build::BuildPick>,
     /// The runs of Build's track a press opened, each by its depot, its
     /// flow and its first stage: they stand open while Build does.
     build_open: HashSet<build::BuildOpen>,
@@ -557,6 +558,8 @@ pub struct Footplate {
     /// Build stands drawn.
     #[cfg(debug_assertions)]
     build_depots_asked: bool,
+    #[cfg(debug_assertions)]
+    build_delete_posed: bool,
     /// Build's command editor, while one is open: the group whose `cmd` it
     /// proposes a change to, in its depot, and the field the command is
     /// typed in. One stands at a time, and the pick of another stage drops
@@ -1438,12 +1441,15 @@ impl Footplate {
             screen_read: 0,
             screen_scroll: ScrollHandle::new(),
             build_pick: None,
+            build_delete: None,
             build_open: HashSet::new(),
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
             build_depot_picker: None,
             #[cfg(debug_assertions)]
             build_depots_asked: false,
+            #[cfg(debug_assertions)]
+            build_delete_posed: false,
             build_cmd: None,
             build_plus: None,
             build_cards: None,
@@ -31431,7 +31437,12 @@ yardr.dev
     ) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer("Flows", &panel_flows());
+        // Review is empty when Delete is offered. The fake CLI below
+        // refuses once as if a bead entered after the proposal.
+        let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+        let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+        stages[0]["beads"] = stages[1]["beads"].take();
+        yard.answer("Flows", &flows.to_string());
         let mut line = panel_line(&numbered("the check", 12));
         line["result"]["flows"][0]["stages"][3]["route"]["chain"][0]["cmd"] =
             json!("scripts/assemble");
@@ -31449,6 +31460,108 @@ yardr.dev
         let carded = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.build_cards.is_some())
         };
+
+        #[cfg(unix)]
+        {
+            use crate::setup::standin;
+            let dir = tempfile::tempdir().unwrap();
+            let program = standin::make(dir.path());
+            let why = "review still holds yd-a";
+            standin::answers(&program, "flow-set", 1, &json!({"error":why}));
+            view.update(cx, |v, cx| {
+                v.switch_program = Some(program.clone());
+                v.switch_path = Some("/usr/bin:/bin".into());
+                v.env.yard = Some("https://remote.example".into());
+                cx.notify();
+            });
+            click_on(cx, "build stage review");
+            assert!(!drawn(cx, "build delete review"));
+            view.update(cx, |v, cx| {
+                v.env.yard = None;
+                cx.notify();
+            });
+            wait(cx, "the local control", |cx| {
+                drawn(cx, "build delete review")
+            });
+            click_on(cx, "build stage new");
+            click_on(cx, "build delete new");
+            wait(cx, "the first station's reason", |cx| {
+                drawn(cx, "build held ok")
+            });
+            assert!(!drawn(cx, "build confirm delete"));
+            click_on(cx, "build held ok");
+            click_on(cx, "build stage review");
+            click_on(cx, "build delete review");
+            wait(cx, "the local confirmation", |cx| {
+                drawn(cx, "build confirm delete")
+            });
+            assert!(
+                bounds_of(cx, "build confirm").top() >= bounds_of(cx, "build who review").bottom()
+            );
+            assert!(
+                (bounds_of(cx, "build confirm").center().x
+                    - bounds_of(cx, "build stage review").center().x)
+                    .abs()
+                    <= px(1.)
+            );
+            cx.simulate_keystrokes("escape");
+            wait(cx, "cancelled", |cx| !drawn(cx, "build confirm"));
+            assert!(standin::calls(&program).is_empty());
+            click_on(cx, "build delete review");
+            click_on(cx, "build confirm delete");
+            wait(cx, "the yard's refusal", |cx| {
+                view.read_with(cx, |v, _| {
+                    !v.line_filing
+                        && v.model.as_ref().unwrap().notice.text == format!("Not deleted: {why}.")
+                })
+            });
+            assert_eq!(counts(&view, cx), (0, 0));
+            assert!(!carded(&view, cx));
+            assert!(drawn(cx, "build stage review"));
+            let written: Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join("flow")).unwrap()).unwrap();
+            assert_eq!(written["stages"], json!(["new", "approved", "merged"]));
+            assert_eq!(written["transitions"]["new"], json!(["approved"]));
+            assert!(standin::calls(&program)[0].contains("[--actor=jo] [--] [default]"));
+            cx.simulate_keystrokes("escape");
+            standin::answers(&program, "flow-set", 0, &json!({"name":"default"}));
+            let reads = yard.asked("Line").len();
+            let mut deleted = line.clone();
+            let stages = &mut deleted["result"]["flows"][0]["stages"];
+            stages.as_array_mut().unwrap().remove(1);
+            stages[0]["next"] = json!(["approved"]);
+            yard.answer_for("Line", "depot", "yardr", &deleted.to_string());
+            click_on(cx, "build delete review");
+            click_on(cx, "build confirm delete");
+            wait(cx, "the line read after flow set", |cx| {
+                yard.asked("Line").len() > reads
+                    && drawn(cx, "build stage approved")
+                    && !drawn(cx, "build stage review")
+                    && drawn(cx, "toast undo deletion")
+            });
+            assert_eq!(counts(&view, cx), (0, 0));
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.model.as_ref().unwrap().notice.text, "review deleted.")
+            });
+            yard.answer_for("Line", "depot", "yardr", &line.to_string());
+            click_on(cx, "toast undo deletion");
+            wait(cx, "restored", |cx| {
+                drawn(cx, "build stage review") && !drawn(cx, "toast undo deletion")
+            });
+            let original: crate::api::Line =
+                serde_json::from_value(line["result"].clone()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("flow")).unwrap(),
+                model::line_flow_json(&original.flows[0].stages)
+            );
+            assert_eq!(standin::calls(&program).len(), 3);
+            view.update(cx, |v, cx| {
+                v.switch_program = None;
+                v.switch_path = None;
+                v.notice(String::new(), cx);
+            });
+        }
+        assert!(yard.asked("Mail").is_empty());
 
         // The prompt of the reviewers: Edit opens its sheet under the line's
         // name, over the text that stands, and Save… is held while the text
@@ -31617,6 +31730,7 @@ yardr.dev
             review < lint && lint < approved,
             "{review:?} {lint:?} {approved:?}"
         );
+        assert!(bounds_of(cx, "build delete lint").bottom() <= bounds_of(cx, "build plus 2").top());
         click_on(cx, "build stage lint");
         view.read_with(cx, |v, _| {
             assert_eq!(
@@ -32076,8 +32190,13 @@ yardr.dev
             "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
         let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
+        view.update(cx, |v, cx| {
+            v.switch_program = Some("unused-yardr".into());
+            cx.notify();
+        });
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile text"));
+        assert!(!drawn(cx, "build delete new"));
         // The head says where the flow comes from, under its name, and the
         // stage says nothing of it again; the stage file has an Edit.
         assert!(drawn(cx, "build source words"));

@@ -114,21 +114,7 @@ awake=$!
 
 mkdir -p "$T/home/.local/bin" "$T/config/footplate/bin" "$T/data" "$T/tmp" "$T/yard"
 bin_dir="$T/home/.local/bin"
-cat > "$bin_dir/yardr" <<'EOF'
-#!/bin/sh
-# yardr for a shot alone: doctor, status and settings answer canned JSON,
-# and --version the version of a release, which the About card shows. (Its
-# version file says 99 so that the fetch keeps it; what it says to --version
-# is a real release's.)
-D=$(dirname "$0")
-case "$1" in
-doctor) cat "$D/doctor.json" ;;
-status) cat "$D/status.json" ;;
---version) echo "v0.14.0 (cbceebd22919)" ;;
-settings) case "$2" in get) cat "$D/settings-get.json" ;; set) echo {} ;; *) echo "{\"error\":\"a shot takes no settings $2\"}"; exit 1 ;; esac ;;
-*) echo "{\"error\":\"a shot takes no $1\"}"; exit 1 ;;
-esac
-EOF
+cp "$root/scripts/shot-yardr.sh" "$bin_dir/yardr"
 chmod +x "$bin_dir/yardr"
 printf '%s\n' '{"yard": false, "machine": []}' > "$bin_dir/doctor.json"
 printf '%s\n' '[{"key": "operator_style", "value": "show", "from": "set"}, {"key": "operator_note", "value": "I review every merge myself", "from": "set"}]' > "$bin_dir/settings-get.json"
