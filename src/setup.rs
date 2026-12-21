@@ -186,6 +186,34 @@ impl Yardr {
             .ok_or_else(|| format!("The route in {depot} was made but yardr returned no ID."))
     }
 
+    /// A route of `depot` for its beads of the type `bead_type` alone in
+    /// the stage, with the originator the route it stands before had.
+    pub fn add_typed_route(
+        &self,
+        stage: &str,
+        depot: &str,
+        bead_type: &str,
+        originator: Option<&str>,
+        group: &str,
+    ) -> Result<String, String> {
+        if depot.is_empty() || bead_type.is_empty() {
+            return Err("Choose a depot and a type.".into());
+        }
+        let mut words = vec![
+            "route", "add", "--stage", stage, "--depot", depot, "--type", bead_type,
+        ];
+        if let Some(originator) = originator {
+            words.extend(["--originator", originator]);
+        }
+        words.extend(["--group", group, "--note", "added in Build"]);
+        let saved = self.run(&words, &[])?.done("route add")?;
+        saved["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("The route in {depot} was made but yardr returned no ID."))
+    }
+
     pub fn remove_route(&self, id: &str) -> Result<(), String> {
         self.run(&["route", "rm"], &[id])?
             .done("route rm")
@@ -206,6 +234,57 @@ impl Yardr {
         self.run(&["flow", "set", "-f", path], &[name])?
             .done("flow set")?;
         Ok(())
+    }
+
+    /// Write `text` as the stage file of `stage` of the store flow `flow`,
+    /// in place of whatever stands (the yard keeps the text it replaces).
+    /// Kept off the command line as a flow is.
+    pub fn set_stage(&self, flow: &str, stage: &str, text: &str) -> Result<(), String> {
+        let mut file = tempfile::NamedTempFile::new()
+            .map_err(|err| format!("Could not create the stage file ({err})."))?;
+        file.write_all(text.as_bytes())
+            .map_err(|err| format!("Could not write the stage file ({err})."))?;
+        let path = file
+            .path()
+            .to_str()
+            .ok_or("The stage file path is not UTF-8.")?;
+        self.run(&["flow", "set-stage", "-f", path], &[flow, stage])?
+            .done("flow set-stage")?;
+        Ok(())
+    }
+
+    /// Add `route` again for the stage `stage`, with all it takes and its
+    /// whole chain, and answer the new route's id: a route's stage is part
+    /// of what it is, so a rename restates it (and removes the one read).
+    pub fn restate_route(&self, route: &crate::api::Route, stage: &str) -> Result<String, String> {
+        let args = restated_route(route, stage);
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let saved = self.run(&words, &[])?.done("route add")?;
+        saved["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("The route for {stage} was made but yardr returned no ID."))
+    }
+
+    /// Send the route `id`'s beads to `group` (with its condition, as
+    /// `route_link` writes it) and then to each of `otherwise`, keeping
+    /// which beads it takes and its note: `--else ''` drops the groups
+    /// after the first where there are none.
+    pub fn set_route_group(
+        &self,
+        id: &str,
+        group: &str,
+        otherwise: &[String],
+    ) -> Result<(), String> {
+        let mut words = vec!["route", "set", "--group", group];
+        match otherwise.is_empty() {
+            true => words.extend(["--else", ""]),
+            false => otherwise
+                .iter()
+                .for_each(|link| words.extend(["--else", link])),
+        }
+        self.run(&words, &[id])?.done("route set").map(|_| ())
     }
 
     /// What this machine has of what a yard needs. Asking creates nothing.
@@ -1697,6 +1776,58 @@ impl Drop for Login {
             }
         });
     }
+}
+
+/// A group of a route's chain as `yardr route` takes it: its name, and
+/// its condition after `@` where it has one.
+pub fn route_link(name: &str, when: &str) -> String {
+    match when.is_empty() {
+        true => name.to_string(),
+        false => format!("{name}@{when}"),
+    }
+}
+
+/// The `route add` that restates `route` for the stage `stage`: every
+/// filter it takes, its first group with its condition, each group after it
+/// with its own and its note, as `yardr route add` spells them.
+pub fn restated_route(route: &crate::api::Route, stage: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec!["route".into(), "add".into(), "--stage".into(), stage.into()];
+    let mut flag = |name: &str, value: &str| {
+        args.push(name.into());
+        args.push(value.into());
+    };
+    let some = |value: &Option<String>| {
+        value
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(depot) = some(&route.depot) {
+        flag("--depot", &depot);
+    }
+    if let Some(kind) = some(&route.bead_type) {
+        flag("--type", &kind);
+    }
+    for label in some(&route.label)
+        .into_iter()
+        .chain(route.and_labels.iter().cloned())
+    {
+        flag("--label", &label);
+    }
+    if let Some(priority) = route.bead_priority {
+        flag("--bead-priority", &priority.to_string());
+    }
+    if let Some(originator) = some(&route.originator) {
+        flag("--originator", &originator);
+    }
+    flag("--group", &route_link(&route.group, &route.when));
+    for link in &route.otherwise {
+        flag("--else", &route_link(&link.name, &link.when));
+    }
+    if !route.note.is_empty() {
+        flag("--note", &route.note);
+    }
+    args
 }
 
 /// A stand-in for yardr, for the tests of this module and of the window's

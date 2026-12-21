@@ -361,7 +361,29 @@ The window, its state and the yard:
     `line_flow_json` in a temporary file. It shows refusals in the toast
     and reads the line again on success. The success toast's Undo writes
     the previous flow back from `Notice::restore_flow`. Deletion never
-    enters Save or Mail. Save (`build_save`) opens the cards' view
+    enters Save or Mail. `src/window/build/rename.rs` renames a station of
+    the same store flows from the panel's Name (`BuildRename`, held at the
+    field by `Model::build_rename_held`): `set_flow` with
+    `model::renamed_stage`, `setup::Yardr::set_stage` for its file, then
+    `restate_route` and `remove_route` for each of
+    `model::build_rename_routes`; `RenamedStation` lets the toast's Undo
+    (`unrename`) move them back. Its Discuss fills the yardmaster's line
+    with `model::build_discuss_words` (depot, flow, path, worker, the
+    selected lines quoted, `select::Selection::text_in`).
+    `src/window/build/retype.rs` makes the panel's type tiles pressable
+    there (`BuildRetype`, its group list synced by `sync_retype`, held by
+    `Model::build_retype_held`): Change writes `Model::build_retype_steps`
+    (`model::build_retype_plan` over a `RetypeAt` per depot),
+    `setup::Yardr::set_route_group` for each depot's own route and
+    `add_route` where a depot has none, or `add_typed_route` for the flow's
+    bead type where another flow of the depot has the station, and no flow; `RetypedStation`
+    lets the toast's Undo (`unretype`) set them back. Its list ends in
+    New group… (`build_retype_new`: add.rs's `ai_group_options` and
+    `people_group_options`, or `command_group_options`), made by
+    `group add` before the routes. The shot's yardr
+    answers `flow set-stage` and `route set` (`ShotStageSet`,
+    `ShotRouteSet`), and `shot_route_line` serves the line's stages from
+    the routes after each route write. Save (`build_save`) opens the cards' view
     (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
     by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
     yardmaster (`build_mail`) mails once through `file_line_mail`, which marks

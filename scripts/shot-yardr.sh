@@ -10,6 +10,7 @@ group|route)
         group-add) method=ShotGroupAdd ;;
         route-add) method=ShotRouteAdd ;;
         route-rm) method=ShotRouteRm ;;
+        route-set) method=ShotRouteSet ;;
         *) exit 1 ;;
     esac
     shift 2
@@ -25,6 +26,24 @@ flow)
     # Footplate puts flags before -- and the flow name. Also take the
     # usual "flow set name -f file" spelling. Only this window's fake
     # socket can answer, never the person's yard.
+    if [ "$2" = set-stage ]; then
+        # flow set-stage -f <file> [flags] -- <flow> <stage>, as a rename
+        # in Build copies a stage file.
+        [ "$3" = -f ] || exit 1
+        file=$4
+        shift 4
+        while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+        [ "$#" -eq 3 ] || exit 1
+        flow=$2
+        stage=$3
+        for name in "$flow" "$stage"; do
+            case "$name" in ""|*[!a-zA-Z0-9_.-]*) exit 1 ;; esac
+        done
+        set -- "${TMPDIR:-/tmp}"/footplate-shot-"$PPID"-*/yard.sock
+        [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
+        exec curl -q -fsS --path-as-is --noproxy "*" --max-time 5 --unix-socket "$1" \
+            --data-binary "@$file" "http://localhost/call/ShotStageSet/$flow/$stage"
+    fi
     [ "$2" = set ] || exit 1
     if [ "$3" = -f ]; then
         file=$4

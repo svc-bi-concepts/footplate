@@ -2,7 +2,7 @@
 use super::*;
 use crate::api::{Group, Route};
 
-const NEW: &str = "New group…";
+pub(super) const NEW: &str = "New group…";
 
 pub(crate) struct BuildPlus {
     pub(super) depot: String,
@@ -65,7 +65,7 @@ fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) ->
     )
 }
 
-fn check_name(name: &str) -> Result<(), String> {
+pub(super) fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(String::new());
     }
@@ -75,6 +75,55 @@ fn check_name(name: &str) -> Result<(), String> {
         return Err("A name has letters, digits and dashes only.".into());
     }
     Ok(())
+}
+
+/// `group add`'s flags for a new AI group like the herdr group `like`:
+/// its kind, model and prompt, one session at a time. Refused where the
+/// group has arguments, which `group add` takes on the command line alone
+/// and which can hold tokens, and which dropping can change permissions.
+pub(super) fn ai_group_options(groups: &[Group], like: &str) -> Result<Vec<String>, String> {
+    let template = groups
+        .iter()
+        .find(|g| g.runner == "herdr" && g.name == like)
+        .ok_or("Choose an AI group.")?;
+    let args = &template.config.args;
+    if !args.is_null() && args.as_str() != Some("") && !args.as_array().is_some_and(Vec::is_empty) {
+        return Err("Build can’t safely copy this group’s arguments. Choose another group.".into());
+    }
+    let c = &template.config;
+    let mut options = vec![
+        "--runner".into(),
+        "herdr".into(),
+        "--limit".into(),
+        "1".into(),
+    ];
+    for (key, value) in [
+        ("kind", &c.kind),
+        ("model", &c.model),
+        ("prompt", &c.prompt),
+    ] {
+        if !value.is_empty() {
+            options.extend(["--set".into(), format!("{key}={value}")]);
+        }
+    }
+    Ok(options)
+}
+
+/// `group add`'s flags for a new people group of `members`, each a user of
+/// the yard.
+pub(super) fn people_group_options(
+    members: &[String],
+    users: &[String],
+) -> Result<Vec<String>, String> {
+    if members.is_empty() || members.iter().any(|n| !users.contains(n)) {
+        return Err("Pick at least one person.".into());
+    }
+    Ok(vec![
+        "--runner".into(),
+        "manual".into(),
+        "--members".into(),
+        members.join(","),
+    ])
 }
 
 struct Addition {
@@ -237,30 +286,10 @@ impl BuildPlus {
             }
         }
         if new {
-            if self.people {
-                if self.members.is_empty()
-                    || self.members.iter().any(|n| !m.user_names().contains(n))
-                {
-                    return Err("Pick at least one person.".into());
-                }
-            } else {
-                let template = groups
-                    .iter()
-                    .find(|g| g.runner == "herdr" && g.name == self.like)
-                    .ok_or("Choose an AI group.")?;
-                // group add only accepts config on the command line. Arguments
-                // can hold tokens, and dropping them can change permissions.
-                let args = &template.config.args;
-                if !args.is_null()
-                    && args.as_str() != Some("")
-                    && !args.as_array().is_some_and(Vec::is_empty)
-                {
-                    return Err(
-                        "Build can’t safely copy this group’s arguments. Choose another group."
-                            .into(),
-                    );
-                }
-            }
+            match self.people {
+                true => people_group_options(&self.members, m.user_names())?,
+                false => ai_group_options(groups, &self.like)?,
+            };
         }
         if !current
             || !flow.stages.windows(2).any(|pair| {
@@ -280,39 +309,13 @@ impl BuildPlus {
         let group = self.chosen(m, cx);
         let name = self.field.read(cx).value().to_string();
         let new = self.worker == NEW;
-        let options = if !new {
-            None
-        } else if self.people {
-            Some(vec![
-                "--runner".into(),
-                "manual".into(),
-                "--members".into(),
-                self.members.join(","),
-            ])
-        } else {
-            let c = &m
-                .groups()
-                .unwrap_or_default()
-                .iter()
-                .find(|g| g.runner == "herdr" && g.name == self.like)
-                .ok_or("Choose an AI group.")?
-                .config;
-            let mut args = vec![
-                "--runner".into(),
-                "herdr".into(),
-                "--limit".into(),
-                "1".into(),
-            ];
-            for (key, value) in [
-                ("kind", &c.kind),
-                ("model", &c.model),
-                ("prompt", &c.prompt),
-            ] {
-                if !value.is_empty() {
-                    args.extend(["--set".into(), format!("{key}={value}")]);
-                }
-            }
-            Some(args)
+        let options = match (new, self.people) {
+            (false, _) => None,
+            (true, true) => Some(people_group_options(&self.members, m.user_names())?),
+            (true, false) => Some(ai_group_options(
+                m.groups().unwrap_or_default(),
+                &self.like,
+            )?),
         };
         let stages = model::insert_stage(&flow.stages, &self.after, &name, Some(&self.before))
             .ok_or("The flow changed. Open it again.")?;
@@ -335,6 +338,8 @@ impl BuildPlus {
                     route_ids: Vec::new(),
                     message,
                 }),
+                renamed: None,
+                retyped: None,
             },
         })
     }

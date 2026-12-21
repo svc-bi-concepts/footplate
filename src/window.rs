@@ -568,6 +568,10 @@ pub struct Footplate {
     /// The naming of a stage a "+" was pressed for, while one stands: where
     /// the stage will stand and the field its name is typed in.
     build_plus: Option<build::BuildPlus>,
+    /// The renaming of the picked stage, while its name's field stands.
+    build_rename: Option<build::BuildRename>,
+    /// The change of the picked stage's type, while its group list stands.
+    build_retype: Option<build::BuildRetype>,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1452,6 +1456,8 @@ impl Footplate {
             build_delete_posed: false,
             build_cmd: None,
             build_plus: None,
+            build_rename: None,
+            build_retype: None,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -31486,6 +31492,281 @@ yardr.dev
             "{general}"
         );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    }
+
+    /// A station of a store flow is renamed in Build's panel, at once, by
+    /// the switch's yardr: the flow with every move to it renamed, its stage
+    /// file under the new name, and the depot's own route restated for it;
+    /// what holds a name is said under the field, and the toast's Undo puts
+    /// the flow and the route back. Discuss puts the stage's file in the
+    /// yardmaster's line beside Build.
+    // The stand-in yardr is a shell script.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn build_renames_retypes_and_discusses_a_station_in_place(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+        let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+        stages[0]["beads"] = stages[1]["beads"].take();
+        yard.answer("Flows", &flows.to_string());
+        let route = json!({"id": "r1", "stage": "review", "depot": "yardr",
+            "group": "reviewers", "when": "Weekly<80", "note": "the review"});
+        yard.answer("Routes", &json!({"result": [route]}).to_string());
+        yard.answer(
+            "Groups",
+            &json!({"result": [
+                {"name": "reviewers", "runner": "herdr", "limit": 1,
+                 "config": {"kind": "claude", "model": "opus"}},
+                {"name": "assembly", "runner": "exec", "limit": 1,
+                 "config": {"cmd": "scripts/assemble"}},
+            ]})
+            .to_string(),
+        );
+        let line = panel_line(&numbered("the check", 12));
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let dir = tempfile::tempdir().unwrap();
+        let program = standin::make(dir.path());
+        view.update(cx, |v, cx| {
+            v.switch_program = Some(program.clone());
+            v.switch_path = Some("/usr/bin:/bin".into());
+            v.env.yard = None;
+            cx.notify();
+        });
+        wait(cx, "the routes", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().routes().is_some())
+        });
+
+        // Discuss: the stage file's words in the yardmaster's line, after
+        // what was typed there.
+        click_on(cx, "build stage review");
+        wait(cx, "the panel", |cx| {
+            drawn(cx, "build read stagefile discuss")
+        });
+        view.update(cx, |v, cx| v.set_line("Hi.".into(), cx));
+        click_on(cx, "build read stagefile discuss");
+        let about = "About review in yardr (flow default, stage file flows/default/review.md, worked by reviewers):";
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
+                v.line.read(cx).value().to_string(),
+                format!("Hi.\n{about} ")
+            )
+        });
+        // The lines selected in the file are quoted under it.
+        view.update(cx, |v, cx| {
+            v.set_line(String::new(), cx);
+            let key = select::key(("build stagefile", "yardr", "default", "", "review"));
+            let text: gpui::SharedString = numbered("the check", 12).into();
+            v.selection.update(cx, |s, cx| s.pose(key, text, 0..28, cx));
+        });
+        click_on(cx, "build read stagefile discuss");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
+                v.line.read(cx).value().to_string(),
+                format!("{about}\n> - the check 1\n> - the check 2\n\n")
+            )
+        });
+        view.update(cx, |v, cx| v.set_line(String::new(), cx));
+
+        // Rename: the field over the name, and why a name is held under it.
+        click_on(cx, "build rename");
+        wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+        let set = |text: &str, cx: &mut VisualTestContext| {
+            let text = text.to_string();
+            view.update_in(cx, move |v, window, cx| {
+                let field = v.build_rename.as_ref().unwrap().field.clone();
+                field.update(cx, |f, cx| f.set_value(text, window, cx));
+            });
+            cx.run_until_parked();
+        };
+        set("approved", cx);
+        wait(cx, "the taken name", |cx| drawn(cx, "build rename held"));
+        set("check me", cx);
+        wait(cx, "the rule", |cx| drawn(cx, "build rename held"));
+        cx.simulate_keystrokes("escape");
+        wait(cx, "cancelled", |cx| !drawn(cx, "build rename field"));
+        assert!(standin::calls(&program).is_empty());
+
+        click_on(cx, "build rename");
+        wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+        set("check", cx);
+        assert!(!drawn(cx, "build rename held"));
+        for (command, answer) in [
+            ("flow-set", json!({"name": "default"})),
+            ("flow-set-stage", json!({})),
+            ("route-add", json!({"id": "r2"})),
+            ("route-rm", json!({})),
+        ] {
+            standin::answers(&program, command, 0, &answer);
+        }
+        let mut renamed = line.clone();
+        let stages = &mut renamed["result"]["flows"][0]["stages"];
+        stages[1]["stage"] = json!("check");
+        stages[0]["next"] = json!(["check"]);
+        yard.answer_for("Line", "depot", "yardr", &renamed.to_string());
+        click_on(cx, "build rename save");
+        wait(cx, "the renamed line", |cx| {
+            drawn(cx, "build stage check")
+                && !drawn(cx, "build stage review")
+                && drawn(cx, "toast undo deletion")
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "review renamed to check."
+            );
+            assert_eq!(v.build_pick.as_ref().unwrap().stage, "check");
+        });
+        let written: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("flow")).unwrap()).unwrap();
+        assert_eq!(
+            written["stages"],
+            json!(["new", "check", "approved", "merged"])
+        );
+        assert_eq!(written["transitions"]["new"], json!(["check"]));
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert!(calls[0].starts_with("[flow] [set]"));
+        assert!(calls[1].starts_with("[flow] [set-stage] [-f]"));
+        assert!(calls[1].ends_with("[--actor=jo] [--] [default] [check]"));
+        assert_eq!(
+            calls[2],
+            "[route] [add] [--stage] [check] [--depot] [yardr] [--group] [reviewers@Weekly<80] [--note] [the review] [--json] [--actor=jo]"
+        );
+        assert_eq!(calls[3], "[route] [rm] [--json] [--actor=jo] [--] [r1]");
+
+        // Undo: the flow as it stood, the route back on review.
+        standin::answers(&program, "route-add", 0, &json!({"id": "r3"}));
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        click_on(cx, "toast undo deletion");
+        wait(cx, "renamed back", |cx| {
+            drawn(cx, "build stage review") && !drawn(cx, "toast undo deletion")
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "check is review again."
+            );
+            assert_eq!(v.build_pick.as_ref().unwrap().stage, "review");
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 7, "{calls:?}");
+        assert!(calls[4].starts_with("[flow] [set]"));
+        assert!(calls[5].starts_with("[route] [add] [--stage] [review] [--depot] [yardr]"));
+        assert_eq!(calls[6], "[route] [rm] [--json] [--actor=jo] [--] [r2]");
+        let original: crate::api::Line = serde_json::from_value(line["result"].clone()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("flow")).unwrap(),
+            model::line_flow_json(&original.flows[0].stages)
+        );
+
+        // Type: a press on another tile lists the groups of that kind, and
+        // Change sets the depot's route to the one chosen, writing no flow.
+        wait(cx, "the groups", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups().is_some())
+        });
+        click_on(cx, "build type manual off");
+        wait(cx, "the people list", |cx| drawn(cx, "build retype list"));
+        assert!(!drawn(cx, "build retype held"));
+        click_on(cx, "build retype cancel");
+        wait(cx, "cancelled", |cx| !drawn(cx, "build retype"));
+        click_on(cx, "build type exec off");
+        wait(cx, "the list", |cx| drawn(cx, "build retype list"));
+        assert!(!drawn(cx, "build retype held"));
+        click_on(cx, "build retype save");
+        assert_eq!(standin::calls(&program).len(), 7);
+        view.update(cx, |v, cx| {
+            v.build_retype.as_mut().unwrap().group = "assembly".into();
+            cx.notify();
+        });
+        standin::answers(&program, "route-set", 0, &json!({}));
+        let mut retyped = line.clone();
+        retyped["result"]["flows"][0]["stages"][1]["route"]["chain"] = json!([
+            {"name": "assembly", "runner": "exec", "cmd": "scripts/assemble"}
+        ]);
+        yard.answer_for("Line", "depot", "yardr", &retyped.to_string());
+        click_on(cx, "build retype save");
+        wait(cx, "the station's new type", |cx| {
+            drawn(cx, "build type exec on") && drawn(cx, "toast undo deletion")
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "review is worked by assembly now."
+            )
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 8, "{calls:?}");
+        assert_eq!(
+            calls[7],
+            "[route] [set] [--group] [assembly] [--else] [] [--json] [--actor=jo] [--] [r1]"
+        );
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        click_on(cx, "toast undo deletion");
+        wait(cx, "the type back", |cx| {
+            drawn(cx, "build type herdr on") && !drawn(cx, "toast undo deletion")
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "review is worked by reviewers again."
+            )
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 9, "{calls:?}");
+        assert_eq!(
+            calls[8],
+            "[route] [set] [--group] [reviewers@Weekly<80] [--else] [] [--json] [--actor=jo] [--] [r1]"
+        );
+
+        // New group… makes a command group first, then gives the station
+        // to it.
+        click_on(cx, "build type exec off");
+        wait(cx, "the list again", |cx| drawn(cx, "build retype list"));
+        view.update(cx, |v, cx| {
+            v.build_retype.as_mut().unwrap().group = "New group…".into();
+            cx.notify();
+        });
+        wait(cx, "the new group's fields", |cx| {
+            drawn(cx, "build retype name") && drawn(cx, "build retype command")
+        });
+        // Letters typed in the name go to the field, not to Build's keys.
+        view.update_in(cx, |v, window, cx| {
+            let name = v.build_retype.as_ref().unwrap().name.clone();
+            window.focus(&name.focus_handle(cx), cx);
+        });
+        cx.simulate_keystrokes("e d");
+        view.read_with(cx, |v, cx| {
+            let open = v.build_retype.as_ref().unwrap();
+            assert_eq!(open.name.read(cx).value().to_string(), "ed");
+        });
+        view.update_in(cx, |v, window, cx| {
+            let open = v.build_retype.as_ref().unwrap();
+            let (name, cmd) = (open.name.clone(), open.cmd.clone());
+            name.update(cx, |f, cx| f.set_value("assembly", window, cx));
+            cmd.update(cx, |f, cx| f.set_value("make check", window, cx));
+        });
+        wait(cx, "a taken name", |cx| drawn(cx, "build retype held"));
+        view.update_in(cx, |v, window, cx| {
+            let name = v.build_retype.as_ref().unwrap().name.clone();
+            name.update(cx, |f, cx| f.set_value("checkers", window, cx));
+        });
+        wait(cx, "nothing held", |cx| !drawn(cx, "build retype held"));
+        standin::answers(&program, "group-add", 0, &json!({}));
+        click_on(cx, "build retype save");
+        wait(cx, "the toast", |cx| drawn(cx, "toast undo deletion"));
+        let calls = standin::calls(&program);
+        assert_eq!(calls.len(), 11, "{calls:?}");
+        assert_eq!(
+            calls[9],
+            "[group] [add] [--runner] [exec] [--set] [cmd=make check] [--json] [--actor=jo] [--] [checkers]"
+        );
+        assert_eq!(
+            calls[10],
+            "[route] [set] [--group] [checkers] [--else] [] [--json] [--actor=jo] [--] [r1]"
+        );
     }
 
     /// A group's prompt is edited in place from Build, in a sheet, and saves

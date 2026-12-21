@@ -1400,6 +1400,22 @@ pub struct FlowRestore {
     pub after: String,
     /// Only a route made by Add can be removed by its Undo.
     pub added: Option<AddedStation>,
+    /// A rename's Undo also moves its routes back.
+    pub renamed: Option<RenamedStation>,
+    /// A type change writes no flow: its Undo puts the routes back.
+    pub retyped: Option<RetypedStation>,
+}
+
+/// A stage given to a group of another type in Build: the group that
+/// worked it, each route set to the new group as it was read, and the id of
+/// each route added for a depot that had none. `stage` of the
+/// [`FlowRestore`] is the stage, and the new group is `group`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetypedStation {
+    pub was: String,
+    pub group: String,
+    pub set: Vec<api::Route>,
+    pub added: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1409,13 +1425,27 @@ pub struct AddedStation {
     pub message: String,
 }
 
+/// A stage renamed in Build: the name it had, and each route that moved
+/// with it, as it was read and by the id of the route that took its place.
+/// `stage` of the [`FlowRestore`] is the new name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamedStation {
+    pub from: String,
+    pub moved: Vec<(api::Route, String)>,
+}
+
 impl FlowRestore {
     pub fn applied(self) -> Notice {
+        let text = match (&self.added, &self.renamed, &self.retyped) {
+            (Some(added), _, _) => added.message.clone(),
+            (None, Some(renamed), _) => format!("{} renamed to {}.", renamed.from, self.stage),
+            (None, None, Some(retyped)) => {
+                format!("{} is worked by {} now.", self.stage, retyped.group)
+            }
+            (None, None, None) => format!("{} deleted.", self.stage),
+        };
         Notice {
-            text: self
-                .added
-                .as_ref()
-                .map_or_else(|| format!("{} deleted.", self.stage), |a| a.message.clone()),
+            text,
             restore_flow: Some(Box::new(self)),
             ..Notice::default()
         }
@@ -9935,27 +9965,13 @@ impl Model {
             .then_some(StageNameHeld::Taken)
     }
 
-    /// A proposed addition can simply be taken back. For an existing
-    /// station, check the remaining flow and the yard's last occupancy.
-    pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
-        if line_flow_door(flow) == FlowDoor::Closed {
-            return Some("This flow can't be changed from footplate.".into());
-        }
-        if let Some(change) = self.flow_change(depot, flow) {
-            if change.now == ChangeNow::Filed {
-                return Some("A change to this flow is waiting for a decision. Delete again once it's decided.".into());
-            }
-            if build_flow_new(change).contains(&name) {
-                return None;
-            }
-        }
-        let stages = &flow.stages;
-        let Some(at) = stages.iter().position(|s| s.stage == name) else {
-            return Some("This flow can't be changed from footplate.".into());
-        };
-        let stage = &stages[at];
-        // Flows follows bead events while the line stays open. A store
-        // flow is shared across depots, a repository file is local to one.
+    /// How many open beads stand in `stage` of `flow`, in every depot the
+    /// flow is shared with. Flows follows bead events while the line stays
+    /// open; a store flow is shared across depots, a repository file is
+    /// local to one. Where Flows has no count for the line's own depot and
+    /// type, the line's read stands for it.
+    fn build_stage_beads(&self, depot: &str, flow: &LineFlow, stage: &LineStage) -> usize {
+        let name = stage.stage.as_str();
         let mut open = 0;
         let mut counted = false;
         for owner in self.depots() {
@@ -9975,6 +9991,177 @@ impl Model {
         if !counted {
             open += stage.open;
         }
+        open
+    }
+
+    /// Why the stage `from` of the store flow `flow` cannot be renamed
+    /// `typed` from Build, at the row, or `None` where it can. Held while the
+    /// flow has a change proposed or filed, while the name is blank, breaks
+    /// the yard's rule or is another stage's, while beads stand in the stage
+    /// (the yard would refuse the flow), while a yard default serves it
+    /// (other flows share it, so it cannot move with the rename) and while a
+    /// depot of the flow has another flow with a stage of that name (its own
+    /// routes for the stage are that flow's too). The same name is no rename:
+    /// `Some` of nothing, which the field draws as no reason.
+    pub fn build_rename_held(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        from: &str,
+        typed: &str,
+    ) -> Option<String> {
+        if line_flow_door(flow) == FlowDoor::Closed || flow.source != "store" {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if let Some(change) = self.flow_change(depot, flow) {
+            return Some(match change.now {
+                ChangeNow::Filed => "A change to this flow is waiting for a decision. Rename again once it's decided.".into(),
+                _ => "This flow has changes that aren't saved. Save or undo them first.".into(),
+            });
+        }
+        let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
+            return Some("This flow can't be changed from footplate.".into());
+        };
+        let to = typed.trim();
+        if to == from {
+            return Some(String::new());
+        }
+        // Build names a station as Add does: narrower than the yard's rule,
+        // so that no name makes a folder of its stage file.
+        let plain = to.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        match build_stage_held(to, &flow.stages) {
+            Some(StageNameHeld::Blank) => return Some(String::new()),
+            Some(StageNameHeld::Malformed) => {
+                return Some("A name has letters, digits and dashes only.".into());
+            }
+            None if !plain => return Some("A name has letters, digits and dashes only.".into()),
+            Some(StageNameHeld::Taken) => {
+                return Some(format!("{to} is already a station of this flow."));
+            }
+            None => {}
+        }
+        match self.build_stage_beads(depot, flow, stage) {
+            0 => {}
+            1 => return Some(format!("1 bead is still in {from}. Move it first.")),
+            n => return Some(format!("{n} beads are still in {from}. Move them first.")),
+        }
+        let Some(routes) = self.routes() else {
+            return Some("The routes are still being read.".into());
+        };
+        if let Some(route) = routes
+            .iter()
+            .find(|route| route.stage == from && route.is_default())
+        {
+            return Some(format!(
+                "A yard-wide route sends {from} to {}, and other flows share it. Rename it in the yard first.",
+                route.group
+            ));
+        }
+        self.build_shared_stage(flow, from)
+    }
+
+    /// Why the routes of the stage `stage` of the store flow `flow` are not
+    /// the flow's alone: a depot that follows it has another flow with a
+    /// stage of that name, whose beads the depot's own routes take too.
+    fn build_shared_stage(&self, flow: &LineFlow, stage: &str) -> Option<String> {
+        let followers = store_flow_depots(self.depots(), &flow.name);
+        for owner in self.depots() {
+            if !followers.contains(&owner.name.as_str()) {
+                continue;
+            }
+            if let Some(other) = owner.flows.iter().find(|other| {
+                !(other.source == "store" && other.name == flow.name)
+                    && other.stages.iter().any(|s| s.stage == stage)
+            }) {
+                return Some(format!(
+                    "{}'s {} flow has a {stage} station too, and shares its routes.",
+                    owner.name, other.name
+                ));
+            }
+        }
+        None
+    }
+
+    /// Why the stage `stage` of the store flow `flow` cannot be given to
+    /// another group from Build, or `None` where it can. Held
+    /// while the flow has a change proposed or filed, while the routes or
+    /// the groups are unread, while the routes are shared with another flow
+    /// where a flow sharing the station cannot be told apart from it
+    /// (`build_retype_steps`). A kind with no group yet is no hold: the
+    /// change can make one.
+    pub fn build_retype_held(&self, depot: &str, flow: &LineFlow, stage: &str) -> Option<String> {
+        if line_flow_door(flow) == FlowDoor::Closed || flow.source != "store" {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if let Some(change) = self.flow_change(depot, flow) {
+            return Some(match change.now {
+                ChangeNow::Filed => "A change to this flow is waiting for a decision. Change the type again once it's decided.".into(),
+                _ => "This flow has changes that aren't saved. Save or undo them first.".into(),
+            });
+        }
+        if !flow.stages.iter().any(|s| s.stage == stage) {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if self.routes().is_none() {
+            return Some("The routes are still being read.".into());
+        }
+        if self.groups().is_none() {
+            return Some("The groups are still being read.".into());
+        }
+        self.build_retype_steps(flow, stage).err()
+    }
+
+    /// What a type change of the stage `stage` of the store flow `flow`
+    /// writes, by `build_retype_plan` over every depot that follows it.
+    pub fn build_retype_steps(
+        &self,
+        flow: &LineFlow,
+        stage: &str,
+    ) -> Result<Vec<RetypeStep>, String> {
+        let at: Vec<RetypeAt> = self
+            .depots()
+            .iter()
+            .filter_map(|depot| {
+                let types: Vec<&str> = depot
+                    .flows
+                    .iter()
+                    .filter(|f| f.source == "store" && f.name == flow.name)
+                    .map(|f| f.flow_type.as_str())
+                    .collect();
+                let shared = depot.flows.iter().find(|other| {
+                    !(other.source == "store" && other.name == flow.name)
+                        && other.stages.iter().any(|s| s.stage == stage)
+                });
+                (!types.is_empty()).then(|| RetypeAt {
+                    depot: &depot.name,
+                    types,
+                    shared: shared.map(|f| f.name.as_str()),
+                })
+            })
+            .collect();
+        build_retype_plan(self.routes().unwrap_or_default(), &at, stage)
+    }
+
+    /// A proposed addition can simply be taken back. For an existing
+    /// station, check the remaining flow and the yard's last occupancy.
+    pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
+        if line_flow_door(flow) == FlowDoor::Closed {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if let Some(change) = self.flow_change(depot, flow) {
+            if change.now == ChangeNow::Filed {
+                return Some("A change to this flow is waiting for a decision. Delete again once it's decided.".into());
+            }
+            if build_flow_new(change).contains(&name) {
+                return None;
+            }
+        }
+        let stages = &flow.stages;
+        let Some(at) = stages.iter().position(|s| s.stage == name) else {
+            return Some("This flow can't be changed from footplate.".into());
+        };
+        let stage = &stages[at];
+        let open = self.build_stage_beads(depot, flow, stage);
         let finish = |s: &LineStage| {
             s.terminal
                 || (s.next.is_empty()
@@ -13910,6 +14097,226 @@ pub fn without_stage(flow: &LineFlow, from: &str) -> Option<Vec<LineStage>> {
     Some(stages)
 }
 
+/// The stages with the stage `from` named `to`, and every move, outcome
+/// and cap that led to `from` leading to `to`: the flow a rename writes.
+/// Its place, its own moves and whether it ends the flow stay as they were.
+pub fn renamed_stage(stages: &[LineStage], from: &str, to: &str) -> Vec<LineStage> {
+    let mut stages = stages.to_vec();
+    for stage in &mut stages {
+        if stage.stage == from {
+            stage.stage = to.to_string();
+        }
+        redirect_moves(stage, from, to);
+    }
+    stages
+}
+
+/// What Discuss names of a stage, so that the yardmaster's answer is about
+/// the one file: the depot, the flow and the stage, the stage file's path
+/// (or that it has none), who works the stage, and the lines the person
+/// selected in the file, quoted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Discussed<'a> {
+    pub depot: &'a str,
+    pub flow: &'a str,
+    pub stage: &'a str,
+    pub path: Option<&'a str>,
+    pub works: &'a str,
+    pub quote: Option<&'a str>,
+}
+
+/// The opening of a mail to the yardmaster about a stage's file, which
+/// Build's Discuss puts in the yardmaster's line: one line naming what is
+/// discussed, then the selected lines quoted where there are any. The
+/// mail's `on` line names the depot, flow and stage too.
+pub fn build_discuss_words(about: &Discussed) -> String {
+    let file = match about.path {
+        Some(path) => format!("stage file {}", build_path_words(path, 3)),
+        None => "no stage file yet".to_string(),
+    };
+    let works = match about.works.is_empty() {
+        true => String::new(),
+        false => format!(", worked by {}", about.works),
+    };
+    let mut words = format!(
+        "About {} in {} (flow {}, {file}{works}):",
+        about.stage, about.depot, about.flow
+    );
+    let quote = about.quote.map(str::trim).filter(|quote| !quote.is_empty());
+    match quote {
+        Some(quote) => {
+            for line in quote.lines() {
+                words.push_str(format!("\n> {line}").trim_end());
+            }
+            words.push_str("\n\n");
+        }
+        None => words.push(' '),
+    }
+    words
+}
+
+/// The yardmaster's line with `words` put in it: in place of nothing, after
+/// what was typed, or left as it is where they stand in it already.
+pub fn build_discuss_line(typed: &str, words: &str) -> String {
+    let typed = typed.trim_end();
+    if typed.is_empty() {
+        words.to_string()
+    } else if typed.contains(words.trim_end()) {
+        typed.to_string()
+    } else {
+        format!("{typed}\n{words}")
+    }
+}
+
+/// What Build calls the groups of the runner `runner`, as its type tiles
+/// name them.
+pub fn runner_words(runner: &str) -> &'static str {
+    match runner {
+        "herdr" => "agents",
+        "exec" => "command",
+        "manual" => "people",
+        _ => "other",
+    }
+}
+
+/// The yard's groups of the runner `runner`, by name: those a stage of that
+/// type can be given to.
+pub fn build_type_groups<'a>(groups: &'a [api::Group], runner: &str) -> Vec<&'a api::Group> {
+    let mut of: Vec<&api::Group> = groups.iter().filter(|g| g.runner == runner).collect();
+    of.sort_by(|a, b| a.name.cmp(&b.name));
+    of
+}
+
+/// One write of a type change: a depot's own route for the stage, set to
+/// the new group, or a route added for a depot, for its beads of one type
+/// where the stage is shared (with the originator of the route that served
+/// them, so the new route takes the same beads), else for all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RetypeStep {
+    Set(Box<api::Route>),
+    Add {
+        depot: String,
+        bead_type: Option<String>,
+        originator: Option<String>,
+    },
+}
+
+/// A depot that follows the flow a type change is made on: the bead types
+/// it points at the flow, and the other flow of its with a station of the
+/// same name, where it has one, whose beads its own untyped routes take too.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RetypeAt<'a> {
+    pub depot: &'a str,
+    pub types: Vec<&'a str>,
+    pub shared: Option<&'a str>,
+}
+
+/// What a type change writes for the stage `stage`. In a depot that shares
+/// no station of that name with another flow, each of its own routes for
+/// the stage is set to the new group, and a depot with none gets one, which
+/// then stands before a yard default (that other flows share, so it is never
+/// changed here). Where another flow has the station too, the change is
+/// held to the flow's bead types: a route of the depot for that type is set,
+/// else one is added with `--type`, which stands before an untyped route;
+/// a flow whose beads have no type cannot be told apart, and is refused.
+pub fn build_retype_plan(
+    routes: &[api::Route],
+    at: &[RetypeAt],
+    stage: &str,
+) -> Result<Vec<RetypeStep>, String> {
+    let untyped = |r: &&api::Route| r.bead_type.as_deref().is_none_or(str::is_empty);
+    let mut steps = Vec::new();
+    for at in at {
+        let own: Vec<&api::Route> = routes
+            .iter()
+            .filter(|r| r.stage == stage && r.depot.as_deref() == Some(at.depot))
+            .collect();
+        let Some(other) = at.shared else {
+            match own.is_empty() {
+                true => steps.push(RetypeStep::Add {
+                    depot: at.depot.to_string(),
+                    bead_type: None,
+                    originator: None,
+                }),
+                false => steps.extend(
+                    own.into_iter()
+                        .map(|route| RetypeStep::Set(Box::new(route.clone()))),
+                ),
+            }
+            continue;
+        };
+        for ty in &at.types {
+            if ty.is_empty() {
+                return Err(format!(
+                    "{}'s {other} flow has a {stage} station too, and this flow's beads have no type to tell them apart.",
+                    at.depot
+                ));
+            }
+            let typed: Vec<&api::Route> = own
+                .iter()
+                .copied()
+                .filter(|r| r.bead_type.as_deref() == Some(*ty))
+                .collect();
+            if !typed.is_empty() {
+                steps.extend(
+                    typed
+                        .into_iter()
+                        .map(|r| RetypeStep::Set(Box::new(r.clone()))),
+                );
+                continue;
+            }
+            let serving = own.iter().copied().find(untyped).or_else(|| {
+                routes
+                    .iter()
+                    .filter(|r| r.stage == stage && r.is_default())
+                    .find(untyped)
+            });
+            steps.push(RetypeStep::Add {
+                depot: at.depot.to_string(),
+                bead_type: Some(ty.to_string()),
+                originator: serving.and_then(|r| r.originator.clone()),
+            });
+        }
+    }
+    Ok(steps)
+}
+
+/// The depots whose beads follow the store flow `flow`: each depot that
+/// points one of its types at it.
+pub fn store_flow_depots<'a>(depots: &'a [FlowDepot], flow: &str) -> Vec<&'a str> {
+    depots
+        .iter()
+        .filter(|depot| {
+            depot
+                .flows
+                .iter()
+                .any(|f| f.source == "store" && f.name == flow)
+        })
+        .map(|depot| depot.name.as_str())
+        .collect()
+}
+
+/// The routes a rename of the stage `stage` moves to the new name: each
+/// depot's own route for the stage in one of `depots`, the depots that
+/// follow the flow. A yard default is the stage's in every flow, so it does
+/// not move (`Model::build_rename_held` holds a rename it serves).
+pub fn build_rename_routes<'a>(
+    routes: &'a [api::Route],
+    depots: &[&str],
+    stage: &str,
+) -> Vec<&'a api::Route> {
+    routes
+        .iter()
+        .filter(|route| {
+            route.stage == stage
+                && route
+                    .depot
+                    .as_deref()
+                    .is_some_and(|depot| depots.contains(&depot))
+        })
+        .collect()
+}
+
 fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
     let redirect = |target: &mut String| {
         if target == from {
@@ -14076,7 +14483,6 @@ pub fn build_flow_new(change: &Change) -> Vec<&str> {
 /// Why a new stage's name is held, where the yard would refuse it or the
 /// flow has a stage of it already.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg(any(test, debug_assertions))]
 pub enum StageNameHeld {
     Blank,
     /// The yard's rule for a stage's name is not kept.
@@ -14094,7 +14500,6 @@ pub const STAGE_NAME_RULE: &str =
 /// Why the name `typed` is held, or `None` where the flow may have a stage
 /// of it: held while blank, where it breaks the yard's rule (so that the
 /// yard would refuse the card) and where a stage of `stages` has it.
-#[cfg(any(test, debug_assertions))]
 pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
     let name = typed.trim();
     let mut chars = name.chars();
@@ -27497,6 +27902,242 @@ mod tests {
         assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
         assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
         assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
+    }
+
+    /// A rename writes the flow with the stage and every move to it renamed,
+    /// moves the routes of the depots that follow the flow, and is held at
+    /// the row for what the yard would refuse or what would break another
+    /// flow; Discuss's words go in the yardmaster's line once.
+    #[test]
+    fn a_station_is_renamed_with_its_moves_and_routes() {
+        let mut stages = stages_of(&[
+            "backlog -> check",
+            "check -> review on pass | merged on retry",
+            "review -> check on changes | merged on done",
+            "merged",
+        ]);
+        stages[1].outcomes[1].max = Some(2);
+        stages[1].outcomes[1].then_stage = "review".into();
+        let renamed = renamed_stage(&stages, "review", "look");
+        assert_eq!(line_flow_names(&renamed), "backlog\ncheck\nlook\nmerged");
+        assert_eq!(renamed[1].next, ["look", "merged"]);
+        assert_eq!(renamed[1].outcomes[0].to, "look");
+        assert_eq!(renamed[1].outcomes[1].then_stage, "look");
+        assert_eq!(renamed[2].next, ["check", "merged"]);
+        assert_eq!(renamed[2].outcomes, stages[2].outcomes);
+
+        let follows = |name: &str, flows: &[(&str, &str, &[&str])]| FlowDepot {
+            name: name.into(),
+            flows: flows
+                .iter()
+                .map(|(flow, source, names)| Flow {
+                    name: (*flow).into(),
+                    source: (*source).into(),
+                    stages: names
+                        .iter()
+                        .map(|stage| api::FlowStage {
+                            stage: (*stage).into(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let all: &[&str] = &["backlog", "check", "review", "merged"];
+        let depots = vec![
+            follows("yardr", &[("default", "store", all)]),
+            follows("notes", &[("default", "store", all)]),
+            follows("docs", &[("other", "store", &["review"])]),
+        ];
+        assert_eq!(store_flow_depots(&depots, "default"), ["yardr", "notes"]);
+        let route = |id: &str, depot: Option<&str>| api::Route {
+            id: id.into(),
+            stage: "review".into(),
+            depot: depot.map(str::to_owned),
+            group: "reviewers".into(),
+            ..Default::default()
+        };
+        let routes = vec![
+            route("a", Some("yardr")),
+            route("b", Some("docs")),
+            route("c", Some("notes")),
+            api::Route {
+                stage: "check".into(),
+                ..route("d", Some("yardr"))
+            },
+        ];
+        let moved: Vec<&str> = build_rename_routes(&routes, &["yardr", "notes"], "review")
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(moved, ["a", "c"]);
+
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        state.flows.depots = depots;
+        let (mut m, _) = Model::new(state, Mode::Timetable, None);
+        let flow = LineFlow {
+            name: "default".into(),
+            source: "store".into(),
+            stages: stages.clone(),
+            ..Default::default()
+        };
+        let held = |m: &Model, typed: &str| m.build_rename_held("yardr", &flow, "review", typed);
+        assert_eq!(
+            held(&m, "look").as_deref(),
+            Some("The routes are still being read.")
+        );
+        m.routes.rows = Some(routes.clone());
+        for (typed, why) in [
+            ("review", ""),
+            ("", ""),
+            ("check", "check is already a station of this flow."),
+            ("look again", "A name has letters, digits and dashes only."),
+            ("look.again", "A name has letters, digits and dashes only."),
+        ] {
+            assert_eq!(held(&m, typed).as_deref(), Some(why), "{typed:?}");
+        }
+        assert_eq!(held(&m, " look "), None);
+        m.flows.depots[1].flows[0].stages[2].beads = vec![Default::default(); 2];
+        assert_eq!(
+            held(&m, "look").as_deref(),
+            Some("2 beads are still in review. Move them first.")
+        );
+        m.flows.depots[1].flows[0].stages[2].beads.clear();
+        m.routes.rows = Some(vec![route("e", None)]);
+        assert_eq!(
+            held(&m, "look").as_deref(),
+            Some(
+                "A yard-wide route sends review to reviewers, and other flows share it. Rename it in the yard first."
+            )
+        );
+        m.routes.rows = Some(routes);
+        m.flows.depots[1]
+            .flows
+            .push(follows("x", &[("repo", "repo@abc", &["review"])]).flows[0].clone());
+        assert_eq!(
+            held(&m, "look").as_deref(),
+            Some("notes's repo flow has a review station too, and shares its routes.")
+        );
+        let repo = LineFlow {
+            source: "repo@abc".into(),
+            ..flow.clone()
+        };
+        assert_eq!(
+            m.build_rename_held("yardr", &repo, "review", "look")
+                .as_deref(),
+            Some("This flow can't be changed from footplate.")
+        );
+
+        // A type change sets each depot's own route and adds one where a
+        // depot has none; where another flow has the station too, it is held
+        // to the flow's bead type.
+        let at = |depot, types: &[&'static str], shared| RetypeAt {
+            depot,
+            types: types.to_vec(),
+            shared,
+        };
+        let add = |depot: &str, ty: Option<&str>, originator: Option<&str>| RetypeStep::Add {
+            depot: depot.into(),
+            bead_type: ty.map(Into::into),
+            originator: originator.map(Into::into),
+        };
+        let mut rows = m.routes().unwrap().to_vec();
+        assert_eq!(
+            build_retype_plan(
+                &rows,
+                &[
+                    at("yardr", &["task"], None),
+                    at("notes", &["task"], None),
+                    at("jbb", &["task"], None)
+                ],
+                "review"
+            ),
+            Ok(vec![
+                RetypeStep::Set(Box::new(route("a", Some("yardr")))),
+                RetypeStep::Set(Box::new(route("c", Some("notes")))),
+                add("jbb", None, None),
+            ])
+        );
+        rows[0].originator = Some("any".into());
+        let mut pr = route("p", Some("notes"));
+        pr.bead_type = Some("pr".into());
+        rows.push(pr.clone());
+        assert_eq!(
+            build_retype_plan(
+                &rows,
+                &[
+                    at("yardr", &["task"], Some("repo")),
+                    at("notes", &["pr"], Some("repo"))
+                ],
+                "review"
+            ),
+            Ok(vec![
+                add("yardr", Some("task"), Some("any")),
+                RetypeStep::Set(Box::new(pr)),
+            ])
+        );
+        assert_eq!(
+            build_retype_plan(&rows, &[at("yardr", &[""], Some("repo"))], "review"),
+            Err("yardr's repo flow has a review station too, and this flow's beads have no type to tell them apart.".into())
+        );
+        m.flows.depots[1].flows.pop();
+        let group = |name: &str, runner: &str| api::Group {
+            name: name.into(),
+            runner: runner.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            m.build_retype_held("yardr", &flow, "review").as_deref(),
+            Some("The groups are still being read.")
+        );
+        m.groups.rows = Some(vec![
+            group("z", "exec"),
+            group("bots", "herdr"),
+            group("a", "exec"),
+        ]);
+        let names: Vec<&str> = build_type_groups(m.groups().unwrap(), "exec")
+            .iter()
+            .map(|g| g.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "z"]);
+        assert_eq!(m.build_retype_held("yardr", &flow, "review"), None);
+
+        let about = Discussed {
+            depot: "yardr",
+            flow: "default",
+            stage: "review",
+            path: Some("/home/jo/.yardr/flows/default/review.md"),
+            works: "reviewers",
+            quote: None,
+        };
+        let words = build_discuss_words(&about);
+        assert_eq!(
+            words,
+            "About review in yardr (flow default, stage file flows/default/review.md, worked by reviewers): "
+        );
+        assert_eq!(
+            build_discuss_words(&Discussed {
+                stage: "lint",
+                path: None,
+                works: "",
+                ..about.clone()
+            }),
+            "About lint in yardr (flow default, no stage file yet): "
+        );
+        assert_eq!(
+            build_discuss_words(&Discussed {
+                quote: Some("  - the goal is met;\n\n- the tests ran.\n"),
+                ..about.clone()
+            }),
+            "About review in yardr (flow default, stage file flows/default/review.md, worked by reviewers):\n> - the goal is met;\n>\n> - the tests ran.\n\n"
+        );
+        assert_eq!(build_discuss_line("", &words), words);
+        assert_eq!(build_discuss_line("Hi. ", &words), format!("Hi.\n{words}"));
+        let once = build_discuss_line("Hi.", &words);
+        assert_eq!(build_discuss_line(&once, &words), once.trim_end());
     }
 
     /// Telemetry is listed only for the operator on a yard that serves

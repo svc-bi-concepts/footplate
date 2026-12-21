@@ -78,6 +78,10 @@ pub(crate) struct BuildCmd {
 
 mod add;
 pub(crate) use add::BuildPlus;
+mod rename;
+pub(crate) use rename::BuildRename;
+mod retype;
+pub(crate) use retype::BuildRetype;
 
 /// A glyph's size in a disc, as the kit draws it.
 const GLYPH: f32 = 18.;
@@ -112,6 +116,8 @@ impl Footplate {
             self.build_whole.clear();
             self.build_cmd = None;
             self.build_plus = None;
+            self.build_rename = None;
+            self.build_retype = None;
             self.build_delete = None;
             self.build_cards = None;
         }
@@ -130,6 +136,8 @@ impl Footplate {
         // The command editor is of the stage that was picked: what is typed
         // in it goes with the pick, as Cancel drops it.
         self.build_cmd = None;
+        self.build_rename = None;
+        self.build_retype = None;
         cx.notify();
     }
 
@@ -147,6 +155,7 @@ impl Footplate {
             return;
         }
         self.sync_add(window, cx);
+        self.sync_retype(window, cx);
         let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
             model.building().then(|| {
                 let depot = match model.selected() {
@@ -206,6 +215,13 @@ impl Footplate {
             .is_some_and(|edit| focused(&edit.field))
             || self.build_plus.as_ref().is_some_and(|edit| {
                 focused(&edit.field) || focused(&edit.group) || edit.list_open(cx)
+            })
+            || self
+                .build_rename
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
+            || self.build_retype.as_ref().is_some_and(|edit| {
+                focused(&edit.name) || focused(&edit.cmd) || edit.lists_open(cx)
             })
     }
 
@@ -388,11 +404,22 @@ impl Footplate {
         cx.notify();
         let session = self.session;
         let added = edit.added.clone();
+        let renamed = edit.renamed.clone();
+        let retyped = edit.retyped.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    yardr.set_flow(&name, &text)?;
+                    // A type change wrote routes alone, and its Undo puts
+                    // them back with no flow written.
+                    match &retyped {
+                        Some(retyped) if undo => retype::unretype(&yardr, retyped)?,
+                        Some(_) => {}
+                        None => yardr.set_flow(&name, &text)?,
+                    }
+                    if undo && let Some(renamed) = &renamed {
+                        rename::unrename(&yardr, renamed)?;
+                    }
                     if undo && let Some(added) = added {
                         for id in added.route_ids {
                             yardr.remove_route(&id).map_err(|e| {
@@ -406,6 +433,18 @@ impl Footplate {
             this.update(cx, |this, cx| {
                 if this.session == session {
                     this.line_filing = false;
+                    // Undo of a rename takes the panel back to the old name.
+                    if result.is_ok()
+                        && undo
+                        && let Some(renamed) = &edit.renamed
+                        && let Some(pick) = this.build_pick.as_mut().filter(|pick| {
+                            pick.depot == edit.depot
+                                && pick.flow == edit.flow
+                                && pick.stage == edit.stage
+                        })
+                    {
+                        pick.stage = renamed.from.clone();
+                    }
                     if result.is_ok()
                         && !undo
                         && this.build_pick.as_ref().is_some_and(|pick| {
@@ -423,12 +462,17 @@ impl Footplate {
                 match result {
                     Ok(()) => this.change_in(session, cx, |m| {
                         let mut effects = m.reread_line(&edit.depot);
-                        if edit.added.is_some() {
+                        if edit.added.is_some() || edit.renamed.is_some() || edit.retyped.is_some()
+                        {
                             effects.extend(m.reread_groups());
                         }
                         m.notice = if undo {
                             model::Notice::done(if edit.added.is_some() {
                                 format!("{} removed.", edit.stage)
+                            } else if let Some(renamed) = &edit.renamed {
+                                format!("{} is {} again.", edit.stage, renamed.from)
+                            } else if let Some(retyped) = &edit.retyped {
+                                format!("{} is worked by {} again.", edit.stage, retyped.was)
                             } else {
                                 format!("{} restored", edit.stage)
                             })
@@ -1192,6 +1236,8 @@ impl Footplate {
                 model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
             let edit = model::FlowRestore {
                 added: None,
+                renamed: None,
+                retyped: None,
                 depot: pick.depot.clone(),
                 flow: pick.flow.clone(),
                 stage: pick.stage.clone(),
@@ -1551,80 +1597,98 @@ impl Footplate {
                 .child(words)
         };
 
-        let name = div()
-            .w(px(BUILD_NAME_WIDE))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label("Name"))
-            .child(
+        let name = self.build_name_column(depot, flow, stage, palette, cx);
+        let pick = BuildPick {
+            depot: depot.to_string(),
+            flow: flow.name.clone(),
+            flow_type: flow.flow_type.clone(),
+            stage: stage.stage.clone(),
+        };
+        let retypable = self.retypable(&pick);
+        let choosing = self
+            .build_retype
+            .as_ref()
+            .filter(|open| open.pick == pick)
+            .map(|open| open.runner.clone());
+        let tiles: Vec<_> = TYPES
+            .iter()
+            .map(|(key, words, runner)| {
+                let on = who == *key;
+                let chosen = choosing.as_deref() == Some(*runner);
+                let tint = match on {
+                    true => palette.text_accent,
+                    false => palette.faint,
+                };
+                let glyph: AnyElement = match *key {
+                    "agents" => bot_glyph(GLYPH, tint).into_any_element(),
+                    "script" => terminal_glyph_at(GLYPH, tint).into_any_element(),
+                    _ => person_glyph(GLYPH, tint).into_any_element(),
+                };
+                let mut runner_words = div()
+                    .text_size(rems(TYPE_CODE))
+                    .text_color(palette.faint)
+                    .child(*runner);
+                if let Some(mono) = &mono {
+                    runner_words = runner_words.font_family(mono.clone());
+                }
+                let at = format!("build type {runner} {}", if on { "on" } else { "off" });
+                // 96 across where the panel has the room, and as much as it has
+                // down to 64 where it has not: three stand in a row of the
+                // floor's 258.
+                let press = retypable.then(|| {
+                    let (pick, runner) = (pick.clone(), runner.to_string());
+                    cx.listener(move |this, _, window, cx| {
+                        this.build_start_retype(pick.clone(), &runner, on, window, cx)
+                    })
+                });
                 div()
-                    .debug_selector(|| "build panel name".to_string())
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .pt(px(2.))
-                    .pb(px(6.))
-                    .border_b_1()
-                    .border_color(palette.strong)
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(stage.stage.clone()),
-            );
-        let tiles = TYPES.iter().map(|(key, words, runner)| {
-            let on = who == *key;
-            let tint = match on {
-                true => palette.text_accent,
-                false => palette.faint,
-            };
-            let glyph: AnyElement = match *key {
-                "agents" => bot_glyph(GLYPH, tint).into_any_element(),
-                "script" => terminal_glyph_at(GLYPH, tint).into_any_element(),
-                _ => person_glyph(GLYPH, tint).into_any_element(),
-            };
-            let mut runner_words = div()
-                .text_size(rems(TYPE_CODE))
-                .text_color(palette.faint)
-                .child(*runner);
-            if let Some(mono) = &mono {
-                runner_words = runner_words.font_family(mono.clone());
-            }
-            let at = format!("build type {runner} {}", if on { "on" } else { "off" });
-            // 96 across where the panel has the room, and as much as it has
-            // down to 64 where it has not: three stand in a row of the
-            // floor's 258.
-            div()
-                .debug_selector(move || at.clone())
-                .w(px(BUILD_TILE_WIDE))
-                .min_w(px(BUILD_TILE_LEAST))
-                .min_h(px(BUILD_TILE_HIGH))
-                .rounded_md()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(2.))
-                .when(on, |el| {
-                    el.border_2()
-                        .border_color(palette.accent)
-                        .bg(palette.picked())
-                })
-                .when(!on, |el| {
-                    el.border_1()
-                        .border_color(palette.strong)
-                        .bg(palette.raised)
-                })
-                .child(glyph)
-                .child(
-                    div()
-                        .text_size(rems(TYPE_BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text)
-                        .child(*words),
-                )
-                .child(runner_words)
-        });
+                    .id(SharedString::from(at.clone()))
+                    .debug_selector(move || at.clone())
+                    .w(px(BUILD_TILE_WIDE))
+                    .min_w(px(BUILD_TILE_LEAST))
+                    .min_h(px(BUILD_TILE_HIGH))
+                    .rounded_md()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(2.))
+                    .when(on, |el| {
+                        el.border_2()
+                            .border_color(palette.accent)
+                            .bg(palette.picked())
+                    })
+                    .when(!on && !chosen, |el| {
+                        el.border_1()
+                            .border_color(palette.strong)
+                            .bg(palette.raised)
+                    })
+                    // The kind a change is open for stands dashed in the accent,
+                    // as a proposed station does, until Change writes it.
+                    .when(chosen, |el| {
+                        el.border_2()
+                            .border_dashed()
+                            .border_color(palette.accent)
+                            .bg(palette.raised)
+                    })
+                    .when_some(press, |el, press| {
+                        el.cursor_pointer()
+                            .when(!on, |el| el.hover(|el| el.bg(palette.picked())))
+                            .active(|el| el.mt(px(1.)))
+                            .on_click(press)
+                    })
+                    .child(glyph)
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .child(*words),
+                    )
+                    .child(runner_words)
+            })
+            .collect();
+        let retype_row = self.build_retype_row(&pick, palette, cx);
         // The head is set in the panel's width: the name, the tiles and who
         // works the stage in a row where there is the room, else the name and
         // the tiles over who works it, else each on its own. Every part has
@@ -1646,7 +1710,8 @@ impl Footplate {
             .flex_col()
             .gap(px(6.))
             .child(label("Type"))
-            .child(div().flex().flex_row().gap(px(8.)).children(tiles));
+            .child(div().flex().flex_row().gap(px(8.)).children(tiles))
+            .children(retype_row);
         let who_col = div()
             .w(px(who_wide))
             .flex_none()
@@ -1855,7 +1920,22 @@ impl Footplate {
         let at = StageAt::of(depot, flow, &stage.stage);
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
-        let control = source.editable().then(|| {
+        let discuss = self.model.as_ref().is_some_and(Model::beside).then(|| {
+            let pick = BuildPick {
+                depot: depot.to_string(),
+                flow: flow.name.clone(),
+                flow_type: flow.flow_type.clone(),
+                stage: stage.stage.clone(),
+            };
+            Button::new("build read stagefile discuss")
+                .ghost()
+                .label("Discuss")
+                .debug_selector(|| "build read stagefile discuss".to_string())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.build_discuss_stage(&pick, window, cx)
+                }))
+        });
+        let edit = source.editable().then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
             let words = match file {
                 Some(_) => "Edit",
@@ -1877,6 +1957,15 @@ impl Footplate {
                         this.decision.set_offset(gpui::point(px(0.), px(0.)));
                     }
                 }))
+        });
+        let control = (discuss.is_some() || edit.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .children(discuss)
+                .children(edit)
                 .into_any_element()
         });
         let mut read = self.build_read(

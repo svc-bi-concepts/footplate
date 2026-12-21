@@ -1233,6 +1233,49 @@ The stage file, route and group stay in place. If yardr refuses, for
 example because a bead entered the station, the toast gives its reason.
 Existing stations on repository flows or remote yards have no ×.
 
+On the same store flows, **Rename** beside the picked station's name
+opens a field over it. Enter or the field's Rename writes at once, as
+you: the flow with the station and every move to it renamed, its stage
+file copied under the new name, then each depot's own route for the
+station restated for it (`route add` with all its filters and chain,
+then `route rm`). Under the field it says why a name can't be used: a
+name another station has, one with more than letters, digits and
+dashes, beads still in the station, a yard-wide route that serves it
+(other flows share that route), or a depot of the flow whose other flow
+has a station of that name. Esc or Cancel leaves the name alone. The
+panel follows the new name, and **Undo** in the toast writes the flow
+back and moves the routes back. The old stage file stays unused after a
+rename, as the copy does after Undo. Where a step fails after the flow
+was written, the toast says which steps were done.
+
+On the same store flows the three **Type** tiles take a press. A press
+on another type lists the yard's groups of that kind (agents, a command,
+people) under the tiles, and the tile stands dashed. **Change** gives
+the station to the group chosen, at once, as you: a station's type is
+its group's, so no flow is written. Each depot of the flow that has its
+own route for the station has it set to the group (`route set`, with
+the groups after the first dropped), and a depot with none gets one
+(`route add`), which stands before a yard default. Under the list it
+says why a change can't be made. Where a depot of the flow has another
+flow with a station of the same name, the change is kept to this flow's
+beads in that depot: its route for this flow's bead type is set, or one
+is added with `--type` (and the originator of the route that served
+them), which stands before the shared route, so the other flow's station
+keeps its group. Only a flow whose beads have no type can't be told
+apart, and the change is refused there. The list opens with the press and ends in **New
+group…**, which asks for the group's name and what a group of that kind
+needs: the AI group it works like (its kind, model and prompt are
+copied), the people in it, or its command. Change then makes the group
+first (`group add`), and Undo leaves it in the yard, as Add does. Esc, Cancel or a press on
+the station's own type leaves it as it is. **Undo** in the toast sets
+the routes back and removes the ones added.
+
+**Discuss** beside the stage file's Edit, where the yardmaster's
+conversation stands beside Build, puts a line in its composer that names
+the station, its depot and flow, the stage file's path and who works it,
+and quotes the lines you selected in the file. The focus goes to the
+line, and what you send carries the Build line of the station picked.
+
 For proposed command changes, **Save** opens a review of each card,
 with the command, its weight and a diff. Close or Esc returns to Build.
 **Mail the yardmaster** sends the requests together. A one-word command

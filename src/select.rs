@@ -92,6 +92,12 @@ impl Selection {
         Some(&at.text[at.range.clone()])
     }
 
+    /// The selected text where it is in the text `key`.
+    pub fn text_in(&self, key: u64) -> Option<&str> {
+        self.at.as_ref().filter(|at| at.key == key)?;
+        self.text()
+    }
+
     /// Nothing is selected any more.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.at.take().is_some() {

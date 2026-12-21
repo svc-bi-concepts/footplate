@@ -1506,7 +1506,7 @@ pub struct GroupConfig {
 /// of a stage, and what a bead must be for the route to take it. A route with
 /// no depot is a yard default, which serves every depot that has none of its
 /// own with the same filters. Asked as `Groups` is.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Route {
     pub id: String,
     /// The stage whose beads the route takes.
@@ -1559,7 +1559,7 @@ pub struct Route {
 /// `used_up`, `unknown`, `waits`), kept as a string so that a state a later
 /// yard adds is read too, why where the yard says, and when the window that
 /// holds it resets (RFC 3339) where the provider said.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct LinkNow {
     #[serde(default, deserialize_with = "or_default")]
     pub group: String,
@@ -1572,7 +1572,7 @@ pub struct LinkNow {
 }
 
 /// One group of a route's chain after the first, under its condition.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RouteLink {
     /// The group, or [`WAIT`], which ends the chain.
     pub name: String,

@@ -1082,6 +1082,8 @@ impl Footplate {
         // left.
         self.build_cmd = None;
         self.build_plus = None;
+        self.build_rename = None;
+        self.build_retype = None;
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
@@ -5068,6 +5070,12 @@ impl Footplate {
         }
         if self.build_delete.is_some() {
             return self.cancel_build_delete(cx);
+        }
+        if self.build_rename.is_some() && !self.sheet_open() {
+            return self.build_cancel_rename(window, cx);
+        }
+        if self.build_retype.is_some() && !self.sheet_open() {
+            return self.build_cancel_retype(cx);
         }
         // The Teammates pane's Invite form shuts first, filing nothing.
         if self.invite.is_some() {
