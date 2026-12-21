@@ -491,6 +491,16 @@ The window, its state and the yard:
     `key` (building a `KeyBinding` whose keys may say `secondary`, re-exported
     by `src/window.rs` for `src/main.rs`), and the tables the cheatsheet names
     for each view.
+  - `src/window/usage.rs`: the flow head's usage chip
+    (`Footplate::usage_chip`, in `arrivals.rs`'s `flow_list_head` before
+    the views), from the `ProviderStatus` the Providers page reads, so the
+    operator's window alone has it: it names the window used furthest
+    (`usage_peak`), and a press floats `usage_panel` from it by
+    `agents.rs`'s `kit_hang` (`Footplate::usage_open`; Esc or a press
+    outside shuts it): each provider's plan and windows (`usage_rows`,
+    drawn by `providers.rs`'s `window_line`) and a link to the Providers
+    page. The rows and the chip's words are plain functions, tested with
+    no screen.
   - `src/window/views.rs` adds enabled Lines views to the rail and its
     bracket keys. `src/window/plugin_settings.rs` handles Settings → Plugins
     and refreshes the rail after a change. `src/window/line_view.rs` shares

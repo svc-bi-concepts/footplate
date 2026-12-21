@@ -2262,6 +2262,8 @@ impl Footplate {
                         }),
                 )
             })
+            // How far the providers are used, before the views.
+            .children(self.usage_chip(model, palette, cx))
             .child(div().flex_none().child(
                 ButtonGroup::new("flow view").outline().small().children(
                     FlowView::ALL.into_iter().map(|to| {

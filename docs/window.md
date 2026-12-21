@@ -1025,6 +1025,14 @@ count and lamp say it came. The fold stays while another yard is open and
 when this one is opened again, and is not written to disk, so it goes with
 the window. The Board and Build have no fold.
 
+Where you're the yard's operator, the head also says how far the LLM
+providers are used, before the three views: the window used furthest,
+as `Claude 5h 62%`, or `used up`. Press it for each provider's plan and
+windows, as the [Yard](#yard) view's Providers page draws them (a bar,
+the pace tick, the percent, and the reset under the pointer), with when
+the yard last told of them. **Providers →** opens that page. Esc or a
+press outside shuts the panel.
+
 Build draws the depot's line as one track of round stages, read
 through `Line` as the context drawer reads it ([A depot's line](#a-depots-line)),
 for the operator's window alone. It asks for the line of the depot the flow stands in when Build

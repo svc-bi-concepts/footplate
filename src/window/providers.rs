@@ -1044,7 +1044,7 @@ const LIMITS: &str = "Limits";
 /// the yard would have it by now, and the percent after it; the reset is
 /// under the pointer ([`window_tip`]). The bar is never coloured, used up or
 /// over its pace: the band's lamp says so.
-fn window_line(
+pub(crate) fn window_line(
     shown: &WindowRow,
     selector: String,
     mono: Option<&SharedString>,

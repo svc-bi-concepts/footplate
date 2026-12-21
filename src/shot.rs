@@ -3007,6 +3007,12 @@ fn populate(yard: &Yard, state: &str) {
             // the first two). The three entries' own shots
             // read the yard's groups and routes as well, and the fresh yard
             // has none of either.
+            // Build's agent shot has the providers' usage too, so that
+            // the flow head's usage chip and its panel stand in it.
+            if state == "build-agent" {
+                yard.answer("Providers", &providers_ledger_shot());
+                yard.answer("ProviderStatus", &provider_status_ledger_shot());
+            }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
                 yard.answer("ProviderStatus", &provider_status_ledger_shot());

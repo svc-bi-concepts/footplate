@@ -57,6 +57,7 @@ mod shellcards;
 mod stagefile;
 mod state;
 mod ui;
+mod usage;
 mod views;
 mod waiting;
 mod words;
@@ -571,6 +572,8 @@ pub struct Footplate {
     /// The renaming of the picked stage, while its name's field stands.
     build_rename: Option<build::BuildRename>,
     build_worker: Option<build::WorkerEdit>,
+    /// Whether the flow head's usage panel floats from its chip.
+    usage_open: bool,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1457,6 +1460,7 @@ impl Footplate {
             build_plus: None,
             build_rename: None,
             build_worker: None,
+            usage_open: false,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -31556,6 +31560,52 @@ yardr.dev
     /// yardmaster's line beside Build.
     // The stand-in yardr is a shell script.
     #[cfg(unix)]
+    /// The flow head says how far the providers are used: the chip names
+    /// the window used furthest, a press floats each provider's windows
+    /// from it, Esc shuts the panel, and its link opens the Providers page.
+    #[gpui::test]
+    fn the_flow_head_floats_the_providers_usage(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer("Providers", &steps_answer(json!({})));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(62)]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            ),
+        );
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        wait(cx, "the chip", |cx| drawn(cx, "usage chip"));
+        assert!(!drawn(cx, "usage panel"));
+        click_on(cx, "usage chip");
+        wait(cx, "the panel", |cx| {
+            drawn(cx, "usage panel") && drawn(cx, "usage window 0 0 bar")
+        });
+        assert!(drawn(cx, "usage provider 0") && drawn(cx, "usage window 0 1"));
+        // It floats: the track under it stays where it stood.
+        assert!(drawn(cx, "build stage new"));
+        cx.simulate_keystrokes("escape");
+        wait(cx, "shut", |cx| !drawn(cx, "usage panel"));
+        click_on(cx, "usage chip");
+        wait(cx, "the panel again", |cx| drawn(cx, "usage providers"));
+        click_on(cx, "usage providers");
+        wait(cx, "the providers page", |cx| drawn(cx, "agents content"));
+        view.read_with(cx, |v, _| {
+            assert!(!v.usage_open);
+            assert_eq!(v.agents_entry, YardEntry::Providers);
+        });
+    }
+
     #[gpui::test]
     fn build_renames_retypes_and_discusses_a_station_in_place(cx: &mut TestAppContext) {
         use crate::setup::standin;
