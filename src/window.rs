@@ -31595,8 +31595,10 @@ yardr.dev
             drawn(cx, "usage panel") && drawn(cx, "usage window 0 0 bar")
         });
         assert!(drawn(cx, "usage provider 0") && drawn(cx, "usage window 0 1"));
-        // Each window says its pace and reset in its row.
-        assert!(drawn(cx, "usage window 0 0 note") && drawn(cx, "usage window 0 1 note"));
+        // Each window says its reset in its row, and the one that counts
+        // for Fable alone stands under the model's name.
+        assert!(drawn(cx, "usage window 0 0 reset") && drawn(cx, "usage window 0 1 reset"));
+        assert!(drawn(cx, "usage model 0 Fable"));
         // It floats: the track under it stays where it stood.
         assert!(drawn(cx, "build stage new"));
         cx.simulate_keystrokes("escape");

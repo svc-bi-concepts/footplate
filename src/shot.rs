@@ -3011,7 +3011,18 @@ fn populate(yard: &Yard, state: &str) {
             // the flow head's usage chip and its panel stand in it.
             if state == "build-agent" {
                 yard.answer("Providers", &providers_ledger_shot());
-                yard.answer("ProviderStatus", &provider_status_ledger_shot());
+                // With a window that counts for one model, which the
+                // panel stands under the model's name.
+                let mut status: serde_json::Value =
+                    serde_json::from_str(&provider_status_ledger_shot()).unwrap();
+                let mut fable = status["result"]["limits"][0]["windows"][1].clone();
+                fable["model"] = "Fable".into();
+                fable["used_percent"] = 72.into();
+                status["result"]["limits"][0]["windows"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(fable);
+                yard.answer("ProviderStatus", &status.to_string());
             }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());

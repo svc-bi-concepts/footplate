@@ -32,12 +32,14 @@ use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 /// The panel's width.
 const USAGE_WIDE: f32 = 340.;
 const USAGE_SPOT: &str = "usage chip";
-/// The chip's height, a small button's, and a meter's bar and the room its
-/// name has before it is cut.
-const CHIP_HIGH: f32 = 24.;
-const METER_WIDE: f32 = 32.;
+/// The chip's height, which holds a dial; a dial's width in rems, so that it
+/// grows with the text in it, its ring's share of that width and its
+/// number's size; and a window's bar in the panel.
+const CHIP_HIGH: f32 = 30.;
+const DIAL: f32 = 26. / 16.;
+const DIAL_RING: f32 = 0.11;
+const DIAL_NUMBER: f32 = 9.5 / 16.;
 const METER_HIGH: f32 = 4.;
-const METER_NAME: f32 = 4.5;
 /// The room a window's percent has after its bar, so the bars end together.
 const AMOUNT_WIDE: f32 = 3.5;
 /// What stands for a provider whose read failed.
@@ -55,6 +57,26 @@ pub(crate) struct UsageOf {
     /// Why the read failed, in the yard's words; empty for an answer.
     pub unread: String,
     pub windows: Vec<WindowRow>,
+    /// The chip's name for it: the provider's own word, capitalised and
+    /// cut to [`SHORT`] letters (`Claude`, `Codex`).
+    pub short: String,
+    /// For each of `windows`, the one model it counts for; empty for a
+    /// window every model draws from. A model's windows stand under its
+    /// name in the panel, their labels without it.
+    pub models: Vec<String>,
+}
+
+/// How many letters a provider's short name keeps.
+const SHORT: usize = 6;
+
+/// A provider's word as the chip says it.
+pub(crate) fn short_name(word: &str) -> String {
+    let mut letters = word.trim().chars();
+    let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
+    first
+        .into_iter()
+        .chain(letters.take(SHORT - 1).map(String::from))
+        .collect()
 }
 
 /// The panel's rows, in the yard's order: each answer of the status that
@@ -71,14 +93,22 @@ where
         .limits
         .iter()
         .filter_map(|limits| {
-            let windows: Vec<WindowRow> = limits
+            let (windows, models): (Vec<WindowRow>, Vec<String>) = limits
                 .windows
                 .iter()
-                .map(|window| window_row(window, now))
-                .filter(|row| {
+                .map(|window| {
+                    let model = window.model.trim().to_string();
+                    let mut row = window_row(window, now);
+                    // Under its model's name, the label needs it no more.
+                    if !model.is_empty() && !window.label.trim().is_empty() {
+                        row.label = window.label.trim().to_string();
+                    }
+                    (row, model)
+                })
+                .filter(|(row, _)| {
                     !(row.label.is_empty() && row.percent.is_none() && row.reset.is_empty())
                 })
-                .collect();
+                .unzip();
             let unread = limits.unknown.trim().to_string();
             if windows.is_empty() && unread.is_empty() {
                 return None;
@@ -100,6 +130,8 @@ where
                 as_of: as_of_line(&limits.at, now),
                 unread,
                 windows,
+                short: short_name(word),
+                models,
             })
         })
         .collect()
@@ -114,6 +146,9 @@ pub(crate) const METERS: usize = 3;
 #[derive(Debug, PartialEq)]
 pub(crate) struct Meter {
     pub label: String,
+    /// What stands in the dial: the percent's digits, or nothing where the
+    /// provider says none.
+    pub number: String,
     pub filled: f32,
     pub used_up: bool,
     pub over: bool,
@@ -124,15 +159,16 @@ pub(crate) struct Meter {
 /// [`METERS`], the providers used furthest (one used up before any other),
 /// standing in the yard's order so that a meter keeps its place.
 pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
-    fn peak(row: &UsageOf) -> Option<&WindowRow> {
+    fn peak(row: &UsageOf) -> Option<(&WindowRow, &String)> {
         row.windows
             .iter()
-            .filter(|window| window.used_up || window.percent.is_some())
-            .max_by_key(|window| (window.used_up, window.percent))
+            .zip(&row.models)
+            .filter(|(window, _)| window.used_up || window.percent.is_some())
+            .max_by_key(|(window, _)| (window.used_up, window.percent))
     }
     let mut ranked: Vec<usize> = (0..rows.len()).collect();
     ranked.sort_by_key(|&at| {
-        std::cmp::Reverse(peak(&rows[at]).map(|window| (window.used_up, window.percent)))
+        std::cmp::Reverse(peak(&rows[at]).map(|(window, _)| (window.used_up, window.percent)))
     });
     ranked.truncate(METERS);
     ranked.sort();
@@ -141,15 +177,26 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
         .map(|at| {
             let row = &rows[at];
             match peak(row) {
-                Some(window) => Meter {
-                    label: row.label.clone(),
+                Some((window, model)) => Meter {
+                    label: row.short.clone(),
+                    number: match (window.used_up, window.percent) {
+                        (true, _) => "100".to_string(),
+                        (false, Some(percent)) => percent.to_string(),
+                        (false, None) => String::new(),
+                    },
                     filled: window.filled(),
                     used_up: window.used_up,
                     over: window.over(),
-                    tip: format!("{} · {} {}", row.label, window.label, window.amount()),
+                    tip: format!(
+                        "{} · {} {}",
+                        row.label,
+                        format!("{} {model}", window.label).trim(),
+                        window.amount()
+                    ),
                 },
                 None => Meter {
-                    label: row.label.clone(),
+                    label: row.short.clone(),
+                    number: String::new(),
                     filled: 0.,
                     used_up: false,
                     over: false,
@@ -165,13 +212,14 @@ pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
     (meters, more)
 }
 
-/// What stands beside a window's label in the panel, and whether it is a
-/// warning: `used up until 14:30`, or `over pace` and `resets 14:30`, each
-/// where it applies; empty where the provider says neither.
-pub(crate) fn window_note(window: &WindowRow) -> (String, bool) {
+/// What a window's row says beside its bar: of its pace (`pace 40%`,
+/// `over pace`, `used up`), of its reset (`resets 14:30`, or `until 14:30`
+/// while it is used up), and whether it is a warning. Each is empty where
+/// the provider does not say.
+pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
     if window.used_up {
         // `reset` already says `until 14:30` while it is used up.
-        return (format!("used up {}", window.reset).trim().to_string(), true);
+        return ("used up".to_string(), window.reset.clone(), true);
     }
     let pace = match (window.over(), window.target) {
         (true, _) => "over pace".to_string(),
@@ -182,16 +230,11 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, bool) {
         true => String::new(),
         false => format!("resets {}", window.reset),
     };
-    let note = [pace, reset]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    (note, false)
+    (pace, reset, false)
 }
 
-/// One window in the panel: its label with its note at the right
-/// ([`window_note`]), over a bar the panel's width with the pace's tick and
+/// One window in the panel: its label and what it says of its pace, with
+/// its reset at the right ([`window_note`]), over a bar the panel's width with the pace's tick and
 /// the percent after it. The fill is grey, the ink past its pace and the
 /// warning's colour used up, as the chip's meter is.
 fn usage_window(
@@ -200,13 +243,13 @@ fn usage_window(
     mono: Option<&gpui::SharedString>,
     palette: Palette,
 ) -> Div {
-    let (note, warn) = window_note(window);
+    let (pace, reset, warn) = window_note(window);
     let fill = match (window.used_up, window.over()) {
         (true, _) => palette.warn,
         (false, true) => palette.text,
         (false, false) => palette.faint,
     };
-    let (bar_at, note_at) = (format!("{selector} bar"), format!("{selector} note"));
+    let (bar_at, reset_at) = (format!("{selector} bar"), format!("{selector} reset"));
     let has_bar = window.used_up || window.percent.is_some();
     div()
         .debug_selector(move || selector.clone())
@@ -227,14 +270,23 @@ fn usage_window(
                         .overflow_hidden()
                         .child(window.label.clone()),
                 )
-                .child(div().flex_1())
-                .children((!note.is_empty()).then(|| {
+                .children((!pace.is_empty()).then(|| {
                     div()
-                        .debug_selector(move || note_at.clone())
                         .flex_none()
                         .whitespace_nowrap()
                         .text_color(if warn { palette.warn } else { palette.faint })
-                        .child(note)
+                        .child(pace)
+                }))
+                .child(div().flex_1())
+                // The reset stands in the ink: when the window comes back
+                // is what the person plans by.
+                .children((!reset.is_empty()).then(|| {
+                    div()
+                        .debug_selector(move || reset_at.clone())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(if warn { palette.warn } else { palette.text })
+                        .child(reset)
                 })),
         )
         .children(has_bar.then(|| {
@@ -284,6 +336,70 @@ fn usage_window(
         }))
 }
 
+/// A provider's dial: a ring filled clockwise from the top by `filled`
+/// (0 to 1) over its grey track, with `number` in the middle.
+fn dial(filled: f32, number: String, fill: gpui::Rgba, palette: Palette) -> Div {
+    let track = palette.open;
+    div()
+        .relative()
+        .flex_none()
+        .size(rems(DIAL))
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let wide = f32::from(bounds.size.width);
+                    let stroke = wide * DIAL_RING;
+                    let r = (wide - stroke) / 2.;
+                    let c = bounds.center();
+                    let at = |turn: f32| {
+                        let a = turn * std::f32::consts::TAU;
+                        gpui::point(c.x + px(r * a.sin()), c.y - px(r * a.cos()))
+                    };
+                    let radii = gpui::point(px(r), px(r));
+                    // Each ring is drawn as arcs of under half a turn, which
+                    // have one way round.
+                    let ring = |upto: f32, color: gpui::Rgba, window: &mut Window| {
+                        let mut path = gpui::PathBuilder::stroke(px(stroke));
+                        path.move_to(at(0.));
+                        let steps = (upto * 3.).ceil().max(1.) as usize;
+                        for step in 1..=steps {
+                            path.arc_to(
+                                radii,
+                                px(0.),
+                                false,
+                                true,
+                                at(upto * step as f32 / steps as f32),
+                            );
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, color);
+                        }
+                    };
+                    ring(1., track, window);
+                    if filled > 0.005 {
+                        ring(filled.min(1.), fill, window);
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(rems(DIAL_NUMBER))
+                .line_height(rems(DIAL_NUMBER))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text)
+                .child(number),
+        )
+}
+
 impl Footplate {
     /// The chip in the flow head, with its panel while that is open; none
     /// where the yard told no usage (a window not the operator's, a yard
@@ -319,8 +435,9 @@ impl Footplate {
                 cx.notify();
             }));
         for (at, meter) in meters.into_iter().enumerate() {
-            // The bar alone says how far: grey as the Providers page's,
-            // the ink past its pace, and the warning's colour used up.
+            // The dial's ring says how far, with the percent in it: grey
+            // as the Providers page's bars, the ink past its pace, and the
+            // warning's colour used up.
             let fill = match (meter.used_up, meter.over) {
                 (true, _) => palette.warn,
                 (false, true) => palette.text,
@@ -337,29 +454,13 @@ impl Footplate {
                     .items_center()
                     .gap_1p5()
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .child(
-                        div()
-                            .max_w(rems(METER_NAME))
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(meter.label),
-                    )
+                    .child(dial(meter.filled, meter.number, fill, palette))
                     .child(
                         div()
                             .flex_none()
-                            .w(px(METER_WIDE))
-                            .h(px(METER_HIGH))
-                            .rounded(px(METER_HIGH / 2.))
-                            .bg(palette.open)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded(px(METER_HIGH / 2.))
-                                    .bg(fill)
-                                    .w(relative(meter.filled)),
-                            ),
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(meter.label),
                     ),
             );
         }
@@ -414,13 +515,37 @@ impl Footplate {
             }));
         for (at, row) in rows.iter().enumerate() {
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
-            for (n, window) in row.windows.iter().enumerate() {
-                windows = windows.child(usage_window(
-                    window,
-                    format!("usage window {at} {n}"),
-                    mono.as_ref(),
-                    palette,
-                ));
+            // The windows every model draws from, then each model's own
+            // under its name.
+            let mut groups: Vec<&str> = vec![""];
+            for model in &row.models {
+                if !groups.contains(&model.as_str()) {
+                    groups.push(model);
+                }
+            }
+            for group in groups {
+                if !group.is_empty() {
+                    let named = group.to_string();
+                    windows = windows.child(
+                        div()
+                            .debug_selector(move || format!("usage model {at} {named}"))
+                            .mt_1()
+                            .text_size(rems(TYPE_META))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(group.to_string()),
+                    );
+                }
+                for (n, window) in row.windows.iter().enumerate() {
+                    if row.models[n] != group {
+                        continue;
+                    }
+                    windows = windows.child(usage_window(
+                        window,
+                        format!("usage window {at} {n}"),
+                        mono.as_ref(),
+                        palette,
+                    ));
+                }
             }
             panel = panel.child(
                 div()
@@ -483,7 +608,7 @@ mod tests {
     use crate::api::{LimitWindow, ProviderLimits};
 
     #[test]
-    fn the_chip_names_the_window_used_furthest() {
+    fn the_chip_has_a_dial_for_the_providers_used_furthest() {
         let now = chrono::Utc::now();
         let window = |label: &str, used: Option<f64>| LimitWindow {
             label: label.into(),
@@ -520,24 +645,47 @@ mod tests {
         let (meters, more) = usage_meters(&rows);
         assert_eq!(more, 0);
         assert_eq!(
-            (
-                meters[0].label.as_str(),
-                meters[0].filled,
-                meters[0].tip.as_str()
-            ),
-            ("claude", 0.62, "claude · 5h 62%")
+            (meters[0].label.as_str(), meters[0].number.as_str()),
+            ("Claude", "62")
+        );
+        assert_eq!(
+            (meters[0].filled, meters[0].tip.as_str()),
+            (0.62, "claude · 5h 62%")
         );
         assert!(!meters[0].used_up && meters[1].filled == 0.12);
+        assert_eq!(short_name("anthropic"), "Anthro");
+
         // What the provider does not say is left out of a window's note.
-        assert_eq!(window_note(&rows[0].windows[0]), (String::new(), false));
+        assert_eq!(
+            window_note(&rows[0].windows[0]),
+            (String::new(), String::new(), false)
+        );
         let mut paced = window("5h", Some(62.));
         paced.target_percent = Some(50.);
         paced.resets_at = (now + chrono::TimeDelta::days(40)).to_rfc3339();
-        let (note, warn) = window_note(&window_row(&paced, &now));
-        assert!(!warn && note.starts_with("over pace · resets "), "{note}");
+        let (pace, reset, warn) = window_note(&window_row(&paced, &now));
+        assert!(
+            !warn && pace == "over pace" && reset.starts_with("resets "),
+            "{reset}"
+        );
         paced.target_percent = Some(80.);
         paced.resets_at.clear();
         assert_eq!(window_note(&window_row(&paced, &now)).0, "pace 80%");
+
+        // A window that counts for one model stands under the model, its
+        // label without it, and can be the provider's furthest.
+        let mut fable = window("Weekly", Some(88.));
+        fable.model = "Fable".into();
+        let mut with_model = status.clone();
+        with_model.limits[0].windows.push(fable);
+        let rows = usage_rows(&with_model, None, &now);
+        assert_eq!(rows[0].models, ["", "", "Fable"]);
+        assert_eq!(rows[0].windows[2].label, "Weekly");
+        let (meters, _) = usage_meters(&rows);
+        assert_eq!(
+            (meters[0].number.as_str(), meters[0].tip.as_str()),
+            ("88", "claude · Weekly Fable 88%")
+        );
 
         // One used up stands before a higher percent, and a failed read has
         // a row that says so.
@@ -546,15 +694,19 @@ mod tests {
         status.limits[2].unknown = "exit status 1".into();
         let rows = usage_rows(&status, None, &now);
         assert!(rows[2].unread == "exit status 1" && rows[2].windows.is_empty());
-        let (note, warn) = window_note(&rows[1].windows[0]);
-        assert!(warn && note.starts_with("used up until "), "{note}");
+        let (pace, reset, warn) = window_note(&rows[1].windows[0]);
+        assert!(
+            warn && pace == "used up" && reset.starts_with("until "),
+            "{reset}"
+        );
         let (meters, more) = usage_meters(&rows);
         assert_eq!((meters.len(), more), (3, 0));
         assert!(meters[1].used_up && meters[1].filled == 1.);
+        assert_eq!(meters[1].number, "100");
         assert_eq!(meters[1].tip, "codex · 5h used up");
         assert_eq!(meters[2].tip, "grok · usage not read");
 
-        // Two logins of one provider are told apart.
+        // Two logins of one provider are told apart in the panel.
         status
             .limits
             .push(limits("claude", "env:abc", vec![window("5h", Some(5.))]));
@@ -562,13 +714,13 @@ mod tests {
         assert_ne!(rows[0].label, rows[3].label);
         assert!(rows[0].label.starts_with("claude "));
 
-        // Past three, the ones used furthest keep a meter, in the yard's
+        // Past three, the ones used furthest keep a dial, in the yard's
         // order, and the rest are counted.
         let (meters, more) = usage_meters(&rows);
         assert_eq!(more, 1);
-        let names: Vec<&str> = meters.iter().map(|m| m.tip.as_str()).collect();
-        assert_eq!(names[1], "codex · 5h used up");
-        assert!(names[0].ends_with("5h 62%") && names[2].ends_with("5h 5%"));
+        let tips: Vec<&str> = meters.iter().map(|m| m.tip.as_str()).collect();
+        assert_eq!(tips[1], "codex · 5h used up");
+        assert!(tips[0].ends_with("5h 62%") && tips[2].ends_with("5h 5%"));
         assert_eq!(usage_meters(&[]), (vec![], 0));
     }
 }

@@ -494,14 +494,17 @@ The window, its state and the yard:
   - `src/window/usage.rs`: the flow head's usage chip
     (`Footplate::usage_chip`, in `arrivals.rs`'s `flow_list_head` before
     the views), from the `ProviderStatus` the Providers page reads, so the
-    operator's window alone has it: a meter for each of up to `METERS`
+    operator's window alone has it: a dial for each of up to `METERS`
     providers (`usage_meters`: the ones used furthest, in the yard's order,
-    `+N` for the rest), a name and a thin bar. A press floats `usage_panel`
-    from it by `agents.rs`'s `kit_hang` (`Footplate::usage_open`; Esc or a
-    press outside shuts it): each provider's plan, age and windows
-    (`usage_rows`, drawn by `usage_window` with `window_note`'s pace and
-    reset words) and a link to the Providers page. The rows, meters and
-    notes are plain functions, tested with no screen.
+    `+N` for the rest), drawn by `dial` (a canvas ring with the percent in
+    it) beside the provider's `short_name`; no logo is drawn, since the
+    kit ships none. A press floats `usage_panel` from it by `agents.rs`'s
+    `kit_hang` (`Footplate::usage_open`; Esc or a press outside shuts it):
+    each provider's plan, age and windows (`usage_rows`, drawn by
+    `usage_window` with `window_note`'s pace and reset words), a model's
+    own windows under its name (`UsageOf::models`), and a link to the
+    Providers page. The rows, meters and notes are plain functions,
+    tested with no screen.
   - `src/window/views.rs` adds enabled Lines views to the rail and its
     bracket keys. `src/window/plugin_settings.rs` handles Settings → Plugins
     and refreshes the rail after a change. `src/window/line_view.rs` shares
