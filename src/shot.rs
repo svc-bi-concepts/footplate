@@ -9823,3 +9823,142 @@ mod tests {
         drop(voice);
     }
 }
+
+/// The picture harness: a shot state drawn off screen and written as a PNG,
+/// with nothing put on the screen and no pointer moved, so a change that
+/// shows can be judged by the picture where the Mac's screen cannot be
+/// shot. scripts/shot-png.sh makes the same isolated run scripts/shot-mac.sh
+/// makes and starts this one test in it. The window is the real one, drawn
+/// by gpui's headless renderer (Metal, read back from a texture) with the
+/// Mac's own text system; what the system draws itself is not in it: the
+/// traffic lights, a web view's page.
+#[cfg(all(test, target_os = "macos"))]
+mod picture {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gpui::{
+        AppContext as _, Bounds, Focusable as _, HeadlessAppContext, PlatformHeadlessRenderer,
+        WindowBounds, WindowOptions, px, size,
+    };
+
+    use crate::window::Footplate;
+
+    /// The traffic lights, painted where macOS stands them over the window
+    /// (crate::titlebar: 14 across, 9 from the top and the left, 23 apart),
+    /// so that the picture shows what they cover. The system draws the real
+    /// ones, which no headless frame has. `width` is the window's, in
+    /// points: the picture's own width over it is the scale.
+    fn lights(image: &mut image::RgbaImage, width: f32) {
+        let scale = image.width() as f32 / width;
+        let radius = 7. * scale;
+        for (at, colour) in [[255, 95, 87], [254, 188, 46], [40, 200, 64]]
+            .into_iter()
+            .enumerate()
+        {
+            let (cx, cy) = ((16. + 23. * at as f32) * scale, 16. * scale);
+            let (left, right) = ((cx - radius) as u32, (cx + radius) as u32 + 1);
+            let (top, bottom) = ((cy - radius) as u32, (cy + radius) as u32 + 1);
+            for y in top..bottom.min(image.height()) {
+                for x in left..right.min(image.width()) {
+                    let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    if dx * dx + dy * dy <= radius * radius {
+                        image.put_pixel(x, y, image::Rgba([colour[0], colour[1], colour[2], 255]));
+                    }
+                }
+            }
+        }
+    }
+
+    /// How long the window stands before its picture, in milliseconds,
+    /// where `SHOT_WAIT` names none: the fake yard's state, its reads and
+    /// the images a mail names are all in by then.
+    const WAIT_MS: u64 = 2500;
+
+    #[test]
+    #[ignore = "draws FOOTPLATE_SHOT to the PNG SHOT_OUT names; scripts/shot-png.sh runs it"]
+    fn a_shot_state_is_drawn_to_a_png() {
+        let out = std::env::var_os("SHOT_OUT").expect("SHOT_OUT names the PNG to write");
+        let wait = std::env::var("SHOT_WAIT")
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+            .unwrap_or(WAIT_MS);
+        let (width, height) = super::window_size().unwrap_or((960., 640.));
+        let env = crate::yard::Env::read();
+        let (env, _shot) = super::start_if_asked(env);
+        let name = crate::session::login_name();
+
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(gpui_apple::AppleTextSystem::new()),
+            Arc::new(crate::AppAssets),
+            || {
+                let renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
+                Ok(Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>))
+            },
+        );
+        // The yard is followed on threads of footplate's own, as in every
+        // window test: the scheduler lets them wake the window's tasks.
+        cx.allow_parking();
+        cx.update(|cx| {
+            crate::theme::kit_init(cx);
+            cx.set_reduce_motion(true);
+            crate::window::bind_keys(cx);
+        });
+        let (window, _view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin: Default::default(),
+                            size: size(px(width), px(height)),
+                        })),
+                        focus: true,
+                        show: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        let view = cx.new(|cx| {
+                            let mut view =
+                                Footplate::opened(env, name, crate::settings::file(), window, cx);
+                            view.reaching_up();
+                            view
+                        });
+                        window.focus(&view.read(cx).line().focus_handle(cx), cx);
+                        view
+                    },
+                )
+            })
+            .expect("the window opens");
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .expect("the window is there");
+
+        // The clock goes at the wall's pace, so that what the window times
+        // (a reread, a toast) comes due as it does in a run.
+        let start = Instant::now();
+        let step = Duration::from_millis(20);
+        while start.elapsed() < Duration::from_millis(wait) {
+            cx.run_until_parked();
+            cx.advance_clock(step);
+            std::thread::sleep(step);
+        }
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window draws");
+        let image = cx
+            .capture_screenshot(window)
+            .expect("the headless renderer reads the frame back");
+        let mut image = image;
+        lights(&mut image, width);
+        image.save(&out).expect("the PNG is written");
+        eprintln!(
+            "shot: {}x{} to {}",
+            image.width(),
+            image.height(),
+            std::path::Path::new(&out).display()
+        );
+    }
+}

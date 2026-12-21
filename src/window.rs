@@ -1647,6 +1647,14 @@ impl Footplate {
         self.drop_page_view();
     }
 
+    /// The window as a Mac's stands, for the picture harness (shot.rs): its
+    /// content reaches up into the title bar, so the band under the traffic
+    /// lights is drawn, and a gesture on that strip does nothing.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn reaching_up(&mut self) {
+        self.means.titlebar = Some(std::rc::Rc::new(|_, _, _| {}));
+    }
+
     /// The window with what `file` keeps of the text size, the look and the
     /// yards, which is where a change of them is kept from here on. The
     /// yard that is open stays open: [`Footplate::opened`] opens the kept

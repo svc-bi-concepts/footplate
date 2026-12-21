@@ -444,6 +444,26 @@ nothing come forward, so the script stops and says so; and a builder
 session cannot post input (no Accessibility permission), so no click or
 drag tries — hold mode is for a hand at the Mac.
 
+Where the Mac's screen cannot be shot at all (a session with no Screen
+Recording permission, a Mac in use), or many states are wanted at once,
+`scripts/shot-png.sh` draws a state off screen instead, from the worktree:
+
+    scripts/shot-png.sh <state> <light|dark> "$shot/<state>.png"
+
+It makes the same isolated run, and starts one ignored test of the test
+binary in it (`shot::picture::a_shot_state_is_drawn_to_a_png`, which it
+builds with `cargo test --no-run` unless `SHOT_BIN` names it): the real
+window, drawn by gpui's headless Metal renderer with the Mac's own text
+system and read back to a PNG at twice its size, as a Retina display has
+it. Nothing is put on the screen and no pointer is moved, so several run
+side by side, and a whole set takes minutes. `SHOT_SIZE` is taken as
+above, and a fourth word is how many milliseconds the window stands
+before the picture (2500). The picture has the title bar's band as a Mac's
+window has it and the three traffic lights painted in where the system
+stands them; what the system draws itself is not in it (the real lights,
+a web view's page, a native menu), and a state that poses the pointer has
+no pointer.
+
 A state opens the window against a fake yard serving it, instead of the
 first screen, or with no yard where the state says none:
 

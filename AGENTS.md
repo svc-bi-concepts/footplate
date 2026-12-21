@@ -1550,7 +1550,15 @@ Setup, release and tests:
   than `debian:13`, such as `debian:sid`, whose WPE WebKit has WPEPlatform,
   started with bubblewrap and the docker profile it needs, in a build volume
   of its own); the states are named in `docs/building.md`. The X11 window's icon, which sway has no place for,
-  is shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar).
+  is shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar). On a Mac
+  `scripts/shot-png.sh <state> <light|dark> <out.png>` draws a state off
+  screen to a PNG, with no window shown and no screen recorded: the ignored
+  test `shot::picture::a_shot_state_is_drawn_to_a_png` (the `picture` module
+  at the foot of `src/shot.rs`) opens the real window in gpui's
+  `HeadlessAppContext` with the Mac's text system and the headless Metal
+  renderer (`gpui-pre-apple`'s `test-support`, a Mac dev-dependency), stands
+  it as a Mac's with `Footplate::reaching_up`, and paints the traffic
+  lights in. Several run side by side.
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
   a yardr in one or at one over 25 MiB, which the site's host refuses as a
   file (`Cargo.toml`'s release profile strips the symbols to stay under it),
