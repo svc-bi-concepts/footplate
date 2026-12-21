@@ -520,6 +520,30 @@ pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
     choices
 }
 
+/// The effort levels a harness kind takes, as yardr's file of the kind lists
+/// them (`yardr harness show <kind>`, read at yardr 0.24.4): none for a
+/// kind a group of which takes no effort, and None for a kind not known
+/// here, whose Effort stays a field to type in. The yard, not this table,
+/// decides: it refuses a level the kind lacks and names those it has.
+pub(crate) fn effort_levels(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "claude" | "agy" => &["low", "medium", "high", "xhigh", "max"],
+        "codex" => &["low", "medium", "high", "xhigh", "max", "ultra"],
+        "muse" => &[
+            "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+        ],
+        "grok" | "kimi" | "opencode" | "pi" | "copilot" | "kiro" => &[],
+        _ => return None,
+    })
+}
+
+/// What the Effort picker offers: the harness's default, then the kind's
+/// levels, with the group's own first where the levels lack it.
+pub(crate) fn effort_choices(current: &str, levels: &[&str]) -> Vec<String> {
+    let levels: Vec<String> = levels.iter().map(|level| level.to_string()).collect();
+    model_choices(current, &levels)
+}
+
 /// What the Login picker offers: the yard's own, then each user of the yard,
 /// with the group's own first where the yard's list lacks it.
 pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
@@ -565,11 +589,17 @@ fn send_edit(
     )
 }
 
+/// The Edit panel's pickers, in the order they are told their choices.
+const PICKS: [Pick; 3] = [Pick::Model, Pick::Login, Pick::Effort];
+/// What the Effort line says for a kind a group of which takes none.
+const NO_EFFORT: &str = "not taken by this harness";
+
 /// One of the Edit panel's pickers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pick {
     Model,
     Login,
+    Effort,
 }
 
 impl Pick {
@@ -578,6 +608,7 @@ impl Pick {
         match self {
             Pick::Model => "agents edit model",
             Pick::Login => "agents edit login",
+            Pick::Effort => "agents edit effort",
         }
     }
 
@@ -586,6 +617,7 @@ impl Pick {
         match self {
             Pick::Model => "model",
             Pick::Login => "login_for",
+            Pick::Effort => "effort",
         }
     }
 }
@@ -624,13 +656,15 @@ fn group_choice(pick: Pick, value: &str) -> Choice {
 }
 
 /// The Edit panel's controls that are the kit's and hold state of their
-/// own: the Model and Login Selects ([`Picker`]), the Effort field, and
-/// `synced`, the panel whose group's effort the field holds. They are made
+/// own: the Model, Login and Effort Selects ([`Picker`]), the Effort field
+/// of a kind whose levels are not known ([`effort_levels`]), and `synced`,
+/// the panel whose group's effort the field holds. They are made
 /// once, when a panel is first drawn, since the kit makes its states with
 /// a window.
 pub(crate) struct GroupFields {
     pub model: Picker,
     pub login: Picker,
+    pub effort_pick: Picker,
     pub effort: Entity<InputState>,
     synced: Option<u64>,
 }
@@ -640,6 +674,7 @@ impl GroupFields {
         match pick {
             Pick::Model => &self.model,
             Pick::Login => &self.login,
+            Pick::Effort => &self.effort_pick,
         }
     }
 
@@ -647,6 +682,7 @@ impl GroupFields {
         match pick {
             Pick::Model => &mut self.model,
             Pick::Login => &mut self.login,
+            Pick::Effort => &mut self.effort_pick,
         }
     }
 }
@@ -1982,11 +2018,26 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The effort levels of the kind the edited group runs: the kind it
+    /// names, or the one `Providers` lists it under. None where the kind is
+    /// not known, whose Effort is a field to type in.
+    pub(crate) fn edit_effort_levels(&self) -> Option<&'static [&'static str]> {
+        let draft = self.agents_editing.as_ref()?;
+        let model = self.model.as_ref()?;
+        let group = (model.groups()?.iter()).find(|group| group.name == draft.group)?;
+        let listed = (model.providers())
+            .and_then(|providers| group_kind(group, providers))
+            .map(|kind| kind.kind.as_str());
+        effort_levels(listed.unwrap_or(group.config.kind.as_str()))
+    }
+
     /// The Edit panel's settings as they stand: the draft's, with the
-    /// effort typed in its field once the field holds this panel's.
+    /// effort typed in its field once the field holds this panel's, where
+    /// the Effort is a field (a picked level is the draft's already).
     fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
+            .filter(|_| self.edit_effort_levels().is_none())
             .filter(|fields| fields.synced == Some(draft.generation))
             .map(|fields| fields.effort.read(cx).value().to_string());
         Some(Settings {
@@ -2005,7 +2056,7 @@ impl Footplate {
             return;
         };
         let (generation, effort) = (draft.generation, draft.read.effort.clone());
-        let picks = [Pick::Model, Pick::Login].map(|pick| self.group_pick_choices(pick, cx));
+        let picks = PICKS.map(|pick| self.group_pick_choices(pick, cx));
         let make_pick = |pick: Pick| {
             move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
                 Picker::new(
@@ -2029,7 +2080,7 @@ impl Footplate {
                 .effort
                 .update(cx, |field, cx| field.set_value(effort, window, cx));
         }
-        for (pick, choices) in [Pick::Model, Pick::Login].into_iter().zip(picks) {
+        for (pick, choices) in PICKS.into_iter().zip(picks) {
             let Some((choices, chosen)) = choices else {
                 continue;
             };
@@ -2073,6 +2124,7 @@ impl Footplate {
         };
         let model = select(Pick::Model, window, cx);
         let login = select(Pick::Login, window, cx);
+        let effort_pick = select(Pick::Effort, window, cx);
         let effort = cx.new(|cx| InputState::new(window, cx).placeholder(HARNESS_DEFAULT));
         cx.subscribe_in(
             &effort,
@@ -2090,6 +2142,7 @@ impl Footplate {
         GroupFields {
             model,
             login,
+            effort_pick,
             effort,
             synced: None,
         }
@@ -2099,7 +2152,7 @@ impl Footplate {
     pub(crate) fn group_list_open(&self, cx: &App) -> Option<Pick> {
         let fields = self.agents_fields.as_ref()?;
         self.agents_editing.as_ref()?;
-        [Pick::Model, Pick::Login]
+        PICKS
             .into_iter()
             .find(|pick| fields.picker(*pick).is_open(cx))
     }
@@ -2146,6 +2199,10 @@ impl Footplate {
                 login_choices(&draft.read.login_for, model.user_names()),
                 now.login_for,
             ),
+            Pick::Effort => (
+                effort_choices(&draft.read.effort, self.edit_effort_levels()?),
+                now.effort,
+            ),
         })
     }
 
@@ -2156,6 +2213,7 @@ impl Footplate {
             match pick {
                 Pick::Model => draft.now.model = value,
                 Pick::Login => draft.now.login_for = value,
+                Pick::Effort => draft.now.effort = value,
             }
             cx.notify();
         }
@@ -3523,8 +3581,8 @@ pub(crate) fn kit_hang_aligned(
 
 impl Footplate {
     /// A group's Edit panel, floating under its band from its ⋯ (look.md's
-    /// float): its Model and Login each the kit's Select, its Effort the
-    /// kit's field, how many run at once a stepper of the kit's buttons,
+    /// float): its Model, Login and Effort each the kit's Select (the Effort
+    /// the kit's field for a kind whose levels are not known), how many run at once a stepper of the kit's buttons,
     /// and its prompt's path, read only; at its foot each setting changed as
     /// it was → as it is, the weight line where the change is weighty, what
     /// the last save that did not go says, and Cancel and Save, which stands
@@ -3550,9 +3608,19 @@ impl Footplate {
                 .debug_selector(move || selector.to_string())
                 .child(kit_select(fields.picker(pick)))
         };
-        let effort = div()
-            .debug_selector(|| "agents edit effort".to_string())
-            .child(kit_input(&fields.effort));
+        // The levels of the group's kind in a Select; where the kind takes
+        // none and the group names none, a quiet line; and a field to type
+        // in for a kind whose levels are not known here.
+        let effort = match self.edit_effort_levels() {
+            None => div()
+                .debug_selector(|| "agents edit effort".to_string())
+                .child(kit_input(&fields.effort)),
+            Some([]) if now.effort.trim().is_empty() => div()
+                .debug_selector(|| "agents edit effort none".to_string())
+                .text_color(palette.faint)
+                .child(NO_EFFORT),
+            Some(_) => picker(Pick::Effort),
+        };
         let step = |selector: &'static str, glyph: &'static str| {
             Button::new(selector)
                 .debug_selector(move || selector.to_string())
@@ -5480,6 +5548,24 @@ mod tests {
     /// The panel's foot says each changed setting as it was and as it is,
     /// in words for a key that names none; the pickers offer the default
     /// first and keep the group's own value where the list lacks it.
+    /// The Effort picker offers the levels of the group's kind after the
+    /// harness's default, the group's own first where they lack it; a kind
+    /// that takes no effort has none, and one not known here has no list.
+    #[test]
+    fn the_effort_picker_offers_the_levels_of_the_kind() {
+        let claude = effort_levels("claude").unwrap();
+        assert_eq!(
+            effort_choices("", claude),
+            ["", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(effort_choices("turbo", claude)[..2], ["", "turbo"]);
+        assert!(effort_levels("codex").unwrap().contains(&"ultra"));
+        assert!(effort_levels("muse").unwrap().contains(&"minimal"));
+        assert_eq!(effort_levels("pi"), Some(&[][..]));
+        assert_eq!(effort_choices("", effort_levels("pi").unwrap()), [""]);
+        assert_eq!(effort_levels("mystery"), None);
+    }
+
     #[test]
     fn the_edit_panel_lists_what_changed_and_offers_the_default_and_the_listed() {
         let read = Settings {

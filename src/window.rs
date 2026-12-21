@@ -27240,6 +27240,63 @@ yardr.dev
         })
     }
 
+    /// The Edit panel's Effort where the kind has no list of levels: a
+    /// kind that takes no effort says so and has nothing to pick, and a
+    /// kind not known here keeps a field to type in, where a space or an
+    /// `r` is text and not the page's key, and Enter there saves.
+    #[gpui::test]
+    fn an_agent_groups_effort_is_a_field_for_a_kind_not_known(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), status_kinds(), json!([]), json!([])),
+        );
+        let mut groups: Value = serde_json::from_str(&groups_answer()).unwrap();
+        groups["result"][0]["config"]["kind"] = json!("mystery");
+        yard.answer("Groups", &groups.to_string());
+        yard.answer("Routes", &routes_answer());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group builders switch on")
+        });
+        let editing = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.agents_editing.as_ref().map(|d| d.group.clone())
+            })
+        };
+
+        // opencode takes no effort: a quiet line, and no list or field.
+        click_on(cx, "agents group gpt-reviewers menu");
+        click_on(cx, "agents group gpt-reviewers menu edit");
+        wait(cx, "the panel", |cx| drawn(cx, "agents edit effort none"));
+        assert!(!drawn(cx, "agents edit effort"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(editing(cx), None);
+
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        wait(cx, "the field", |cx| drawn(cx, "agents edit effort"));
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Effort, cx)),
+            None
+        );
+        click_on(cx, "agents edit effort");
+        cx.simulate_input("high r");
+        cx.simulate_keystrokes("backspace backspace enter");
+        wait(cx, "the save", |cx| editing(cx).is_none());
+        assert_eq!(
+            yard.asked("PutGroupSettings")[0],
+            json!({"group": "builders", "set": {"effort": "high"}, "actor": "jo"})
+        );
+    }
+
     /// An agent group's Edit… (its menu's first item, or Enter on the band
     /// walked to) floats a panel under its band with nothing under it moved;
     /// Save writes the changed settings alone at once by `PutGroupSettings`,
@@ -27544,14 +27601,27 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(yard.asked("PutGroupSettings").len(), 3);
 
-        // An effort typed in its field, where a space or an `r` is text and
-        // not the page's key, and Enter there saves it: the effort alone,
-        // which was not set, unweighed.
+        // An effort picked from its list, which holds the harness's default
+        // and the levels of the group's kind, and Enter saves it: the effort
+        // alone, which was not set, unweighed.
         click_on(cx, "agents group builders menu");
         click_on(cx, "agents group builders menu edit");
         click_on(cx, "agents edit effort");
-        cx.simulate_input("high r");
-        cx.simulate_keystrokes("backspace backspace enter");
+        assert_eq!(picking(cx), Some(agents::Pick::Effort));
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Effort, cx)),
+            Some((
+                ["", "low", "medium", "high", "xhigh", "max"]
+                    .map(String::from)
+                    .to_vec(),
+                String::new()
+            ))
+        );
+        assert!(drawn(cx, "agents edit effort pick default"));
+        click_on(cx, "agents edit effort pick high");
+        assert_eq!(picking(cx), None);
+        assert!(drawn_untick(cx, "agents edit change Effort"));
+        cx.simulate_keystrokes("enter");
         wait(cx, "the save", |cx| editing(cx).is_none());
         assert_eq!(
             yard.asked("PutGroupSettings")[3],
@@ -27572,13 +27642,10 @@ yardr.dev
         yard.answer("Groups", &already_applied.to_string());
         click_on(cx, "agents group builders menu");
         click_on(cx, "agents group builders menu edit");
-        click_on(cx, "agents edit effort");
-        cx.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                let effort = v.agents_fields.as_ref().unwrap().effort.clone();
-                effort.update(cx, |field, cx| field.set_value("low", window, cx));
-            })
+        view.update(cx, |v, cx| {
+            v.pick_setting(agents::Pick::Effort, "low".into(), cx)
         });
+        cx.run_until_parked();
         click_on(cx, "agents edit save");
         wait(cx, "the already-applied save", |cx| editing(cx).is_none());
         assert_eq!(

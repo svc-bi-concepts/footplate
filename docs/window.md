@@ -1898,8 +1898,12 @@ they stand; while it stands the band's ⋯ is filled, as for its menu, and the
 key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
 something changed. It holds the group's Model (a Select of `harness default` and the
 models its harness's agent lists, the group's own first where the list lacks
-it), its Effort (a field: a level of the group's kind, empty for the
-harness's own; the yard refuses a level the kind lacks, naming those it has),
+it), its Effort (a Select of `harness default` and the levels of the group's
+harness, such as low to max for Claude Code, with the group's own first
+where the levels lack it; a harness that takes no effort says `not taken by
+this harness`, and one whose levels the window does not know keeps a field
+to type in; the levels are the harness's, the same for each of its models,
+and the yard refuses a level the kind lacks, naming those it has),
 # Agents (a stepper, 1 or more: how many of its agents run at once) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the context drawer and Build
 edit the prompt). A Select's list floats over the panel, so the panel and

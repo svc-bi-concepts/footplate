@@ -149,8 +149,12 @@ The window, its state and the yard:
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
     edited, the Effort being the kit's `Input`), the first view drawn by
-    gpui-kit: its Model and Login the kit's `Select` over `SelectState`, its
-    Effort `ui::input` over `InputState`, its − and + and Cancel and Save the kit's
+    gpui-kit: its Model, Login and Effort the kit's `Select` over
+    `SelectState` (`Pick`; the Effort's choices are `effort_choices` over
+    `effort_levels`, a table of each harness kind's levels as yardr's
+    harness files list them, which the yard does not send; a kind that
+    takes none says so, and a kind not in the table keeps `ui::input` over
+    `InputState`), its − and + and Cancel and Save the kit's
     `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
     is first drawn and told its choices, chosen rows and effort at the start
     of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
