@@ -3004,6 +3004,35 @@ pub(crate) fn confirm_popover(
 ) -> Div {
     let cancel_selector = format!("{selector} cancel");
     let act_selector = format!("{selector} {word}");
+    let buttons = div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            Button::new(SharedString::from(cancel_selector.clone()))
+                .debug_selector(move || cancel_selector.clone())
+                .outline()
+                .label("Cancel")
+                .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
+        )
+        .child(
+            Button::new(SharedString::from(act_selector.clone()))
+                .debug_selector(move || act_selector.clone())
+                .danger()
+                .label(verb)
+                .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
+        );
+    question_box(selector, question, buttons, palette, cx, cancel)
+}
+
+pub(crate) fn question_box(
+    selector: String,
+    question: String,
+    buttons: Div,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+    cancel: fn(&mut Footplate, &mut Context<Footplate>),
+) -> Div {
     div()
         .debug_selector(move || selector.clone())
         .occlude()
@@ -3020,26 +3049,7 @@ pub(crate) fn confirm_popover(
             cx.stop_propagation();
         }))
         .child(div().text_color(palette.text).child(question))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    Button::new(SharedString::from(cancel_selector.clone()))
-                        .debug_selector(move || cancel_selector.clone())
-                        .outline()
-                        .label("Cancel")
-                        .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
-                )
-                .child(
-                    Button::new(SharedString::from(act_selector.clone()))
-                        .debug_selector(move || act_selector.clone())
-                        .danger()
-                        .label(verb)
-                        .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
-                ),
-        )
+        .child(buttons)
 }
 
 /// The "Agent groups" entry: a band for each group an agent runs in, in the
@@ -3278,7 +3288,7 @@ impl Footplate {
 
 /// The Edit panel, in pixels: its width, and the width of its labels'
 /// column.
-const EDIT_WIDE: f32 = 380.;
+pub(crate) const EDIT_WIDE: f32 = 380.;
 pub(crate) const EDIT_LABEL: f32 = 64.;
 
 /// One line of the Edit panel: its label in the meta role, `faint`, in a
@@ -3470,6 +3480,16 @@ pub(crate) fn kit_hang(
     spots: &PanelSpots,
     panel: Option<Div>,
 ) -> Div {
+    kit_hang_aligned(control, selector, spots, panel, Align::End)
+}
+
+pub(crate) fn kit_hang_aligned(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    align: Align,
+) -> Div {
     let at = spots.0.borrow().get(&selector).copied();
     let wanted = panel.is_some();
     let spots = spots.clone();
@@ -3492,7 +3512,7 @@ pub(crate) fn kit_hang(
             el.child(deferred(
                 Positioner::side(at)
                     .placement(Placement::Bottom)
-                    .align(Align::End)
+                    .align(align)
                     .offset(px(HANG))
                     .margin(px(8.))
                     .occlude()

@@ -341,9 +341,21 @@ The window, its state and the yard:
     (`build_ready_list`, read by `Model::ask_ready` from `ReadyStages`), and
     for a ready stage picked (`BuildReady`) its name, where its outcomes lead
     and who works it (`build_ready_questions`); `build_add_plus` puts the
-    change with `Model::build_add_stage` or `Model::build_add_ready`. The track draws the flow with the stages added
-    to it (`Model::build_flow`): an added stage's column takes the mark and no
-    press. Save (`build_save`) mails nothing: it opens the cards' view
+    change with `Model::build_add_stage` or `Model::build_add_ready`. The disc's
+    × takes an addition back with `build_remove_stage`. For an existing
+    station only the local operator on a store flow sees ×
+    (`build_delete_button`). A grey × opens `question_box` with
+    `build_delete_held`'s reason and OK.
+    It centres `confirm_popover` under the station (`kit_hang_aligned`).
+    Only that station has the selection ring. `build_delete_question` says
+    where beads will go and which other depots share the flow. Esc or Cancel
+    closes it. Delete redirects incoming moves through done or the first
+    exit (`without_stage`). The file, route and group stay. `build_set_flow`
+    runs the switch's `setup::Yardr::set_flow` as the person with
+    `line_flow_json` in a temporary file. It shows refusals in the toast
+    and reads the line again on success. The success toast's Undo writes
+    the previous flow back from `Notice::restore_flow`. Deletion never
+    enters Save or Mail. Save (`build_save`) opens the cards' view
     (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
     by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
     yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
@@ -1487,7 +1499,10 @@ Setup, release and tests:
   stay plain functions, system calls stay behind `cfg`. A test never writes
   the person's own log: `api::say` keeps in the file its test's thread was
   given (`tests::keep_in`), or none.
-- Screenshots: states in `src/shot.rs`, taken by `scripts/shot-linux.sh`
+- Screenshots: states in `src/shot.rs`. Both launchers install
+  `scripts/shot-yardr.sh` as the local yardr. Its flow set calls only
+  the shot window's fake socket (`src/fake.rs`, `shot_flow_set`), which
+  updates Line and emits flow_set for Delete and Undo. Linux shots are taken by `scripts/shot-linux.sh`
   (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`,
   so other builds can run beside it; `SHOT_IMAGE` names another Debian image
   than `debian:13`, such as `debian:sid`, whose WPE WebKit has WPEPlatform,

@@ -126,6 +126,9 @@ struct Reply {
 #[derive(Default)]
 struct State {
     answers: HashMap<String, Reply>,
+    // Keep the Build shot's station metadata even when a rule disappears.
+    // Undo carries just the flow rules, not routes, groups or files.
+    shot_line: Option<Value>,
     /// Replies to the calls of a method with one argument a given string,
     /// by (method, argument, its value), before the standing one.
     answers_for: HashMap<(String, String, String), Reply>,
@@ -435,6 +438,12 @@ impl Yard {
     /// as it is printed: none for a device paired plainly.
     pub fn pinned_key(&self, token: &str) -> Option<String> {
         self.shared.state.lock().unwrap().pinned.get(token).cloned()
+    }
+
+    /// Original station details for the shot's local flow set and Undo.
+    #[cfg(all(unix, debug_assertions))]
+    pub fn shot_line(&self, original: Value) {
+        self.shared.state.lock().unwrap().shot_line = Some(original);
     }
 
     /// What the yard answers to a call of the method from now on.
@@ -1568,6 +1577,22 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     let mut state = shared.state.lock().unwrap();
     let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     state.asked.push((method.to_string(), args.clone()));
+    if !listener && let Some(name) = method.strip_prefix("ShotFlowSet/") {
+        let ok = shot_flow_set(&mut state, name, &args).is_some();
+        if ok {
+            shared.changed.notify_all();
+        }
+        return Some(Reply {
+            status: if ok { 200 } else { 400 },
+            body: if ok {
+                "{}"
+            } else {
+                r#"{"error":"unknown shot flow"}"#
+            }
+            .into(),
+            chunk: None,
+        });
+    }
     // A held call is asked and not answered yet: it waits here, with the
     // lock let go, for the test to let it through.
     if state.hold_calls.contains(&method.to_string()) {
@@ -1636,6 +1661,51 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
         body: format!(r#"{{"error":{{"code":"error","message":"no such method {method}"}}}}"#),
         chunk: None,
     }))
+}
+
+/// Only the shot's local yardr sends this. Publish the changed Line and
+/// its event together, before the command returns to the window.
+fn shot_flow_set(state: &mut State, name: &str, rules: &Value) -> Option<()> {
+    let original = state.shot_line.as_ref()?["result"]["flows"]
+        .as_array()?
+        .iter()
+        .find(|f| f["name"] == name && f["source"] == "store")?;
+    let reply = state
+        .answers_for
+        .get_mut(&("Line".into(), "depot".into(), "yardr".into()))?;
+    let mut line: Value = serde_json::from_str(&reply.body).ok()?;
+    let flow = line["result"]["flows"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|f| f["name"] == name)?;
+    let mut stages = Vec::new();
+    for key in rules["stages"].as_array()? {
+        let mut stage = original["stages"]
+            .as_array()?
+            .iter()
+            .find(|s| s["stage"] == *key)?
+            .clone();
+        let key = key.as_str()?;
+        stage["next"] = rules["transitions"]
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        stage["outcomes"] = rules["outcomes"]
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        stage["terminal"] = Value::Bool(rules["terminal"].as_array()?.contains(&stage["stage"]));
+        stages.push(stage);
+    }
+    flow["stages"] = Value::Array(stages);
+    reply.body = line.to_string();
+    let head = state.answers.get_mut("Head")?;
+    let seq = serde_json::from_str::<Value>(&head.body).ok()?["result"].as_u64()? + 1;
+    head.body = serde_json::json!({"result":seq}).to_string();
+    state
+        .events
+        .push(serde_json::json!({"seq":seq,"kind":"flow_set","data":{"flow":name}}).to_string());
+    Some(())
 }
 
 /// What the yard answers to `PutGroupSettings` where a test scripted no

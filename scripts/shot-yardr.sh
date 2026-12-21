@@ -1,0 +1,36 @@
+#!/bin/sh
+# yardr for a shot alone: doctor, status and settings answer canned JSON,
+# and --version the version of a release, which the About card shows. (Its
+# version file says 99 so that the fetch keeps it; what it says to --version
+# is a real release's.)
+D=$(dirname "$0")
+case "$1" in
+flow)
+    # Footplate puts flags before -- and the flow name. Also take the
+    # usual "flow set name -f file" spelling. Only this window's fake
+    # socket can answer, never the person's yard.
+    [ "$2" = set ] || exit 1
+    if [ "$3" = -f ]; then
+        file=$4
+        shift 4
+        while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+        [ "$#" -eq 2 ] || exit 1
+        flow=$2
+    elif [ "$4" = -f ]; then
+        flow=$3
+        file=$5
+    else
+        exit 1
+    fi
+    case "$flow" in ""|*[!a-zA-Z0-9_./-]*) exit 1 ;; esac
+    set -- "${TMPDIR:-/tmp}"/footplate-shot-"$PPID"-*/yard.sock
+    [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
+    exec curl -q -fsS --path-as-is --noproxy "*" --max-time 5 --unix-socket "$1" \
+        --data-binary "@$file" "http://localhost/call/ShotFlowSet/$flow"
+    ;;
+doctor) cat "$D/doctor.json" ;;
+status) cat "$D/status.json" ;;
+--version) echo "v0.14.0 (cbceebd22919)" ;;
+settings) case "$2" in get) cat "$D/settings-get.json" ;; set) echo {} ;; *) echo "{\"error\":\"a shot takes no settings $2\"}"; exit 1 ;; esac ;;
+*) echo "{\"error\":\"a shot takes no $1\"}"; exit 1 ;;
+esac

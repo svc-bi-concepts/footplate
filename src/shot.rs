@@ -360,6 +360,10 @@ pub const STATES: &[&str] = &[
     "build-prompt-review",
     "build-command-card",
     "build-flow-card",
+    "build-delete-held",
+    "build-delete-confirm",
+    "build-delete-confirm-shared",
+    "build-deleted-toast",
     "build-plus-types",
     "build-plus-ready",
     "build-plus-pick",
@@ -2667,7 +2671,13 @@ fn populate(yard: &Yard, state: &str) {
         // The Build shots read yardr's line: its default flow, drawn as
         // the track, and two more of the flows the timetable lists.
         if builds(state) {
-            yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
+            let line = build_line(state);
+            yard.shot_line(if state == "build-deleted-toast" {
+                build_line("build-rest")
+            } else {
+                line.clone()
+            });
+            yard.answer_for("Line", "depot", "yardr", &line.to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
         }
         // The drawer's depot reads the same way: footplate's default
@@ -2836,6 +2846,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-prompt-review"
         | "build-command-card"
         | "build-flow-card"
+        | "build-delete-held"
+        | "build-delete-confirm"
+        | "build-delete-confirm-shared"
+        | "build-deleted-toast"
         | "build-plus-types"
         | "build-plus-ready"
         | "build-plus-pick"
@@ -5586,11 +5600,29 @@ fn populate(yard: &Yard, state: &str) {
             ],
         }})));
         let served = match state {
+            "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast" => {
+                let mut served = served;
+                if state == "build-delete-confirm" {
+                    served["result"]["depots"][1]["flows"][0]["name"] = json!("other");
+                }
+                served
+            }
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             _ => served,
         };
-        if state == "lines-flow" {
-            // A wagon opens the real drawer. Give each one its own answer.
+        if matches!(
+            state,
+            "lines-flow"
+                | "build-delete-held"
+                | "build-delete-confirm"
+                | "build-delete-confirm-shared"
+                | "build-deleted-toast"
+        ) {
+            // A wagon opens the real drawer. Build also reads the beads
+            // behind its arrivals before the line opens.
             let flows: crate::api::Flows =
                 serde_json::from_value(served["result"].clone()).unwrap();
             for depot in flows.depots {
@@ -5738,6 +5770,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-prompt-review"
             | "build-command-card"
             | "build-flow-card"
+            | "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast"
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
@@ -5818,7 +5854,7 @@ fn line_drift(edited: bool) -> String {
 /// each have one way in and one way out and fold, while review, approved
 /// and what they reach stand whole, with a failed landing going on to
 /// decide.
-fn build_line(state: &str) -> serde_json::Value {
+pub(crate) fn build_line(state: &str) -> serde_json::Value {
     // A stage: its name, who works it as (group, runner, what it is: the
     // agent's kind, a script's command or a person), and where a bead may
     // go from it, `to` or `to on outcome`, joined by ` | `. A stage with
@@ -5960,6 +5996,11 @@ fn build_line(state: &str) -> serde_json::Value {
         ],
     );
     let mut default = default;
+    if state == "build-deleted-toast" {
+        default["stages"].as_array_mut().unwrap().remove(3);
+        default["stages"][2]["next"][0] = json!("merged");
+        default["stages"][2]["outcomes"][0]["to"] = json!("merged");
+    }
     if matches!(
         state,
         "build-agent"
@@ -7841,11 +7882,25 @@ mod tests {
                 | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
+                | "build-delete-held"
+                | "build-delete-confirm"
+                | "build-delete-confirm-shared"
+                | "build-deleted-toast"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed"
                 | "build-typed-added" => {
+                    if matches!(
+                        *state,
+                        "build-delete-confirm"
+                            | "build-delete-confirm-shared"
+                            | "build-deleted-toast"
+                    ) {
+                        for id in ["yd-zulu", "yd-alpha", "footplate-p512"] {
+                            assert_eq!(yard.client().bead(id).unwrap().id, id, "{state}");
+                        }
+                    }
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -7885,6 +7940,89 @@ mod tests {
                             "{state}"
                         );
                     }
+                    if matches!(
+                        *state,
+                        "build-delete-confirm" | "build-delete-confirm-shared"
+                    ) {
+                        let question = crate::model::build_delete_question(
+                            &loaded.flows.depots,
+                            "yardr",
+                            &line.flows[0],
+                            "approved",
+                        )
+                        .unwrap();
+                        let shared = if state.ends_with("-shared") {
+                            "\nThe footplate depot uses this flow too. It changes there as well."
+                        } else {
+                            ""
+                        };
+                        assert_eq!(
+                            question,
+                            format!(
+                                "Delete approved?\nBeads that finish review will go straight to merged.{shared}"
+                            )
+                        );
+                    }
+                    if *state == "build-delete-held" {
+                        let (model, _) = crate::model::Model::new(
+                            loaded.clone(),
+                            crate::model::Mode::Decisions,
+                            None,
+                        );
+                        assert_eq!(
+                            model
+                                .build_delete_held("yardr", &line.flows[0], "review")
+                                .as_deref(),
+                            Some(
+                                "3 beads are still in review. Move them to another station first."
+                            )
+                        );
+                    }
+                    if *state == "build-delete-confirm" {
+                        // Run the very script both shot launchers install.
+                        let tmp = tempfile::tempdir().unwrap();
+                        let home = tmp
+                            .path()
+                            .join(format!("footplate-shot-{}-0", std::process::id()));
+                        fs::create_dir(&home).unwrap();
+                        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
+                        let set = |stages: &[crate::api::LineStage]| {
+                            let file = tmp.path().join("flow");
+                            fs::write(&file, crate::model::line_flow_json(stages)).unwrap();
+                            let out = std::process::Command::new("/bin/sh")
+                                .env_clear()
+                                .env("TMPDIR", tmp.path())
+                                .env("HOME", tmp.path())
+                                .env("PATH", "/usr/bin:/bin")
+                                .arg(concat!(
+                                    env!("CARGO_MANIFEST_DIR"),
+                                    "/scripts/shot-yardr.sh"
+                                ))
+                                .args(["flow", "set", "-f"])
+                                .arg(file)
+                                .args(["--json", "--actor=jo", "--", "default"])
+                                .output()
+                                .unwrap();
+                            assert!(out.status.success(), "{out:?}");
+                            yard.client().line("yardr").unwrap()
+                        };
+                        let flow = &line.flows[0];
+                        let removed = crate::model::without_stage(flow, "approved").unwrap();
+                        assert_eq!(set(&removed).flows[0].stages, removed);
+                        assert_eq!(set(&flow.stages), line);
+                        let mut events = yard
+                            .client()
+                            .events(20, std::time::Duration::from_secs(5))
+                            .unwrap();
+                        for seq in [21, 22] {
+                            let event = events.next().unwrap().unwrap();
+                            assert_eq!(
+                                (event.seq, event.kind.as_str(), event.text("flow")),
+                                (seq, "flow_set", "default")
+                            );
+                        }
+                        assert_eq!(yard.client().head().unwrap(), 22);
+                    }
                     let stages = &line.flows[0].stages;
                     let open = std::collections::HashSet::new();
                     // The pane at 1200 holds seven stops at the least step
@@ -7892,6 +8030,11 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
+                        "build-deleted-toast" => {
+                            assert_eq!(stages.len(), 4);
+                            assert_eq!(stages[2].next, ["merged", "new"]);
+                            assert_eq!(stages[2].outcomes[0].to, "merged");
+                        }
                         "build-twelve" => {
                             assert_eq!(stages.len(), 12, "{state}");
                             assert_eq!(stops.len(), 7, "{state}");
@@ -7925,6 +8068,10 @@ mod tests {
                                     | "build-hover"
                                     | "build-added"
                                     | "build-flow-card"
+                                    | "build-delete-held"
+                                    | "build-delete-confirm"
+                                    | "build-delete-confirm-shared"
+                                    | "build-deleted-toast"
                                     | "build-plus-types"
                                     | "build-plus-ready"
                                     | "build-plus-pick"

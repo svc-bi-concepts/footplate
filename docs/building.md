@@ -762,7 +762,11 @@ kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
 pressed), `build-flow-card` (the stage added and Save pressed: the flow card
-with the stage's change box and the flow as a route strip), `build-plus-types`
+with the stage's change box and the flow as a route strip), `build-delete-confirm`
+(the question under approved, with beads going from review to merged),
+`build-delete-confirm-shared` (the same question naming the footplate
+depot too), `build-delete-held` (three beads in review, with OK),
+`build-deleted-toast` (approved gone and Undo in the toast), `build-plus-types`
 (the "+" after review pressed: its four type tiles), `build-plus-ready` (AI
 picked: "Write a new one" over the ready stages of two lines),
 `build-plus-pick` (the first ready stage picked: its name, its first outcome
@@ -888,6 +892,11 @@ screen is shot, as
 above. A state is a debug build's alone: the
 binary reads it from `FOOTPLATE_SHOT`, and a release build does not read
 that variable.
+
+In a Build shot left open with `scripts/shot-mac.sh build-rest dark hold`,
+try × at approved, Delete and Undo. Both shot scripts install the same
+stand-in yardr. Its flow set sends the rules to the window’s fake yard
+over its private socket. The changes last until the window closes.
 
 To add one, serve it in `src/shot.rs` (`STATES` and `populate`, or a
 canned answer where no yard listens), cover it

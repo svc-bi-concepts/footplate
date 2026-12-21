@@ -474,6 +474,10 @@ impl Footplate {
                 | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
+                | "build-delete-held"
+                | "build-delete-confirm"
+                | "build-delete-confirm-shared"
+                | "build-deleted-toast"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
@@ -511,6 +515,10 @@ impl Footplate {
             | "build-prompt-review"
             | "build-command-card"
             | "build-flow-card"
+            | "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast"
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
@@ -637,12 +645,49 @@ impl Footplate {
         else {
             return;
         };
+        // A flow set reads the line again. Never reopen the initial
+        // question or overwrite the toast after Delete or Undo.
+        if shot.starts_with("build-delete") && std::mem::replace(&mut self.build_delete_posed, true)
+        {
+            return;
+        }
         let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
             "build-plus-types" | "build-plus-ready" | "build-plus-pick" => {
                 self.shot_build_plus(shot, window, cx);
                 return;
+            }
+            "build-delete-held" | "build-delete-confirm" | "build-delete-confirm-shared" => {
+                self.build_delete = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: read.name.clone(),
+                    flow_type: String::new(),
+                    stage: if shot == "build-delete-held" {
+                        "review"
+                    } else {
+                        "approved"
+                    }
+                    .into(),
+                });
+            }
+            #[cfg(unix)]
+            "build-deleted-toast" => {
+                let before: crate::api::Line =
+                    serde_json::from_value(crate::shot::build_line("build-rest")["result"].clone())
+                        .unwrap();
+                self.say_in(
+                    self.session,
+                    model::FlowRestore {
+                        depot: "yardr".into(),
+                        flow: read.name.clone(),
+                        stage: "approved".into(),
+                        text: model::line_flow_json(&before.flows[0].stages),
+                        after: model::line_flow_json(&read.stages),
+                    }
+                    .deleted(),
+                    cx,
+                );
             }
             "build-added" | "build-flow-card" => {
                 self.change(cx, |m| {

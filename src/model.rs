@@ -1388,6 +1388,26 @@ pub struct Notice {
     pub text: String,
     pub fault: bool,
     pub approval: Option<ApprovalNotice>,
+    pub restore_flow: Option<Box<FlowRestore>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowRestore {
+    pub depot: String,
+    pub flow: String,
+    pub stage: String,
+    pub text: String,
+    pub after: String,
+}
+
+impl FlowRestore {
+    pub fn deleted(self) -> Notice {
+        Notice {
+            text: format!("{} deleted.", self.stage),
+            restore_flow: Some(Box::new(self)),
+            ..Notice::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1402,7 +1422,7 @@ impl Notice {
         Self {
             text,
             fault: true,
-            approval: None,
+            ..Self::default()
         }
     }
 
@@ -9830,7 +9850,17 @@ impl Model {
         let mut moves = self
             .flow_change(depot, flow)
             .map_or(Vec::new(), |change| change.moves.clone());
-        moves.push(ready_stage_moves(&name, &pick.outcomes));
+        // A destination may have been taken back while the picker was open.
+        let mut ready = ready_stage_moves(&name, &pick.outcomes);
+        ready.next.retain(|to| {
+            shown
+                .stages
+                .iter()
+                .chain(&flow.stages)
+                .any(|s| s.stage == *to)
+        });
+        ready.outcomes.retain(|o| ready.next.contains(&o.to));
+        moves.push(ready);
         let proposed = line_stage_added(&shown.stages, after, &name);
         self.propose_with(
             depot,
@@ -9891,6 +9921,80 @@ impl Model {
             .then_some(StageNameHeld::Taken)
     }
 
+    /// A proposed addition can simply be taken back. For an existing
+    /// station, check the remaining flow and the yard's last occupancy.
+    pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
+        if line_flow_door(flow) == FlowDoor::Closed {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if let Some(change) = self.flow_change(depot, flow) {
+            if change.now == ChangeNow::Filed {
+                return Some("A change to this flow is waiting for a decision. Delete again once it's decided.".into());
+            }
+            if build_flow_new(change).contains(&name) {
+                return None;
+            }
+        }
+        let stages = &flow.stages;
+        let Some(at) = stages.iter().position(|s| s.stage == name) else {
+            return Some("This flow can't be changed from footplate.".into());
+        };
+        let stage = &stages[at];
+        // Flows follows bead events while the line stays open. A store
+        // flow is shared across depots, a repository file is local to one.
+        let mut open = 0;
+        let mut counted = false;
+        for owner in self.depots() {
+            if owner.name != depot && flow.source != "store" {
+                continue;
+            }
+            for other in &owner.flows {
+                if other.name == flow.name
+                    && other.source == flow.source
+                    && let Some(at) = other.stages.iter().find(|s| s.stage == name)
+                {
+                    open += at.beads.len();
+                    counted |= owner.name == depot && other.flow_type == flow.flow_type;
+                }
+            }
+        }
+        if !counted {
+            open += stage.open;
+        }
+        let finish = |s: &LineStage| {
+            s.terminal
+                || (s.next.is_empty()
+                    && s.outcomes.is_empty()
+                    && stages.last().is_some_and(|last| last.stage == s.stage))
+        };
+        if at == 0 {
+            Some(format!(
+                "{name} is where every bead starts. It can't be deleted."
+            ))
+        } else if finish(stage) {
+            Some(format!(
+                "{name} is where beads finish. It can't be deleted."
+            ))
+        } else if open > 0 {
+            Some(match open {
+                1 => format!("1 bead is still in {name}. Move it to another station first."),
+                n => format!("{n} beads are still in {name}. Move them to another station first."),
+            })
+        } else if stages.iter().skip(1).filter(|s| !finish(s)).count() <= 1 {
+            Some(format!(
+                "A flow needs at least one station between {} and {}.",
+                stages[0].stage,
+                stages.last()?.stage
+            ))
+        } else if build_success(stage).is_none_or(|to| to == name) {
+            Some(format!(
+                "Beads in {name} have no other station to go to, so it can't be deleted."
+            ))
+        } else {
+            None
+        }
+    }
+
     /// Takes the stage `stage` back off the flow `flow`'s change, with what
     /// came with it: its stage file, its route and the new group the route
     /// sends it to (where no other stage's route does). A change mailed
@@ -9913,6 +10017,12 @@ impl Model {
                 .collect();
             change.proposed = kept.join("\n");
             change.moves.retain(|moved| moved.stage != stage);
+            // An addition has no original exit to redirect through. Return
+            // outcomes that picked it to the ready picker's None.
+            for moved in &mut change.moves {
+                moved.next.retain(|to| to != stage);
+                moved.outcomes.retain(|o| o.to != stage);
+            }
         }
         let routed = self
             .changes
@@ -12398,6 +12508,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
     Notice {
         text: approval_state(ran, &command),
         fault: ran.failed,
+        restore_flow: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -13705,6 +13816,107 @@ pub fn line_flow_names(stages: &[LineStage]) -> String {
         .map(|stage| stage.stage.as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn build_success(stage: &LineStage) -> Option<&str> {
+    stage
+        .outcomes
+        .iter()
+        .find(|o| o.name == "done")
+        .or_else(|| stage.outcomes.first())
+        .map(|o| o.to.as_str())
+        .or_else(|| stage.next.first().map(String::as_str))
+}
+
+pub fn build_delete_question(
+    depots: &[FlowDepot],
+    current: &str,
+    read: &LineFlow,
+    name: &str,
+) -> Option<String> {
+    let target = build_success(read.stages.iter().find(|stage| stage.stage == name)?)?;
+    let mut incoming = read.stages.iter().filter(|s| {
+        s.stage != name
+            && (s.next.iter().any(|to| to == name)
+                || s.outcomes
+                    .iter()
+                    .any(|o| o.to == name || o.then_stage == name))
+    });
+    let work = match (incoming.next(), incoming.next()) {
+        (Some(from), None) => format!(
+            "Beads that finish {} will go straight to {target}.",
+            from.stage
+        ),
+        _ => format!("Beads that would come to {name} will go to {target} instead."),
+    };
+    let mut question = format!("Delete {name}?\n{work}");
+    let mut followers = Vec::new();
+    for depot in depots {
+        let types: Vec<_> = depot
+            .flows
+            .iter()
+            .filter(|flow| flow.source == "store" && flow.name == read.name)
+            .map(|flow| flow.flow_type.as_str())
+            .collect();
+        let mut others: Vec<_> = types
+            .iter()
+            .copied()
+            .filter(|kind| depot.name != current || *kind != read.flow_type)
+            .map(|kind| if kind.is_empty() { "default" } else { kind })
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        if types.len() > 1 {
+            others.sort_unstable();
+            followers.push(format!("{} ({})", depot.name, build_names(&others)));
+        } else {
+            followers.push(depot.name.clone());
+        }
+    }
+    if !followers.is_empty() {
+        let names = build_names(&followers.iter().map(String::as_str).collect::<Vec<_>>());
+        let verb = if followers.len() == 1 {
+            "depot uses"
+        } else {
+            "depots use"
+        };
+        question.push_str(&format!(
+            "\nThe {names} {verb} this flow too. It changes there as well."
+        ));
+    }
+    Some(question)
+}
+
+/// Redirect every incoming move, including a capped outcome's fallback.
+pub fn without_stage(flow: &LineFlow, from: &str) -> Option<Vec<LineStage>> {
+    let to = build_success(flow.stages.iter().find(|s| s.stage == from)?)?;
+    if to == from {
+        return None;
+    }
+    let mut stages = flow.stages.clone();
+    stages.retain(|s| s.stage != from);
+    let redirect = |target: &mut String| {
+        if target == from {
+            *target = to.to_string();
+        }
+    };
+    for stage in &mut stages {
+        stage.next.iter_mut().for_each(redirect);
+        let mut seen = HashSet::new();
+        stage.next.retain(|target| seen.insert(target.clone()));
+        for outcome in &mut stage.outcomes {
+            redirect(&mut outcome.to);
+            redirect(&mut outcome.then_stage);
+            // A cap whose two exits now coincide no longer changes
+            // where a bead goes, and flow set refuses such a limit.
+            if outcome.max.is_some() && outcome.to == outcome.then_stage {
+                outcome.max = None;
+                outcome.then_stage.clear();
+            }
+        }
+    }
+    Some(stages)
 }
 
 /// `flow` read by the yard with the stages `change` adds to it, each one
@@ -25594,12 +25806,159 @@ mod tests {
             Some(ChangeKey::of_flow(&read))
         );
         assert_eq!(names(&m), "review\nmerged");
+        // A direct deletion leaves the proposed changes alone.
+        let mut route = LineFlow {
+            stages: stages_of(&[
+                "backlog -> check",
+                "check -> review on pass | merged on retry",
+                "review -> check on changes | ship on done",
+                "ship -> review on back | merged on accept",
+                "merged",
+            ]),
+            ..read.clone()
+        };
+        route.stages[1].outcomes[1].max = Some(2);
+        route.stages[1].outcomes[1].then_stage = "review".into();
+        route.stages[2].open = 3;
+        for (name, reason) in [
+            (
+                "backlog",
+                "backlog is where every bead starts. It can't be deleted.",
+            ),
+            (
+                "merged",
+                "merged is where beads finish. It can't be deleted.",
+            ),
+            (
+                "review",
+                "3 beads are still in review. Move them to another station first.",
+            ),
+        ] {
+            assert_eq!(
+                m.build_delete_held("yardr", &route, name).as_deref(),
+                Some(reason)
+            );
+        }
+        let closed = LineFlow {
+            source: "unknown".into(),
+            ..route.clone()
+        };
+        assert_eq!(
+            m.build_delete_held("yardr", &closed, "review").as_deref(),
+            Some("This flow can't be changed from footplate.")
+        );
+        route.stages[2].open = 0;
+        let mut changed = route.clone();
+        changed.stages = without_stage(&route, "review").unwrap();
+        assert_eq!(
+            line_flow_names(&changed.stages),
+            "backlog\ncheck\nship\nmerged"
+        );
+        assert_eq!(changed.stages[1].next, ["ship", "merged"]);
+        assert_eq!(changed.stages[1].outcomes[0].to, "ship");
+        assert_eq!(changed.stages[1].outcomes[1].then_stage, "ship");
+        assert_eq!(changed.stages[2].next[0], "ship");
+        let shared = Flow {
+            name: route.name.clone(),
+            source: "store".into(),
+            stages: vec![api::FlowStage {
+                stage: "review".into(),
+                beads: vec![FlowBead::default()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let followers = [
+            FlowDepot {
+                name: "yardr".into(),
+                flows: vec![shared.clone()],
+                ..Default::default()
+            },
+            FlowDepot {
+                name: "footplate".into(),
+                flows: vec![
+                    Flow {
+                        source: "repo@abc".into(),
+                        ..shared.clone()
+                    },
+                    Flow {
+                        flow_type: "task".into(),
+                        ..shared
+                    },
+                ],
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            build_delete_question(&followers, "yardr", &route, "review").unwrap(),
+            "Delete review?\nBeads that would come to review will go to ship instead.\nThe footplate depot uses this flow too. It changes there as well."
+        );
+        let mut busy = build_model(build_state());
+        busy.flows.depots = followers.to_vec();
+        assert_eq!(
+            busy.build_delete_held("yardr", &route, "review").as_deref(),
+            Some("2 beads are still in review. Move them to another station first.")
+        );
+        busy.flows.depots[0].flows[0].stages[0].beads.clear();
+        assert_eq!(
+            busy.build_delete_held("yardr", &route, "review").as_deref(),
+            Some("1 bead is still in review. Move it to another station first.")
+        );
+        busy.flows.depots[1].flows[1].stages[0].beads.clear();
+        assert!(busy.build_delete_held("yardr", &route, "review").is_none());
+        let question =
+            |depots: &[FlowDepot]| build_delete_question(depots, "yardr", &route, "ship").unwrap();
+        assert_eq!(
+            question(&followers[..1]),
+            "Delete ship?\nBeads that finish review will go straight to review."
+        );
+        let mut many = followers.to_vec();
+        many.push(FlowDepot {
+            name: "jbb".into(),
+            ..followers[1].clone()
+        });
+        assert!(question(&many).ends_with(
+            "The footplate and jbb depots use this flow too. It changes there as well."
+        ));
+        many[1].flows[0].source = "store".into();
+        assert!(
+            question(&many)
+                .ends_with("The footplate (default and task) and jbb depots use this flow too. It changes there as well.")
+        );
+        // Ship's first exit loops back through review. With accept
+        // first instead, retry and its fallback both reach merged.
+        assert_eq!(
+            m.build_delete_held("yardr", &changed, "ship").as_deref(),
+            Some("Beads in ship have no other station to go to, so it can't be deleted.")
+        );
+        assert!(without_stage(&changed, "ship").is_none());
+        let mut short = changed.clone();
+        short.stages = without_stage(&changed, "check").unwrap();
+        assert_eq!(short.stages[0].next, ["ship"]);
+        assert_eq!(
+            m.build_delete_held("yardr", &short, "ship").as_deref(),
+            Some("A flow needs at least one station between backlog and merged.")
+        );
+        changed.stages[2].outcomes.swap(0, 1);
+        changed.stages[2].next.swap(0, 1);
+        let last = without_stage(&changed, "ship").unwrap();
+        assert_eq!(last[1].next, ["merged"]);
+        let retry = &last[1].outcomes[1];
+        assert_eq!(retry.to, "merged");
+        assert!(retry.max.is_none() && retry.then_stage.is_empty());
+        assert_eq!(m.changes_count("yardr"), (0, 0));
         // Mailed, a flow's change stays on the line until a read says: the
         // flow as it was is waiting, the flow with the stages landed, and
         // another flow moved.
         assert!(m.build_add_stage("yardr", &read, "review", "lint"));
         let sent: Vec<Change> = m.changes("yardr").cloned().collect();
         m.filed("yardr", &sent);
+        assert_eq!(
+            m.build_delete_held("yardr", &read, "review").as_deref(),
+            Some(
+                "A change to this flow is waiting for a decision. Delete again once it's decided."
+            )
+        );
         assert_eq!(names(&m), "review\nlint\nmerged");
         assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
         m.line_read("yardr", 2, prompted("Review it.\n", "aa"));
@@ -26332,6 +26691,19 @@ mod tests {
             line_flow_names(&m.build_flow("yardr", &read).stages),
             "review\nlint\nmerged"
         );
+        // Taking back lint must not leave a move to it in the flow mail.
+        let mut m = opened(line_of("store"));
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        let mut linked = pick.clone();
+        linked.outcomes[1].1 = Some("lint".into());
+        assert!(m.build_add_ready("yardr", &read, "review", &linked));
+        assert_eq!(
+            m.build_flow("yardr", &read).stages[1].next,
+            ["merged", "lint"]
+        );
+        m.build_remove_stage("yardr", &read.name, "lint");
+        let shown = m.build_flow("yardr", &read);
+        assert_eq!(shown.stages[1], ready_stage_moves("check", &pick.outcomes));
         // An existing group that a rule of the line already sends a stage
         // of that name to needs no route; one no rule does needs it.
         let mut m = opened(line_of("store"));
