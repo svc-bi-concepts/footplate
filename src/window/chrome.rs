@@ -757,11 +757,23 @@ impl Footplate {
         #[cfg(not(test))]
         crate::unhide();
         cx.activate(true);
+        #[cfg(target_os = "linux")]
+        let stowed = self.stowed.take();
         let (this, handle) = (cx.weak_entity(), self.handle);
         // Afterwards: the window is not to be had from here.
         cx.defer(move |cx| {
             // A window that is closed has nothing to bring forward.
             let _ = handle.update(cx, |_, window, cx| {
+                // Out of sway's scratchpad first, where closing kept it.
+                #[cfg(target_os = "linux")]
+                if let (Some(stowed), Some(socket)) = (stowed, crate::sway::socket()) {
+                    let (pid, x11) = Self::sway_window(window);
+                    if let Err(err) = crate::sway::show(&socket, pid, x11, stowed) {
+                        // Kept for the next Show to try again.
+                        eprintln!("footplate: the window stays in the scratchpad: {err}");
+                        let _ = this.update(cx, |this, _| this.stowed = Some(stowed));
+                    }
+                }
                 window.activate_window();
                 this.update(cx, |this, cx| {
                     let Some(yard) = yard else {
@@ -5393,10 +5405,16 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether closing the window hides footplate where it would else
-    /// quit, on this system and by the settings.
-    pub(crate) fn closing_hides(&self) -> bool {
-        self.settings.closing_hides(cfg!(target_os = "macos"))
+    /// What closing the window does, on this system and by the settings.
+    /// Whether a host draws the tray's item is asked only where it decides
+    /// anything: under sway, with the item on.
+    pub(crate) fn closing(&self) -> settings::Closing {
+        let system = settings::System::here();
+        #[cfg(target_os = "linux")]
+        let host = system == settings::System::Sway && self.settings.menu_bar && self.tray.drawn();
+        #[cfg(not(target_os = "linux"))]
+        let host = false;
+        self.settings.closing(system, host)
     }
 
     /// footplate has its item in the menu bar, or no longer.

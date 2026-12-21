@@ -64,6 +64,9 @@ mod shot;
 // rule is plain and its tests run on any system.
 #[cfg(any(target_os = "linux", test))]
 mod shown;
+// Linux's under sway or i3, where closing keeps the window in the
+// scratchpad. The rules are plain and their tests run on any system.
+mod sway;
 // A Linux desktop's: its tests name paths of a unix system's, so Windows
 // has neither.
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -320,8 +323,8 @@ fn main() {
             disabled: false,
         }]);
         // The one window is the application: once it has closed, footplate
-        // quits. Where closing hides instead (the window asks its view,
-        // Footplate::closing_hides), it never closes, and only Quit quits.
+        // quits. Where closing hides or keeps instead (the window asks its
+        // view, Footplate::closing), it never closes, and only Quit quits.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 #[cfg(windows)]

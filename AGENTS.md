@@ -1130,6 +1130,16 @@ Platform surface:
   own that is kept; under Wayland the compositor says nothing, so it is the
   frames a standing voice session has the window stamp (`Means::frame`),
   and a window that others cover wholly sends none, so it counts as hidden.
+- `src/sway.rs`: the window kept in sway's (or i3's) scratchpad where
+  closing would else quit (`settings::Closing::Keep`, decided by
+  `Settings::closing` over `settings::System` and whether a tray draws the
+  item, `tray::Tray::drawn`, asked of the StatusNotifierWatcher): the i3
+  IPC's frames, where footplate's window stands in GET_TREE's answer (by
+  its process under sway, by its X11 window under i3), the commands and
+  their answers as plain functions, and `stow` and `show` over the socket
+  `SWAYSOCK` or `I3SOCK` names, tested against a stand-in. The window's
+  close handler (`src/window.rs`) stows it and keeps what `stow` answered
+  in `Footplate::stowed`; `chrome.rs`'s `forward` shows it again.
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's

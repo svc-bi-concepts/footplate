@@ -712,7 +712,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
-| `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
+| `cmd+q` (`ctrl+q` on Linux) | quits. On macOS closing the window hides footplate while the menu bar item is on, and quits while it is off; under sway or i3 closing keeps the window in the scratchpad while the tray's item is on and a tray draws it, and quits else; on any other Linux desktop closing quits too ([Closing the window](#closing-the-window)) |
 
 ## A depot's line
 
@@ -2256,9 +2256,28 @@ does.
 
 This goes with the menu bar item, a setting that is on to begin with.
 Switch it off in the settings (`cmd+,`), under "menu bar or tray item", and
-the item is gone and closing the window quits. On Linux closing the window
-quits whatever the setting says: there it switches
-[the item in the tray](#the-tray-item-on-linux) alone.
+the item is gone and closing the window quits.
+
+On Linux under sway, or i3, closing the window keeps footplate as well,
+while [the item in the tray](#the-tray-item-on-linux) is on and a tray draws
+it: footplate asks sway, over its IPC, to move the window to the
+scratchpad, where it is out of sight and not closed. It goes on following
+every yard, keeps what you typed and did not send, and notifies as the
+settings say. "Show window", a click on the item, a yard's row in its menu
+or a notification you activate brings it back from the scratchpad, as
+"Show window" does on a Mac, tiled again where it was tiled. Sway's own `scratchpad
+show` brings it back too. `ctrl+q` and "Quit footplate" in the item's menu
+quit. Whether a tray draws the item is asked of the session's
+StatusNotifierWatcher (`IsStatusNotifierHostRegistered`) as the window
+closes; with no watcher, no session bus, no answer within half a second or
+sway refusing the move, closing quits. KDE's and GNOME's watchers always
+say a tray draws it, which footplate takes as said, but neither runs under
+sway.
+
+On any other Linux desktop closing the window quits, whatever the setting
+says: gpui cannot hide a window there, and a window closed and opened
+again would lose what its fields hold of the first. There the setting
+switches the item alone.
 
 ### The menu bar item
 
@@ -2321,8 +2340,11 @@ A click on the item shows the window, as "Show window" in its menu does; a
 yard's row shows it on that yard. Whether the window then comes to the
 front is the compositor's to say: footplate asks, and under Wayland a
 compositor may answer by marking the window urgent and leaving the focus
-where it is (sway's `focus_on_window_activation` says which). Closing the
-window still quits on Linux: the item is there while the window is.
+where it is (sway's `focus_on_window_activation` says which). Under sway
+or i3, closing the window keeps it in the scratchpad while the item is
+drawn, and the item brings it back
+([Closing the window](#closing-the-window)); on other desktops closing
+quits, and the item is there while the window is.
 
 It is spoken by the `ksni` crate, in Rust alone, over the D-Bus library
 gpui's tree already has: nothing of the system's is built against

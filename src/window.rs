@@ -1032,6 +1032,11 @@ pub struct Footplate {
     /// it is held here.
     #[cfg(any(target_os = "macos", target_os = "linux", test))]
     _tray_heeding: Task<()>,
+    /// What closing kept of the window it moved to sway's scratchpad, for
+    /// the tray's Show to bring it back as it stood; none while it is not
+    /// there.
+    #[cfg(target_os = "linux")]
+    stowed: Option<crate::sway::Stowed>,
 }
 
 impl Footplate {
@@ -1355,21 +1360,38 @@ impl Footplate {
         })
         .detach();
         // The window's close button asks here first. Where closing hides,
-        // the window is kept and the application hidden with it, so this
-        // view, its followers, its models and its drafts go on; else the
-        // window closes, and the application quits with its one window.
-        // Quitting does not ask here.
+        // the window is kept and the application hidden with it, and where
+        // it keeps, the window is moved to sway's scratchpad: either way
+        // this view, its followers, its models and its drafts go on. Else,
+        // or where sway would not take it, the window closes, and the
+        // application quits with its one window. Quitting does not ask here.
         let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             let _ = this.update(cx, |this, cx| this.prepare_to_close(cx));
-            let hides = this.read_with(cx, |this, _| this.closing_hides());
-            if !hides.unwrap_or(false) {
-                return true;
+            match this.read_with(cx, |this, _| this.closing()) {
+                Ok(settings::Closing::Hide) => {
+                    // A test hides nothing: gpui's test platform has no hide.
+                    #[cfg(not(test))]
+                    cx.hide();
+                    false
+                }
+                #[cfg(target_os = "linux")]
+                Ok(settings::Closing::Keep) => {
+                    let stowed = crate::sway::socket().and_then(|socket| {
+                        let (pid, x11) = Self::sway_window(window);
+                        crate::sway::stow(&socket, pid, x11)
+                            .map_err(|err| eprintln!("footplate: closing quits: {err}"))
+                            .ok()
+                    });
+                    let kept = stowed.is_some();
+                    let _ = this.update(cx, |this, _| this.stowed = stowed);
+                    !kept
+                }
+                _ => {
+                    let _ = window;
+                    true
+                }
             }
-            // A test hides nothing: gpui's test platform has no hide.
-            #[cfg(not(test))]
-            cx.hide();
-            false
         });
         // Whatever changes what waits in a yard has the window drawn
         // again: the dock's icon is told there, of every yard at once and
@@ -1615,7 +1637,22 @@ impl Footplate {
             tray,
             #[cfg(any(target_os = "macos", target_os = "linux", test))]
             _tray_heeding: tray_heeding,
+            #[cfg(target_os = "linux")]
+            stowed: None,
         }
+    }
+
+    /// Where footplate's window is to sway: its process, or under X11 (as
+    /// under i3) its X11 window, which gpui's handle gives.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sway_window(window: &Window) -> (u32, Option<u32>) {
+        use raw_window_handle::HasWindowHandle;
+
+        // The trait's, not the window's own handle of the same name.
+        let x11 = HasWindowHandle::window_handle(window)
+            .ok()
+            .and_then(|handle| crate::taskbar::xcb_window(handle.as_raw()));
+        (std::process::id(), x11)
     }
 
     /// Stop work that must not outlive the window. Windows calls this before

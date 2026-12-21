@@ -325,6 +325,24 @@ case "$text" in
         exit 2
         ;;
 esac
+# SHOT_TRAY shoots closing the window under sway (docs/window.md "Closing
+# the window"), in the one-state form alone: `with` starts waybar, whose
+# tray module is the StatusNotifierWatcher and the host, in footplate's
+# session bus; `without` starts none. The window is shot as ever, then
+# closed with `swaymsg kill` and shot again (`<out>-closed.png`), and the
+# script says whether footplate still runs. With the tray, the item's
+# Activate is then sent over D-Bus, as a click on it sends it, and the
+# window that comes back is shot (`<out>-shown.png`).
+tray=${SHOT_TRAY:-}
+case "$tray" in ""|with|without) ;; *)
+    echo "shot-linux.sh: SHOT_TRAY must be with or without" >&2
+    exit 2
+    ;;
+esac
+if [ -n "$tray" ] && [ -n "$shots" ]; then
+    echo "shot-linux.sh: SHOT_TRAY shoots one state" >&2
+    exit 2
+fi
 # Away, signedout, screen-hosted, the page-unset and the edge shots write
 # their own settings (src/shot.rs), which carry no text size, so one asked
 # of them would be dropped without a word: it is refused here, before any
@@ -415,6 +433,10 @@ cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="sway grim seatd vulkaninfo dbus-run-session$image_bins"
 extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji libwpewebkit-2.0-1$image_pkgs"
+if [ "$tray" = with ]; then
+    extra_bins="$extra_bins waybar"
+    extra_pkgs="$extra_pkgs waybar"
+fi
 linux_provision "$name"
 echo "shot-linux.sh: container $name of $image, volumes $cargo_vol $target_vol" >&2
 
@@ -487,7 +509,29 @@ shoot_state() {
     # driver, so the picture is drawn in software and says so. A state opens it
     # against a fake yard serving that state instead, which the debug build
     # alone reads; empty, the first screen is shot.
-    docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
+    # Under SHOT_TRAY footplate starts through tray-session.sh, in the same
+    # session bus: it keeps the bus's address for the D-Bus call below, names
+    # sway's socket as sway would, and with the tray starts waybar first,
+    # then becomes footplate.
+    launch=""
+    if [ -n "$tray" ]; then
+        launch="sh /tmp/shots/tray-session.sh"
+        docker exec -i "$name" sh -c 'cat > /tmp/shots/waybar.json' <<'JSON'
+{"layer": "top", "height": 28, "modules-right": ["tray"], "tray": {"icon-size": 22}}
+JSON
+        {
+            echo '#!/bin/sh'
+            echo 'echo "$DBUS_SESSION_BUS_ADDRESS" > /tmp/shots/tray-bus'
+            # What sway tells what it starts; footplate starts outside it here.
+            echo 'SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); export SWAYSOCK'
+            if [ "$tray" = with ]; then
+                echo 'waybar -c /tmp/shots/waybar.json >/tmp/shots/waybar.log 2>&1 &'
+                echo 'sleep 3'
+            fi
+            echo 'exec "$@"'
+        } | docker exec -i "$name" sh -c 'cat > /tmp/shots/tray-session.sh && rm -f /tmp/shots/tray-bus'
+    fi
+    docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" -e "SHOT_LAUNCH=$launch" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
     export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
     scratch=$(mktemp -d /tmp/shots/scratch.XXXXXX)
     # config/footplate is made here, since the settings file written below
@@ -526,7 +570,7 @@ shoot_state() {
     if [ "'"$state"'" = far ] || [ "'"$state"'" = settings-yards-rename ]; then printf "%s\n" "{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\"$shot_json}" > "$scratch/config/footplate/settings.json"; fi
     if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != pages-edge ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ] && [ "'"$state"'" != yard-shell-cards-far ] && [ "'"$state"'" != yard-shell-cards-far-confirm ] && [ "'"$state"'" != yard-shell-cards-far-on ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
     chown -R shot:shot "$scratch"
-    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
+    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- $SHOT_LAUNCH '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 
     # The window is waited for, not slept for: sway's tree names it by app_id.
     # Three seconds past that, the first paint is up, and grim shoots until
@@ -571,9 +615,69 @@ shoot_state() {
     docker cp "$name:/tmp/shots/footplate.png" "$out"
 }
 
+# grim_settled <out>: the screen shot until two frames in a row agree, or
+# the fifth, and copied to <out>.
+grim_settled() {
+    grim_cmd='su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"'
+    docker exec "$name" sh -c "$grim_cmd && cp /tmp/shots/footplate.png /tmp/shots/prev.png" >&2
+    i=0
+    while [ "$i" -lt 5 ]; do
+        sleep 1
+        docker exec "$name" sh -c "$grim_cmd" >&2
+        i=$((i + 1))
+        if docker exec "$name" cmp -s /tmp/shots/prev.png /tmp/shots/footplate.png; then
+            break
+        fi
+        docker exec "$name" cp /tmp/shots/footplate.png /tmp/shots/prev.png >&2
+    done
+    docker cp "$name:/tmp/shots/footplate.png" "$1"
+}
+
+# footplate_runs: whether a process called footplate runs in the container.
+footplate_runs() {
+    docker exec "$name" sh -c 'for comm in /proc/[0-9]*/comm; do [ "$(cat "$comm" 2>/dev/null)" = footplate ] && exit 0; done; exit 1'
+}
+
+# tray_steps <out>: the window shot by shoot_state is closed as a person
+# closes it, by sway's kill, shot, and with the tray brought back by the
+# item's Activate and shot again.
+tray_steps() {
+    base=${1%.png}
+    swaymsg='SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); su shot -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$SWAYSOCK swaymsg'
+    docker exec "$name" sh -c "$swaymsg kill\"" >&2
+    sleep 3
+    if footplate_runs; then
+        echo "shot-linux.sh: footplate still runs after the close" >&2
+    else
+        echo "shot-linux.sh: footplate quit at the close" >&2
+    fi
+    grim_settled "$base-closed.png"
+    echo "$base-closed.png"
+    [ "$tray" = with ] || return 0
+    # ksni names the item org.kde.StatusNotifierItem-<pid>-<n> on the bus.
+    bus='DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/shots/tray-bus); export DBUS_SESSION_BUS_ADDRESS;'
+    item=$(docker exec "$name" su shot -c "$bus dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames" \
+        | grep -o 'org\.kde\.StatusNotifierItem-[0-9-]*' | head -n 1)
+    if [ -z "$item" ]; then
+        echo "shot-linux.sh: no tray item on the bus; footplate's log:" >&2
+        docker exec "$name" sh -c 'cat "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2
+        exit 1
+    fi
+    echo "shot-linux.sh: Activate on $item" >&2
+    docker exec "$name" su shot -c "$bus dbus-send --session --type=method_call --dest=$item /StatusNotifierItem org.kde.StatusNotifierItem.Activate int32:0 int32:0" >&2
+    sleep 3
+    # What footplate said of the close and the show, where it said anything.
+    docker exec "$name" sh -c 'grep "^footplate: \(closing\|the window\)" "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2 || true
+    grim_settled "$base-shown.png"
+    echo "$base-shown.png"
+}
+
 if [ -z "$shots" ]; then
     shoot_state "$state" "$out"
     echo "$out"
+    if [ -n "$tray" ]; then
+        tray_steps "$out"
+    fi
 else
     mkdir -p "$shot_dir"
     for shot in $shots; do

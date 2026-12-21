@@ -469,6 +469,16 @@ size, and refuse it. For dark at 1200 by 800:
 
     SHOT_LOOK=dark SHOT_SIZE=1200x800 scripts/shot-linux.sh <state> "$shot"
 
+`SHOT_TRAY=with` or `without` shoots closing the window under sway, for one
+state: with, waybar runs in footplate's session bus as the tray's watcher and
+host; without, nothing does. The window is shot as ever, closed with `swaymsg
+kill` and shot again as `<out>-closed.png`, and the script says whether
+footplate still runs; with the tray, the item's `Activate` is then sent over
+D-Bus (`dbus-send`), as a click on it does, and the window that comes back
+from the scratchpad is shot as `<out>-shown.png`:
+
+    SHOT_TRAY=with scripts/shot-linux.sh yardmaster "$shot"
+
 The states are `yardmaster` (the conversation with the yardmaster, with a
 few mails), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread

@@ -408,7 +408,7 @@ pub struct Settings {
     /// Whether footplate has its item in the Mac's menu bar or a Linux
     /// desktop's tray. On until a person switches it off, and left out of
     /// the file while it is on. On a Mac it governs what closing the
-    /// window does ([`Settings::closing_hides`]).
+    /// window does, and under sway or i3 too ([`Settings::closing`]).
     #[serde(skip_serializing_if = "is_on")]
     pub menu_bar: bool,
     /// The item's mark: white, black, or as the system draws it — a
@@ -741,13 +741,19 @@ impl Settings {
         fs::write(file, text)
     }
 
-    /// Whether closing the window hides footplate, which then goes on
-    /// following its yards, where it would else quit: on a Mac (`mac`),
-    /// while the menu bar item is on. The item is the way back that is
-    /// seen, so without it nothing is ever hidden: a person who switched
-    /// it off, or whose system has none, quits by closing.
-    pub fn closing_hides(&self, mac: bool) -> bool {
-        mac && self.menu_bar
+    /// What closing the window does on `system`, where `host` is whether
+    /// a host draws the tray's item: footplate goes on following its yards
+    /// with the window hidden (a Mac's, while the menu bar item is on) or
+    /// kept in sway's scratchpad (sway or i3, while the tray item is on
+    /// and a host draws it), and else it quits. The item is the way back
+    /// that is seen, so without it nothing is ever kept: a person who
+    /// switched it off, or whose system has none, quits by closing.
+    pub fn closing(&self, system: System, host: bool) -> Closing {
+        match system {
+            System::Mac if self.menu_bar => Closing::Hide,
+            System::Sway if self.menu_bar && host => Closing::Keep,
+            _ => Closing::Quit,
+        }
     }
 
     /// The yard the window opens: the one it had open last, else the first
@@ -1170,6 +1176,46 @@ fn leave(
         },
         Ok(_) => TokenLeft::Unmanaged(path),
     }
+}
+
+/// The system the window closes on, as far as closing tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Mac,
+    /// Linux under sway or i3, whose IPC can keep a window in the
+    /// scratchpad (src/sway.rs).
+    Sway,
+    /// Linux under any other desktop, which footplate cannot keep a window
+    /// on: gpui's hide does nothing there.
+    Linux,
+    Windows,
+}
+
+impl System {
+    /// The system this runs on: Linux is sway's where an i3-IPC socket is
+    /// named in the environment.
+    pub fn here() -> System {
+        if cfg!(target_os = "macos") {
+            System::Mac
+        } else if cfg!(windows) {
+            System::Windows
+        } else if crate::sway::socket().is_some() {
+            System::Sway
+        } else {
+            System::Linux
+        }
+    }
+}
+
+/// What closing the window does ([`Settings::closing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// The application is hidden with its window, which is not closed.
+    Hide,
+    /// The window is moved to sway's scratchpad and not closed.
+    Keep,
+    /// The window closes, and footplate quits with it.
+    Quit,
 }
 
 /// What became of the token's file of a yard that was removed.
@@ -2683,7 +2729,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_bar_item_is_on_until_it_is_switched_off_and_closing_hides_with_it_on_a_mac() {
+    fn the_menu_bar_item_is_on_until_it_is_switched_off_and_closing_keeps_footplate_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         // Nobody chose: it is on, a file from before it says nothing of it
@@ -2695,9 +2741,30 @@ mod tests {
         assert!(Settings::read(&file).menu_bar);
         usual.write(&file).unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("menu_bar"));
-        // Closing hides on a Mac alone, and only while the item is on.
-        assert!(usual.closing_hides(true));
-        assert!(!usual.closing_hides(false));
+        // With the item on, closing hides on a Mac, keeps the window in
+        // the scratchpad under sway or i3 where a host draws the item, and
+        // quits everywhere else. Whether a host draws it is asked of the
+        // tray's watcher on Linux alone; the Mac's menu bar always has one.
+        let closing = |settings: &Settings| {
+            [System::Mac, System::Sway, System::Linux, System::Windows]
+                .into_iter()
+                .flat_map(|system| [(system, true), (system, false)])
+                .map(|(system, host)| (system, host, settings.closing(system, host)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            closing(&usual),
+            [
+                (System::Mac, true, Closing::Hide),
+                (System::Mac, false, Closing::Hide),
+                (System::Sway, true, Closing::Keep),
+                (System::Sway, false, Closing::Quit),
+                (System::Linux, true, Closing::Quit),
+                (System::Linux, false, Closing::Quit),
+                (System::Windows, true, Closing::Quit),
+                (System::Windows, false, Closing::Quit),
+            ]
+        );
 
         // Switched off, it is kept, and closing quits wherever it is.
         let off = Settings {
@@ -2710,8 +2777,11 @@ mod tests {
             "{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"menu_bar\": false\n}\n"
         );
         assert_eq!(Settings::read(&file), off);
-        assert!(!off.closing_hides(true));
-        assert!(!off.closing_hides(false));
+        assert!(
+            closing(&off)
+                .iter()
+                .all(|(_, _, closing)| *closing == Closing::Quit)
+        );
     }
 
     #[test]

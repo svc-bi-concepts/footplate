@@ -404,6 +404,22 @@ impl Tray {
         self.mark = mark;
     }
 
+    /// Whether a host draws the item, asked as it is called: there is an
+    /// item, and the tray's watcher says a host is registered with it.
+    /// Without either the item is the way back nobody sees. KDE's and
+    /// GNOME's watchers say there is a host whatever there is, which is
+    /// taken as said. Linux's alone: a Mac's menu bar always draws it.
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub fn drawn(&self) -> bool {
+        self.item.is_some() && linux::host_registered()
+    }
+
+    /// A test's item is none.
+    #[cfg(all(target_os = "linux", test))]
+    pub fn drawn(&self) -> bool {
+        false
+    }
+
     /// What the item was last told to say.
     #[cfg(test)]
     pub fn told(&self) -> Option<&Said> {
@@ -707,6 +723,40 @@ mod linux {
             menu.push(Self::row("Quit footplate", Chosen::Quit));
             menu
         }
+    }
+
+    /// How long closing the window waits for the watcher to say whether
+    /// a host is registered: a session bus answers in milliseconds, and one
+    /// that does not is taken for no host.
+    const HOST_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+    /// Whether the session bus's StatusNotifierWatcher says a host is
+    /// registered with it, asked on a thread of its own and waited for
+    /// [`HOST_WAIT`] at the most. No bus, no watcher, an error or no answer
+    /// in time is no host.
+    pub fn host_registered() -> bool {
+        let (tell, told) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let asked = async_io::block_on(async {
+                let connection = zbus::Connection::session().await?;
+                let reply = connection
+                    .call_method(
+                        Some("org.kde.StatusNotifierWatcher"),
+                        "/StatusNotifierWatcher",
+                        Some("org.freedesktop.DBus.Properties"),
+                        "Get",
+                        &(
+                            "org.kde.StatusNotifierWatcher",
+                            "IsStatusNotifierHostRegistered",
+                        ),
+                    )
+                    .await?;
+                let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
+                Ok::<bool, zbus::Error>(bool::try_from(value)?)
+            });
+            let _ = tell.send(asked.unwrap_or(false));
+        });
+        told.recv_timeout(HOST_WAIT).unwrap_or(false)
     }
 
     /// The item in the tray, for as long as this is held.
