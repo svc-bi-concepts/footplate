@@ -5613,48 +5613,6 @@ fn populate(yard: &Yard, state: &str) {
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             _ => served,
         };
-        if matches!(
-            state,
-            "lines-flow"
-                | "build-delete-held"
-                | "build-delete-confirm"
-                | "build-delete-confirm-shared"
-                | "build-deleted-toast"
-        ) {
-            // A wagon opens the real drawer. Build also reads the beads
-            // behind its arrivals before the line opens.
-            let flows: crate::api::Flows =
-                serde_json::from_value(served["result"].clone()).unwrap();
-            for depot in flows.depots {
-                for flow in depot.flows {
-                    for stage in flow.stages {
-                        for b in stage.beads {
-                            yard.answer_for(
-                                "Bead",
-                                "bead",
-                                &b.bead,
-                                &json!({"result": {
-                                    "id": b.bead, "title": b.title, "stage":stage.stage,
-                                    "depot":depot.name, "body": b.remark
-                                }})
-                                .to_string(),
-                            );
-                        }
-                    }
-                    for b in flow.landings {
-                        yard.answer_for(
-                            "Bead",
-                            "bead",
-                            &b.bead,
-                            &json!({"result": {
-                                "id":b.bead, "title":b.title, "stage":"merged", "depot":depot.name
-                            }})
-                            .to_string(),
-                        );
-                    }
-                }
-            }
-        }
         yard.answer("Flows", &served.to_string());
     }
     if state == "lines-board" {
@@ -5731,6 +5689,72 @@ fn populate(yard: &Yard, state: &str) {
             ]})
             .to_string(),
         );
+    }
+    serve_board_beads(yard);
+}
+
+/// Any shot can be explored by hand. Use the final boards, keeping a
+/// card's fuller answer and preferring a wagon's stage to its platform.
+fn serve_board_beads(yard: &Yard) {
+    let serve = |id: &str, title: &str, depot: &str, stage: &str, body: &str| {
+        if yard
+            .scripted_result("Bead", Some(("bead", id)))
+            .is_some_and(|b| b["id"] == id)
+        {
+            return;
+        }
+        yard.answer_for(
+            "Bead",
+            "bead",
+            id,
+            &json!({"result": {
+                "id": id, "title": title, "stage": stage, "depot": depot, "body": body
+            }})
+            .to_string(),
+        );
+    };
+    if let Some(result) = yard.scripted_result("Flows", None) {
+        let flows: crate::api::Flows = serde_json::from_value(result).unwrap();
+        for depot in flows.depots {
+            for flow in depot.flows {
+                for stage in flow.stages {
+                    for b in stage.beads {
+                        serve(&b.bead, &b.title, &depot.name, &stage.stage, &b.remark);
+                    }
+                }
+                for b in flow.landings {
+                    serve(&b.bead, &b.title, &depot.name, "merged", "");
+                }
+            }
+            for b in depot.elsewhere {
+                serve(&b.bead, &b.title, &depot.name, "", &b.remark);
+            }
+        }
+        for b in flows.unassigned {
+            serve(&b.bead, &b.title, "", "", &b.remark);
+        }
+    }
+    if let Some(result) = yard.scripted_result("Arrivals", None) {
+        let arrivals: crate::api::Arrivals = serde_json::from_value(result).unwrap();
+        for row in arrivals.rows {
+            serve(&row.bead, &row.title, &row.line, &row.platform, &row.remark);
+        }
+    }
+    // Lines also opens parked beads and the asks counted in its head.
+    if let Some(result) = yard.scripted_result("Waiting", None) {
+        let parked: Vec<crate::api::Parked> = serde_json::from_value(result).unwrap();
+        for row in parked {
+            serve(&row.bead, &row.title, &row.depot, &row.stage, "");
+        }
+    }
+    if let Some(result) = yard.scripted_result("UserAsks", None) {
+        let asks: crate::api::Asks = serde_json::from_value(result).unwrap();
+        for ask in asks.open {
+            serve(&ask.bead, &ask.bead_title, "", "", "");
+        }
+        for ask in asks.decided {
+            serve(&ask.bead, &ask.bead_title, "", "", "");
+        }
     }
 }
 
@@ -7379,6 +7403,40 @@ mod tests {
             let yard = Yard::start();
             populate(&yard, state);
             let loaded = session::load(&yard.client(), "shot").unwrap();
+            // A person can open Lines from any shot, including a Build demo.
+            let mut ids = std::collections::BTreeSet::new();
+            ids.extend(loaded.parked.iter().map(|row| &row.bead));
+            ids.extend(loaded.asks.open.iter().map(|ask| &ask.bead));
+            ids.extend(history(&loaded).iter().map(|ask| &ask.bead));
+            ids.extend(loaded.arrivals.rows.iter().map(|row| &row.bead));
+            ids.extend(loaded.flows.unassigned.iter().map(|b| &b.bead));
+            for depot in &loaded.flows.depots {
+                ids.extend(depot.elsewhere.iter().map(|b| &b.bead));
+                for flow in &depot.flows {
+                    ids.extend(flow.landings.iter().map(|b| &b.bead));
+                    for stage in &flow.stages {
+                        ids.extend(stage.beads.iter().map(|b| &b.bead));
+                    }
+                }
+            }
+            let (mut model, _) =
+                crate::model::Model::new(loaded.clone(), crate::model::Mode::Timetable, None);
+            let client = yard.client();
+            for id in ids {
+                match client.bead(id) {
+                    Ok(bead) => {
+                        assert_eq!(&bead.id, id, "{state}");
+                        model.bead_loaded(bead);
+                    }
+                    Err(err) => model.bead_failed(id, &err.to_string()),
+                }
+                assert!(
+                    !model.notice.text.contains("no such method"),
+                    "{state}: {}",
+                    model.notice.text
+                );
+                assert!(model.has_bead(id), "{state}: missing {id}");
+            }
             assert_eq!(loaded.me, "jo", "{state}");
             if *state == "yard-agents-you-member" {
                 assert_ne!(loaded.me, loaded.operator, "{state}");

@@ -446,6 +446,22 @@ impl Yard {
         self.shared.state.lock().unwrap().shot_line = Some(original);
     }
 
+    /// Inspect a shot's standing answer without recording a call or consuming
+    /// a one-off reply. Some shots replace the shared boards as they open.
+    #[cfg(all(debug_assertions, unix))]
+    pub fn scripted_result(&self, method: &str, arg: Option<(&str, &str)>) -> Option<Value> {
+        let state = self.shared.state.lock().unwrap();
+        let reply = arg
+            .and_then(|(key, value)| {
+                state
+                    .answers_for
+                    .get(&(method.into(), key.into(), value.into()))
+            })
+            .or_else(|| state.answers.get(method))?;
+        let mut answer: Value = serde_json::from_str(&reply.body).unwrap();
+        answer.get_mut("result").map(Value::take)
+    }
+
     /// What the yard answers to a call of the method from now on.
     pub fn answer(&self, method: &str, body: &str) {
         self.answer_status(method, 200, body);
