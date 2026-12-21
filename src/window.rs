@@ -39,6 +39,7 @@ mod context;
 mod decide;
 mod feedback;
 mod firstrun;
+mod group_prompt;
 mod invite;
 mod keys;
 mod line;
@@ -854,6 +855,9 @@ pub struct Footplate {
     /// Cancel, esc, a press outside, a save the yard took, any other act on
     /// the page and the view shut.
     agents_editing: Option<agents::GroupDraft>,
+    /// The editor of a group's prompt while it stands in the Yard view's
+    /// Agent groups entry (`group_prompt.rs`).
+    agents_prompt: Option<group_prompt::GroupPrompt>,
     /// Distinguishes a new Edit of the same group from one whose save is
     /// still on its way.
     agents_edit_generation: u64,
@@ -1554,6 +1558,7 @@ impl Footplate {
             agents_failed: None,
             agents_undo_failed: None,
             agents_editing: None,
+            agents_prompt: None,
             agents_edit_generation: 0,
             agents_saved: None,
             agents_fields: None,
@@ -1724,6 +1729,7 @@ impl Render for Footplate {
         self.sync_room(window, cx);
         // The kit's controls are told what their pages hold before they draw.
         self.sync_group_fields(window, cx);
+        self.sync_group_prompt(window, cx);
         self.sync_route_fields(window, cx);
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
@@ -1767,7 +1773,10 @@ impl Render for Footplate {
                     }))
                     || self.group_list_open(cx).is_some()
                     || self.route_list_open(cx).is_some()
-                    || self.route_field_focused(window, cx)) =>
+                    || self.route_field_focused(window, cx)
+                    // A group's prompt editor and the yardmaster's line
+                    // beside it take every letter.
+                    || self.group_prompt_shown()) =>
             {
                 CONTEXT
             }
@@ -26867,9 +26876,10 @@ yardr.dev
             .map(|(_, _, key)| key)
             .collect();
         assert_eq!(keys[0], "\u{23ce}");
-        assert_eq!(keys.len(), 2);
+        assert!(drawn(cx, "agents group builders menu prompt"));
+        assert_eq!((keys.len(), keys[1].as_str()), (3, ""));
         assert_eq!(
-            keys[1],
+            keys[2],
             if cfg!(target_os = "macos") {
                 "\u{2318}C"
             } else {
@@ -27238,6 +27248,156 @@ yardr.dev
                 .map(|(key, word)| format!("{key} {word}"))
                 .collect()
         })
+    }
+
+    /// Edit prompt… on a group's band opens the prompt's editor in a sheet
+    /// over the Agent groups pane, over the text a depot's line read, with
+    /// the yardmaster's conversation in the list's place; Discuss names the
+    /// prompt in its line; and a save writes the prompt as Build's does,
+    /// after which the sheet and the column are gone and the list is back.
+    #[gpui::test]
+    fn a_group_s_prompt_is_edited_in_agent_groups_beside_the_yardmaster(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &stage_file_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+        );
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), status_kinds(), json!([]), json!([])),
+        );
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Routes", &routes_answer());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some()
+                && groups_of(&view, cx).is_some()
+                && view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|model| model.routes().is_some() && !model.depots().is_empty())
+                })
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group builders switch on")
+        });
+        let prompting = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                (
+                    v.agents_prompt
+                        .as_ref()
+                        .map(|open| open.depot().to_string()),
+                    v.model.as_ref().and_then(|m| m.assist().map(String::from)),
+                )
+            })
+        };
+
+        // A group that names no prompt has nothing to edit.
+        click_on(
+            cx,
+            "agents group yardr-design-visual-designers-of-the-west-yard menu",
+        );
+        click_on(
+            cx,
+            "agents group yardr-design-visual-designers-of-the-west-yard menu prompt",
+        );
+        cx.run_until_parked();
+        assert_eq!(prompting(cx), (None, None));
+        cx.simulate_keystrokes("escape");
+
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu prompt");
+        wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+        assert_eq!(
+            prompting(cx),
+            (Some("yardr".to_string()), Some("yardr".to_string()))
+        );
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Build the thing.\n")
+        );
+        // The sheet stands under the pane's head, and the yardmaster's
+        // conversation where the list was.
+        let (sheet, head) = (
+            bounds_of(cx, "agents prompt sheet"),
+            bounds_of(cx, "agents head"),
+        );
+        assert!(sheet.top() >= head.bottom(), "{sheet:?} under {head:?}");
+        assert!(drawn(cx, "agents prompt column") && !drawn(cx, "agents entry groups"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .unwrap()
+                .thread_name()
+                .map(String::from)),
+            Some("yardmaster".to_string())
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v.rail_on()),
+            model::on_line(&["Agent groups", "yardr"])
+        );
+
+        // Discuss names the prompt in the yardmaster's line, where letters
+        // are text and not the page's keys.
+        click_on(cx, "agents prompt discuss");
+        cx.simulate_input("r p");
+        let line = view.read_with(cx, |v, cx| v.line.read(cx).value().to_string());
+        assert!(
+            line.starts_with("About the prompt of the group builders (")
+                && line.ends_with("as yardr reads it: r p"),
+            "{line}"
+        );
+
+        // Esc keeps an editor with text typed in it; a save writes the
+        // prompt whole over the digest it was read at.
+        let longer = "Build the thing well.\n";
+        stage_type(&view, cx, longer);
+        cx.simulate_keystrokes("escape");
+        assert!(prompting(cx).0.is_some());
+        click_on(cx, "agents prompt editor save");
+        wait(cx, "the review", |cx| {
+            drawn(cx, "agents prompt editor review weight")
+        });
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "agents prompt editor confirm");
+        wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
+        let put = &yard.asked("PutPrompt")[0];
+        assert_eq!(
+            (&put["depot"], &put["group"], &put["text"], &put["weighed"]),
+            (
+                &json!("yardr"),
+                &json!("builders"),
+                &json!(longer),
+                &json!(true)
+            )
+        );
+        wait(cx, "the sheet gone", |cx| {
+            prompting(cx) == (None, None)
+                && !drawn(cx, "agents prompt sheet")
+                && drawn(cx, "agents entry groups")
+        });
+        assert!(!drawn(cx, "agents prompt column"));
+
+        // Opened again and left with nothing typed: Esc shuts it, and the
+        // Yard view stays.
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu prompt");
+        wait(cx, "the editor again", |cx| {
+            drawn(cx, "agents prompt editor")
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(prompting(cx), (None, None));
+        assert!(drawn(cx, "agents content"));
     }
 
     /// The Edit panel's Effort where the kind has no list of levels: a

@@ -352,14 +352,17 @@ pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option
 
 /// The menu's items, each with its key (look.md: a key written ⌘ on macOS
 /// reads Ctrl elsewhere): Edit… first, which Enter opens on the band walked
-/// to.
-pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 2] {
+/// to, then Edit prompt…, which opens the prompt's editor
+/// (`group_prompt.rs`) and stands disabled for a group that names none.
+pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 3] {
     let copy = match cfg!(target_os = "macos") {
         true => "\u{2318}C".to_string(),
         false => "Ctrl+C".to_string(),
     };
     [
         ("edit", "Edit\u{2026}", EDIT_KEY.to_string()),
+        // No key: it is the menu's alone.
+        ("prompt", "Edit prompt\u{2026}", String::new()),
         ("copy", "Copy command", copy),
     ]
 }
@@ -3903,6 +3906,11 @@ impl Footplate {
                 YardEntry::Groups => {
                     let name = key.strip_prefix("group ")?;
                     let group = name.to_string();
+                    // A group that names no prompt has none to edit.
+                    let no_prompt = !(self.model.as_ref())
+                        .and_then(|model| model.groups())
+                        .and_then(|groups| groups.iter().find(|group| group.name == name))
+                        .is_some_and(|group| !group.config.prompt.trim().is_empty());
                     let entries = menu_items()
                         .into_iter()
                         .map(|(word, label, _)| {
@@ -3912,9 +3920,10 @@ impl Footplate {
                                 label: label.to_string(),
                                 separated: false,
                                 danger: false,
-                                disabled: false,
+                                disabled: word == "prompt" && no_prompt,
                                 act: Box::new(move |this, _, cx| match word {
                                     "edit" => this.edit_group(&group, cx),
+                                    "prompt" => this.edit_group_prompt(&group, cx),
                                     _ => this.copy_group_command(&group, cx),
                                 }),
                             }

@@ -215,6 +215,7 @@ impl Footplate {
     /// conversation it is.
     pub(crate) fn rail_on(&self) -> String {
         match self.model.as_ref() {
+            Some(model) if model.assisting() => self.group_prompt_on(),
             Some(model) if model.beside() => self.build_on(),
             _ => model::on_line(&["Crew"]),
         }

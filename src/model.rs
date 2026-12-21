@@ -2792,6 +2792,11 @@ pub struct Model {
     /// in Build, which the window says ([`Model::set_room`]): the width is
     /// its to know, and the model follows it as [`Model::beside`].
     room: bool,
+    /// The depot whose line the Yard view's prompt editor stands on
+    /// ([`Model::open_assist`]): while it does, that line is read and kept
+    /// as Build's is, and the yardmaster's conversation stands beside the
+    /// editor.
+    assist: Option<String>,
     /// The depot whose line Build last asked for while it stood on a flow
     /// of it, so that moving to another flow of the same depot uses the
     /// line held and opening Build anew reads again, as the context
@@ -3507,6 +3512,7 @@ impl Model {
     /// in the yardmaster's conversation beside the line.
     fn shows(&self, from: &str) -> bool {
         match self.selected.as_ref() {
+            _ if self.assisting() => self.row_of(from) == Some(YARDMASTER),
             Some(Selected::Conversation(name)) => self.row_of(from) == Some(name.as_str()),
             Some(Selected::Yard) => self.row_of(from).is_none(),
             _ => self.beside() && self.row_of(from) == Some(YARDMASTER),
@@ -4589,7 +4595,42 @@ impl Model {
     /// the yardmaster to talk to. It is the conversation the Crew view opens,
     /// shown beside another row.
     pub fn beside(&self) -> bool {
-        self.room && self.building() && self.member(YARDMASTER).is_some()
+        self.assisting() || self.room && self.building() && self.member(YARDMASTER).is_some()
+    }
+
+    /// Whether the yardmaster's conversation stands beside a prompt's
+    /// editor in the Yard view: the editor stands on a depot's line, and the
+    /// yard has the yardmaster to talk to.
+    pub fn assisting(&self) -> bool {
+        self.assist.is_some() && self.member(YARDMASTER).is_some()
+    }
+
+    /// The depot the Yard view's prompt editor stands on, if it does.
+    pub fn assist(&self) -> Option<&str> {
+        self.assist.as_deref()
+    }
+
+    /// The Yard view's prompt editor stands on `depot`'s line: the line is
+    /// read as Build reads it, afresh, and the yardmaster's conversation is
+    /// read as opening it reads, since it stands beside the editor.
+    pub fn open_assist(&mut self, depot: &str) -> Vec<Effect> {
+        self.assist = Some(depot.to_string());
+        let mut effects = self.read_context_line(depot, false);
+        effects.extend(self.open_beside());
+        effects
+    }
+
+    /// The editor is gone: the line is the drawer's or Build's again, read
+    /// anew where either stands on another depot than the editor did.
+    pub fn close_assist(&mut self) -> Vec<Effect> {
+        if self.assist.take().is_none() {
+            return Vec::new();
+        }
+        let mut effects = self.read_build_line();
+        if let Some(depot) = (self.context.as_ref()).map(|context| context.depot().to_string()) {
+            effects.extend(self.read_context_line(&depot, true));
+        }
+        effects
     }
 
     /// Whether the window said it has the room for the column.
@@ -4615,6 +4656,9 @@ impl Model {
     /// kind.
     pub fn thread(&self) -> Option<Selected> {
         match self.selected.as_ref() {
+            // Beside a prompt's editor it is the yardmaster's, whatever
+            // row stands open under the Yard view.
+            _ if self.assisting() => Some(Selected::Conversation(YARDMASTER.to_string())),
             Some(sel @ Selected::Conversation(_)) => Some(sel.clone()),
             _ if self.beside() => Some(Selected::Conversation(YARDMASTER.to_string())),
             _ => None,
@@ -4624,6 +4668,7 @@ impl Model {
     /// The name of the conversation [`Model::thread`] is.
     pub fn thread_name(&self) -> Option<&str> {
         match self.selected.as_ref() {
+            _ if self.assisting() => Some(YARDMASTER),
             Some(Selected::Conversation(name)) => Some(name),
             _ if self.beside() => Some(YARDMASTER),
             _ => None,
@@ -5308,7 +5353,8 @@ impl Model {
                 .context
                 .as_ref()
                 .is_some_and(|context| context.depot() == depot)
-                || self.build_stands_on(depot))
+                || self.build_stands_on(depot)
+                || self.assist.as_deref() == Some(depot))
     }
 
     /// Whether Build stands on a flow of `depot`: the open row is the
@@ -9774,6 +9820,7 @@ impl Model {
     /// names the call, or where the line is not offered.
     pub fn reread_line(&mut self, depot: &str) -> Vec<Effect> {
         let stands = self.build_stands_on(depot)
+            || self.assist.as_deref() == Some(depot)
             || self
                 .context
                 .as_ref()

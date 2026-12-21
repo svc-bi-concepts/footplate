@@ -2502,7 +2502,7 @@ impl Footplate {
     /// view of the cards a Save lays out is as high as its cards are, up to
     /// the pane's own height as the kit's card is, and scrolls them between
     /// its words and its buttons.
-    fn build_layer(
+    pub(crate) fn build_layer(
         &self,
         name: &'static str,
         parts: Vec<AnyElement>,
@@ -3085,7 +3085,7 @@ fn build_moved(change: &Change) -> Option<()> {
 /// The head of a sheet over Build's pane: the kicker chip of the context
 /// drawer (what is edited), its name in the title role and what it is of in
 /// the meta.
-fn sheet_head(
+pub(crate) fn sheet_head(
     kicker: &str,
     title: &str,
     meta: String,
@@ -3135,7 +3135,7 @@ fn sheet_head(
 
 /// Under a sheet's head, where its text comes from: its path as a chip on
 /// the code ground, and the words that say what it is.
-fn sheet_from(
+pub(crate) fn sheet_from(
     path: Option<String>,
     source: Option<String>,
     mono: Option<SharedString>,

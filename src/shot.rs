@@ -1302,6 +1302,40 @@ fn groups_shot() -> String {
 /// Codex), two that end in the yard's own `wait`, a route with a note and
 /// filters of every kind, and the route of the depot `web`'s own and two to
 /// a person's group or a script alone, which the view leaves out.
+/// A depot's line for the Agent groups shots: one stage whose chain names
+/// every agent group that names a prompt, each with a prompt a card can
+/// carry, as the yard reads one it wrote.
+fn group_prompts_line(depot: &str) -> String {
+    let groups: serde_json::Value = serde_json::from_str(&frame_groups_shot()).unwrap();
+    let chain: Vec<serde_json::Value> = (groups["result"].as_array().unwrap().iter())
+        .filter(|group| group["runner"] == "herdr")
+        .filter_map(|group| {
+            let (name, role) = (group["name"].as_str()?, group["config"]["prompt"].as_str()?);
+            let text = format!(
+                "# {name}\n\nYou work the beads the yard routes to {name}.\n\n\
+                 - Read the bead and its notes before you change anything.\n\
+                 - Keep the change as small as the bead asks for.\n\
+                 - Run the depot's gate before you hand the bead on.\n\
+                 - Say in your note what you did and what you left.\n"
+            );
+            let path = format!("/home/jo/.yardr/{role}");
+            Some(json!({"name": name, "runner": "herdr",
+                "kind": group["config"]["kind"], "model": group["config"]["model"],
+                "prompt": {"path": path, "source": "file", "found": path, "text": text,
+                    "digest": crate::fake::digest(&text), "carriable": true}}))
+        })
+        .collect();
+    json!({"result": {"depot": depot, "kind": "git", "flows": [
+        {"name": "default", "type": "", "source": "store", "stages": [
+            {"stage": "new", "next": [], "terminal": false,
+             "route": {"id": "r-101", "scope": "the yard's default",
+               "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+               "chain": chain, "limit": 3},
+             "other_routes": [], "open": 0}]}],
+      "crew": []}})
+    .to_string()
+}
+
 fn routes_shot() -> String {
     json!({"result": [
         {"id": "r-900", "stage": "new", "depot": "web", "group": "builders"},
@@ -3085,6 +3119,11 @@ fn populate(yard: &Yard, state: &str) {
                 | "agents-groups-edit-model" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
+                    // Each depot's line names every agent group with its
+                    // prompt, so that Edit prompt… has a text to open over.
+                    for depot in ["yardr", "footplate"] {
+                        yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
+                    }
                 }
                 "agents-routing-new"
                 | "agents-routing-edit"

@@ -1888,10 +1888,30 @@ was sent) and a connect that gave up (which sent nothing) are refusals too:
 the popover says where the group went back to, and nothing is read again.
 
 The ⋯ opens a menu that floats over the page under it, nothing under it
-moving, with each item's key at its right: Edit… (`⏎`, below) and Copy
+moving, with each item's key at its right: Edit… (`⏎`, below), Edit
+prompt… (below; held for a group that names no prompt) and Copy
 command (`⌘C`, `Ctrl+C` on
 Linux and Windows) puts `yardr group show <name>` on the clipboard. A press
 outside it, a second press on the ⋯ or `esc` shuts it.
+
+Edit prompt… opens the group's prompt in the editor [a prompt](#editing-a-prompt)
+has everywhere, in a sheet over the page under its head. A prompt is read
+through a depot's line, so the window reads the line of a depot whose
+routes name the group (its own first, then any other where a yard default
+names it) and the sheet's head says which: `as yardr reads it`. Until that
+line has answered the sheet says `Reading the prompt…`. A group no route
+names has no line that reads its prompt, and a prompt no card can carry
+says why; either is said in a notice and nothing opens. While the sheet
+stands the yardmaster's conversation has the list's place, where the window
+has the room for it and the yard has a yardmaster, as it stands beside
+[Build](#build): what is written there is mailed from `Agent groups` and
+the depot. **Discuss** in the sheet's head puts `About the prompt of the
+group builders (roles/builder.md), as yardr reads it:` in that line, with
+the focus. Cancel, Save…, the review and Confirm save are the editor's; a
+save says what it did in a notice, and the sheet and the conversation give
+way to the page and its list. `esc` shuts a sheet with nothing typed in it
+and keeps one with text, which Cancel drops; another page of the Yard view,
+or the view shut, drops it too.
 
 Edit… floats a panel under the band, over the bands below, which stay where
 they stand; while it stands the band's ⋯ is filled, as for its menu, and the

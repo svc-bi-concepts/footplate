@@ -1088,6 +1088,7 @@ impl Footplate {
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
+        self.agents_prompt = None;
         self.stage_copy = None;
         self.stage_saved = None;
         self.flows_copied.clear();
@@ -5092,6 +5093,16 @@ impl Footplate {
         // The Teammates pane's Invite form shuts first, filing nothing.
         if self.invite.is_some() {
             return self.shut_invite(Some(window), cx);
+        }
+        // A group's prompt editor shuts where nothing is typed in it, and
+        // the view stays; text typed there is Cancel's to drop.
+        if self.group_prompt_shown() {
+            let typed =
+                (self.stage_edit.as_ref()).is_some_and(|edit| edit.sending || edit.changed(cx));
+            if !typed {
+                self.shut_group_prompt(cx);
+            }
+            return;
         }
         // A group's Edit panel shuts first, with nothing saved, and the view
         // stays.

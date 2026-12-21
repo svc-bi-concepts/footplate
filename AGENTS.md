@@ -478,6 +478,24 @@ The window, its state and the yard:
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
     through `src/setup.rs`.
+  - `src/window/group_prompt.rs`: a group's prompt edited from the Yard
+    view's Agent groups entry (the ⋯ menu's Edit prompt…,
+    `Footplate::edit_group_prompt`; `Footplate::agents_prompt`, a
+    `GroupPrompt`). A prompt is read through a depot's `Line`, so
+    `prompt_depots` lists the depots whose routes name the group and
+    `sync_group_prompt`, at each frame's start, has the model stand on the
+    one tried (`Model::open_assist`, which reads its line as Build's is
+    read and makes the yardmaster's conversation `Model::thread`;
+    `close_assist` gives the line back to Build and the drawer), opens
+    `stagefile.rs`'s editor once that line tells the prompt
+    (`edit_prompt`), tries the next depot where it names none, and lets go
+    once the editor has shut. `yard.rs`'s `yard_view` draws
+    `group_prompt_sheet` (the editor in `build.rs`'s `build_layer`, under
+    the pane's head, with Discuss, `prompt_discuss_words`) over the pane
+    and `group_prompt_column` (the yardmaster's conversation as Build's
+    column) in the list's place; mail from it carries `group_prompt_on`.
+    While it stands the keys answer in `keys::CONTEXT` and Esc shuts it
+    only with nothing typed.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and

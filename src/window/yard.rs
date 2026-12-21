@@ -29,7 +29,7 @@ use super::agents::{
     BAND_GAP, CAPTION, CAPTION_LINE, GROUP_FACE, NAME_LINE, Tone, VALUE_LINE, band_shell,
     failed_edge, name_column,
 };
-use super::metrics::{AGENTS_LIST, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
+use super::metrics::{AGENTS_LIST, BUILD_COLUMN, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
 use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
 use super::state::SwitchFor;
 use super::ui::{input as kit_input, kit_link};
@@ -684,19 +684,26 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rem = f32::from(window.rem_size());
-        let entries = self.agents_list(model, palette, cx);
-        vec![
-            self.column_sized(AGENTS_LIST, entries, palette, top, window, cx)
-                .into_any_element(),
-            self.talk_agents(
-                model,
-                pane_width_at(AGENTS_LIST, window.viewport_size().width, rem),
-                rem,
-                palette,
-                cx,
-            )
-            .into_any_element(),
-        ]
+        let wide = window.viewport_size().width;
+        // While a group's prompt is edited, the yardmaster's conversation
+        // has the list's place, where the window has the room for it.
+        let beside = model.and_then(|model| self.group_prompt_column(model, palette, top, cx));
+        let (column, list) = match beside {
+            Some(column) => (column, BUILD_COLUMN),
+            None => {
+                let entries = self.agents_list(model, palette, cx);
+                let column = self.column_sized(AGENTS_LIST, entries, palette, top, window, cx);
+                (column, AGENTS_LIST)
+            }
+        };
+        let pane = pane_width_at(list, wide, rem);
+        let content = self.talk_agents(model, pane, rem, palette, cx);
+        // The prompt's editor is a layer over the pane, under its head.
+        let content = match self.group_prompt_sheet(pane, palette, cx) {
+            Some(sheet) => content.relative().child(sheet),
+            None => content,
+        };
+        vec![column.into_any_element(), content.into_any_element()]
     }
 
     /// Agents & you's page: how the yard's agents work with its operator,
