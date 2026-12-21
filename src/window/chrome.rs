@@ -4425,14 +4425,14 @@ impl Footplate {
                 }
                 // Made each time a "+" of Build picks a type. A yard too
                 // old for it has no call to make again.
-                Effect::ReadyStages { kind, generation } => self.ask_in(
+                Effect::ReadyStages { generation } => self.ask_in(
                     session,
                     cx,
-                    move |client, _| client.ready_stages(kind.wire()),
+                    move |client, _| client.ready_stages(""),
                     move |this, answered, cx| {
                         this.change_in(session, cx, |m| {
                             match answered {
-                                Ok(rows) => m.ready_read(kind, generation, rows),
+                                Ok(rows) => m.ready_read(generation, rows),
                                 Err(err) => m.ready_failed(generation, &err),
                             }
                             Vec::new()
@@ -5062,6 +5062,9 @@ impl Footplate {
         }
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
+        }
+        if self.build_plus.is_some() && !self.sheet_open() {
+            return self.build_cancel_plus(window, cx);
         }
         if self.build_delete.is_some() {
             return self.cancel_build_delete(cx);

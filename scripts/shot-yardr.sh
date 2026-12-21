@@ -5,6 +5,22 @@
 # is a real release's.)
 D=$(dirname "$0")
 case "$1" in
+group|route)
+    case "$1-$2" in
+        group-add) method=ShotGroupAdd ;;
+        route-add) method=ShotRouteAdd ;;
+        route-rm) method=ShotRouteRm ;;
+        *) exit 1 ;;
+    esac
+    shift 2
+    # Keep each argument whole, even a prompt path with spaces.
+    printf '%s\000' "$@" | (
+        set -- "${TMPDIR:-/tmp}"/footplate-shot-"$PPID"-*/yard.sock
+        [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
+        exec curl -q -fsS --noproxy "*" --max-time 5 --unix-socket "$1" \
+            --data-binary @- "http://localhost/call/$method"
+    )
+    ;;
 flow)
     # Footplate puts flags before -- and the flow name. Also take the
     # usual "flow set name -f file" spelling. Only this window's fake

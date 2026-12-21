@@ -1398,12 +1398,24 @@ pub struct FlowRestore {
     pub stage: String,
     pub text: String,
     pub after: String,
+    /// Only a route made by Add can be removed by its Undo.
+    pub added: Option<AddedStation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedStation {
+    pub group: String,
+    pub route_ids: Vec<String>,
+    pub message: String,
 }
 
 impl FlowRestore {
-    pub fn deleted(self) -> Notice {
+    pub fn applied(self) -> Notice {
         Notice {
-            text: format!("{} deleted.", self.stage),
+            text: self
+                .added
+                .as_ref()
+                .map_or_else(|| format!("{} deleted.", self.stage), |a| a.message.clone()),
             restore_flow: Some(Box::new(self)),
             ..Notice::default()
         }
@@ -1730,10 +1742,10 @@ pub enum Effect {
     /// [`Model::line_failed`]. `generation` keeps an older answer from
     /// replacing the line most recently opened.
     Line { depot: String, generation: u64 },
-    /// `ReadyStages` of `kind`, the type a "+" picked; answered to
+    /// `ReadyStages` for the open add box, answered to
     /// [`Model::ready_read`] or [`Model::ready_failed`]. `generation` keeps
     /// an older answer from standing for the newest pick.
-    ReadyStages { kind: StageType, generation: u64 },
+    ReadyStages { generation: u64 },
     /// `Prime` with `crew`, the member whose context drawer stands open;
     /// answered to [`Model::prime_read`] or [`Model::prime_failed`].
     /// `generation` keeps an older answer from replacing the prime most
@@ -2481,9 +2493,8 @@ pub struct Model {
     line_unserved: bool,
     /// A newer Line read supersedes every answer from an earlier open.
     line_generation: u64,
-    /// The ready stages `ReadyStages` last answered, with the type they
-    /// were asked for: read each time a "+" picks a type.
-    ready: Option<(StageType, Vec<ReadyStage>)>,
+    /// All ready stations, read on each press of +.
+    ready: Option<Vec<ReadyStage>>,
     /// Why the ready stages could not be read; `None` where they were, or
     /// the yard serves no such call.
     ready_notice: Option<String>,
@@ -9797,6 +9808,7 @@ impl Model {
     /// shows it, over the yard's read): the one change to the flow, which
     /// holds every stage added to it, in place of the one that stood. Held,
     /// and nothing changes, where the name is not one the flow may have.
+    #[cfg(any(test, debug_assertions))]
     pub fn build_add_stage(
         &mut self,
         depot: &str,
@@ -9827,6 +9839,7 @@ impl Model {
     /// chosen, and the route card where no rule of the line sends a stage of
     /// that name to the group that works it. Held, and nothing changes,
     /// where the stage's name or a new group's is held.
+    #[cfg(test)]
     pub fn build_add_ready(
         &mut self,
         depot: &str,
@@ -9907,6 +9920,7 @@ impl Model {
     /// may add a group of it: held while blank, where it breaks the yard's
     /// rule for a name, and where a group of the line, or a new group on the
     /// line, has it.
+    #[cfg(test)]
     pub fn build_group_held(&self, depot: &str, line: &Line, typed: &str) -> Option<StageNameHeld> {
         let name = typed.trim();
         match build_stage_held(name, &[]) {
@@ -10056,13 +10070,8 @@ impl Model {
         }
     }
 
-    /// The ready stages of `kind` as `ReadyStages` last answered, where it
-    /// was asked for that type and answered.
-    pub fn ready_stages(&self, kind: StageType) -> Option<&[ReadyStage]> {
-        self.ready
-            .as_ref()
-            .filter(|(of, _)| *of == kind)
-            .map(|(_, rows)| rows.as_slice())
+    pub fn ready_stages(&self) -> Option<&[ReadyStage]> {
+        self.ready.as_deref()
     }
 
     /// Why the ready stages could not be read, in the window's words.
@@ -10076,11 +10085,8 @@ impl Model {
         self.ready_unserved
     }
 
-    /// Asks for the ready stages of `kind`, which the "+" shows once its
-    /// type is picked: each time one is, since a line may have come since.
-    /// Not asked of a yard that said it has no such call, nor where the
-    /// window is not the operator's.
-    pub fn ask_ready(&mut self, kind: StageType) -> Vec<Effect> {
+    /// Reopen the list from the yard each time the person presses +.
+    pub fn ask_ready(&mut self) -> Vec<Effect> {
         if self.ready_unserved || !self.is_operator() {
             return Vec::new();
         }
@@ -10088,18 +10094,17 @@ impl Model {
         self.ready_notice = None;
         self.ready = None;
         vec![Effect::ReadyStages {
-            kind,
             generation: self.ready_generation,
         }]
     }
 
     /// The ready stages as answered. An answer to an older ask says
     /// nothing.
-    pub fn ready_read(&mut self, kind: StageType, generation: u64, rows: Vec<ReadyStage>) {
+    pub fn ready_read(&mut self, generation: u64, rows: Vec<ReadyStage>) {
         if generation != self.ready_generation {
             return;
         }
-        self.ready = Some((kind, rows));
+        self.ready = Some(rows);
         self.ready_notice = None;
     }
 
@@ -13314,6 +13319,7 @@ pub enum ChangeKey {
     /// A new group, the line's group of a ready stage: its name, runner,
     /// kind and command, with its prompt (its role, never a stage file) as
     /// the text proposed.
+    #[cfg_attr(not(test), allow(dead_code))]
     GroupAdd {
         name: String,
         runner: String,
@@ -13322,6 +13328,7 @@ pub enum ChangeKey {
     },
     /// A route card that sends a stage a ready stage added to `flow` to the
     /// group named as the text proposed, where no rule of the line does.
+    #[cfg_attr(not(test), allow(dead_code))]
     Route { flow: String, stage: String },
 }
 
@@ -13613,6 +13620,7 @@ pub fn line_stage_named<'a>(line: &'a Line, flow: &str, stage: &str) -> Option<&
 /// `group`: the representative route's chain or another effective route.
 /// A rule serves a stage by its name, so a stage added under a name the line
 /// serves is served as that one is.
+#[cfg(test)]
 pub fn line_routes_to(line: &Line, stage: &str, group: &str) -> bool {
     line.flows
         .iter()
@@ -13896,27 +13904,31 @@ pub fn without_stage(flow: &LineFlow, from: &str) -> Option<Vec<LineStage>> {
     }
     let mut stages = flow.stages.clone();
     stages.retain(|s| s.stage != from);
+    for stage in &mut stages {
+        redirect_moves(stage, from, to);
+    }
+    Some(stages)
+}
+
+fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
     let redirect = |target: &mut String| {
         if target == from {
             *target = to.to_string();
         }
     };
-    for stage in &mut stages {
-        stage.next.iter_mut().for_each(redirect);
-        let mut seen = HashSet::new();
-        stage.next.retain(|target| seen.insert(target.clone()));
-        for outcome in &mut stage.outcomes {
-            redirect(&mut outcome.to);
-            redirect(&mut outcome.then_stage);
-            // A cap whose two exits now coincide no longer changes
-            // where a bead goes, and flow set refuses such a limit.
-            if outcome.max.is_some() && outcome.to == outcome.then_stage {
-                outcome.max = None;
-                outcome.then_stage.clear();
-            }
+    stage.next.iter_mut().for_each(redirect);
+    let mut seen = HashSet::new();
+    stage.next.retain(|target| seen.insert(target.clone()));
+    for outcome in &mut stage.outcomes {
+        redirect(&mut outcome.to);
+        redirect(&mut outcome.then_stage);
+        // A cap whose two exits now coincide no longer changes
+        // where a bead goes, and flow set refuses such a limit.
+        if outcome.max.is_some() && outcome.to == outcome.then_stage {
+            outcome.max = None;
+            outcome.then_stage.clear();
         }
     }
-    Some(stages)
 }
 
 /// `flow` read by the yard with the stages `change` adds to it, each one
@@ -13958,61 +13970,11 @@ pub fn build_flow_added(flow: &LineFlow, change: &Change) -> Vec<LineStage> {
     stages
 }
 
-/// Who works a stage, as the "+" asks it first: the four types the yard
-/// maps a stage to, each with its tile's word, the word `ReadyStages`
-/// takes, and the runner of a group of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StageType {
-    Ai,
-    Person,
-    Script,
-    Linked,
-}
-
-impl StageType {
-    /// The tiles, in the order the "+" shows them.
-    pub const ALL: [StageType; 4] = [
-        StageType::Ai,
-        StageType::Person,
-        StageType::Script,
-        StageType::Linked,
-    ];
-
-    /// The tile's word.
-    pub fn word(self) -> &'static str {
-        match self {
-            StageType::Ai => "AI",
-            StageType::Person => "Person",
-            StageType::Script => "Script",
-            StageType::Linked => "Linked yard",
-        }
-    }
-
-    /// The word `ReadyStages` filters by.
-    pub fn wire(self) -> &'static str {
-        match self {
-            StageType::Ai => "ai",
-            StageType::Person => "human",
-            StageType::Script => "script",
-            StageType::Linked => "peer",
-        }
-    }
-
-    /// The runner of a group that works a stage of this type.
-    pub fn runner(self) -> &'static str {
-        match self {
-            StageType::Ai => "herdr",
-            StageType::Person => "manual",
-            StageType::Script => "exec",
-            StageType::Linked => "peer",
-        }
-    }
-}
-
 /// A ready stage as the "+" adds it: its name (the line's, or another the
 /// person typed), where each of its outcomes leads (a stage of the flow, or
 /// none), its stage file and who works it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub struct ReadyPick {
     pub name: String,
     pub outcomes: Vec<(String, Option<String>)>,
@@ -14024,6 +13986,7 @@ pub struct ReadyPick {
 /// Who works a ready stage: a group the yard has, or the line's group
 /// added as a new group.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub enum ReadyWorks {
     Group(String),
     New(NewGroup),
@@ -14082,6 +14045,7 @@ pub fn ready_first_line(row: &ReadyStage) -> Option<String> {
 /// read or a script's with a command, never a person's or another yard's
 /// (the card carries no members and no peer). `None` where it is not
 /// offered. The prompt is the group's role, and never the stage file.
+#[cfg(test)]
 pub fn ready_new_group(row: &ReadyStage) -> Option<NewGroup> {
     let group = row.group.as_ref()?;
     let offered = group.card
@@ -14099,25 +14063,6 @@ pub fn ready_new_group(row: &ReadyStage) -> Option<NewGroup> {
     })
 }
 
-/// The groups of the line whose runner is `runner`, by name, each once:
-/// the existing groups a ready stage of that type may be worked by. The
-/// line is the window's only list of the yard's groups.
-pub fn line_groups_of(line: &Line, runner: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for group in line
-        .flows
-        .iter()
-        .flat_map(|flow| &flow.stages)
-        .filter_map(|stage| stage.route.as_ref())
-        .flat_map(|route| &route.chain)
-    {
-        if group.runner == runner && !group.name.is_empty() && !names.contains(&group.name) {
-            names.push(group.name.clone());
-        }
-    }
-    names
-}
-
 /// The stages `change` adds to the flow it is to: the names it proposes that
 /// it was not read over.
 pub fn build_flow_new(change: &Change) -> Vec<&str> {
@@ -14131,6 +14076,7 @@ pub fn build_flow_new(change: &Change) -> Vec<&str> {
 /// Why a new stage's name is held, where the yard would refuse it or the
 /// flow has a stage of it already.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(test, debug_assertions))]
 pub enum StageNameHeld {
     Blank,
     /// The yard's rule for a stage's name is not kept.
@@ -14141,12 +14087,14 @@ pub enum StageNameHeld {
 
 /// What the naming says of the yard's rule for a stage's name
 /// (`validStage` in the yardr repository's `internal/store/flows.go`).
+#[cfg(test)]
 pub const STAGE_NAME_RULE: &str =
     "A stage's name is letters, digits and . _ / -, and starts with a letter or a digit.";
 
 /// Why the name `typed` is held, or `None` where the flow may have a stage
 /// of it: held while blank, where it breaks the yard's rule (so that the
 /// yard would refuse the card) and where a stage of `stages` has it.
+#[cfg(any(test, debug_assertions))]
 pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
     let name = typed.trim();
     let mut chars = name.chars();
@@ -14272,7 +14220,7 @@ fn build_change_rows(over: &str, proposed: &str) -> (Vec<DiffRow>, String) {
 }
 
 /// Names as a sentence has them: `a`, `a and b`, `a, b and c`.
-fn build_names(names: &[&str]) -> String {
+pub(crate) fn build_names(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),
@@ -15621,19 +15569,40 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
 /// end where no stage of the flow is so named): it has no moves, no
 /// stage file and no route yet, as a stage added on a card stands.
 pub fn line_stage_added(stages: &[LineStage], after: &str, name: &str) -> Vec<LineStage> {
+    insert_stage(stages, after, name, None).unwrap()
+}
+
+/// A card can propose a station without moves. A direct insertion needs
+/// the same pair of neighbours the person saw and a move between them.
+pub fn insert_stage(
+    stages: &[LineStage],
+    after: &str,
+    name: &str,
+    before: Option<&str>,
+) -> Option<Vec<LineStage>> {
     let mut out = stages.to_vec();
     let at = out
         .iter()
         .position(|s| s.stage == after)
         .map_or(out.len(), |i| i + 1);
-    out.insert(
-        at,
+    let added = if let Some(before) = before {
+        if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
+            return None;
+        }
+        let from = &mut out[at - 1];
+        if !from.next.iter().any(|to| to == before) {
+            return None;
+        }
+        redirect_moves(from, before, name);
+        ready_stage_moves(name, &[("done".into(), Some(before.into()))])
+    } else {
         LineStage {
             stage: name.to_string(),
             ..LineStage::default()
-        },
-    );
-    out
+        }
+    };
+    out.insert(at, added);
+    Some(out)
 }
 
 /// Where the command change read over `over` and mailed as `proposed`
@@ -25858,6 +25827,38 @@ mod tests {
         assert_eq!(changed.stages[1].outcomes[0].to, "ship");
         assert_eq!(changed.stages[1].outcomes[1].then_stage, "ship");
         assert_eq!(changed.stages[2].next[0], "ship");
+        // Only check's moves to ship take the new station. Even the
+        // capped fallback moves with them, while ship's own loop stays.
+        let wired = insert_stage(&changed.stages, "check", "approve", Some("ship")).unwrap();
+        let text: serde_json::Value = serde_json::from_str(&line_flow_json(&wired)).unwrap();
+        assert_eq!(
+            text["stages"],
+            serde_json::json!(["backlog", "check", "approve", "ship", "merged"])
+        );
+        assert_eq!(
+            text["transitions"]["check"],
+            serde_json::json!(["approve", "merged"])
+        );
+        assert_eq!(
+            text["outcomes"]["check"],
+            serde_json::json!([
+                {"name":"pass","to":"approve"},
+                {"name":"retry","to":"merged","max":2,"then":"approve"}
+            ])
+        );
+        assert_eq!(text["transitions"]["approve"], serde_json::json!(["ship"]));
+        assert_eq!(
+            text["outcomes"]["approve"],
+            serde_json::json!([{"name":"done","to":"ship"}])
+        );
+        assert_eq!(wired[3..], changed.stages[2..]);
+        for (after, before, name) in [
+            ("check", "merged", "approve"),
+            ("check", "ship", "merged"),
+            ("gone", "ship", "approve"),
+        ] {
+            assert!(insert_stage(&changed.stages, after, name, Some(before)).is_none());
+        }
         let shared = Flow {
             name: route.name.clone(),
             source: "store".into(),
@@ -26951,43 +26952,21 @@ mod tests {
         assert_eq!(build_cards("yardr", &to_file, &line).len(), 3);
     }
 
-    /// The ready stages are read for the type a "+" picks, an older pick's
-    /// answer says nothing, and a yard without the call leaves "Write a new
-    /// one" alone and is not asked again.
     #[test]
-    fn ready_stages_are_read_by_type_and_an_old_yard_offers_write_a_new_one_alone() {
+    fn ready_stages_ignore_old_answers_and_an_old_yard_is_not_asked_twice() {
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
-        assert_eq!(
-            m.ask_ready(StageType::Ai),
-            vec![Effect::ReadyStages {
-                kind: StageType::Ai,
-                generation: 1
-            }]
-        );
-        assert_eq!(
-            m.ask_ready(StageType::Script),
-            vec![Effect::ReadyStages {
-                kind: StageType::Script,
-                generation: 2
-            }]
-        );
-        m.ready_read(StageType::Ai, 1, vec![ReadyStage::default()]);
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        m.ready_read(StageType::Script, 2, vec![ReadyStage::default()]);
-        assert_eq!(m.ready_stages(StageType::Script).map(<[_]>::len), Some(1));
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        assert_eq!(
-            m.ask_ready(StageType::Script),
-            vec![Effect::ReadyStages {
-                kind: StageType::Script,
-                generation: 3
-            }]
-        );
-        assert_eq!(m.ready_stages(StageType::Script), None);
-        m.ready_read(StageType::Script, 3, vec![ReadyStage::default()]);
-        m.ask_ready(StageType::Ai);
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 1 }]);
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 2 }]);
+        m.ready_read(1, vec![ReadyStage::default()]);
+        assert_eq!(m.ready_stages(), None);
+        m.ready_read(2, vec![ReadyStage::default()]);
+        assert_eq!(m.ready_stages().map(<[_]>::len), Some(1));
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 3 }]);
+        assert_eq!(m.ready_stages(), None);
+        m.ready_read(3, vec![ReadyStage::default()]);
+        m.ask_ready();
         m.ready_failed(
             4,
             &api::Error::Refused {
@@ -26997,7 +26976,7 @@ mod tests {
         );
         assert!(m.ready_notice().is_some());
         assert!(!m.ready_unserved());
-        m.ask_ready(StageType::Ai);
+        m.ask_ready();
         m.ready_failed(
             5,
             &api::Error::Refused {
@@ -27006,19 +26985,11 @@ mod tests {
             },
         );
         assert!(m.ready_unserved());
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        assert_eq!(m.ask_ready(StageType::Ai), Vec::new());
+        assert_eq!(m.ready_stages(), None);
+        assert_eq!(m.ask_ready(), Vec::new());
         // Not the operator's: never asked.
         let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
-        assert_eq!(m.ask_ready(StageType::Ai), Vec::new());
-        assert_eq!(
-            StageType::ALL.map(StageType::word),
-            ["AI", "Person", "Script", "Linked yard"]
-        );
-        assert_eq!(
-            StageType::ALL.map(StageType::wire),
-            ["ai", "human", "script", "peer"]
-        );
+        assert_eq!(m.ask_ready(), Vec::new());
     }
 
     /// Slice C's mails name their rule, scope and filters first, and

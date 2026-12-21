@@ -333,16 +333,22 @@ The window, its state and the yard:
     a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
     beside the segmented) says how many wait with Undo and Save. The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
-    swaps its colour with the fill), drawn after every stop where
-    `model::line_flow_door` offers a door; a press asks who works the stage
-    first (`build_press_plus`, `BuildPlus`, drawn by `build_naming`: four
-    type tiles, `model::StageType`), then a name for "Write a new one" (held
-    by `model::build_stage_held`) with the type's ready stages under it
-    (`build_ready_list`, read by `Model::ask_ready` from `ReadyStages`), and
-    for a ready stage picked (`BuildReady`) its name, where its outcomes lead
-    and who works it (`build_ready_questions`); `build_add_plus` puts the
-    change with `Model::build_add_stage` or `Model::build_add_ready`. The disc's
-    × takes an addition back with `build_remove_stage`. For an existing
+    swaps its colour with the fill) between connected neighbours on a
+    local operator's store flow. `src/window/build/add.rs` holds the inline
+    form (`BuildPlus`), worker choices, retained route defaults and
+    ready-made picks from `ReadyStages`. For Works like, `BuildPlus::validate`
+    refuses nonempty template arguments before any write. They may contain
+    tokens and must never reach `group add` on the command line.
+    `BuildPlus::prepare` checks names
+    and routes. `model::insert_stage` redirects only the preceding station's
+    moves to its neighbour, including capped fallbacks. `Addition::apply`
+    creates an optional AI or people group through the switch's yardr,
+    then calls `Yardr::add_route` once per depot missing a route for this
+    store flow. Only AI groups can reuse a yard default. Add never writes
+    one. Write the flow last. Stop at the first refusal, name what stays
+    and reread. Undo uses `build_set_flow` to restore the flow before
+    `Yardr::remove_route` removes only the IDs returned to this Add
+    (`AddedStation::route_ids`). The group stays. For an existing
     station only the local operator on a store flow sees ×
     (`build_delete_button`). A grey × opens `question_box` with
     `build_delete_held`'s reason and OK.
@@ -901,33 +907,11 @@ The window, its state and the yard:
   stages fold into one stop from each stage's `next` and outcomes, and only
   once the pane has no room for them (`build_runs`, `build_stops`), what it
   draws of the outcomes (`build_routes`), and what stands under a disc
-  (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
-  list of the model's (`Change`, kept through a yard lost and found and
-  nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
-  flow's stages, which stand as one change by their names, one a line, so that the card's
-  change box is a diff of them, with a ready stage's moves in `moves`; and
-  what a ready stage brings beside it: its stage file, a new group and a
-  route card, which `build_remove_stage` and `undo` take back with it, and
-  which find their flow by its name, of whatever bead type
-  (`line_flow_named`)), names its depot and holds the text the line
-  had (`over`) and the one proposed; `propose` puts the newest and replaces
-  one to the same key (held by `build_cmd_held`),
-  `undo` drops the newest not mailed, `filed` marks what a Save's mail was
-  of, and `line_read` settles what was mailed by one comparison,
-  `line_cmd_now` (a flow's names too): landed (the change goes), moved (it stands as words until `forget`) or
-  still waiting (it stays marked). The track's flow with the stages added to
-  it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
-  one). A stage is filed by the flow's door (`flow_door`, by its source
-  alone: the flow card, the depot bead, or none for a directory flow and a
-  source it does not know; the bead type a flow governs changes none of it,
-  and a type's flow is filed by its own name, `type/<type>.flow` for a
-  repository's). The mails are
-  `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
-  one `G:` line a word), `line_flow_mail` or
-  `line_flow_bead_mail` for a flow, each made for a change by
-  `build_change_mail` and joined by `build_save_mail`; `build_cards` draws
-  the card of each from the line in the yard's own words (`BuildCard`), for
-  the view Save opens. So are the rules of
+  (`build_who`, `build_fold_words`, `build_meta`). Build's proposed command
+  changes (`Change`) are held per depot and survive a reconnect. Save
+  opens `build_cards`, Mail the yardmaster sends `build_save_mail` and
+  `line_read` checks what landed. Direct station edits bypass that list.
+  So are the rules of
   a stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or
   delivery is asked for when (`Model::held_wanted`, once for each `held`
@@ -1009,7 +993,7 @@ The window, its state and the yard:
   over what was read, `weighed` where more than a limit or an effort moves)
   and answers it as it was and is (`GroupChange`); the Agent groups switch
   sends its limit alone. `Client::ready_stages` is the operator's read of
-  the reusable stages of every line the yard knows, of one type, each with
+  the reusable stages of every line the yard knows, each with
   its stage file and its line's group (`ReadyStage`). `Client::file_bead`
   files a task for the person in the depot a project names (`FileBead`) and
   answers the bead: the window files a depot's own role file's new text with

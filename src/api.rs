@@ -1479,6 +1479,8 @@ pub struct GroupChange {
 /// the group names none.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct GroupConfig {
+    #[serde(default, deserialize_with = "or_default")]
+    pub args: Value,
     /// A herdr group's harness kind; empty where the yard's default kind
     /// applies.
     #[serde(default, deserialize_with = "or_default")]
@@ -5550,7 +5552,14 @@ impl Client {
     /// once a type is picked. The operator's to read, as `Line` is: a stage
     /// file and a group's prompt come whole. Changes nothing.
     pub fn ready_stages(&self, stage_type: &str) -> Result<Vec<ReadyStage>> {
-        self.answer("ReadyStages", json!({ "type": stage_type }))
+        self.answer(
+            "ReadyStages",
+            if stage_type.is_empty() {
+                json!({})
+            } else {
+                json!({ "type": stage_type })
+            },
+        )
     }
 
     /// Writes a store flow's stage file: `text` whole, over the file the
