@@ -570,8 +570,7 @@ pub struct Footplate {
     build_plus: Option<build::BuildPlus>,
     /// The renaming of the picked stage, while its name's field stands.
     build_rename: Option<build::BuildRename>,
-    /// The change of the picked stage's type, while its group list stands.
-    build_retype: Option<build::BuildRetype>,
+    build_worker: Option<build::WorkerEdit>,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1457,7 +1456,7 @@ impl Footplate {
             build_cmd: None,
             build_plus: None,
             build_rename: None,
-            build_retype: None,
+            build_worker: None,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -30772,7 +30771,8 @@ yardr.dev
         );
         yard.answer(
             "Routes",
-            r#"{"result":[{"id":"old","stage":"approve","group":"people"},
+            r#"{"result":[{"id":"r-1","stage":"review","group":"reviewers","depot":"yardr"},
+            {"id":"old","stage":"approve","group":"people"},
             {"id":"own","stage":"approve","group":"people","depot":"tools"},
             {"id":"script","stage":"run","group":"checks"},
             {"id":"ai","stage":"inspect","group":"checkers"},
@@ -30921,6 +30921,60 @@ yardr.dev
             calls[4],
             "[route] [rm] [--json] [--actor=jo] [--] [created]"
         );
+        wait(cx, "restored line", |cx| {
+            drawn(cx, "build stage review") && !drawn(cx, "build stage check")
+        });
+        click_on(cx, "build stage review");
+        let choose = |cx: &mut VisualTestContext| {
+            click_on(cx, "build worker");
+            click_on(cx, "worker people");
+            assert!(drawn(cx, "build worker save"));
+        };
+        choose(cx);
+        standin::answers(&program, "route-set", 0, &json!({}));
+        standin::answers(&program, "route-add", 1, &json!({"error":"tools refused"}));
+        click_on(cx, "build worker save");
+        wait(cx, "rolled back", |cx| {
+            notice(&view, cx).contains("Earlier routes restored")
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[5],
+            "[route] [set] [--group] [people] [--json] [--actor=jo] [--] [r-1]"
+        );
+        assert!(calls[6].contains("[--depot] [tools]"));
+        assert!(calls[6].contains("[--type] [task] [--originator] [jo]"));
+        assert_eq!(
+            calls[7],
+            "[route] [set] [--group] [reviewers] [--json] [--actor=jo] [--] [r-1]"
+        );
+        wait(cx, "worker again", |cx| drawn(cx, "build worker"));
+        choose(cx);
+        let mut changed = panel_line(&numbered("the check", 12));
+        changed["result"]["flows"][0]["stages"][1]["route"]["chain"][0] =
+            json!({"name":"people","runner":"manual","members":["jo"]});
+        yard.answer_for("Line", "depot", "yardr", &changed.to_string());
+        standin::answers(&program, "route-add", 0, &json!({"id":"tools-review"}));
+        click_on(cx, "build worker save");
+        wait(cx, "changed worker", |cx| {
+            drawn(cx, "toast undo worker") && drawn(cx, "build type manual on")
+        });
+        yard.answer("Routes", r#"{"result":[{"id":"r-1","stage":"review","group":"people","depot":"yardr"},
+            {"id":"tools-review","stage":"review","group":"people","depot":"tools","type":"task","note":"added in Build"}]}"#);
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        click_on(cx, "toast undo worker");
+        wait(cx, "worker restored", |cx| drawn(cx, "build type herdr on"));
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[10],
+            "[route] [rm] [--json] [--actor=jo] [--] [tools-review]"
+        );
+        assert_eq!(calls[11], calls[7]);
         assert!(yard.asked("Mail").is_empty());
     }
 
@@ -31662,110 +31716,62 @@ yardr.dev
             model::line_flow_json(&original.flows[0].stages)
         );
 
-        // Type: a press on another tile lists the groups of that kind, and
-        // Change sets the depot's route to the one chosen, writing no flow.
+        // Type: a press on another tile opens Who works it with that kind's
+        // groups alone; a press on the station's own type lists every kind.
         wait(cx, "the groups", |cx| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups().is_some())
         });
-        click_on(cx, "build type manual off");
-        wait(cx, "the people list", |cx| drawn(cx, "build retype list"));
-        assert!(!drawn(cx, "build retype held"));
-        click_on(cx, "build retype cancel");
-        wait(cx, "cancelled", |cx| !drawn(cx, "build retype"));
         click_on(cx, "build type exec off");
-        wait(cx, "the list", |cx| drawn(cx, "build retype list"));
-        assert!(!drawn(cx, "build retype held"));
-        click_on(cx, "build retype save");
-        assert_eq!(standin::calls(&program).len(), 7);
-        view.update(cx, |v, cx| {
-            v.build_retype.as_mut().unwrap().group = "assembly".into();
-            cx.notify();
-        });
-        standin::answers(&program, "route-set", 0, &json!({}));
-        let mut retyped = line.clone();
-        retyped["result"]["flows"][0]["stages"][1]["route"]["chain"] = json!([
-            {"name": "assembly", "runner": "exec", "cmd": "scripts/assemble"}
-        ]);
-        yard.answer_for("Line", "depot", "yardr", &retyped.to_string());
-        click_on(cx, "build retype save");
-        wait(cx, "the station's new type", |cx| {
-            drawn(cx, "build type exec on") && drawn(cx, "toast undo deletion")
-        });
+        wait(cx, "the command groups", |cx| drawn(cx, "worker assembly"));
+        assert!(drawn(cx, "build type exec off"));
+        assert!(!drawn(cx, "worker reviewers"));
+        cx.simulate_keystrokes("escape");
+        click_on(cx, "build type herdr on");
         view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().notice.text,
-                "review is worked by assembly now."
-            )
+            assert_eq!(v.build_worker.as_ref().unwrap().fields.kind, None)
         });
-        let calls = standin::calls(&program);
-        assert_eq!(calls.len(), 8, "{calls:?}");
-        assert_eq!(
-            calls[7],
-            "[route] [set] [--group] [assembly] [--else] [] [--json] [--actor=jo] [--] [r1]"
-        );
-        yard.answer_for("Line", "depot", "yardr", &line.to_string());
-        click_on(cx, "toast undo deletion");
-        wait(cx, "the type back", |cx| {
-            drawn(cx, "build type herdr on") && !drawn(cx, "toast undo deletion")
-        });
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().notice.text,
-                "review is worked by reviewers again."
-            )
-        });
-        let calls = standin::calls(&program);
-        assert_eq!(calls.len(), 9, "{calls:?}");
-        assert_eq!(
-            calls[8],
-            "[route] [set] [--group] [reviewers@Weekly<80] [--else] [] [--json] [--actor=jo] [--] [r1]"
-        );
 
-        // New group… makes a command group first, then gives the station
-        // to it.
+        // New group… under a tile makes a group of that kind: a command
+        // group asks for its command, and letters typed in its fields go to
+        // them, not to Build's keys.
         click_on(cx, "build type exec off");
-        wait(cx, "the list again", |cx| drawn(cx, "build retype list"));
-        view.update(cx, |v, cx| {
-            v.build_retype.as_mut().unwrap().group = "New group…".into();
-            cx.notify();
-        });
+        wait(cx, "the list again", |cx| drawn(cx, "worker new"));
+        click_on(cx, "worker new");
         wait(cx, "the new group's fields", |cx| {
-            drawn(cx, "build retype name") && drawn(cx, "build retype command")
+            drawn(cx, "build group name") && drawn(cx, "build group command")
         });
-        // Letters typed in the name go to the field, not to Build's keys.
+        assert!(!drawn(cx, "build type AI"));
         view.update_in(cx, |v, window, cx| {
-            let name = v.build_retype.as_ref().unwrap().name.clone();
+            let name = v.build_worker.as_ref().unwrap().fields.group.clone();
             window.focus(&name.focus_handle(cx), cx);
         });
         cx.simulate_keystrokes("e d");
         view.read_with(cx, |v, cx| {
-            let open = v.build_retype.as_ref().unwrap();
-            assert_eq!(open.name.read(cx).value().to_string(), "ed");
+            let fields = &v.build_worker.as_ref().unwrap().fields;
+            assert_eq!(fields.group.read(cx).value().to_string(), "ed");
         });
         view.update_in(cx, |v, window, cx| {
-            let open = v.build_retype.as_ref().unwrap();
-            let (name, cmd) = (open.name.clone(), open.cmd.clone());
-            name.update(cx, |f, cx| f.set_value("assembly", window, cx));
+            let fields = &v.build_worker.as_ref().unwrap().fields;
+            let (name, cmd) = (fields.group.clone(), fields.cmd.clone());
+            name.update(cx, |f, cx| f.set_value("checkers", window, cx));
             cmd.update(cx, |f, cx| f.set_value("make check", window, cx));
         });
-        wait(cx, "a taken name", |cx| drawn(cx, "build retype held"));
-        view.update_in(cx, |v, window, cx| {
-            let name = v.build_retype.as_ref().unwrap().name.clone();
-            name.update(cx, |f, cx| f.set_value("checkers", window, cx));
-        });
-        wait(cx, "nothing held", |cx| !drawn(cx, "build retype held"));
         standin::answers(&program, "group-add", 0, &json!({}));
-        click_on(cx, "build retype save");
-        wait(cx, "the toast", |cx| drawn(cx, "toast undo deletion"));
+        standin::answers(&program, "route-set", 0, &json!({}));
+        click_on(cx, "build worker save");
+        wait(cx, "the new worker", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().notice.text == "checkers now works review."
+            })
+        });
         let calls = standin::calls(&program);
-        assert_eq!(calls.len(), 11, "{calls:?}");
         assert_eq!(
-            calls[9],
+            calls[7],
             "[group] [add] [--runner] [exec] [--set] [cmd=make check] [--json] [--actor=jo] [--] [checkers]"
         );
         assert_eq!(
-            calls[10],
-            "[route] [set] [--group] [checkers] [--else] [] [--json] [--actor=jo] [--] [r1]"
+            calls[8],
+            "[route] [set] [--group] [checkers@Weekly<80] [--json] [--actor=jo] [--] [r1]"
         );
     }
 

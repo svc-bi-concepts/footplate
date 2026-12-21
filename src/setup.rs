@@ -80,6 +80,8 @@ impl Ran {
     }
 }
 
+pub const BUILD_ROUTE_NOTE: &str = "added in Build";
+
 impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
@@ -158,54 +160,39 @@ impl Yardr {
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
+        self.add_worker_route(stage, depot, group, &[])
+    }
+
+    pub fn set_worker(&self, id: &str, group: &str) -> Result<(), String> {
+        self.run(&["route", "set", "--group", group], &[id])?
+            .done("route set")
+            .map(|_| ())
+    }
+
+    pub fn add_worker_route(
+        &self,
+        stage: &str,
+        depot: &str,
+        group: &str,
+        filters: &[String],
+    ) -> Result<String, String> {
         // An empty --depot would give the worker a yard-wide route.
         if depot.is_empty() {
             return Err("Choose a depot.".into());
         }
-        let saved = self
-            .run(
-                &[
-                    "route",
-                    "add",
-                    "--stage",
-                    stage,
-                    "--depot",
-                    depot,
-                    "--group",
-                    group,
-                    "--note",
-                    "added in Build",
-                ],
-                &[],
-            )?
-            .done("route add")?;
-        saved["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| format!("The route in {depot} was made but yardr returned no ID."))
-    }
-
-    /// A route of `depot` for its beads of the type `bead_type` alone in
-    /// the stage, with the originator the route it stands before had.
-    pub fn add_typed_route(
-        &self,
-        stage: &str,
-        depot: &str,
-        bead_type: &str,
-        originator: Option<&str>,
-        group: &str,
-    ) -> Result<String, String> {
-        if depot.is_empty() || bead_type.is_empty() {
-            return Err("Choose a depot and a type.".into());
-        }
         let mut words = vec![
-            "route", "add", "--stage", stage, "--depot", depot, "--type", bead_type,
+            "route",
+            "add",
+            "--stage",
+            stage,
+            "--depot",
+            depot,
+            "--group",
+            group,
+            "--note",
+            BUILD_ROUTE_NOTE,
         ];
-        if let Some(originator) = originator {
-            words.extend(["--originator", originator]);
-        }
-        words.extend(["--group", group, "--note", "added in Build"]);
+        words.extend(filters.iter().map(String::as_str));
         let saved = self.run(&words, &[])?.done("route add")?;
         saved["id"]
             .as_str()
@@ -265,26 +252,6 @@ impl Yardr {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .ok_or_else(|| format!("The route for {stage} was made but yardr returned no ID."))
-    }
-
-    /// Send the route `id`'s beads to `group` (with its condition, as
-    /// `route_link` writes it) and then to each of `otherwise`, keeping
-    /// which beads it takes and its note: `--else ''` drops the groups
-    /// after the first where there are none.
-    pub fn set_route_group(
-        &self,
-        id: &str,
-        group: &str,
-        otherwise: &[String],
-    ) -> Result<(), String> {
-        let mut words = vec!["route", "set", "--group", group];
-        match otherwise.is_empty() {
-            true => words.extend(["--else", ""]),
-            false => otherwise
-                .iter()
-                .for_each(|link| words.extend(["--else", link])),
-        }
-        self.run(&words, &[id])?.done("route set").map(|_| ())
     }
 
     /// What this machine has of what a yard needs. Asking creates nothing.

@@ -698,7 +698,6 @@ impl Footplate {
                         text: model::line_flow_json(&before.flows[0].stages),
                         after: model::line_flow_json(&read.stages),
                         renamed: None,
-                        retyped: None,
                     }
                     .applied(),
                     cx,

@@ -77,11 +77,11 @@ pub(crate) struct BuildCmd {
 }
 
 mod add;
+mod worker;
 pub(crate) use add::BuildPlus;
 mod rename;
 pub(crate) use rename::BuildRename;
-mod retype;
-pub(crate) use retype::BuildRetype;
+pub(crate) use worker::WorkerEdit;
 
 /// A glyph's size in a disc, as the kit draws it.
 const GLYPH: f32 = 18.;
@@ -117,7 +117,6 @@ impl Footplate {
             self.build_cmd = None;
             self.build_plus = None;
             self.build_rename = None;
-            self.build_retype = None;
             self.build_delete = None;
             self.build_cards = None;
         }
@@ -137,7 +136,6 @@ impl Footplate {
         // in it goes with the pick, as Cancel drops it.
         self.build_cmd = None;
         self.build_rename = None;
-        self.build_retype = None;
         cx.notify();
     }
 
@@ -154,8 +152,8 @@ impl Footplate {
         if self.sheet_open() {
             return;
         }
+        self.sync_worker(window, cx);
         self.sync_add(window, cx);
-        self.sync_retype(window, cx);
         let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
             model.building().then(|| {
                 let depot = match model.selected() {
@@ -210,19 +208,22 @@ impl Footplate {
     /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
-        self.build_cmd
+        self.build_worker.as_ref().is_some_and(|edit| {
+            focused(&edit.fields.group) || focused(&edit.fields.cmd) || edit.fields.list_open(cx)
+        }) || self
+            .build_cmd
             .as_ref()
             .is_some_and(|edit| focused(&edit.field))
             || self.build_plus.as_ref().is_some_and(|edit| {
-                focused(&edit.field) || focused(&edit.group) || edit.list_open(cx)
+                focused(&edit.field)
+                    || focused(&edit.fields.group)
+                    || focused(&edit.fields.cmd)
+                    || edit.fields.list_open(cx)
             })
             || self
                 .build_rename
                 .as_ref()
                 .is_some_and(|edit| focused(&edit.field))
-            || self.build_retype.as_ref().is_some_and(|edit| {
-                focused(&edit.name) || focused(&edit.cmd) || edit.lists_open(cx)
-            })
     }
 
     /// The command the line was read with for `group` and the one the line
@@ -405,18 +406,11 @@ impl Footplate {
         let session = self.session;
         let added = edit.added.clone();
         let renamed = edit.renamed.clone();
-        let retyped = edit.retyped.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    // A type change wrote routes alone, and its Undo puts
-                    // them back with no flow written.
-                    match &retyped {
-                        Some(retyped) if undo => retype::unretype(&yardr, retyped)?,
-                        Some(_) => {}
-                        None => yardr.set_flow(&name, &text)?,
-                    }
+                    yardr.set_flow(&name, &text)?;
                     if undo && let Some(renamed) = &renamed {
                         rename::unrename(&yardr, renamed)?;
                     }
@@ -462,8 +456,7 @@ impl Footplate {
                 match result {
                     Ok(()) => this.change_in(session, cx, |m| {
                         let mut effects = m.reread_line(&edit.depot);
-                        if edit.added.is_some() || edit.renamed.is_some() || edit.retyped.is_some()
-                        {
+                        if edit.added.is_some() || edit.renamed.is_some() {
                             effects.extend(m.reread_groups());
                         }
                         m.notice = if undo {
@@ -471,8 +464,6 @@ impl Footplate {
                                 format!("{} removed.", edit.stage)
                             } else if let Some(renamed) = &edit.renamed {
                                 format!("{} is {} again.", edit.stage, renamed.from)
-                            } else if let Some(retyped) = &edit.retyped {
-                                format!("{} is worked by {} again.", edit.stage, retyped.was)
                             } else {
                                 format!("{} restored", edit.stage)
                             })
@@ -1237,7 +1228,6 @@ impl Footplate {
             let edit = model::FlowRestore {
                 added: None,
                 renamed: None,
-                retyped: None,
                 depot: pick.depot.clone(),
                 flow: pick.flow.clone(),
                 stage: pick.stage.clone(),
@@ -1604,17 +1594,19 @@ impl Footplate {
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        let retypable = self.retypable(&pick);
+        // Where the station's worker can be changed here, a tile is a way
+        // into Who works it: it lists that kind's groups alone.
+        let worker_here = self.build_worker.as_ref().is_some_and(|e| e.pick == pick);
         let choosing = self
-            .build_retype
+            .build_worker
             .as_ref()
-            .filter(|open| open.pick == pick)
-            .map(|open| open.runner.clone());
+            .filter(|e| e.pick == pick)
+            .and_then(|e| e.fields.kind);
         let tiles: Vec<_> = TYPES
             .iter()
             .map(|(key, words, runner)| {
                 let on = who == *key;
-                let chosen = choosing.as_deref() == Some(*runner);
+                let chosen = !on && choosing == Some(*runner);
                 let tint = match on {
                     true => palette.text_accent,
                     false => palette.faint,
@@ -1635,10 +1627,10 @@ impl Footplate {
                 // 96 across where the panel has the room, and as much as it has
                 // down to 64 where it has not: three stand in a row of the
                 // floor's 258.
-                let press = retypable.then(|| {
-                    let (pick, runner) = (pick.clone(), runner.to_string());
+                let press = worker_here.then(|| {
+                    let runner: &'static str = runner;
                     cx.listener(move |this, _, window, cx| {
-                        this.build_start_retype(pick.clone(), &runner, on, window, cx)
+                        this.build_pick_kind(runner, on, window, cx)
                     })
                 });
                 div()
@@ -1663,8 +1655,8 @@ impl Footplate {
                             .border_color(palette.strong)
                             .bg(palette.raised)
                     })
-                    // The kind a change is open for stands dashed in the accent,
-                    // as a proposed station does, until Change writes it.
+                    // The kind the picker lists stands dashed in the accent, as
+                    // a proposed station does, until Save writes it.
                     .when(chosen, |el| {
                         el.border_2()
                             .border_dashed()
@@ -1688,7 +1680,6 @@ impl Footplate {
                     .child(runner_words)
             })
             .collect();
-        let retype_row = self.build_retype_row(&pick, palette, cx);
         // The head is set in the panel's width: the name, the tiles and who
         // works the stage in a row where there is the room, else the name and
         // the tiles over who works it, else each on its own. Every part has
@@ -1710,32 +1701,40 @@ impl Footplate {
             .flex_col()
             .gap(px(6.))
             .child(label("Type"))
-            .child(div().flex().flex_row().gap(px(8.)).children(tiles))
-            .children(retype_row);
-        let who_col = div()
-            .w(px(who_wide))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(label(works))
-            .child(
-                div()
-                    .debug_selector(|| "build works name".to_string())
-                    .mt(px(6.))
-                    .min_h(px(32.))
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .text_size(rems(TYPE_BODY))
-                    .child(div().min_w_0().truncate().overflow_hidden().child(served)),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "build works meta".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(meta),
-            );
+            .child(div().flex().flex_row().gap(px(8.)).children(tiles));
+        let worker = self.build_worker.as_ref().filter(|edit| {
+            edit.pick.depot == depot
+                && edit.pick.flow == flow.name
+                && edit.pick.flow_type == flow.flow_type
+                && edit.pick.stage == stage.stage
+        });
+        let who_col = match worker {
+            Some(edit) => edit.picker(palette, meta).w(px(who_wide)),
+            None => div()
+                .w(px(who_wide))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(label(works))
+                .child(
+                    div()
+                        .debug_selector(|| "build works name".to_string())
+                        .mt(px(6.))
+                        .min_h(px(32.))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .text_size(rems(TYPE_BODY))
+                        .child(div().min_w_0().truncate().overflow_hidden().child(served)),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "build works meta".to_string())
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(meta),
+                ),
+        };
         let top = match set {
             BuildHead::Row => div()
                 .flex()
@@ -1836,6 +1835,7 @@ impl Footplate {
                     }])
             })
             .child(top)
+            .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx)))
             .child(body);
         match notch {
             // Under the track, in from the pane's sides, with its notch over

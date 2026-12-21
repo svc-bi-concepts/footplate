@@ -1389,6 +1389,25 @@ pub struct Notice {
     pub fault: bool,
     pub approval: Option<ApprovalNotice>,
     pub restore_flow: Option<Box<FlowRestore>>,
+    pub restore_worker: Option<Box<WorkerRestore>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerRestore {
+    pub depot: String,
+    pub stage: String,
+    pub group: String,
+    pub routes: Vec<PreviousWorker>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviousWorker {
+    /// The chain Save left, including conditions, fallback groups and note.
+    pub expected: serde_json::Value,
+    pub depot: String,
+    pub id: String,
+    /// None for a new depot override. Undo removes only the returned ID.
+    pub previous: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1402,20 +1421,6 @@ pub struct FlowRestore {
     pub added: Option<AddedStation>,
     /// A rename's Undo also moves its routes back.
     pub renamed: Option<RenamedStation>,
-    /// A type change writes no flow: its Undo puts the routes back.
-    pub retyped: Option<RetypedStation>,
-}
-
-/// A stage given to a group of another type in Build: the group that
-/// worked it, each route set to the new group as it was read, and the id of
-/// each route added for a depot that had none. `stage` of the
-/// [`FlowRestore`] is the stage, and the new group is `group`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RetypedStation {
-    pub was: String,
-    pub group: String,
-    pub set: Vec<api::Route>,
-    pub added: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1436,13 +1441,10 @@ pub struct RenamedStation {
 
 impl FlowRestore {
     pub fn applied(self) -> Notice {
-        let text = match (&self.added, &self.renamed, &self.retyped) {
-            (Some(added), _, _) => added.message.clone(),
-            (None, Some(renamed), _) => format!("{} renamed to {}.", renamed.from, self.stage),
-            (None, None, Some(retyped)) => {
-                format!("{} is worked by {} now.", self.stage, retyped.group)
-            }
-            (None, None, None) => format!("{} deleted.", self.stage),
+        let text = match (&self.added, &self.renamed) {
+            (Some(added), _) => added.message.clone(),
+            (None, Some(renamed)) => format!("{} renamed to {}.", renamed.from, self.stage),
+            (None, None) => format!("{} deleted.", self.stage),
         };
         Notice {
             text,
@@ -10082,66 +10084,6 @@ impl Model {
         None
     }
 
-    /// Why the stage `stage` of the store flow `flow` cannot be given to
-    /// another group from Build, or `None` where it can. Held
-    /// while the flow has a change proposed or filed, while the routes or
-    /// the groups are unread, while the routes are shared with another flow
-    /// where a flow sharing the station cannot be told apart from it
-    /// (`build_retype_steps`). A kind with no group yet is no hold: the
-    /// change can make one.
-    pub fn build_retype_held(&self, depot: &str, flow: &LineFlow, stage: &str) -> Option<String> {
-        if line_flow_door(flow) == FlowDoor::Closed || flow.source != "store" {
-            return Some("This flow can't be changed from footplate.".into());
-        }
-        if let Some(change) = self.flow_change(depot, flow) {
-            return Some(match change.now {
-                ChangeNow::Filed => "A change to this flow is waiting for a decision. Change the type again once it's decided.".into(),
-                _ => "This flow has changes that aren't saved. Save or undo them first.".into(),
-            });
-        }
-        if !flow.stages.iter().any(|s| s.stage == stage) {
-            return Some("This flow can't be changed from footplate.".into());
-        }
-        if self.routes().is_none() {
-            return Some("The routes are still being read.".into());
-        }
-        if self.groups().is_none() {
-            return Some("The groups are still being read.".into());
-        }
-        self.build_retype_steps(flow, stage).err()
-    }
-
-    /// What a type change of the stage `stage` of the store flow `flow`
-    /// writes, by `build_retype_plan` over every depot that follows it.
-    pub fn build_retype_steps(
-        &self,
-        flow: &LineFlow,
-        stage: &str,
-    ) -> Result<Vec<RetypeStep>, String> {
-        let at: Vec<RetypeAt> = self
-            .depots()
-            .iter()
-            .filter_map(|depot| {
-                let types: Vec<&str> = depot
-                    .flows
-                    .iter()
-                    .filter(|f| f.source == "store" && f.name == flow.name)
-                    .map(|f| f.flow_type.as_str())
-                    .collect();
-                let shared = depot.flows.iter().find(|other| {
-                    !(other.source == "store" && other.name == flow.name)
-                        && other.stages.iter().any(|s| s.stage == stage)
-                });
-                (!types.is_empty()).then(|| RetypeAt {
-                    depot: &depot.name,
-                    types,
-                    shared: shared.map(|f| f.name.as_str()),
-                })
-            })
-            .collect();
-        build_retype_plan(self.routes().unwrap_or_default(), &at, stage)
-    }
-
     /// A proposed addition can simply be taken back. For an existing
     /// station, check the remaining flow and the yard's last occupancy.
     pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
@@ -12701,6 +12643,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
         text: approval_state(ran, &command),
         fault: ran.failed,
         restore_flow: None,
+        restore_worker: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -14166,119 +14109,6 @@ pub fn build_discuss_line(typed: &str, words: &str) -> String {
     } else {
         format!("{typed}\n{words}")
     }
-}
-
-/// What Build calls the groups of the runner `runner`, as its type tiles
-/// name them.
-pub fn runner_words(runner: &str) -> &'static str {
-    match runner {
-        "herdr" => "agents",
-        "exec" => "command",
-        "manual" => "people",
-        _ => "other",
-    }
-}
-
-/// The yard's groups of the runner `runner`, by name: those a stage of that
-/// type can be given to.
-pub fn build_type_groups<'a>(groups: &'a [api::Group], runner: &str) -> Vec<&'a api::Group> {
-    let mut of: Vec<&api::Group> = groups.iter().filter(|g| g.runner == runner).collect();
-    of.sort_by(|a, b| a.name.cmp(&b.name));
-    of
-}
-
-/// One write of a type change: a depot's own route for the stage, set to
-/// the new group, or a route added for a depot, for its beads of one type
-/// where the stage is shared (with the originator of the route that served
-/// them, so the new route takes the same beads), else for all of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RetypeStep {
-    Set(Box<api::Route>),
-    Add {
-        depot: String,
-        bead_type: Option<String>,
-        originator: Option<String>,
-    },
-}
-
-/// A depot that follows the flow a type change is made on: the bead types
-/// it points at the flow, and the other flow of its with a station of the
-/// same name, where it has one, whose beads its own untyped routes take too.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RetypeAt<'a> {
-    pub depot: &'a str,
-    pub types: Vec<&'a str>,
-    pub shared: Option<&'a str>,
-}
-
-/// What a type change writes for the stage `stage`. In a depot that shares
-/// no station of that name with another flow, each of its own routes for
-/// the stage is set to the new group, and a depot with none gets one, which
-/// then stands before a yard default (that other flows share, so it is never
-/// changed here). Where another flow has the station too, the change is
-/// held to the flow's bead types: a route of the depot for that type is set,
-/// else one is added with `--type`, which stands before an untyped route;
-/// a flow whose beads have no type cannot be told apart, and is refused.
-pub fn build_retype_plan(
-    routes: &[api::Route],
-    at: &[RetypeAt],
-    stage: &str,
-) -> Result<Vec<RetypeStep>, String> {
-    let untyped = |r: &&api::Route| r.bead_type.as_deref().is_none_or(str::is_empty);
-    let mut steps = Vec::new();
-    for at in at {
-        let own: Vec<&api::Route> = routes
-            .iter()
-            .filter(|r| r.stage == stage && r.depot.as_deref() == Some(at.depot))
-            .collect();
-        let Some(other) = at.shared else {
-            match own.is_empty() {
-                true => steps.push(RetypeStep::Add {
-                    depot: at.depot.to_string(),
-                    bead_type: None,
-                    originator: None,
-                }),
-                false => steps.extend(
-                    own.into_iter()
-                        .map(|route| RetypeStep::Set(Box::new(route.clone()))),
-                ),
-            }
-            continue;
-        };
-        for ty in &at.types {
-            if ty.is_empty() {
-                return Err(format!(
-                    "{}'s {other} flow has a {stage} station too, and this flow's beads have no type to tell them apart.",
-                    at.depot
-                ));
-            }
-            let typed: Vec<&api::Route> = own
-                .iter()
-                .copied()
-                .filter(|r| r.bead_type.as_deref() == Some(*ty))
-                .collect();
-            if !typed.is_empty() {
-                steps.extend(
-                    typed
-                        .into_iter()
-                        .map(|r| RetypeStep::Set(Box::new(r.clone()))),
-                );
-                continue;
-            }
-            let serving = own.iter().copied().find(untyped).or_else(|| {
-                routes
-                    .iter()
-                    .filter(|r| r.stage == stage && r.is_default())
-                    .find(untyped)
-            });
-            steps.push(RetypeStep::Add {
-                depot: at.depot.to_string(),
-                bead_type: Some(ty.to_string()),
-                originator: serving.and_then(|r| r.originator.clone()),
-            });
-        }
-    }
-    Ok(steps)
 }
 
 /// The depots whose beads follow the store flow `flow`: each depot that
@@ -28030,80 +27860,6 @@ mod tests {
                 .as_deref(),
             Some("This flow can't be changed from footplate.")
         );
-
-        // A type change sets each depot's own route and adds one where a
-        // depot has none; where another flow has the station too, it is held
-        // to the flow's bead type.
-        let at = |depot, types: &[&'static str], shared| RetypeAt {
-            depot,
-            types: types.to_vec(),
-            shared,
-        };
-        let add = |depot: &str, ty: Option<&str>, originator: Option<&str>| RetypeStep::Add {
-            depot: depot.into(),
-            bead_type: ty.map(Into::into),
-            originator: originator.map(Into::into),
-        };
-        let mut rows = m.routes().unwrap().to_vec();
-        assert_eq!(
-            build_retype_plan(
-                &rows,
-                &[
-                    at("yardr", &["task"], None),
-                    at("notes", &["task"], None),
-                    at("jbb", &["task"], None)
-                ],
-                "review"
-            ),
-            Ok(vec![
-                RetypeStep::Set(Box::new(route("a", Some("yardr")))),
-                RetypeStep::Set(Box::new(route("c", Some("notes")))),
-                add("jbb", None, None),
-            ])
-        );
-        rows[0].originator = Some("any".into());
-        let mut pr = route("p", Some("notes"));
-        pr.bead_type = Some("pr".into());
-        rows.push(pr.clone());
-        assert_eq!(
-            build_retype_plan(
-                &rows,
-                &[
-                    at("yardr", &["task"], Some("repo")),
-                    at("notes", &["pr"], Some("repo"))
-                ],
-                "review"
-            ),
-            Ok(vec![
-                add("yardr", Some("task"), Some("any")),
-                RetypeStep::Set(Box::new(pr)),
-            ])
-        );
-        assert_eq!(
-            build_retype_plan(&rows, &[at("yardr", &[""], Some("repo"))], "review"),
-            Err("yardr's repo flow has a review station too, and this flow's beads have no type to tell them apart.".into())
-        );
-        m.flows.depots[1].flows.pop();
-        let group = |name: &str, runner: &str| api::Group {
-            name: name.into(),
-            runner: runner.into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            m.build_retype_held("yardr", &flow, "review").as_deref(),
-            Some("The groups are still being read.")
-        );
-        m.groups.rows = Some(vec![
-            group("z", "exec"),
-            group("bots", "herdr"),
-            group("a", "exec"),
-        ]);
-        let names: Vec<&str> = build_type_groups(m.groups().unwrap(), "exec")
-            .iter()
-            .map(|g| g.name.as_str())
-            .collect();
-        assert_eq!(names, ["a", "z"]);
-        assert_eq!(m.build_retype_held("yardr", &flow, "review"), None);
 
         let about = Discussed {
             depot: "yardr",

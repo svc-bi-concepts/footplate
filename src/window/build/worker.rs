@@ -1,0 +1,691 @@
+//! A station belongs to one flow, but its routes belong to each depot.
+use super::*;
+use crate::api::{FlowDepot, Group, Route, WAIT};
+use crate::model::{Notice, PreviousWorker, WorkerRestore};
+use crate::setup::Yardr;
+
+fn link(group: &str, when: &str) -> String {
+    if when.is_empty() {
+        group.into()
+    } else {
+        format!("{group}@{when}")
+    }
+}
+
+fn same_filters(a: &Route, b: &Route, operator: &str) -> bool {
+    fn labels(r: &Route) -> std::collections::BTreeSet<&String> {
+        r.label.iter().chain(&r.and_labels).collect()
+    }
+    a.bead_type == b.bead_type
+        && labels(a) == labels(b)
+        && a.bead_priority == b.bead_priority
+        && a.originator.as_deref().unwrap_or(operator)
+            == b.originator.as_deref().unwrap_or(operator)
+}
+
+// An empty ID means add a depot route. Never carry a default's ID into a write.
+fn plan(
+    pick: &BuildPick,
+    group: &str,
+    depots: &[FlowDepot],
+    routes: &[Route],
+    groups: &[Group],
+    operator: &str,
+) -> Result<Vec<Route>, String> {
+    let mut edits = Vec::new();
+    let mut current = false;
+    for depot in depots {
+        let bindings: Vec<_> = depot
+            .flows
+            .iter()
+            .filter(|f| f.source == "store" && f.name == pick.flow)
+            .collect();
+        if bindings.is_empty() {
+            continue;
+        }
+        if bindings.iter().any(|f| {
+            !f.stages
+                .iter()
+                .any(|s| s.stage == pick.stage && !s.terminal)
+        }) {
+            return Err(format!(
+                "The flow in {} changed. Open it again.",
+                depot.name
+            ));
+        }
+        let mut kinds: Vec<_> = bindings.iter().map(|f| f.flow_type.as_str()).collect();
+        // Cover the untyped binding first so it also covers any missing types.
+        kinds.sort_unstable();
+        current |= depot.name == pick.depot && kinds.contains(&pick.flow_type.as_str());
+        if depot.name.is_empty() {
+            return Err("Choose a depot.".into());
+        }
+        // The depot flow governs types without a binding of their own,
+        // including task, which Line probes for the default track.
+        let governs = |t: &str| {
+            t.is_empty()
+                || kinds.contains(&t)
+                || (kinds.contains(&"") && !depot.flows.iter().any(|f| f.flow_type == t))
+        };
+        let matches: Vec<_> = routes
+            .iter()
+            .filter(|r| {
+                r.stage == pick.stage
+                    && (r.is_default() || r.depot.as_ref() == Some(&depot.name))
+                    && r.bead_type.as_deref().is_none_or(governs)
+            })
+            .collect();
+        let mut local = Vec::new();
+        for r in &matches {
+            if r.is_default()
+                && matches
+                    .iter()
+                    .any(|own| !own.is_default() && same_filters(own, r, operator))
+            {
+                continue;
+            }
+            if !r.is_default() && r.id.is_empty() {
+                return Err(format!("Missing route ID in {}.", depot.name));
+            }
+            let mut route = (*r).clone();
+            // A quota refresh can change the verdict between picking and Save.
+            // It does not change the routing rule.
+            route.now.clear();
+            if r.is_default() {
+                route.id.clear();
+                route.depot = Some(depot.name.clone());
+                route.group = route.group.replace("{depot}", &depot.name);
+                for fallback in &mut route.otherwise {
+                    fallback.name = fallback.name.replace("{depot}", &depot.name);
+                }
+                // The yard skips the entire template when a resolved group
+                // is missing. Such a default supplies no filters to copy.
+                if r.links().any(|(name, _)| name.contains("{depot}"))
+                    && route
+                        .links()
+                        .any(|(name, _)| name != WAIT && !groups.iter().any(|g| g.name == name))
+                {
+                    continue;
+                }
+            }
+            local.push(route);
+        }
+        // Keep an untyped route intact if this station also serves a different
+        // flow here. A typed override can take its place for this binding.
+        let shared = depot.flows.iter().any(|f| {
+            (f.source != "store" || f.name != pick.flow)
+                && f.stages.iter().any(|s| s.stage == pick.stage)
+        });
+        if shared && !kinds.contains(&"") {
+            let broad: Vec<_> = local
+                .extract_if(.., |r| r.bead_type.as_deref().is_none_or(str::is_empty))
+                .collect();
+            for r in broad {
+                for kind in &kinds {
+                    let mut copy = r.clone();
+                    copy.bead_type = Some((*kind).into());
+                    copy.id.clear();
+                    if !local
+                        .iter()
+                        .any(|existing| same_filters(existing, &copy, operator))
+                    {
+                        local.push(copy);
+                    }
+                }
+            }
+        } else if shared
+            && local
+                .iter()
+                .any(|r| r.bead_type.as_deref().is_none_or(str::is_empty) && r.group != group)
+        {
+            return Err(format!(
+                "{} also serves another flow in {}.",
+                pick.stage, depot.name
+            ));
+        }
+        for kind in kinds {
+            // A filtered route serves the binding. Filling its gaps would
+            // let previously excluded beads reach the new worker. For the
+            // depot flow even a typed route rules out adding a catch-all.
+            if !local.iter().any(|r| {
+                kind.is_empty()
+                    || r.bead_type
+                        .as_deref()
+                        .is_none_or(|t| t.is_empty() || t == kind)
+            }) {
+                if shared && kind.is_empty() {
+                    return Err(format!(
+                        "{} also serves another flow in {}.",
+                        pick.stage, depot.name
+                    ));
+                }
+                local.push(Route {
+                    stage: pick.stage.clone(),
+                    depot: Some(depot.name.clone()),
+                    bead_type: (!kind.is_empty()).then(|| kind.into()),
+                    ..Route::default()
+                });
+            }
+        }
+        for mut route in local.into_iter().filter(|r| r.group != group) {
+            // For people and scripts, route add interprets an omitted
+            // originator as "any". Keep copies and new routes operator-only
+            // unless the existing rule explicitly names another scope.
+            if route.id.is_empty() && route.originator.as_deref().is_none_or(str::is_empty) {
+                route.originator = Some(operator.into());
+            }
+            edits.push(route);
+        }
+    }
+    if !current {
+        return Err("The flow changed. Open it again.".into());
+    }
+    Ok(edits)
+}
+
+fn flags(r: &Route) -> Vec<String> {
+    let mut args = vec![];
+    let mut push = |flag: &str, value: &str| {
+        if !value.is_empty() {
+            args.extend([flag.to_owned(), value.to_owned()]);
+        }
+    };
+    if let Some(t) = &r.bead_type {
+        push("--type", t);
+    }
+    for label in r.label.iter().chain(&r.and_labels) {
+        push("--label", label);
+    }
+    if let Some(n) = r.bead_priority {
+        push("--bead-priority", &n.to_string());
+    }
+    if let Some(o) = &r.originator {
+        push("--originator", o);
+    }
+    for other in &r.otherwise {
+        push("--else", &link(&other.name, &other.when));
+    }
+    args
+}
+
+fn inverse(r: &Route, id: String, group: &str) -> PreviousWorker {
+    let mut expected = r.chain_body();
+    expected["group"] = group.into();
+    if r.id.is_empty() {
+        expected["note"] = crate::setup::BUILD_ROUTE_NOTE.into();
+    }
+    PreviousWorker {
+        expected,
+        depot: r.depot.clone().unwrap_or_default(),
+        id,
+        previous: (!r.id.is_empty()).then(|| link(&r.group, &r.when)),
+    }
+}
+
+fn restore(cli: &Yardr, undo: &WorkerRestore) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for r in undo.routes.iter().rev() {
+        let result = match &r.previous {
+            Some(old) => cli.set_worker(&r.id, old),
+            None => cli.remove_route(&r.id),
+        };
+        if let Err(why) = result {
+            failed.push(format!("Couldn’t restore {} in {}: {why}", r.id, r.depot));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join(" "))
+    }
+}
+
+struct ChangeWorker {
+    pick: BuildPick,
+    group: String,
+    options: Option<Vec<String>>,
+    edits: Vec<Route>,
+}
+
+impl ChangeWorker {
+    fn apply(self, cli: &Yardr) -> Result<Notice, String> {
+        let mut undo = WorkerRestore {
+            depot: self.pick.depot,
+            stage: self.pick.stage,
+            group: self.group,
+            routes: vec![],
+        };
+        if let Some(options) = &self.options {
+            cli.add_group(&undo.group, options)?;
+        }
+        for r in self.edits {
+            let depot = r.depot.as_deref().unwrap_or_default();
+            let target = link(&undo.group, &r.when);
+            let saved = if r.id.is_empty() {
+                cli.add_worker_route(&r.stage, depot, &target, &flags(&r))
+            } else {
+                cli.set_worker(&r.id, &target).map(|()| r.id.clone())
+            };
+            match saved {
+                Ok(id) => undo.routes.push(inverse(&r, id, &undo.group)),
+                Err(why) => {
+                    let mut message = format!("{depot}: {}.", why.trim_end_matches('.'));
+                    if let Err(error) = restore(cli, &undo) {
+                        message.push_str(&format!(" {error}"));
+                    } else if !undo.routes.is_empty() {
+                        message.push_str(" Earlier routes restored.");
+                    }
+                    if self.options.is_some() {
+                        message.push_str(&format!(" The group {} stays.", undo.group));
+                    }
+                    return Err(message);
+                }
+            }
+        }
+        Ok(Notice {
+            text: format!("{} now works {}.", undo.group, undo.stage),
+            restore_worker: Some(Box::new(undo)),
+            ..Notice::default()
+        })
+    }
+}
+
+pub(crate) struct WorkerEdit {
+    pub(super) pick: BuildPick,
+    pub(crate) fields: add::WorkerFields,
+    current: String,
+}
+
+impl WorkerEdit {
+    pub(super) fn picker(&self, palette: Palette, meta: String) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .debug_selector(|| "build worker".into())
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child("Who works it"),
+            )
+            .child(kit_select(&self.fields.worker_list).placeholder("Choose a group"))
+            .when(
+                self.fields.worker.is_empty() || self.fields.worker == self.current,
+                |el| {
+                    el.child(
+                        div()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(meta),
+                    )
+                },
+            )
+    }
+
+    fn prepare(&self, m: &Model, cx: &App) -> Result<ChangeWorker, String> {
+        let group = if self.fields.worker == add::NEW {
+            self.fields.group.read(cx).value().to_string()
+        } else {
+            self.fields.worker.clone()
+        };
+        self.fields.validate(m, &group, cx)?;
+        let edits = plan(
+            &self.pick,
+            &group,
+            m.depots(),
+            m.routes().unwrap_or_default(),
+            m.groups().unwrap_or_default(),
+            m.me(),
+        )?;
+        if edits.is_empty() {
+            return Err("This group already works the station.".into());
+        }
+        Ok(ChangeWorker {
+            pick: self.pick.clone(),
+            group,
+            edits,
+            options: self.fields.options(m, cx)?,
+        })
+    }
+}
+
+impl Footplate {
+    fn worker_stage(&self) -> Option<(&BuildPick, String)> {
+        let pick = self.build_pick.as_ref()?;
+        let m = self.model.as_ref()?;
+        if !m.building()
+            || !m.is_operator()
+            || self.switch_yardr().is_none()
+            || !matches!(m.selected(), Some(Selected::Flow(d, f, t)) if d == &pick.depot && f == &pick.flow && t == &pick.flow_type)
+        {
+            return None;
+        }
+        let flow = m.line_read_for(&pick.depot)?.flows.iter().find(|f| {
+            f.source == "store" && f.name == pick.flow && f.flow_type == pick.flow_type
+        })?;
+        let stage = flow
+            .stages
+            .iter()
+            .find(|s| s.stage == pick.stage && !s.terminal)?;
+        let group = stage.route.as_ref().and_then(|r| r.chain.first());
+        Some((pick, group.map(|g| g.name.clone()).unwrap_or_default()))
+    }
+
+    /// A press on a Type tile: Who works it lists that kind's groups alone,
+    /// opened, and New group… makes one of that kind. A press on the
+    /// station's own type lists every kind again.
+    pub(super) fn build_pick_kind(
+        &mut self,
+        runner: &'static str,
+        own: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(edit) = &mut self.build_worker else {
+            return;
+        };
+        edit.fields.worker.clear();
+        edit.fields.kind = (!own).then_some(runner);
+        if !own {
+            edit.fields.worker_list.open_later(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_worker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((pick, current)) = self.worker_stage() else {
+            self.build_worker = None;
+            return;
+        };
+        if self
+            .build_worker
+            .as_ref()
+            .is_none_or(|e| &e.pick != pick || e.current != current)
+        {
+            let pick = pick.clone();
+            let fields = add::WorkerFields::new(w, cx);
+            cx.subscribe_in(
+                &fields.group,
+                w,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => this.save_worker(cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            )
+            .detach();
+            self.build_worker = Some(WorkerEdit {
+                pick,
+                fields,
+                current,
+            });
+        }
+        if let (Some(edit), Some(m)) = (&mut self.build_worker, &self.model) {
+            let chosen = if edit.fields.worker.is_empty() {
+                &edit.current
+            } else {
+                &edit.fields.worker
+            };
+            edit.fields.sync(m, chosen.clone(), w, cx);
+        }
+    }
+
+    pub(super) fn worker_actions(
+        &self,
+        edit: &WorkerEdit,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if edit.fields.worker.is_empty() || edit.fields.worker == edit.current {
+            return None;
+        }
+        let m = self.model.as_ref()?;
+        let mut block = edit
+            .fields
+            .new_group(div().flex().flex_col().gap_2(), m, palette, cx);
+        let result = edit.prepare(m, cx);
+        let disabled = result.is_err() || self.line_filing || self.reconnecting();
+        if let Err(why) = result {
+            block = block.child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.warn)
+                    .child(why),
+            );
+        }
+        Some(
+            block.child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("build worker cancel")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.build_worker = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("build worker save")
+                            .primary()
+                            .label("Save")
+                            .debug_selector(|| "build worker save".into())
+                            .disabled(disabled)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
+                    ),
+            ),
+        )
+    }
+
+    fn worker_cli(&self) -> Option<Yardr> {
+        let m = self.model.as_ref()?;
+        if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
+            return None;
+        }
+        let mut cli = self.switch_yardr()?;
+        cli.actor = Some(m.me().into());
+        Some(cli)
+    }
+
+    fn save_worker(&mut self, cx: &mut Context<Self>) {
+        let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
+            self.worker_cli(),
+            &self.build_worker,
+            &self.model,
+            self.worker_stage(),
+        ) else {
+            return;
+        };
+        if pick != &edit.pick
+            || edit.current != current
+            || edit.fields.worker.is_empty()
+            || edit.fields.worker == current
+        {
+            return;
+        }
+        let Ok(change) = edit.prepare(m, cx) else {
+            return;
+        };
+        let operator = m.me().to_owned();
+        self.build_worker = None;
+        self.build_cmd = None;
+        self.write_station(
+            change.pick.depot.clone(),
+            "Couldn’t change worker",
+            move |client| {
+                let routes = client.routes().map_err(|e| e.to_string())?;
+                let flows = client.flows().map_err(|e| e.to_string())?;
+                let groups = client.groups().map_err(|e| e.to_string())?;
+                let fresh = plan(
+                    &change.pick,
+                    &change.group,
+                    &flows.depots,
+                    &routes,
+                    &groups,
+                    &operator,
+                )?;
+                if fresh != change.edits {
+                    return Err("The routes changed. Check them again.".into());
+                }
+                if change.options.is_some() && groups.iter().any(|g| g.name == change.group) {
+                    return Err(format!("There is already a group called {}.", change.group));
+                }
+                change.apply(&cli)
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn undo_worker(&mut self, undo: WorkerRestore, cx: &mut Context<Self>) {
+        let Some(cli) = self.worker_cli() else { return };
+        self.write_station(
+            undo.depot.clone(),
+            "Couldn’t undo",
+            move |client| {
+                let routes = client.routes().map_err(|e| e.to_string())?;
+                for old in &undo.routes {
+                    if !routes.iter().any(|r| {
+                        r.id == old.id
+                            && r.stage == undo.stage
+                            && r.chain_body() == old.expected
+                            && r.depot.as_ref() == Some(&old.depot)
+                    }) {
+                        return Err(format!("The route in {} changed.", old.depot));
+                    }
+                }
+                restore(&cli, &undo)?;
+                Ok(Notice::done(format!("Restored who works {}.", undo.stage)))
+            },
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn changing_a_worker_keeps_each_depots_filters_and_undo_targets() {
+        let pick = BuildPick {
+            depot: "one".into(),
+            flow: "ship".into(),
+            flow_type: "".into(),
+            stage: "review".into(),
+        };
+        let depots: Vec<FlowDepot> = serde_json::from_value(json!([
+            {"name":"one","flows":[{"name":"ship","stages":[{"stage":"review"}],"source":"store"},{"name":"ship","stages":[{"stage":"review"}],"source":"store","type":"task"},{"name":"art","source":"store","type":"design"}]},
+            {"name":"two","flows":[{"name":"ship","stages":[{"stage":"review"}],"source":"store","type":"task"}]},
+            {"name":"three","flows":[{"name":"ship","source":"repo"}]}
+        ])).unwrap();
+        let routes: Vec<Route> = serde_json::from_value(json!([
+            {"id":"default","stage":"review","group":"global"},
+            {"id":"own","stage":"review","group":"first","depot":"one","when":"Weekly<80"},
+            {"id":"specific","stage":"review","group":"other","depot":"one","type":"task","label":"urgent"},
+            {"id":"skip","stage":"review","group":"other","depot":"one","type":"design"},
+            {"id":"elsewhere","stage":"review","group":"other","depot":"three"},
+            {"id":"different","stage":"new","group":"other","depot":"one"},
+            {"id":"done","stage":"review","group":"new","depot":"two","label":"urgent"}
+        ])).unwrap();
+        let edits = plan(&pick, "new", &depots, &routes, &[], "jo").unwrap();
+        assert_eq!(edits.len(), 3);
+        assert_eq!(edits[0], routes[1]);
+        assert_eq!(edits[1], routes[2]);
+        assert_eq!(edits[2].depot.as_deref(), Some("two"));
+        assert!(edits[2].id.is_empty());
+        assert_eq!(
+            inverse(&edits[0], "own".into(), "new").previous.as_deref(),
+            Some("first@Weekly<80")
+        );
+        assert_eq!(
+            inverse(&edits[2], "made".into(), "new"),
+            PreviousWorker {
+                expected: json!({"group":"new","note":"added in Build"}),
+                id: "made".into(),
+                depot: "two".into(),
+                previous: None
+            }
+        );
+        let old = inverse(&edits[0], "own".into(), "new");
+        let mut changed = edits[0].clone();
+        changed.group = "new".into();
+        assert_eq!(old.expected, changed.chain_body());
+        changed.when.clear();
+        assert_ne!(old.expected, changed.chain_body());
+        assert!(plan(&pick, "new", &depots[1..], &routes, &[], "jo").is_err());
+        let missing = plan(&pick, "new", &depots, &[], &[], "jo").unwrap();
+        assert_eq!(missing.len(), 2);
+        assert_eq!(flags(&missing[0]), ["--originator", "jo"]);
+        assert_eq!(flags(&missing[1]), ["--type", "task", "--originator", "jo"]);
+        assert_eq!(flags(&edits[2]), ["--originator", "jo"]);
+
+        let mut only_default = depots[..1].to_vec();
+        only_default[0].flows.retain(|f| f.flow_type != "task");
+        let edits = plan(&pick, "new", &only_default, &routes, &[], "jo").unwrap();
+        assert_eq!(edits, routes[1..3]);
+
+        // Same labels in another order and an explicit operator still
+        // shadow the default. Do not try to add a duplicate override.
+        let filtered: Vec<Route> = serde_json::from_value(json!([
+            {"id":"global","stage":"review","group":"old","label":"a","and_labels":["b"]},
+            {"id":"local","stage":"review","depot":"one","group":"old","label":"b","and_labels":["a"],"originator":"jo"}
+        ])).unwrap();
+        let edits = plan(&pick, "new", &only_default, &filtered, &[], "jo").unwrap();
+        assert_eq!(edits, filtered[1..]);
+
+        // Saving from one must not open two's filtered station to other
+        // originators or to beads missing either label.
+        let mut across = vec![routes[1].clone(), filtered[1].clone()];
+        across[1].depot = Some("two".into());
+        assert_eq!(
+            plan(&pick, "script", &depots, &across, &[], "jo").unwrap(),
+            across
+        );
+
+        // A typed rule is also a restriction on the depot flow. Only
+        // the separately bound, unserved type needs a new route.
+        let mut mixed = depots[..2].to_vec();
+        let mut bug = mixed[1].flows[0].clone();
+        bug.flow_type = "bug".into();
+        mixed[1].flows.push(bug);
+        across[0] = routes[2].clone();
+        across[1].bead_type = Some("task".into());
+        across[1].originator = Some("sam".into());
+        across[1].bead_priority = Some(1);
+        let edits = plan(&pick, "script", &mixed, &across, &[], "jo").unwrap();
+        assert_eq!(edits.len(), 3);
+        assert_eq!(edits[..2], across);
+        assert_eq!(edits[2].depot.as_deref(), Some("two"));
+        assert_eq!(flags(&edits[2]), ["--type", "bug", "--originator", "jo"]);
+        assert_eq!(
+            plan(&pick, "script", &only_default, &across, &[], "jo").unwrap(),
+            across[..1]
+        );
+
+        let mut template = filtered[..1].to_vec();
+        template[0].group = "{depot}-reviewers".into();
+        let inherited =
+            |groups: &[Group]| plan(&pick, "new", &only_default, &template, groups, "jo").unwrap();
+        assert_eq!(inherited(&[]), missing[..1]);
+        let groups = serde_json::from_value::<Vec<Group>>(json!([
+            {"name":"one-reviewers","runner":"herdr"}
+        ]))
+        .unwrap();
+        let edits = inherited(&groups);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].group, "one-reviewers");
+        assert_eq!(
+            flags(&edits[0]),
+            ["--label", "a", "--label", "b", "--originator", "jo"]
+        );
+    }
+}

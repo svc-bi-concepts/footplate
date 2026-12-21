@@ -1083,7 +1083,7 @@ impl Footplate {
         self.build_cmd = None;
         self.build_plus = None;
         self.build_rename = None;
-        self.build_retype = None;
+        self.build_worker = None;
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
@@ -3841,6 +3841,16 @@ impl Footplate {
                     .max_h(window.viewport_size().height / 3.)
                     .overflow_y_scroll(),
             )
+            .when_some(notice.restore_worker.clone(), |el, undo| {
+                el.child(
+                    card_kit_button("toast undo worker".into(), true)
+                        .outline()
+                        .label("Undo")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.undo_worker(*undo.clone(), cx)),
+                        ),
+                )
+            })
             .when_some(notice.restore_flow.clone(), |el, edit| {
                 el.child(
                     card_kit_button("toast undo deletion".into(), true)
@@ -5073,9 +5083,6 @@ impl Footplate {
         }
         if self.build_rename.is_some() && !self.sheet_open() {
             return self.build_cancel_rename(window, cx);
-        }
-        if self.build_retype.is_some() && !self.sheet_open() {
-            return self.build_cancel_retype(cx);
         }
         // The Teammates pane's Invite form shuts first, filing nothing.
         if self.invite.is_some() {

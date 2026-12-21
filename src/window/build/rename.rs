@@ -203,7 +203,6 @@ impl Footplate {
                     from: pick.stage.clone(),
                     moved: Vec::new(),
                 }),
-                retyped: None,
             },
             file: stage.stage_file.as_ref().map(|file| file.text.clone()),
             routes,

@@ -349,7 +349,12 @@ The window, its state and the yard:
     and reread. Undo uses `build_set_flow` to restore the flow before
     `Yardr::remove_route` removes only the IDs returned to this Add
     (`AddedStation::route_ids`). The group stays. For an existing
-    station only the local operator on a store flow sees ×
+    station, `src/window/build/worker.rs` shares Add’s `WorkerFields` on
+    the local operator’s store flow. Save checks the route plan again,
+    sets depot routes by ID and adds depot overrides for defaults.
+    `Notice::restore_worker` records the old first groups and the new
+    route IDs for Undo. A refusal rolls back completed writes in reverse
+    order. A new group stays. Only the local operator on a store flow sees ×
     (`build_delete_button`). A grey × opens `question_box` with
     `build_delete_held`'s reason and OK.
     It centres `confirm_popover` under the station (`kit_hang_aligned`).
@@ -370,17 +375,10 @@ The window, its state and the yard:
     (`unrename`) move them back. Its Discuss fills the yardmaster's line
     with `model::build_discuss_words` (depot, flow, path, worker, the
     selected lines quoted, `select::Selection::text_in`).
-    `src/window/build/retype.rs` makes the panel's type tiles pressable
-    there (`BuildRetype`, its group list synced by `sync_retype`, held by
-    `Model::build_retype_held`): Change writes `Model::build_retype_steps`
-    (`model::build_retype_plan` over a `RetypeAt` per depot),
-    `setup::Yardr::set_route_group` for each depot's own route and
-    `add_route` where a depot has none, or `add_typed_route` for the flow's
-    bead type where another flow of the depot has the station, and no flow; `RetypedStation`
-    lets the toast's Undo (`unretype`) set them back. Its list ends in
-    New group… (`build_retype_new`: add.rs's `ai_group_options` and
-    `people_group_options`, or `command_group_options`), made by
-    `group add` before the routes. The shot's yardr
+    The panel's type tiles filter `worker.rs`'s Who works it to their
+    runner (`build_pick_kind`, `WorkerFields::kind`), whose New group…
+    then makes a group of it (`command_group_options` for a command
+    group). The shot's yardr
     answers `flow set-stage` and `route set` (`ShotStageSet`,
     `ShotRouteSet`), and `shot_route_line` serves the line's stages from
     the routes after each route write. Save (`build_save`) opens the cards' view

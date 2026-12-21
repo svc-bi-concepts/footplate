@@ -11,13 +11,42 @@ pub(crate) struct BuildPlus {
     pub(super) after: String,
     before: String,
     pub(crate) field: Entity<InputState>,
-    pub(super) group: Entity<InputState>,
-    worker: String,
-    worker_list: Picker,
+    pub(super) fields: WorkerFields,
+}
+
+pub(crate) struct WorkerFields {
+    pub(crate) group: Entity<InputState>,
+    pub(super) worker: String,
+    pub(super) worker_list: Picker,
     people: bool,
     members: Vec<String>,
     like: String,
     templates: Picker,
+    /// The runner a Type tile asked for: the list holds that kind's groups
+    /// alone, and New group… makes one of it. `None` lists every kind.
+    pub(crate) kind: Option<&'static str>,
+    /// A new command group's command.
+    pub(crate) cmd: Entity<InputState>,
+}
+
+/// `group add`'s flags for a new command group running `cmd`. A command
+/// that reads as JSON (`true`, `3`) is written as a JSON string, since
+/// `--set` keeps a JSON value's type.
+pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
+    let cmd = cmd.trim();
+    if cmd.is_empty() {
+        return Err("Say which command works it.".into());
+    }
+    let value = match serde_json::from_str::<serde_json::Value>(cmd) {
+        Ok(_) => serde_json::Value::from(cmd).to_string(),
+        Err(_) => cmd.to_string(),
+    };
+    Ok(vec![
+        "--runner".into(),
+        "exec".into(),
+        "--set".into(),
+        format!("cmd={value}"),
+    ])
 }
 
 fn worker_choice(g: &Group) -> Option<Choice> {
@@ -42,7 +71,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
     Picker::new(
         search,
         |this, value, _, cx| {
-            if let Some(p) = &mut this.build_plus {
+            if let Some(p) = this.worker_fields_mut() {
                 p.worker = value;
                 cx.notify();
             }
@@ -55,7 +84,7 @@ fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) ->
     Picker::new(
         search,
         |this, value, _, cx| {
-            if let Some(p) = &mut this.build_plus {
+            if let Some(p) = this.worker_fields_mut() {
                 p.like = value;
                 cx.notify();
             }
@@ -168,6 +197,204 @@ impl Addition {
     }
 }
 
+impl WorkerFields {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Footplate>) -> Self {
+        Self {
+            group: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. approvers")),
+            worker: String::new(),
+            worker_list: worker_picker(false, window, cx),
+            people: false,
+            members: vec![],
+            like: String::new(),
+            templates: template_picker(false, window, cx),
+            kind: None,
+            cmd: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. make check")),
+        }
+    }
+
+    /// The runner of the group New group… makes: the tile's, else AI or
+    /// people as chosen.
+    fn new_runner(&self) -> &'static str {
+        self.kind
+            .unwrap_or(if self.people { "manual" } else { "herdr" })
+    }
+
+    /// `group add`'s flags for the new group, by its runner.
+    fn new_options(&self, m: &Model, cx: &App) -> Result<Vec<String>, String> {
+        match self.new_runner() {
+            "manual" => people_group_options(&self.members, m.user_names()),
+            "exec" => command_group_options(&self.cmd.read(cx).value()),
+            _ => ai_group_options(m.groups().unwrap_or_default(), &self.like),
+        }
+    }
+
+    pub(super) fn list_open(&self, cx: &App) -> bool {
+        self.worker_list.is_open(cx) || self.templates.is_open(cx)
+    }
+
+    pub(super) fn validate(&self, m: &Model, group: &str, cx: &App) -> Result<(), String> {
+        if let Some(why) = m.groups_notice().or_else(|| m.routes_notice()) {
+            return Err(why.into());
+        }
+        if m.groups_unserved() || m.routes_unserved() {
+            return Err("This yard cannot list groups and routes.".into());
+        }
+        let groups = m.groups().ok_or("Waiting for groups.")?;
+        m.routes().ok_or("Waiting for routes.")?;
+        let new = self.worker == NEW;
+        if new {
+            check_name(group)?;
+            if groups.iter().any(|g| g.name == group) {
+                return Err(format!("There is already a group called {group}."));
+            }
+        } else if !groups
+            .iter()
+            .any(|g| g.name == group && worker_choice(g).is_some())
+        {
+            return Err("Choose who works it.".into());
+        }
+        if new {
+            self.new_options(m, cx)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn options(&self, m: &Model, cx: &App) -> Result<Option<Vec<String>>, String> {
+        match self.worker == NEW {
+            true => self.new_options(m, cx).map(Some),
+            false => Ok(None),
+        }
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        m: &Model,
+        chosen: String,
+        w: &mut Window,
+        cx: &mut Context<Footplate>,
+    ) {
+        let groups = m.groups().unwrap_or_default();
+        let mut choices: Vec<_> = groups
+            .iter()
+            .filter(|g| self.kind.is_none_or(|kind| g.runner == kind))
+            .filter_map(worker_choice)
+            .collect();
+        choices.push(Choice::new(NEW, NEW, "worker new"));
+        self.worker_list
+            .sync(choices, &chosen, worker_picker, w, cx);
+        let ai = groups
+            .iter()
+            .filter(|g| g.runner == "herdr")
+            .map(|g| {
+                let detail = format!("{} {}", g.config.kind, g.config.model);
+                Choice::new(
+                    g.name.clone(),
+                    format!("{} ({})", g.name, detail.trim()),
+                    format!("works like {}", g.name),
+                )
+            })
+            .collect();
+        self.templates.sync(ai, &self.like, template_picker, w, cx);
+    }
+
+    pub(super) fn new_group(
+        &self,
+        mut block: Div,
+        m: &Model,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> Div {
+        let label = |text: &'static str| {
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(text)
+        };
+        let column = |title| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(title))
+        };
+        if self.worker == NEW && self.kind.is_some() {
+            // A Type tile chose the kind: the name, and what that kind needs.
+            block = block.child(
+                column("Group name")
+                    .debug_selector(|| "build group name".into())
+                    .child(kit_input(&self.group)),
+            );
+        } else if self.worker == NEW {
+            let mut types = div().flex().gap_2();
+            for (people, title) in [(false, "AI"), (true, "People")] {
+                types = types.child(
+                    choice_chip(
+                        format!("build type {title}"),
+                        title.into(),
+                        self.people == people,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.worker_fields_mut() {
+                            p.people = people;
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            block = block.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        column("Group name")
+                            .debug_selector(|| "build group name".into())
+                            .child(kit_input(&self.group)),
+                    )
+                    .child(column("Type").child(types)),
+            );
+        }
+        if self.worker == NEW {
+            if self.new_runner() == "exec" {
+                block = block.child(label("Command")).child(
+                    div()
+                        .debug_selector(|| "build group command".into())
+                        .child(kit_input(&self.cmd)),
+                );
+            } else if self.new_runner() == "manual" {
+                let mut who = div().flex().flex_wrap().gap_2();
+                for user in m.user_names() {
+                    let u = user.clone();
+                    who = who.child(
+                        choice_chip(
+                            format!("build member {user}"),
+                            user.clone(),
+                            self.members.contains(user),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(p) = this.worker_fields_mut() {
+                                if p.members.contains(&u) {
+                                    p.members.retain(|a| a != &u)
+                                } else {
+                                    p.members.push(u.clone())
+                                }
+                                cx.notify();
+                            }
+                        })),
+                    );
+                }
+                block = block.child(label("Who")).child(who);
+            } else {
+                block = block
+                    .child(label("Works like"))
+                    .child(kit_select(&self.templates).placeholder("Choose an AI group"));
+            }
+        }
+        block
+    }
+}
+
 impl BuildPlus {
     fn routes<'a>(
         &'a self,
@@ -186,9 +413,9 @@ impl BuildPlus {
     }
 
     fn chosen(&self, m: &Model, cx: &App) -> String {
-        if self.worker == NEW {
-            self.group.read(cx).value().to_string()
-        } else if self.worker.is_empty() {
+        if self.fields.worker == NEW {
+            self.fields.group.read(cx).value().to_string()
+        } else if self.fields.worker.is_empty() {
             self.routes(
                 m,
                 &self.field.read(cx).value(),
@@ -199,7 +426,7 @@ impl BuildPlus {
             .map(|r| r.group.clone())
             .unwrap_or_default()
         } else {
-            self.worker.clone()
+            self.fields.worker.clone()
         }
     }
 
@@ -222,37 +449,15 @@ impl BuildPlus {
         says
     }
 
-    pub(super) fn list_open(&self, cx: &App) -> bool {
-        self.worker_list.is_open(cx) || self.templates.is_open(cx)
-    }
-
     fn validate(&self, m: &Model, flow: &LineFlow, cx: &App) -> Result<Vec<String>, String> {
         let name = self.field.read(cx).value().to_string();
         check_name(&name)?;
         if flow.stages.iter().any(|s| s.stage == name) {
             return Err(format!("There is already a station called {name}."));
         }
-        if let Some(why) = m.groups_notice().or_else(|| m.routes_notice()) {
-            return Err(why.into());
-        }
-        if m.groups_unserved() || m.routes_unserved() {
-            return Err("This yard cannot list groups and routes.".into());
-        }
-        let groups = m.groups().ok_or("Waiting for groups.")?;
-        m.routes().ok_or("Waiting for routes.")?;
         let group = self.chosen(m, cx);
-        let new = self.worker == NEW;
-        if new {
-            check_name(&group)?;
-            if groups.iter().any(|g| g.name == group) {
-                return Err(format!("There is already a group called {group}."));
-            }
-        } else if !groups
-            .iter()
-            .any(|g| g.name == group && worker_choice(g).is_some())
-        {
-            return Err("Choose who works it.".into());
-        }
+        self.fields.validate(m, &group, cx)?;
+        let groups = m.groups().unwrap_or_default();
         // One store flow may serve several bead types in the same depot.
         // Check every binding before creating even the first group or route.
         let ai = groups
@@ -285,12 +490,6 @@ impl BuildPlus {
                 missing.push(depot.name.clone());
             }
         }
-        if new {
-            match self.people {
-                true => people_group_options(&self.members, m.user_names())?,
-                false => ai_group_options(groups, &self.like)?,
-            };
-        }
         if !current
             || !flow.stages.windows(2).any(|pair| {
                 pair[0].stage == self.after
@@ -308,15 +507,8 @@ impl BuildPlus {
         let depots = self.validate(m, flow, cx)?;
         let group = self.chosen(m, cx);
         let name = self.field.read(cx).value().to_string();
-        let new = self.worker == NEW;
-        let options = match (new, self.people) {
-            (false, _) => None,
-            (true, true) => Some(people_group_options(&self.members, m.user_names())?),
-            (true, false) => Some(ai_group_options(
-                m.groups().unwrap_or_default(),
-                &self.like,
-            )?),
-        };
+        let new = self.fields.worker == NEW;
+        let options = self.fields.options(m, cx)?;
         let stages = model::insert_stage(&flow.stages, &self.after, &name, Some(&self.before))
             .ok_or("The flow changed. Open it again.")?;
         let mut message = format!("{name} added between {} and {}", self.after, self.before);
@@ -339,39 +531,29 @@ impl BuildPlus {
                     message,
                 }),
                 renamed: None,
-                retyped: None,
             },
         })
     }
 }
 
 impl Footplate {
+    fn worker_fields_mut(&mut self) -> Option<&mut WorkerFields> {
+        self.build_plus
+            .as_mut()
+            .map(|p| &mut p.fields)
+            .or_else(|| self.build_worker.as_mut().map(|p| &mut p.fields))
+    }
+
     pub(super) fn sync_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let (Some(p), Some(m)) = (&mut self.build_plus, &self.model) else {
             return;
         };
-        let groups = m.groups().unwrap_or_default();
-        let mut choices: Vec<_> = groups.iter().filter_map(worker_choice).collect();
-        choices.push(Choice::new(NEW, NEW, "worker new"));
-        let chosen = if p.worker == NEW {
+        let chosen = if p.fields.worker == NEW {
             NEW.into()
         } else {
             p.chosen(m, cx)
         };
-        p.worker_list.sync(choices, &chosen, worker_picker, w, cx);
-        let ai = groups
-            .iter()
-            .filter(|g| g.runner == "herdr")
-            .map(|g| {
-                let detail = format!("{} {}", g.config.kind, g.config.model);
-                Choice::new(
-                    g.name.clone(),
-                    format!("{} ({})", g.name, detail.trim()),
-                    format!("works like {}", g.name),
-                )
-            })
-            .collect();
-        p.templates.sync(ai, &p.like, template_picker, w, cx);
+        p.fields.sync(m, chosen, w, cx);
     }
 
     pub(super) fn build_press_plus(
@@ -407,8 +589,8 @@ impl Footplate {
             return;
         };
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. approve"));
-        let group = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. approvers"));
-        for input in [&field, &group] {
+        let fields = WorkerFields::new(window, cx);
+        for input in [&field, &fields.group] {
             cx.subscribe_in(
                 input,
                 window,
@@ -434,13 +616,7 @@ impl Footplate {
             after: after.into(),
             before,
             field,
-            group,
-            worker: String::new(),
-            worker_list: worker_picker(false, window, cx),
-            people: false,
-            members: vec![],
-            like: String::new(),
-            templates: template_picker(false, window, cx),
+            fields,
         });
         self.change(cx, |m| m.ask_ready());
     }
@@ -453,7 +629,7 @@ impl Footplate {
     ) {
         if let Some(p) = &mut self.build_plus {
             p.field.update(cx, |f, cx| f.set_value(row.stage, w, cx));
-            p.worker = row
+            p.fields.worker = row
                 .group
                 .filter(|g| {
                     self.model
@@ -490,8 +666,18 @@ impl Footplate {
         };
         let depot = p.depot.clone();
         cli.actor = Some(m.me().into());
-        self.line_filing = true;
         self.build_plus = None;
+        self.write_station(depot, "Not added", move |_| add.apply(&cli), cx);
+    }
+
+    pub(super) fn write_station(
+        &mut self,
+        depot: String,
+        failure: &'static str,
+        apply: impl FnOnce(&crate::api::Client) -> Result<model::Notice, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.line_filing = true;
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
@@ -500,7 +686,7 @@ impl Footplate {
         self.ask_in(
             session,
             cx,
-            move |_, _| add.apply(&cli),
+            move |client, _| apply(client),
             move |this, result, cx| {
                 if this.session == session {
                     this.line_filing = false;
@@ -509,7 +695,7 @@ impl Footplate {
                 }
                 this.change_in(session, cx, |m| {
                     m.notice = result.unwrap_or_else(|why| {
-                        model::Notice::fault(format!("Not added: {}.", why.trim_end_matches('.')))
+                        model::Notice::fault(format!("{failure}: {}.", why.trim_end_matches('.')))
                     });
                     let mut effects = m.reread_line(&depot);
                     effects.extend(m.reread_groups());
@@ -573,66 +759,10 @@ impl Footplate {
                     )
                     .child(
                         column("Who works it")
-                            .child(kit_select(&p.worker_list).placeholder("Choose a group")),
+                            .child(kit_select(&p.fields.worker_list).placeholder("Choose a group")),
                     ),
             );
-        if p.worker == NEW {
-            let mut types = div().flex().gap_2();
-            for (people, title) in [(false, "AI"), (true, "People")] {
-                types = types.child(
-                    choice_chip(
-                        format!("build type {title}"),
-                        title.into(),
-                        p.people == people,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = &mut this.build_plus {
-                            p.people = people;
-                            cx.notify();
-                        }
-                    })),
-                );
-            }
-            block = block.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(
-                        column("Group name")
-                            .debug_selector(|| "build group name".into())
-                            .child(kit_input(&p.group)),
-                    )
-                    .child(column("Type").child(types)),
-            );
-            if p.people {
-                let mut who = div().flex().flex_wrap().gap_2();
-                for user in m.user_names() {
-                    let u = user.clone();
-                    who = who.child(
-                        choice_chip(
-                            format!("build member {user}"),
-                            user.clone(),
-                            p.members.contains(user),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(p) = &mut this.build_plus {
-                                if p.members.contains(&u) {
-                                    p.members.retain(|a| a != &u)
-                                } else {
-                                    p.members.push(u.clone())
-                                }
-                                cx.notify();
-                            }
-                        })),
-                    );
-                }
-                block = block.child(label("Who")).child(who);
-            } else {
-                block = block
-                    .child(label("Works like"))
-                    .child(kit_select(&p.templates).placeholder("Choose an AI group"));
-            }
-        }
+        block = p.fields.new_group(block, m, palette, cx);
         let result = p.validate(m, flow, cx);
         let add = (result.is_ok() && !self.line_filing && !self.reconnecting())
             .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
@@ -660,12 +790,14 @@ impl Footplate {
         if let Some(p) = &mut self.build_plus {
             p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
             if shot == "build-add-new-group" {
-                p.worker = NEW.into();
-                p.group.update(cx, |f, cx| f.set_value("approvers", w, cx));
-                p.people = true;
-                p.members.push("jo".into());
+                p.fields.worker = NEW.into();
+                p.fields
+                    .group
+                    .update(cx, |f, cx| f.set_value("approvers", w, cx));
+                p.fields.people = true;
+                p.fields.members.push("jo".into());
             } else {
-                p.worker = "approvers".into();
+                p.fields.worker = "approvers".into();
             }
         }
     }
@@ -711,18 +843,22 @@ impl Footplate {
         p.field.update(cx, |f, cx| f.set_value("inspect", w, cx));
         assert!(p.prepare(m, flow, cx).unwrap().depots.is_empty());
         p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
-        p.worker = "checkers".into();
+        p.fields.worker = "checkers".into();
         assert_eq!(error(p, cx), "approve is already worked by people.");
         p.field.update(cx, |f, cx| f.set_value("taken", w, cx));
         assert_eq!(error(p, cx), "taken is already worked by people.");
-        p.worker = NEW.into();
-        p.people = true;
+        p.fields.worker = NEW.into();
+        p.fields.people = true;
         p.field.update(cx, |f, cx| f.set_value("lint", w, cx));
-        p.group.update(cx, |f, cx| f.set_value("people", w, cx));
+        p.fields
+            .group
+            .update(cx, |f, cx| f.set_value("people", w, cx));
         assert_eq!(error(p, cx), "There is already a group called people.");
-        p.group.update(cx, |f, cx| f.set_value("team", w, cx));
+        p.fields
+            .group
+            .update(cx, |f, cx| f.set_value("team", w, cx));
         assert_eq!(error(p, cx), "Pick at least one person.");
-        p.members.push("jo".into());
+        p.fields.members.push("jo".into());
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().edit.applied().text,
             "lint added between review and approved, worked by team."
@@ -731,8 +867,8 @@ impl Footplate {
             p.prepare(m, flow, cx).unwrap().options.unwrap(),
             ["--runner", "manual", "--members", "jo"]
         );
-        p.people = false;
-        p.like = "checkers".into();
+        p.fields.people = false;
+        p.fields.like = "checkers".into();
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().options.unwrap(),
             [
@@ -761,14 +897,14 @@ impl Footplate {
         };
         let run = |p: &BuildPlus| p.prepare(m, flow, cx).and_then(|add| add.apply(&cli));
         for template in ["with-flags", "with-string"] {
-            p.like = template.into();
+            p.fields.like = template.into();
             assert_eq!(
                 run(p).unwrap_err(),
                 "Build can’t safely copy this group’s arguments. Choose another group."
             );
             assert!(standin::calls(&program).is_empty());
         }
-        p.like = "checkers".into();
+        p.fields.like = "checkers".into();
         standin::answers(&program, "group-add", 1, &json!({"error":"group refused"}));
         assert_eq!(run(p).unwrap_err(), "group refused");
 
@@ -778,7 +914,7 @@ impl Footplate {
                 r#"[group] [add] [--runner] [herdr] [--limit] [1] [--set] [kind=codex] [--set] [model=gpt] [--set] [prompt=role.md] [--json] [--actor=jo] [--] [team]"#
             ]
         );
-        p.people = true;
+        p.fields.people = true;
         standin::answers(&program, "group-add", 0, &json!({}));
         standin::answers(&program, "route-add", 1, &json!({"error":"route refused"}));
         assert_eq!(
@@ -824,5 +960,25 @@ impl Footplate {
         let restore = run(p).unwrap().restore_flow.unwrap();
         assert_eq!(restore.added.unwrap().route_ids, ["first", "second"]);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::command_group_options;
+
+    #[test]
+    fn a_command_group_keeps_its_command_a_string() {
+        assert_eq!(
+            command_group_options("  make check ").unwrap(),
+            ["--runner", "exec", "--set", "cmd=make check"]
+        );
+        // `--set` would read these as a bool and a number.
+        assert_eq!(command_group_options("true").unwrap()[3], r#"cmd="true""#);
+        assert_eq!(command_group_options("3").unwrap()[3], r#"cmd="3""#);
+        assert_eq!(
+            command_group_options(" ").unwrap_err(),
+            "Say which command works it."
+        );
     }
 }

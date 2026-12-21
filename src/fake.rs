@@ -1741,7 +1741,11 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
                     _ => break,
                 }
             }
-            row["else"] = links.into();
+            // `route set` keeps the groups after the first unless it is
+            // given --else.
+            if args.contains(&"--else") {
+                row["else"] = links.into();
+            }
             row.clone()
         } else {
             // The flags of `yardr route add`, as Build's Add and a rename

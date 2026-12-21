@@ -1140,10 +1140,26 @@ The panel of the picked stage stands under the track, in from the pane's
 sides by 40 pixels (16 where the pane is under 600), with a notch at the
 stage's disc. It names the stage and shows the three types the yard has as
 tiles, Agents (herdr), Command (exec) and A person (manual), the stage's own
-filled; no press changes a type here. Under them it says who works it, over
-the serving group's name and its words: `Works it` for a herdr group, `Runs
-it` for a script's, `Answered by` for a person's, `Served by` for another
-yard's. What the stage reads stands under that, each text in place and folded
+filled. The tiles show the current worker’s type.
+
+If you’re the operator on the yard’s machine, pick **Who works it** on a
+store flow to change a station’s worker. Choose an AI group, people or a
+script, or use **New group…** as you would when adding a station. **Save**
+changes the first group on the station’s routes in every depot using this
+flow. The filters, conditions and fallback groups stay in place. A yard
+default stays as it was and the depot gets its own route. If only some
+beads match, the others still have no route. Where the flow has no route
+at all for a binding, Build adds one for the operator’s beads only.
+The track shows the new worker when Build reads the line again.
+
+**Undo** restores the previous groups and removes the routes this save
+added. A new group stays available. If a depot refuses a change, Build
+stops, tries to restore the earlier routes and tells you what stayed.
+Stations that close a bead have no picker. On repository flows and remote
+yards, the panel still shows the serving group under `Works it`, `Runs it`,
+`Answered by` or `Served by`.
+
+What the stage reads stands under that, each text in place and folded
 at eight lines behind "N more lines · Show the whole file", which opens that
 text whole until another view is chosen (the context drawer folds at 30):
 
@@ -1248,27 +1264,13 @@ back and moves the routes back. The old stage file stays unused after a
 rename, as the copy does after Undo. Where a step fails after the flow
 was written, the toast says which steps were done.
 
-On the same store flows the three **Type** tiles take a press. A press
-on another type lists the yard's groups of that kind (agents, a command,
-people) under the tiles, and the tile stands dashed. **Change** gives
-the station to the group chosen, at once, as you: a station's type is
-its group's, so no flow is written. Each depot of the flow that has its
-own route for the station has it set to the group (`route set`, with
-the groups after the first dropped), and a depot with none gets one
-(`route add`), which stands before a yard default. Under the list it
-says why a change can't be made. Where a depot of the flow has another
-flow with a station of the same name, the change is kept to this flow's
-beads in that depot: its route for this flow's bead type is set, or one
-is added with `--type` (and the originator of the route that served
-them), which stands before the shared route, so the other flow's station
-keeps its group. Only a flow whose beads have no type can't be told
-apart, and the change is refused there. The list opens with the press and ends in **New
-group…**, which asks for the group's name and what a group of that kind
-needs: the AI group it works like (its kind, model and prompt are
-copied), the people in it, or its command. Change then makes the group
-first (`group add`), and Undo leaves it in the yard, as Add does. Esc, Cancel or a press on
-the station's own type leaves it as it is. **Undo** in the toast sets
-the routes back and removes the ones added.
+Where **Who works it** stands, the three **Type** tiles are a way into
+it. A press on another type opens its list with that kind's groups
+alone (agents, commands or people), and the tile stands dashed; **New
+group…** there makes a group of that kind, asking for its name and what
+it needs: the AI group it works like, the people in it, or its command.
+**Save** then changes the worker as the list always does. A press on the
+station's own type lists every kind again.
 
 **Discuss** beside the stage file's Edit, where the yardmaster's
 conversation stands beside Build, puts a line in its composer that names
