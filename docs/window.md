@@ -1026,12 +1026,18 @@ when this one is opened again, and is not written to disk, so it goes with
 the window. The Board and Build have no fold.
 
 Where you're the yard's operator, the head also says how far the LLM
-providers are used, before the three views: the window used furthest,
-as `Claude 5h 62%`, or `used up`. Press it for each provider's plan and
-windows, as the [Yard](#yard) view's Providers page draws them (a bar,
-the pace tick, the percent, and the reset under the pointer), with when
-the yard last told of them. **Providers →** opens that page. Esc or a
-press outside shuts the panel.
+providers are used, before the three views: a small meter for each of up
+to three providers, its name and a thin bar of its window used furthest,
+grey, in the ink once past its pace and in the warning's colour once
+used up. With more than three, the ones used furthest keep a meter and
+`+N` counts the rest. The pointer on a meter says its window and
+percent. Press the meters for every provider: its plan, when the yard
+last told of it, and each window with its bar, the pace's tick and the
+percent, and beside its label what the provider says of it: `pace 50%`
+or `over pace`, `resets 14:30`, or `used up until 14:30`. A provider the
+yard could not read says so in the yard's words. **Providers →** opens
+the [Yard](#yard) view's Providers page. Esc or a press outside shuts
+the panel.
 
 Build draws the depot's line as one track of round stages, read
 through `Line` as the context drawer reads it ([A depot's line](#a-depots-line)),

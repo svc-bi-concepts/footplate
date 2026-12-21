@@ -31585,13 +31585,18 @@ yardr.dev
             &panel_line(&numbered("the check", 12)).to_string(),
         );
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-        wait(cx, "the chip", |cx| drawn(cx, "usage chip"));
+        wait(cx, "the chip", |cx| {
+            drawn(cx, "usage chip") && drawn(cx, "usage meter 0")
+        });
+        assert!(!drawn(cx, "usage meter 1") && !drawn(cx, "usage more"));
         assert!(!drawn(cx, "usage panel"));
         click_on(cx, "usage chip");
         wait(cx, "the panel", |cx| {
             drawn(cx, "usage panel") && drawn(cx, "usage window 0 0 bar")
         });
         assert!(drawn(cx, "usage provider 0") && drawn(cx, "usage window 0 1"));
+        // Each window says its pace and reset in its row.
+        assert!(drawn(cx, "usage window 0 0 note") && drawn(cx, "usage window 0 1 note"));
         // It floats: the track under it stays where it stood.
         assert!(drawn(cx, "build stage new"));
         cx.simulate_keystrokes("escape");
