@@ -3011,20 +3011,36 @@ fn populate(yard: &Yard, state: &str) {
             // the flow head's usage chip and its panel stand in it.
             if state == "build-agent" {
                 yard.answer("Providers", &providers_ledger_shot());
-                // With a window that counts for one model, which the
-                // panel stands under the model's name.
+                // The usage as a working yard tells it: Anthropic's
+                // weekly window and the one that counts for Fable alone,
+                // OpenAI's weekly, nothing of Moonshot, and the machine's
+                // own load, which is no provider's and has no dial.
                 let mut status: serde_json::Value =
                     serde_json::from_str(&provider_status_ledger_shot()).unwrap();
-                let mut fable = status["result"]["limits"][0]["windows"][1].clone();
-                fable["model"] = "Fable".into();
-                fable["used_percent"] = 72.into();
-                status["result"]["limits"][0]["windows"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(fable);
-                // The second login is another kind of account, which the
-                // chip and the panel tell apart.
-                status["result"]["limits"][1]["plan"] = "default_claude_team".into();
+                let at = |minutes: i64| {
+                    (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339()
+                };
+                status["result"]["limits"] = json!([
+                    {"source": "aiquokka", "provider": "claude", "login": "ambient",
+                     "at": at(-4), "plan": "max/default_claude_max_20x",
+                     "windows": [
+                        {"label": "Weekly", "used_percent": 45, "target_percent": 85,
+                         "resets_at": at(60 * 10)},
+                        {"label": "Weekly", "model": "Fable", "used_percent": 12,
+                         "target_percent": 85, "resets_at": at(60 * 10)}],
+                     "unknown": ""},
+                    {"source": "aiquokka", "provider": "codex", "login": "ambient",
+                     "at": at(-2), "plan": "prolite",
+                     "windows": [
+                        {"label": "Weekly", "used_percent": 25, "target_percent": 28,
+                         "resets_at": at(60 * 130)}],
+                     "unknown": ""},
+                    {"source": "aiquokka", "provider": "kimi", "login": "ambient",
+                     "at": at(-6), "plan": "", "windows": [], "unknown": ""},
+                    {"source": "machine", "provider": "machine", "login": "",
+                     "at": at(-1), "plan": "",
+                     "windows": [{"label": "disk", "used_percent": 96}],
+                     "unknown": ""}]);
                 yard.answer("ProviderStatus", &status.to_string());
             }
             if state == "agents-ledger" {

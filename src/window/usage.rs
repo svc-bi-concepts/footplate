@@ -102,6 +102,7 @@ pub(crate) fn account_tag(plan: &str) -> String {
         ("max", "Max"),
         ("ultra", "Ultra"),
         ("pro+", "Pro+"),
+        ("prolite", "Pro Lite"),
         ("pro", "Pro"),
         ("plus", "Plus"),
         ("individual", "Personal"),
@@ -174,6 +175,16 @@ where
     status
         .limits
         .iter()
+        // A source may tell of what is no LLM provider (the machine's own
+        // load and disk): only what a harness kind burns has a row, where
+        // the yard names the kinds at all.
+        .filter(|limits| {
+            status.kinds.is_empty()
+                || status
+                    .kinds
+                    .iter()
+                    .any(|kind| kind.provider == limits.provider)
+        })
         .filter_map(|limits| {
             let (windows, models): (Vec<WindowRow>, Vec<String>) = limits
                 .windows
@@ -756,6 +767,7 @@ mod tests {
             ("Enterprise", "Enterprise"),
             ("Pro", "Pro"),
             ("Pro+", "Pro+"),
+            ("prolite", "Pro Lite"),
             ("Plus", "Plus"),
             ("Individual", "Personal"),
             ("personal", "Personal"),
@@ -901,6 +913,23 @@ mod tests {
         assert_eq!(meters[1].number, "100");
         assert_eq!(meters[1].tip, "codex · 5h used up");
         assert_eq!(meters[2].tip, "grok · usage not read");
+
+        // What no harness kind burns (the machine's own load) has no row.
+        let mut with_machine = status.clone();
+        with_machine.kinds = ["claude", "codex", "grok"]
+            .into_iter()
+            .map(|word| crate::api::LimitsKind {
+                kind: word.into(),
+                provider: word.into(),
+                ..Default::default()
+            })
+            .collect();
+        with_machine
+            .limits
+            .push(limits("machine", "", vec![window("disk", Some(96.))]));
+        let rows = usage_rows(&with_machine, None, &now);
+        assert!(rows.iter().all(|row| row.word != "machine"));
+        assert_eq!(rows.len(), 3);
 
         // Two logins of one provider are told apart in the panel.
         status
