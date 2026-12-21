@@ -328,7 +328,7 @@ impl Panel {
 // Keep a steady cadence through small scheduling delays. A slow frame
 // starts the clock afresh instead of queuing catch-up requests.
 fn next_frame(previous: Instant, now: Instant) -> Instant {
-    (previous + Duration::from_secs(1) / 12).max(now)
+    (previous + Duration::from_secs(1) / 30).max(now)
 }
 
 // macOS can coalesce a 50 ms dispatch_after into over 100 ms. Use the
@@ -912,8 +912,8 @@ mod tests {
     #[test]
     fn external_views_keep_the_wagon_visible_without_rescaling() {
         let start = Instant::now();
-        let tick = next_frame(start, start + Duration::from_millis(50));
-        assert_eq!(tick - start, Duration::from_secs(1) / 12);
+        let tick = next_frame(start, start + Duration::from_millis(20));
+        assert_eq!(tick - start, Duration::from_secs(1) / 30);
         let late = start + Duration::from_millis(190);
         assert_eq!(next_frame(tick, late), late);
         let screen = Screen {
