@@ -504,7 +504,7 @@ pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, S
         })
         .collect();
     if read.limit != now.limit {
-        rows.push(("At once", read.limit.to_string(), now.limit.to_string()));
+        rows.push(("# Agents", read.limit.to_string(), now.limit.to_string()));
     }
     rows
 }
@@ -2161,7 +2161,7 @@ impl Footplate {
         }
     }
 
-    /// The At once stepper: one more or one fewer, and never under 1.
+    /// The # Agents stepper: one more or one fewer, and never under 1.
     fn step_limit(&mut self, by: i64, cx: &mut Context<Self>) {
         if let Some(draft) = self.agents_editing.as_mut() {
             let next = draft.now.limit + by;
@@ -3597,7 +3597,7 @@ impl Footplate {
         let lines = div()
             .child(edit_line("Model", picker(Pick::Model), palette))
             .child(edit_line("Effort", effort, palette))
-            .child(edit_line("At once", limit, palette))
+            .child(edit_line("# Agents", limit, palette))
             .child(edit_line("Login", picker(Pick::Login), palette))
             .child(edit_line("Prompt", prompt, palette));
         Some(edit_shell(
@@ -5500,7 +5500,7 @@ mod tests {
                 ("Model", "harness default".to_string(), "opus".to_string()),
                 ("Effort", "high".to_string(), "harness default".to_string()),
                 ("Login", "the yard's own".to_string(), "sam".to_string()),
-                ("At once", "1".to_string(), "2".to_string()),
+                ("# Agents", "1".to_string(), "2".to_string()),
             ]
         );
         assert!(edit_rows(&read, &read).is_empty());

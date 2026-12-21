@@ -1900,7 +1900,7 @@ something changed. It holds the group's Model (a Select of `harness default` and
 models its harness's agent lists, the group's own first where the list lacks
 it), its Effort (a field: a level of the group's kind, empty for the
 harness's own; the yard refuses a level the kind lacks, naming those it has),
-At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
+# Agents (a stepper, 1 or more: how many of its agents run at once) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the context drawer and Build
 edit the prompt). A Select's list floats over the panel, so the panel and
 its foot stay where they stand while it is open; `↑` and `↓` walk it from

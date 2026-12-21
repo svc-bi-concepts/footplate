@@ -26833,7 +26833,7 @@ yardr.dev
             drawn(cx, "agents group builders switch on")
         });
         // The head counts what runs and what is paused, and the foot names
-        // the page's keys. No band has an At once field: the limit is the
+        // the page's keys. No band has a # Agents field: the limit is the
         // switch's tooltip.
         assert!(drawn(cx, "agents pill on") && drawn(cx, "agents pill paused"));
         assert!(drawn(cx, "agents key tab") && drawn(cx, "agents key space"));
@@ -27509,7 +27509,7 @@ yardr.dev
         click_on(cx, "agents group gpt-reviewers menu");
         click_on(cx, "agents group gpt-reviewers menu edit");
         click_on(cx, "agents edit limit more");
-        assert!(drawn_untick(cx, "agents edit change At once"));
+        assert!(drawn_untick(cx, "agents edit change # Agents"));
         // No weight line: the weight drawn before says nothing of this frame,
         // so the rule it is drawn by is asked.
         assert_eq!(
@@ -27811,7 +27811,7 @@ yardr.dev
         }
         assert!(!drawn(cx, "agents group elders"));
         assert!(!drawn(cx, "agents group line-script"));
-        // A group reads its harness, model and prompt, with no At once (its
+        // A group reads its harness, model and prompt, with no # Agents (its
         // limit is its switch's tooltip); whose login it runs on is its
         // edit's to show.
         assert!(!drawn(cx, "agents group builders at once"));
