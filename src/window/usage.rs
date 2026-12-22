@@ -843,7 +843,7 @@ impl Footplate {
                         this.open_providers(window, cx);
                     }))),
             );
-        let hang = self.panel_spots.hang(RAIL_SPOT, EDIT_TALL);
+        let hang = self.panel_spots.hang_beside(RAIL_SPOT, EDIT_TALL);
         popped(panel, "usage panel", hang, palette, cx)
     }
 

@@ -3905,14 +3905,23 @@ impl PanelSpots {
     /// its control. The panel is not drawn before the control has been
     /// ([`kit_hang`]), so what is said of one that has not is never seen.
     pub(crate) fn hang(&self, selector: &str, tall: f32) -> Hang {
+        let (at, room) = (self.spot(selector).unwrap_or_default(), self.room.get());
+        // The kit's layer has the lights' foot for the window's top edge.
+        let edge = px(HANG_MARGIN);
+        let lights = self.lights.get().max(edge) - edge;
+        let up = gpui::point(px(0.), lights);
+        let under = gpui::size(room.width, room.height - lights);
+        let Hang { side, .. } = hang_in(at - up, under, tall);
+        let mut most = hang_in(at, room, tall).most;
+        most.height = most.height.min((under.height - 2. * edge).max(px(0.)));
+        Hang { side, most }
+    }
+
+    /// The same for one that stands beside its control
+    /// ([`kit_hang_beside`]), which has the window's whole height.
+    pub(crate) fn hang_beside(&self, selector: &str, tall: f32) -> Hang {
         let at = self.spot(selector).unwrap_or_default();
-        let (room, lights) = (self.room.get(), self.lights.get());
-        let Hang { side, most } = hang_in(at, room, tall);
-        let under = (room.height - lights - px(HANG_MARGIN)).max(px(0.));
-        Hang {
-            side,
-            most: gpui::size(most.width, most.height.min(under)),
-        }
+        hang_in(at, self.room.get(), tall)
     }
 }
 
@@ -5408,6 +5417,33 @@ mod tests {
         // No window is so small that a float has less than nothing.
         let none = hang_in(Bounds::default(), gpui::size(px(10.), px(10.)), 120.);
         assert_eq!(none.most, gpui::size(px(0.), px(0.)));
+    }
+
+    /// Under a Mac's traffic lights the room over a control ends at them, for
+    /// the side a popover stands on and for its height alike. One beside its
+    /// control has the window's whole height.
+    #[test]
+    fn a_popover_has_no_room_over_the_lights() {
+        let spots = PanelSpots::default();
+        spots.stand_in(gpui::size(px(624.), px(418.)));
+        let at = Bounds::new(
+            gpui::point(px(600.), px(250.)),
+            gpui::size(px(24.), px(24.)),
+        );
+        spots.at.borrow_mut().insert("dots".into(), at);
+        assert_eq!(spots.hang("dots", 230.).side, motion::Side::Above);
+        assert_eq!(spots.hang("dots", 230.).most.height, px(386.));
+        spots.under_lights(true);
+        // Of 213 over it and 136 under it the kit takes the more.
+        assert_eq!(spots.hang("dots", 230.).side, motion::Side::Above);
+        assert_eq!(spots.hang("dots", 230.).most.height, px(373.));
+        assert_eq!(spots.hang_beside("dots", 230.).most.height, px(386.));
+        // 163 over it and 186 under it: over it but for the lights.
+        let at = at - gpui::point(px(0.), px(50.));
+        spots.at.borrow_mut().insert("dots".into(), at);
+        assert_eq!(spots.hang("dots", 190.).side, motion::Side::Below);
+        spots.under_lights(false);
+        assert_eq!(spots.hang("dots", 190.).side, motion::Side::Above);
     }
 
     #[test]
