@@ -734,12 +734,16 @@ impl Footplate {
     /// `answer` in the words the editor or the line under it has: the toast
     /// says it there, since the editor may not be in view once the yard is
     /// back. One the yard took leaves no editor to come back to, since what is
-    /// typed in it is saved; one that did not go leaves the text.
+    /// typed in it is saved; one that did not go leaves the text. Where the
+    /// depot's flows were `copied` before it, the copy may hold another text
+    /// than the one read: it is read again before another try, as in the open
+    /// yard.
     fn save_answered_away(
         &mut self,
         session: u64,
         editor: gpui::EntityId,
         answer: Result<String, String>,
+        copied: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(edit) = self.edit_of(editor) else {
@@ -755,6 +759,7 @@ impl Footplate {
             }
             Err(said) => {
                 edit.sending = false;
+                edit.refresh_after_copy = copied;
                 edit.said = Some(said);
                 self.notice_in(session, told, cx);
             }
@@ -1474,7 +1479,7 @@ impl Footplate {
                         Ok(None) => COPIED_WITHOUT_IT.to_string(),
                         Err(err) => copy_failed_words(err),
                     };
-                    return this.save_answered_away(session, editor, Err(refused), cx);
+                    return this.save_answered_away(session, editor, Err(refused), false, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1548,7 +1553,7 @@ impl Footplate {
                 };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    return this.save_answered_away(session, editor, answer, cx);
+                    return this.save_answered_away(session, editor, answer, copied, cx);
                 }
                 if let Some(notice) = this.save_unseen(&answer) {
                     this.say_in(session, notice, cx);
@@ -1640,7 +1645,7 @@ impl Footplate {
                 };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    return this.save_answered_away(session, editor, answer, cx);
+                    return this.save_answered_away(session, editor, answer, false, cx);
                 }
                 if let Some(notice) = this.save_unseen(&answer) {
                     this.say_in(session, notice, cx);
@@ -1726,7 +1731,7 @@ impl Footplate {
                 };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    return this.save_answered_away(session, editor, answer, cx);
+                    return this.save_answered_away(session, editor, answer, false, cx);
                 }
                 if let Some(notice) = this.save_unseen(&answer) {
                     this.say_in(session, notice, cx);

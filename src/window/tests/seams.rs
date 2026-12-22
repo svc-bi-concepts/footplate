@@ -1412,6 +1412,66 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
         assert!(!edit.sending);
     });
     assert!(second.asked("PutStageFile").is_empty());
+
+    // What the copy holds is another text than the one read: the way on is
+    // as in the open yard, over what stands there now.
+    let copy = |flows: &mut Vec<Value>| flows[1]["name"] = "yardr.repo".into();
+    let board: Value = serde_json::from_str(&panel_flows()).unwrap();
+    near.answer("Flows", &with_flows(board, copy));
+    let hold = |text: &str| {
+        let line = with_flows(panel_line(&numbered("the check", 12)), |flows| {
+            copy(flows);
+            flows[1]["source"] = "store".into();
+            let file = &mut flows[1]["stages"][0]["stage_file"];
+            file["text"] = text.into();
+            file["digest"] = crate::fake::digest(text).into();
+        });
+        near.answer_for("Line", "depot", "yardr", &line);
+    };
+    let on_the_copy = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("secondary-1");
+        view.update(cx, |v, cx| v.change(cx, |_| vec![model::Effect::Flows]));
+        wait(cx, "the copy", |cx| {
+            view.read_with(cx, |v, _| {
+                let depot = v.model.as_ref().and_then(|m| m.depot("yardr"));
+                depot.is_some_and(|d| d.flows.iter().any(|flow| flow.name == "yardr.repo"))
+            })
+        });
+        let flow = Selected::Flow("yardr".into(), "yardr.repo".into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        click_on(cx, "flow build");
+        wait(cx, "its line", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().line_now("yardr").is_some()
+            })
+        });
+        cx.run_until_parked();
+    };
+    hold("Build it by the book.\n");
+    on_the_copy(cx);
+    assert_eq!(stage_typed(&view, cx).as_deref(), Some("Check it well.\n"));
+    assert!(drawn(cx, "build sheet") && !drawn(cx, "build stagefile new editor moved"));
+    click_on(cx, "build stagefile new editor confirm");
+    wait(cx, "the second try", |_| {
+        near.asked("PutStageFile").len() == 4
+    });
+    let put = near.asked("PutStageFile").pop().unwrap();
+    let over = crate::fake::digest("Build it by the book.\n");
+    assert_eq!(
+        (&put["flow"], &put["expect_digest"]),
+        (&json!("yardr.repo"), &json!(over))
+    );
+
+    // It holds what is typed: the save went, and only its answer was lost.
+    view.update(cx, |v, cx| {
+        let edit = v.stage_edit.as_mut().unwrap();
+        (edit.sending, edit.refresh_after_copy) = (false, true);
+        v.show("second home", true, cx);
+    });
+    hold("Check it well.\n");
+    on_the_copy(cx);
+    assert_eq!(stage_typed(&view, cx), None);
+    view.read_with(cx, |v, _| assert!(v.stage_saved.is_some()));
 }
 
 /// What became of a save is said where the person looks: in the editor or
