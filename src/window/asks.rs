@@ -4515,8 +4515,11 @@ impl Footplate {
             let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
             let held = self.reconnecting();
             let moves_row = ask.run.is_some();
-            // Under the row of any card: why the asker cannot be asked.
-            if let Some(why) = &unwritable {
+            // Under the row of any card: why the asker cannot be asked. The
+            // yard asks some itself, a harness's sign-in among them, and
+            // nobody expects to write to it: there the line would read as a
+            // fault. The key says it to whoever asks.
+            if let Some(why) = unwritable.as_ref().filter(|_| ask.asker != model::YARD) {
                 card = card.child(
                     div()
                         .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))

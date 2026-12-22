@@ -48277,6 +48277,10 @@ yardr.dev
             assert!(drawn(cx, &format!("code bead-s 7 {part}")), "{part}");
         }
         assert!(drawn(cx, "code copy bead-s 7"));
+        // The yard asks this itself: nobody is told that it cannot be written
+        // to, and nothing offers to.
+        assert!(!drawn(cx, "ask unreachable bead-s 7"));
+        assert!(!drawn(cx, "ask bead-s 7"));
         let question = bounds_of(cx, "question bead-s 7");
         let context = bounds_of(cx, "context bead-s 7 0");
         let block = bounds_of(cx, "code bead-s 7");
