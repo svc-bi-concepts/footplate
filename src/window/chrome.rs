@@ -771,7 +771,11 @@ impl Footplate {
                 let far = settings::Yard::far("far", "https://127.0.0.1:1", "yard-far.token");
                 this.settings.yards.push(far);
             }
-            this.first_run = Some(first_run);
+            // Left at the login, over the stopped yard it made.
+            match std::env::var("FOOTPLATE_SHOT_STEP").as_deref() {
+                Ok("left") => this.first_run_left = Some(first_run),
+                _ => this.first_run = Some(first_run),
+            }
         }
         // The setup-terminal shot is the step that asks whether the PATH
         // line goes in the shell's file, posed on a zsh with nothing read
@@ -6677,30 +6681,50 @@ impl Footplate {
         }
     }
 
+    /// Whether the open yard is this run's own, at its socket: the one yard
+    /// that is set up from here. Another home's, and one at an address, are
+    /// not footplate's to make.
+    fn own_yard(&self) -> bool {
+        self.entry.as_ref().is_some_and(|yard| {
+            !yard.is_far()
+                && (yard.socket.is_empty() || std::path::Path::new(&yard.socket) == self.env.socket)
+        })
+    }
+
     /// Whether a yard can be set up from here: the yard that is away is
-    /// this run's own, at its socket, and nothing answers there. Another
-    /// home's yard, and one at an address, are not footplate's to make.
-    /// Nor is one that is only stopped: its home holds a yard already. It
+    /// this run's own ([`Footplate::own_yard`]), and nothing answers there.
+    /// One that is only stopped is not: its home holds a yard already. It
     /// takes a try that found nothing at the socket.
     pub(crate) fn sets_up_here(&self) -> bool {
         if !cfg!(unix) {
             return false;
         }
-        let here = self.entry.as_ref().is_some_and(|yard| {
-            !yard.is_far()
-                && (yard.socket.is_empty() || std::path::Path::new(&yard.socket) == self.env.socket)
-        });
-        here && self.env.yard.is_none()
+        self.own_yard()
+            && self.env.yard.is_none()
             && self.away == Away::Trying
             && self.unreached.get(&self.yard) == Some(&session::NOTHING_ANSWERS)
             && !self.yard_is_stopped()
     }
 
-    /// "Set up a yard here": the first run begins, where the window said
-    /// there is no yard. The yard goes on being asked for meanwhile, and
-    /// is followed as soon as it answers, under the first run.
+    /// Whether a setup the person left can be gone on with where the yard it
+    /// made stands stopped: the login, the folder and the first piece of work
+    /// are still to come. Not while the yard is started or stopped.
+    pub(crate) fn continues_setup(&self, cx: &App) -> bool {
+        let resumes = |left: &gpui::Entity<FirstRun>| left.read(cx).resumes(&self.env.socket);
+        self.own_yard()
+            && self.env.yard.is_none()
+            && self.yard_is_stopped()
+            && self.switch_busy.is_none()
+            && self.first_run_left.as_ref().is_some_and(resumes)
+    }
+
+    /// "Set Up a Yard Here", or "Continue Setup" where one was left: the
+    /// first run begins, or goes on, where the window said there is no yard
+    /// or a stopped one. The yard goes on being asked for meanwhile, and is
+    /// followed as soon as it answers, under the first run.
     pub(crate) fn set_up_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pairing || self.first_run.is_some() || !self.sets_up_here() {
+        let begins = self.sets_up_here();
+        if self.pairing || self.first_run.is_some() || !(begins || self.continues_setup(cx)) {
             return;
         }
         self.adding = None;
@@ -6712,6 +6736,10 @@ impl Footplate {
             window.focus(&left.focus_handle(cx), cx);
             self.first_run = Some(left);
             cx.notify();
+            return;
+        }
+        // Over a yard that is made, only what was left is gone on with.
+        if !begins {
             return;
         }
         let (means, socket, name) = (

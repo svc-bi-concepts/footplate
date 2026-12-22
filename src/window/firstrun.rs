@@ -590,7 +590,7 @@ impl FirstRun {
         // name FOOTPLATE_SHOT_STEP has for it.
         match std::env::var("FOOTPLATE_SHOT_STEP").as_deref() {
             Ok("advanced") => this.advanced = true,
-            Ok("login") => this.step = Step::Login,
+            Ok("login" | "left") => this.step = Step::Login,
             Ok("code") => {
                 this.step = Step::Login;
                 this.page = Some("https://claude.com/cai/oauth/authorize".to_string());
@@ -2383,8 +2383,9 @@ impl FirstRun {
         }
     }
 
-    /// The step's foot: the way out at its start, and at its end the way
-    /// back, where there is one, and the step's own acts.
+    /// The step's foot: the way out at its start, where what it leaves can
+    /// be gone on with, and at its end the way back, where there is one, and
+    /// the step's own acts.
     fn foot(&self, acts: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
         // Nothing is written yet on these two: after them the yard is made,
         // and there is no way back.
@@ -2393,11 +2394,17 @@ impl FirstRun {
                 .disabled(self.busy.is_some())
                 .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
         });
-        let leave = ui::tipped(
-            kept(ui::button_plain("setup leave", "Not Now")),
-            "setup leave",
-            ui::tip_of("Not Now", Some(spell("escape", MAC))),
-        );
+        // What it leaves is gone on with later, which the last two steps are
+        // not ([`FirstRun::resumes`]): "Skip" is the way out of those.
+        let later = !matches!(self.step, Step::Depot | Step::Bead);
+        let leave = later.then(|| {
+            ui::tipped(
+                kept(ui::button_plain("setup leave", "Finish Later")),
+                "setup leave",
+                ui::tip_of("Finish Later", Some(spell("escape", MAC))),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.leave(cx)))
+        });
         div()
             .debug_selector(|| "setup foot".to_string())
             .flex_none()
@@ -2411,7 +2418,7 @@ impl FirstRun {
                     .flex_none()
                     // Its words stand on the column's edge.
                     .ml(rems(-0.75))
-                    .child(leave.on_click(cx.listener(|this, _, _, cx| this.leave(cx)))),
+                    .children(leave),
             )
             .child(
                 div()

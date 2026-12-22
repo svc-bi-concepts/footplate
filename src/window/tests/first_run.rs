@@ -125,6 +125,9 @@ fn return_acts_in_the_forms_and_nowhere_else(cx: &mut TestAppContext) {
     standin::answers(&program, "up", 0, &json!({"up": true, "parts": []}));
     click_on(cx, "setup start");
     at_step(&view, cx, Step::Depot);
+    // The yard runs: what is left is not gone on with later, and Skip is
+    // the way past it.
+    assert!(drawn(cx, "setup later") && !drawn(cx, "setup leave"));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(setup_said(&view, cx).starts_with("A folder is wanted"));
@@ -140,6 +143,7 @@ fn return_acts_in_the_forms_and_nowhere_else(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("enter");
     at_step(&view, cx, Step::Bead);
+    assert!(drawn(cx, "setup later") && !drawn(cx, "setup leave"));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(setup_said(&view, cx).starts_with("The work wants a title"));
@@ -170,7 +174,9 @@ fn leaving_ends_the_login_and_keeps_the_rest(cx: &mut TestAppContext) {
     assert_eq!(setup_typed(&view, cx, "your name"), "Jo Deed");
     assert_eq!(setup_picked(&view, cx), Some("fable".to_string()));
 
+    // From here on the home holds a yard, which nothing runs.
     standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
+    standin::answers(&program, "status", 0, &standin::status(false, false));
     click_on(cx, "setup create");
     at_step(&view, cx, Step::Login);
     click_on(cx, "setup log in");
@@ -191,17 +197,67 @@ fn leaving_ends_the_login_and_keeps_the_rest(cx: &mut TestAppContext) {
         assert_eq!(left.said, None);
     });
 
-    // The yard is made: the step is where it was, with no login underway.
-    let calls = standin::calls(&program).len();
-    view.update_in(cx, |v, window, cx| v.set_up_here(window, cx));
-    cx.run_until_parked();
-    assert_eq!(step_of(&view, cx), Some(Step::Login));
+    // The yard is made and stands stopped, and that screen has the way on:
+    // the step is where it was, with no login underway.
+    goes_on_with_setup(&view, cx, &program, Step::Login);
     assert!(drawn(cx, "setup log in") && !drawn(cx, "setup code"));
-    assert_eq!(standin::calls(&program).len(), calls);
     assert!(
         !(standin::answered(&program).iter()).any(|answer| answer.contains("good#code")),
         "the code was sent"
     );
+
+    // Left at the start of the yard, it is gone on with there.
+    click_on(cx, "setup logged in");
+    assert_eq!(step_of(&view, cx), Some(Step::Start));
+    click_on(cx, "setup leave");
+    goes_on_with_setup(&view, cx, &program, Step::Start);
+
+    // While the yard is started there is nothing to go on with, and what
+    // cannot be gone on with is not offered.
+    click_on(cx, "setup leave");
+    waits_stopped(&view, cx);
+    view.update(cx, |v, cx| {
+        v.switch_busy = Some(SwitchBusy::Starting);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!drawn(cx, "way here"));
+    view.update(cx, |v, cx| {
+        v.switch_busy = None;
+        v.first_run_left = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "switch start") && !drawn(cx, "way here"));
+    view.update_in(cx, |v, window, cx| v.set_up_here(window, cx));
+    assert_eq!(step_of(&view, cx), None);
+}
+
+/// Waits until the window has read that its yard is made and stopped.
+#[cfg(unix)]
+fn waits_stopped(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    wait(cx, "the stopped yard read", |cx| {
+        settled(view, cx) && view.read_with(cx, |v, _| v.yard_is_stopped())
+    });
+}
+
+/// Presses the stopped yard's first button, before its Start, which goes on
+/// with the setup at `step` and asks nothing of yardr.
+#[cfg(unix)]
+fn goes_on_with_setup(
+    view: &Entity<Footplate>,
+    cx: &mut VisualTestContext,
+    program: &std::path::Path,
+    step: firstrun::Step,
+) {
+    waits_stopped(view, cx);
+    assert!(!view.read_with(cx, |v, _| v.sets_up_here()));
+    let (way, start) = (bounds_of(cx, "way here"), bounds_of(cx, "switch start"));
+    assert!(way.right() <= start.left(), "{way:?} {start:?}");
+    let calls = crate::setup::standin::calls(program).len();
+    click_on(cx, "way here");
+    assert_eq!(step_of(view, cx), Some(step));
+    assert_eq!(crate::setup::standin::calls(program).len(), calls);
 }
 
 /// "Back" stands where nothing is written yet, and takes nothing that was

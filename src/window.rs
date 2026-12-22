@@ -1119,7 +1119,8 @@ pub struct Footplate {
     /// yard that is not there would, and where its conversation will.
     first_run: Option<Entity<FirstRun>>,
     /// The first run the person left, as it stood: "Set Up a Yard Here" goes
-    /// on with it. It is kept for as long as the window runs.
+    /// on with it, and "Continue Setup" once its yard is made. It is kept for
+    /// as long as the window runs.
     first_run_left: Option<Entity<FirstRun>>,
     /// What the first run reaches outside the window with. The switch
     /// reaches out with the same, and so does the top strip.

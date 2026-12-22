@@ -2561,9 +2561,15 @@ impl Footplate {
             true => button_filled(id, label),
             false => button_bezel(id, label),
         };
-        // This run's yard that is not there is made here, and no other.
-        let here = none_made.then(|| {
-            one("way here", "Set Up a Yard Here")
+        // This run's yard that is not there is made here, and no other. One
+        // whose setup was left is made and stopped: that is gone on with.
+        let here = match about {
+            AwayAs::NoneMade => Some("Set Up a Yard Here"),
+            AwayAs::Stopped if self.continues_setup(cx) => Some("Continue Setup"),
+            _ => None,
+        };
+        let here = here.map(|label| {
+            one("way here", label)
                 .on_click(cx.listener(|this, _, window, cx| this.set_up_here(window, cx)))
         });
         let add = (!alone).then(|| {

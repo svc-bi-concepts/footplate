@@ -27,8 +27,9 @@
 # FOOTPLATE_SHOT_PRESS=1 to hold the button down there. A selector that is
 # not drawn fails the picture, by its name; one that is drawn but covered, or
 # scrolled out of its pane, does not: the pointer is over what covers it.
-# FOOTPLATE_SHOT_STEP=advanced|login|code|folder|work|yards|refused poses the setup state at
-# another step of the first run, with its defaults open, or with a second yard listed.
+# FOOTPLATE_SHOT_STEP=advanced|login|code|folder|work|yards|refused|left poses the setup state at
+# another step of the first run, with its defaults open, with a second yard listed, or left at
+# the login over the stopped yard it made.
 set -eu
 
 caller=$PWD
