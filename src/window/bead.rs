@@ -33,8 +33,8 @@ use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::keys::{self, MAC, spell};
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CARD,
-    RADIUS_CONTROL, READING_WIDTH, drawer_fits,
+    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CONTROL,
+    RADIUS_FLOAT, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
@@ -2409,8 +2409,8 @@ impl Footplate {
                     .max_w(relative(0.75))
                     .px_4()
                     .py_2()
-                    .rounded(px(RADIUS_CARD + 6.))
-                    .bg(palette.hover)
+                    .rounded(px(RADIUS_FLOAT))
+                    .bg(palette.bubble())
                     .child(words),
             ),
             false => div().w_full().child(words),
@@ -2995,14 +2995,14 @@ impl Footplate {
                 // and where the pane is narrower than the reading width the
                 // frame keeps today's margins.
                 self.clear_of_toast(div().mx_3()).child(
-                    div().max_w(px(READING_WIDTH)).mx_auto().child(
+                    div().max_w(rems(READING_WIDTH / 16.)).mx_auto().child(
                         div()
                             .debug_selector(|| "composer".to_string())
                             .my_3()
                             .px_3()
                             .pt_3()
                             .pb_2()
-                            .rounded(px(RADIUS_CARD + 4.))
+                            .rounded(px(RADIUS_FLOAT))
                             .border_1()
                             .border_color(palette.line)
                             .bg(palette.side)

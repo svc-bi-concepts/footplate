@@ -105,14 +105,20 @@ pub(crate) const ROW_MARK: f32 = 12.;
 /// A lever's measures, in pixels where the frame stands fixed and rems
 /// where its words do: the key plate's least height is the control's
 /// (32, the tokens' `--control-h`), its radius the control's (6), the
-/// card's the card's (8). A lever row is one option of an ask card: its
+/// card's the card's (10). A lever row is one option of an ask card: its
 /// plate, its label and its consequence, outlined where it stands
 /// chosen or recommended, never filled (the one-fill rule: a card's
 /// only fill is its Answer or Approve button). A card's moves are one
 /// row of buttons with key chips, at the control's height and radius.
 pub(crate) const LEVER_H: f32 = 32.;
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
-pub(crate) const RADIUS_CARD: f32 = 8.;
+pub(crate) const RADIUS_CARD: f32 = 10.;
+
+/// The radius of what is larger than a card and stands by itself: a sheet, a
+/// dialog, the person's own message, the composer. A corner inside another
+/// is rounder by no more than the gap between them: its radius is the outer
+/// one less that gap.
+pub(crate) const RADIUS_FLOAT: f32 = 12.;
 
 /// The kit's button at its usual size, in rems (its `h_8`): the control's 32
 /// at the usual text size. Words that stand beside one in a row aligned at
@@ -169,17 +175,20 @@ pub(crate) const RAIL_TILE: f32 = 52.;
 
 /// What a rail tile of a word alone is given of the foot's height in
 /// pixels, as Feedback's and the Yard's are: its label's line as it was
-/// measured (the 10 pixels of [`RAIL_LABEL`] at gpui's line height of
-/// 1.618, 16.2), 4 of padding above and below it, and the 4 of margin
-/// that parts it from the tile above, rounded up. The foot of the rail
-/// holds one such tile more than it did, and the window's least height is
-/// raised by this much. On the window's own line (`select::LEADING`) the
-/// label's line is 14 and the tile takes 26: the foot has 3 to spare for
-/// each, and the window's least height is left where it was.
+/// measured (a label of 10 pixels at gpui's line height of 1.618, 16.2), 4
+/// of padding above and below it, and the 4 of margin that parts it from the
+/// tile above, rounded up. The foot of the rail holds one such tile more
+/// than it did, and the window's least height is raised by this much. On the
+/// rail's own line ([`RAIL_LABEL_LINE`]) the tile takes 26: the foot has 3 to
+/// spare for each, and the window's least height is left where it was.
 pub(crate) const RAIL_WORD_TILE: f32 = 29.;
 
-/// A rail label's size in pixels, fixed with its tile.
-pub(crate) const RAIL_LABEL: f32 = 10.;
+/// A rail label's size and the line it stands on, in pixels, fixed with its
+/// tile as neither the window's text size nor its line is. The line is the
+/// one a label of 10 had, so that the rail's tiles still stand whole in the
+/// window's least height.
+pub(crate) const RAIL_LABEL: f32 = 11.;
+pub(crate) const RAIL_LABEL_LINE: f32 = 14.;
 
 /// The dot a rail tile of a word alone carries where something needs the
 /// person, in pixels: small enough to stand in the tile's corner clear of
@@ -626,9 +635,56 @@ pub(crate) fn drawer_fits(window: Pixels, rem: f32) -> bool {
 /// "+N more".
 pub(crate) const BACKLOG_TITLES: usize = 6;
 
-/// The conversation's reading width: the mail, the notice and the
-/// composer stand full width up to 880 pixels, centred in the pane.
-pub(crate) const READING_WIDTH: f32 = 880.;
+/// The reading width, in pixels at the usual text size and drawn in rems, so
+/// that a line holds as many words at every size: what is read stands full
+/// width up to 720, centred in the pane. It is the mail's, the notice's and
+/// the composer's, and an ask's card's with its pinned foot.
+pub(crate) const READING_WIDTH: f32 = 720.;
+
+/// What a pane is set by, one measure for every pane, whatever it shows: the
+/// least height of its head and the room at both sides of its head and its
+/// body, in pixels.
+pub(crate) const PANE_HEAD: f32 = 44.;
+pub(crate) const PANE_SIDE: f32 = 24.;
+
+/// The widths of what is not read but filled in or looked up, in pixels at
+/// the usual text size, for a view to draw in rems. A form and a table stand
+/// at the pane's leading edge after [`PANE_SIDE`]; a table is at most
+/// `TABLE_MAX`, past which the eye loses the row between two cells.
+/// `ALONE_WIDTH` is what stands alone in the middle of a window or a pane:
+/// the first run, the away screen, an empty state.
+// The three widths and the heights below are the calm build's (the design's
+// 8.3): each area draws with them as it is redrawn, and the first use of one
+// drops its allowance.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const FORM_WIDTH: f32 = 560.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const TABLE_MAX: f32 = 1040.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const ALONE_WIDTH: f32 = 440.;
+
+/// The least heights of a row, in pixels; a larger text makes it taller. One
+/// line of words, two, a setting with its control, and the quiet line under
+/// a column's head that says how the yard is.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const ROW_ONE: f32 = 32.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const ROW_TWO: f32 = 48.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const SETTING_ROW: f32 = 44.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const STATUS_ROW: f32 = 28.;
+
+/// The room between two groups of rows, in pixels.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const GROUP_GAP: f32 = 20.;
+
+/// A control's height, in pixels at the usual text size, for a view to draw
+/// in rems: one that stands in a pane's head or a form, and one inside a row.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const CONTROL_H: f32 = 28.;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const CONTROL_ROW_H: f32 = 24.;
 
 /// How far above and below its view the conversation's list measures the
 /// rows it does not draw, in pixels: once measured, a row's height is kept,
@@ -742,6 +798,53 @@ mod tests {
             agents(1200., 16.) - pane_width(px(1200.), 16.),
             LIST - AGENTS_LIST
         );
+    }
+
+    /// The measures every view is set by hold what stands in them: a row its
+    /// lines and its control, a head a head's control, and each width the
+    /// pane it is meant for, with the pane's sides beside it. All of them are
+    /// on the grid of four.
+    #[test]
+    fn the_shared_measures_hold_what_stands_in_them() {
+        use crate::theme::{LINE_META, TYPE_BODY, TYPE_LABEL, TYPE_META};
+        for measure in [
+            READING_WIDTH,
+            FORM_WIDTH,
+            TABLE_MAX,
+            ALONE_WIDTH,
+            PANE_HEAD,
+            PANE_SIDE,
+            ROW_ONE,
+            ROW_TWO,
+            SETTING_ROW,
+            STATUS_ROW,
+            GROUP_GAP,
+            CONTROL_H,
+            CONTROL_ROW_H,
+        ] {
+            assert_eq!(measure % 4., 0., "{measure}");
+        }
+        // A row of one line and one of two, with 4 over and under; the line
+        // under a head; a control in a row, in a setting and in a head.
+        let label = select::line_of(TYPE_LABEL).0 * 16.;
+        let meta = TYPE_META * LINE_META * 16.;
+        assert!(ROW_ONE >= label + 8. && ROW_TWO >= label + meta + 8.);
+        assert!(STATUS_ROW >= select::line_of(TYPE_BODY).0 * 16. + 8.);
+        const { assert!(ROW_ONE >= CONTROL_ROW_H + 8.) }
+        const { assert!(SETTING_ROW >= CONTROL_H + 16. && PANE_HEAD >= CONTROL_H + 16.) }
+        // The window a first launch opens has the pane for a column that is
+        // read, the one it had before for a form, and the narrowest for what
+        // stands alone; a table has the whole of the Agents view's pane.
+        let room = |pane: f32| pane - 2. * PANE_SIDE;
+        assert!(room(pane_width(px(OPEN_W), 16.)) >= READING_WIDTH);
+        assert!(room(pane_width(px(960.), 16.)) >= FORM_WIDTH);
+        assert!(room(WINDOW_MIN - RAIL) >= ALONE_WIDTH);
+        assert!(room(pane_width_at(AGENTS_LIST, px(OPEN_W), 16.)) <= TABLE_MAX);
+        // The radii nest: a control 4 in from a card's edge has its own.
+        assert_eq!(RADIUS_CARD - 4., RADIUS_CONTROL);
+        const { assert!(RADIUS_FLOAT > RADIUS_CARD) }
+        // The head's height stands in the Yard view's own file as well.
+        assert_eq!(PANE_HEAD, providers::PANE_HEAD);
     }
 
     #[test]

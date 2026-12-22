@@ -1036,12 +1036,13 @@ pub(crate) const ROOT_TEXT_REM: f32 = 0.875;
 /// all. gpui's own is 1.618, which sets 13 px text on a 21 px line where a
 /// Mac sets it on 16 to 18. gpui snaps a line to the screen's own pixel, so
 /// at the usual rem the roles stand on 31 (question), 21 (title), 18 (body,
-/// label, section), 17 (meta, code) and 15 (caption; 15.5 on a screen of two
-/// pixels to the point). A view that sets its lines by hand keeps them, as
-/// the Yard view's bands do. What stands outside the root is given this
-/// line by hand: the kit's own layers (a dialog, a kit button's tooltip) by
-/// the kit's root, which `Footplate::bare` sets it on, and a tooltip the
-/// window builds itself by [`Tooltip`].
+/// label, section), 17 (code) and 15 (meta; 15.5 on a screen of two pixels
+/// to the point, and 16 on either where a view gives it its role's own line,
+/// [`crate::theme::LINE_META`]). A view that sets its lines by hand keeps
+/// them, as the Yard view's bands do. What stands outside the root is given
+/// this line by hand: the kit's own layers (a dialog, a kit button's
+/// tooltip) by the kit's root, which `Footplate::bare` sets it on, and a
+/// tooltip the window builds itself by [`Tooltip`].
 pub(crate) const LEADING: f32 = 1.4;
 /// The line of reading text, which is the text of the talk drawn at the
 /// root's own size (a mail, a bead's words, a note): 14 px on 21. It is read
@@ -2701,18 +2702,17 @@ mod tests {
 
     #[test]
     fn the_leading_sets_every_size_near_a_whole_pixel() {
-        use crate::theme::{TYPE_BODY, TYPE_META, TYPE_QUESTION, TYPE_TITLE};
+        use crate::theme::{LINE_META, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_TITLE};
         let rem = 16.;
         // The five sizes the window's text is set in, in rems: the question,
-        // a title, the body (a label's and a section's size too), the meta
-        // (and code) and the caption, which the Yard view names. gpui snaps
-        // a line to the screen's own pixel, and one that fell on the half
-        // would go up or down by the rounding alone: at the usual rem none
-        // is as far as half a pixel from a whole one (30.8, 21, 18.2, 16.8
-        // and 15.4 today).
-        let roles = [TYPE_QUESTION, TYPE_TITLE, TYPE_BODY, TYPE_META];
-        let caption = 11. / 16.;
-        for size in roles.into_iter().chain([caption]) {
+        // a title, the body (a label's and a section's size too), code and
+        // the meta (the Yard view's caption too). gpui snaps a line to the
+        // screen's own pixel, and one that fell on the half would go up or
+        // down by the rounding alone: at the usual rem none is as far as
+        // half a pixel from a whole one (30.8, 21, 18.2, 16.8 and 15.4
+        // today).
+        let roles = [TYPE_QUESTION, TYPE_TITLE, TYPE_BODY, TYPE_CODE];
+        for size in roles.into_iter().chain([TYPE_META]) {
             let line = size * rem * LEADING;
             assert!(
                 off_whole(line) < 0.5,
@@ -2726,11 +2726,14 @@ mod tests {
         // The roles the theme names stand on the same line on a screen of
         // one pixel to the point and on one of two (31, 21, 18 and 17 today),
         // so a row of them is as tall on a Linux desktop as on a Mac's. The
-        // caption is the one size that is let differ (15 and 15.5 today).
+        // meta is the one size that is let differ on the window's line (15
+        // and 15.5 today), and its role's own line sets it on 16 on both.
         for size in roles {
             let line = size * rem * LEADING;
             assert_eq!(snapped(line, 1.), snapped(line, 2.), "{} px", size * rem);
         }
+        let meta = TYPE_META * rem * LINE_META;
+        assert_eq!((snapped(meta, 1.), snapped(meta, 2.)), (16., 16.));
         // Reading text is the root's own size on its own line: 14 on 21,
         // whichever the screen.
         let read = ROOT_TEXT_REM * rem * LEADING_READ;

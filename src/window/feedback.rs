@@ -219,7 +219,7 @@ impl Footplate {
             .py_1()
             .mt_1()
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
+            .hover(|style| style.bg(palette.under_pointer(self.feedback.is_some())))
             .when(self.feedback.is_some(), |el| el.bg(palette.open))
             .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
             .tooltip(|window, cx| Tooltip::new("Send feedback to yardr").build(window, cx))

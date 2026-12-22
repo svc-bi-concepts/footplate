@@ -15599,7 +15599,11 @@ yardr.dev
         };
         assert_eq!(settings_of(&view, cx), today);
         let desktop = cx.update(|window, _| window.appearance());
-        assert_eq!(palette(cx), Palette::of(Look::Auto, desktop));
+        // A look's palette as this system draws it.
+        let of = |look: Look, desktop: WindowAppearance| {
+            Palette::of(look, desktop).on(cfg!(target_os = "macos"))
+        };
+        assert_eq!(palette(cx), of(Look::Auto, desktop));
         assert_eq!(cx.update(|window, _| window.rem_size()), px(16.));
         kit_follows(cx);
         assert_eq!(Settings::read(&file), today);
@@ -15666,14 +15670,11 @@ yardr.dev
         // the window is drawn in it at once, whatever the desktop has.
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Light);
-        assert_eq!(palette(cx), Palette::of(Look::Light, desktop));
+        assert_eq!(palette(cx), of(Look::Light, desktop));
         kit_follows(cx);
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Dark);
-        assert_eq!(
-            palette(cx),
-            Palette::of(Look::Dark, WindowAppearance::Light)
-        );
+        assert_eq!(palette(cx), of(Look::Dark, WindowAppearance::Light));
         kit_follows(cx);
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Auto);
@@ -15682,10 +15683,7 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).look, Look::Light);
         kit_follows(cx);
         click_on(cx, "look dark");
-        assert_eq!(
-            palette(cx),
-            Palette::of(Look::Dark, WindowAppearance::Light)
-        );
+        assert_eq!(palette(cx), of(Look::Dark, WindowAppearance::Light));
         kit_follows(cx);
         click_on(cx, "settings section this window");
         let set = Settings {
@@ -15722,10 +15720,7 @@ yardr.dev
         let (again, cx) = opened_kept(&yard, &file, cx);
         assert_eq!(settings_of(&again, cx), left);
         assert_eq!(left.look, Look::Dark);
-        assert_eq!(
-            palette(cx),
-            Palette::of(Look::Dark, WindowAppearance::Light)
-        );
+        assert_eq!(palette(cx), of(Look::Dark, WindowAppearance::Light));
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         assert_eq!(cx.update(|window, _| window.rem_size()), left.rem());
@@ -25953,9 +25948,16 @@ yardr.dev
         );
         // Feedback comes in over the two and moves neither.
         assert_eq!(providers, yard_alone);
+        // The label is as wide as its tile in the widest of the faces, whose
+        // glyphs the test platform has: no more than a pixel past it, and off
+        // both edges of the rail.
         assert!(
-            tile.left() <= label.left() && label.right() <= tile.right() + px(1.),
+            tile.left() <= label.left() + px(1.) && label.right() <= tile.right() + px(1.),
             "the label leaves its tile: {label:?} {tile:?}"
+        );
+        assert!(
+            rail.left() + px(5.) <= label.left() && label.right() <= rail.right() - px(5.),
+            "the label comes to the rail's edge: {label:?} {rail:?}"
         );
         assert!(
             rail.left() <= tile.left() && tile.right() <= rail.right() + px(1.),
@@ -33349,7 +33351,7 @@ yardr.dev
 
     /// The conversation reads as a column in turns: with one other in it no
     /// mail has a head, a separator breaks over each day, and at 1920 pixels
-    /// the mail stands in the 880 column, centred in the pane: another's
+    /// the mail stands in the 720 column, centred in the pane: another's
     /// words across it, the person's own in a bubble at its right, no wider
     /// than three quarters of it, with the composer under it in the same
     /// column.
@@ -33407,28 +33409,28 @@ yardr.dev
             "the letters stand no further apart than the lines: {between} past {leading}"
         );
         // At 1920 pixels the mail stands in the reading column: capped at
-        // 880, off both edges of the pane.
+        // 720, off both edges of the pane.
         cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
         let rows = bounds_of(cx, "rows");
         for seq in [12, 13, 14] {
             let text = bounds_of(cx, &format!("text {seq}"));
             assert!(
-                text.size.width <= px(880.),
+                text.size.width <= px(720.),
                 "mail {seq} runs past the column: {text:?}"
             );
             // Another's words run across the column.
             if seq != 14 {
                 assert!(
-                    text.size.width >= px(800.),
+                    text.size.width >= px(640.),
                     "mail {seq} stands off the column's width: {text:?}"
                 );
             }
             assert!(
-                text.origin.x >= rows.right() + px(220.),
+                text.origin.x >= rows.right() + px(300.),
                 "mail {seq} stands off the column's left: {text:?} in {rows:?}"
             );
             assert!(
-                text.right() <= px(1920.) - px(220.),
+                text.right() <= px(1920.) - px(300.),
                 "mail {seq} stands off the column's right: {text:?}"
             );
         }
@@ -33442,16 +33444,16 @@ yardr.dev
         );
         assert!(bubble.size.width <= column.size.width * 0.76, "{bubble:?}");
         assert!(bubble.contains(&text.center()), "{text:?} in {bubble:?}");
-        // The composer stands in the same column: capped at 880 and
+        // The composer stands in the same column: capped at 720 and
         // centred in the pane as the mail is, so its edges meet the
         // column's.
         let frame = bounds_of(cx, "composer");
         assert!(
-            frame.size.width <= px(880.),
+            frame.size.width <= px(720.),
             "the composer runs past the column: {frame:?}"
         );
         assert!(
-            frame.size.width >= px(850.),
+            frame.size.width >= px(690.),
             "the composer stands off the column's width: {frame:?}"
         );
         let middle = frame.origin.x + frame.size.width / 2.;
@@ -51619,9 +51621,14 @@ yardr.dev
     ) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        // Room for the list's 352 and both moves on one row, as the
+        // The card is as wide as what is read, 720 in any window: the second
+        // move is named in few words, so that both stand on one row as the
         // test platform's wide glyphs draw them.
+        let long = "changes: send back to shape (note required)";
+        let board = parked_board().replace(long, "changes: back to shape");
+        assert_ne!(board, parked_board());
+        yard.answer("Waiting", &board);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1412.), px(800.)));
         to_decisions(&view, cx);
         open_band(&view, cx, "bead-p");

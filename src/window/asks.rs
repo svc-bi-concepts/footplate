@@ -3021,7 +3021,7 @@ impl Footplate {
                             })
                             .px_3()
                             .pt_1()
-                            .text_xs()
+                            .text_size(rems(TYPE_META))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.faint)
                             .child(group.day),
@@ -3234,7 +3234,7 @@ impl Footplate {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .truncate()
                     .debug_selector(|| "grants sub".to_string())
@@ -3297,7 +3297,7 @@ impl Footplate {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .truncate()
                     .debug_selector(|| "teammates sub".to_string())
@@ -3355,7 +3355,7 @@ impl Footplate {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .truncate()
                     .debug_selector(|| "pairing sub".to_string())
@@ -3418,7 +3418,7 @@ impl Footplate {
         let mark = if fold.open { "▾" } else { "▸" };
         let count = div()
             .flex_none()
-            .text_xs()
+            .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child(format!("×{} {mark}", fold.rows.len()));
         decided_lines(
@@ -3780,7 +3780,7 @@ impl Footplate {
                             .border_color(palette.line)
                             .bg(palette.side)
                             .p_2()
-                            .text_size(rems(TYPE_META))
+                            .text_size(rems(TYPE_CODE))
                             .when_some(select::mono(cx), |el, mono| el.font_family(mono))
                             .child(text.clone()),
                     )
@@ -5707,7 +5707,7 @@ impl Footplate {
         block = block.child(
             div()
                 .debug_selector(|| over.clone())
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .child(over.clone()),
         );
         block = block.child(self.command_row(
@@ -5809,7 +5809,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_size(rems(TYPE_META)).child(FOLLOWS_HEAD));
+            .child(div().text_size(rems(TYPE_BODY)).child(FOLLOWS_HEAD));
         for (ix, follow) in follows.iter().enumerate() {
             let n = ix + 1;
             let command = model::plain(&follow.line());
@@ -7671,7 +7671,7 @@ fn decided_lines(
                                         .flex_shrink_0()
                                         .min_w_0()
                                         .max_w(relative(0.6))
-                                        .text_xs()
+                                        .text_size(rems(TYPE_META))
                                         .truncate()
                                         .overflow_hidden()
                                         .debug_selector(move || {
@@ -7683,7 +7683,7 @@ fn decided_lines(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_xs()
+                                        .text_size(rems(TYPE_META))
                                         .text_color(palette.faint)
                                         .truncate()
                                         .overflow_hidden()

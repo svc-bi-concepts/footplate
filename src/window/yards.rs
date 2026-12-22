@@ -1975,7 +1975,7 @@ impl Footplate {
                     .flex()
                     .flex_col()
                     .when(place == at, |el| el.bg(palette.open))
-                    .hover(|style| style.bg(palette.hover))
+                    .hover(|style| style.bg(palette.under_pointer(place == at)))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.switch_to(&name, window, cx)),
                     )

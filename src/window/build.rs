@@ -51,7 +51,7 @@ use crate::model::{
 };
 use crate::select;
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_SECTION, TYPE_TITLE,
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_SECTION, TYPE_TITLE, veiled,
 };
 
 /// The stage Build has picked: its depot, flow (name and type) and stage.
@@ -1374,7 +1374,7 @@ impl Footplate {
                 el.border_1()
                     .border_color(palette.strong)
                     .bg(palette.raised)
-                    .hover(|style| style.bg(palette.hover))
+                    .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
             })
             .when(picked && !proposed, |el| {
                 el.border_2()
@@ -1487,7 +1487,7 @@ impl Footplate {
             .justify_center()
             .gap_1()
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
+            .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
             .on_click(cx.listener(move |this, _, _, cx| this.build_open_run(opens.clone(), cx)))
             .child(
                 div()

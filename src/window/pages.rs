@@ -1484,7 +1484,7 @@ impl Footplate {
             .mt_1()
             .when(self.pages_shown(), |el| el.bg(palette.open))
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
+            .hover(|style| style.bg(palette.under_pointer(self.pages_shown())))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pages(window, cx)))
             .tooltip(|window, cx| {
                 Tooltip::new(key_tip("Pages", &spell("secondary-shift-p", MAC))).build(window, cx)

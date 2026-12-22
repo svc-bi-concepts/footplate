@@ -1,7 +1,7 @@
 //! The reading pane's primitives: its column, its day breaks and
 //! rows, and the panel's heads, tracks and cards.
 
-use gpui::{AnyElement, Div, div, prelude::*, px};
+use gpui::{AnyElement, Div, div, prelude::*, px, rems};
 
 use gpui_kit::component::separator::Separator;
 
@@ -20,7 +20,7 @@ use crate::theme::Palette;
 pub(crate) fn reading_column(row: AnyElement) -> Div {
     div()
         .w_full()
-        .child(div().max_w(px(READING_WIDTH)).mx_auto().child(row))
+        .child(div().max_w(rems(READING_WIDTH / 16.)).mx_auto().child(row))
 }
 
 /// The day's separator: the kit's `Separator`, its name centred over

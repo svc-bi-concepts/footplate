@@ -4774,7 +4774,7 @@ impl Footplate {
                 panel.or(float).or(menu),
             ));
         band_shell(selector.clone(), Tone::Plain, palette)
-            .when(open, |el| el.bg(palette.hover).border_color(palette.strong))
+            .when(open, |el| el.bg(palette.open).border_color(palette.strong))
             .when(focused, |el| el.border_color(palette.accent))
             .child(
                 div()

@@ -18,8 +18,8 @@ use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::keys::{APPROVE_KEY, MAC, Row, row, spell};
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
-use super::providers::{PANE_HEAD, pill};
+use super::metrics::{PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::providers::pill;
 use super::ui::{fold_chevron, key_tip, key_tipped, keys_hint};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use super::words::lamp_dot;
@@ -29,21 +29,21 @@ use crate::model::{
     decide_line, decide_parked_line, decide_waits,
 };
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, veiled};
 use std::collections::BTreeSet;
 
 /// A read-only band's height in Put aside and Answered.
 const BAND_CLOSED: f32 = 44.;
 /// The gap between two of those bands.
 const BAND_GAP: f32 = 6.;
-/// The open card's widest: past it, lines grow too long to read.
-const DECIDE_CARD_MAX: f32 = 1120.;
+/// The open card's widest, in pixels at the usual text size: the reading
+/// width, since a card is read. What stands under it and the foot pinned over
+/// it have the same.
+const DECIDE_CARD_MAX: f32 = READING_WIDTH;
 /// The notes Activity shows under a card before "Show all".
 const ACTIVITY_SHOWN: usize = 3;
 /// Parked beads in the column before the remaining rows fold behind a link.
 const PARKED_FOLD: usize = 5;
-/// The pane's sides, the bands' inset from its edges.
-const PANE_SIDE: f32 = 24.;
 /// The pane's scroll thumb's width.
 const THUMB: f32 = 4.;
 
@@ -287,13 +287,15 @@ fn quiet_row(
                 .child(
                     div()
                         .flex()
+                        .items_baseline()
                         .gap_2()
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_LABEL))
                         .child(div().flex_1().min_w_0().truncate().child(head))
                         .child(
                             div()
                                 .debug_selector(move || end_id.clone())
                                 .flex_none()
+                                .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
                                 .child(end),
                         ),
@@ -328,7 +330,7 @@ fn section_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_size(rems(TYPE_META)).child(name))
+                .child(div().text_size(rems(TYPE_LABEL)).child(name))
                 .child(
                     div()
                         .debug_selector(move || format!("{id} count"))
@@ -856,8 +858,8 @@ impl Footplate {
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
-            .bg(palette.hover)
+            .max_w(rems(DECIDE_CARD_MAX / 16.))
+            .bg(palette.ground)
             .border_1()
             .border_b_0()
             .border_color(palette.strong)
@@ -968,7 +970,7 @@ impl Footplate {
                 div()
                     .flex_none()
                     .w(px(ROW_LAMP + ROW_LAMP_GAP))
-                    .h(select::line_of(TYPE_META))
+                    .h(select::line_of(TYPE_LABEL))
                     .flex()
                     .items_center()
                     .children(lamp),
@@ -987,7 +989,7 @@ impl Footplate {
                             })
                             .truncate()
                             .overflow_hidden()
-                            .text_size(rems(TYPE_META))
+                            .text_size(rems(TYPE_LABEL))
                             .when(new, |el| el.font_weight(FontWeight::SEMIBOLD))
                             .child(card.head.clone()),
                     )
@@ -1188,8 +1190,8 @@ impl Footplate {
                 move || format!("decide open {key}")
             })
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
-            .bg(palette.hover)
+            .max_w(rems(DECIDE_CARD_MAX / 16.))
+            .bg(palette.ground)
             .border_color(palette.strong)
             .px_4()
             .pt_3p5()
@@ -1254,7 +1256,7 @@ impl Footplate {
         let mut out = div()
             .debug_selector(|| "decide activity".to_string())
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(rems(DECIDE_CARD_MAX / 16.))
             .pt_6()
             .px_4()
             .flex()
@@ -1394,9 +1396,7 @@ impl Footplate {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.title.clone()),
             )
-            .children(
-                about.map(|text| div().text_size(rems(TYPE_BODY)).max_w(px(720.)).child(text)),
-            );
+            .children(about.map(|text| div().text_size(rems(TYPE_BODY)).child(text)));
         if detail.folded || !detail.flow_error.is_empty() || detail.moves.is_empty() {
             return body.child(self.moves_block(detail, palette, cx));
         }
@@ -1575,7 +1575,7 @@ impl Footplate {
                     .items_center()
                     .px_3()
                     .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
+                    .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let open = open.clone();
                         this.change(cx, |m| {

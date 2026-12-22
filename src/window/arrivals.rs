@@ -38,7 +38,7 @@ use crate::model::{
 };
 use crate::select::{self, Tooltip};
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
 };
 
 /// Lines' waiting words, worded: the accent run with the quiet run after
@@ -904,9 +904,9 @@ impl Footplate {
                 .debug_selector(move || id.to_string())
                 // Unpicked pills stand on the ground in a hairline, so
                 // that the picked one's fill and stronger edge read: the
-                // kit's outline fill is the hover colour already.
+                // chosen row's fill, as every pick has it.
                 .map(|el| match is_picked {
-                    true => el.bg(palette.hover).border_color(palette.strong),
+                    true => el.bg(palette.open).border_color(palette.strong),
                     false => el.bg(palette.ground).border_color(palette.line),
                 })
                 .when(you, |el| el.border_color(palette.accent))
@@ -1803,7 +1803,7 @@ impl Footplate {
                             .min_w_0()
                             .truncate()
                             .overflow_hidden()
-                            .text_size(rems(TYPE_META))
+                            .text_size(rems(TYPE_LABEL))
                             .font_weight(FontWeight::MEDIUM)
                             .child(label),
                     )
@@ -1867,13 +1867,13 @@ impl Footplate {
             .items_baseline()
             .gap_3()
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
+            .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
             .child(
                 grown(QUIET_NAME)
                     .flex_none()
                     .truncate()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_LABEL))
                     .font_weight(FontWeight::MEDIUM)
                     .child("Elsewhere"),
             )
@@ -2551,7 +2551,7 @@ impl Footplate {
                 .items_center()
                 .gap_2p5()
                 .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
+                .hover(|style| style.bg(veiled(palette.hover, palette.side)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_stage_fold(&depot_name, &flow_name, &flow_type, &stage_key, cx)
                 }))
@@ -2863,7 +2863,7 @@ impl Footplate {
                 .items_center()
                 .gap_2p5()
                 .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
+                .hover(|style| style.bg(veiled(palette.hover, palette.side)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_empty_stages(&depot_name, &flow_name, &flow_type, cx)
                 }))

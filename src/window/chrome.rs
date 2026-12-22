@@ -51,8 +51,8 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
-    ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_LABEL_LINE,
+    RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
     pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -7819,6 +7819,7 @@ impl Footplate {
             .items_center()
             .pb_2()
             .bg(palette.side)
+            .line_height(px(RAIL_LABEL_LINE))
             .when(!banded, |rail| {
                 rail.pt_2().border_r_1().border_color(palette.line)
             })
@@ -8041,6 +8042,12 @@ impl Footplate {
                     model.providers_needing(&chrono::Utc::now()).len()
                 })
         });
+        // The Yard's tile draws the veil it is given: its own fill while its
+        // view shows, so that it stays lit under the pointer as the others do.
+        let yard = Palette {
+            hover: palette.under_pointer(self.agents_shown()),
+            ..palette
+        };
         rail.children(
             self.means
                 .feedback
@@ -8048,7 +8055,7 @@ impl Footplate {
                 .then(|| self.feedback_tile(palette, cx)),
         )
         .children((self.model.is_some() && self.yard_open()).then(|| self.pages_tile(palette, cx)))
-        .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
+        .children(providers.map(|needing| self.agents_tile(needing, yard, cx)))
         .child(
             div()
                 .id("settings")
@@ -8063,7 +8070,7 @@ impl Footplate {
                 .gap_1()
                 .mt_1()
                 .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
+                .hover(|style| style.bg(palette.under_pointer(self.settings_open)))
                 .when(self.settings_open, |el| el.bg(palette.open))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
                 .tooltip(|window, cx| {
@@ -8519,7 +8526,7 @@ impl Footplate {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
                             .truncate()
                             .child(row.line),

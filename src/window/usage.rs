@@ -536,9 +536,9 @@ impl Footplate {
             .items_center()
             .gap_3()
             .cursor_pointer()
-            .hover(|el| el.bg(palette.hover))
+            .hover(|el| el.bg(palette.under_pointer(self.usage_open)))
             .active(|el| el.mt(px(1.)))
-            .when(self.usage_open, |el| el.bg(palette.hover))
+            .when(self.usage_open, |el| el.bg(palette.open))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.usage_open = !this.usage_open;
                 cx.notify();
