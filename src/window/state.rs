@@ -356,6 +356,15 @@ pub(crate) struct Status {
     pub fix: Option<Fix>,
 }
 
+/// The question before a yard is taken off the list, as it is asked: the
+/// yard it is of, and what goes with it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Removal {
+    pub yard: String,
+    pub question: String,
+    pub goes: String,
+}
+
 /// What a yard's counts say where nothing in it waits.
 pub(crate) const NOTHING_WAITS: &str = "nothing waiting";
 

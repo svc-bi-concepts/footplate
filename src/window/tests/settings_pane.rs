@@ -185,3 +185,82 @@ fn a_change_that_is_not_kept_says_so_in_every_section(cx: &mut TestAppContext) {
         assert!(drawn(cx, "settings unkept"), "{}", section.name());
     }
 }
+
+/// Remove… in a yard's menu asks first, at its ⋯, and says what goes with
+/// the yard: the token this device has for it, and what is written there and
+/// not sent. Cancel, Esc and a press elsewhere keep it; only the question's
+/// own Remove takes it off the list.
+#[gpui::test]
+fn a_yard_is_taken_off_the_list_by_the_question_s_remove_alone(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second, far) = (Yard::start(), Yard::start(), Yard::start_tcp());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    a_far_yard_of_jo(&far);
+    let file = three_yards(dir.path(), &second, &far);
+    let token = dir.path().join("footplate/yard-far.token");
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    // Words for the far yard's jo, left in its line.
+    cx.simulate_keystrokes("secondary-3");
+    wait(cx, "the far yard", |cx| texts(&view, cx) == ["From afar."]);
+    cx.simulate_input("half a thought");
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard again", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    let goes = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.yard_removing.as_ref().map(|r| r.goes.clone()))
+    };
+    let listed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.settings.yard("far").is_some())
+    };
+
+    let ask = |cx: &mut VisualTestContext| {
+        click_on(cx, "yard menu far");
+        click_on(cx, "yard remove far");
+        assert!(drawn(cx, "yard removal far") && !drawn(cx, "yard menu far list"));
+        assert!(!drawn(cx, "yard removal second home"));
+    };
+    ask(cx);
+    let said = goes(&view, cx).unwrap();
+    assert!(said.contains("token goes with it"), "{said}");
+    assert!(said.contains("have not sent goes too"), "{said}");
+    click_on(cx, "yard removal far cancel");
+    assert!(goes(&view, cx).is_none() && listed(&view, cx));
+    ask(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(goes(&view, cx).is_none() && listed(&view, cx));
+    assert!(settings_open(&view, cx));
+    // Another section, or the settings shut, leaves no question behind.
+    ask(cx);
+    cx.simulate_keystrokes("secondary-,");
+    cx.simulate_keystrokes("secondary-,");
+    assert!(goes(&view, cx).is_none() && listed(&view, cx) && token.exists());
+
+    // It fits the narrowest window, whole.
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    ask(cx);
+    let (bubble, act) = (
+        bounds_of(cx, "yard removal far"),
+        bounds_of(cx, "yard removal far remove"),
+    );
+    assert!(bubble.left() >= px(0.) && bubble.right() <= px(WINDOW_MIN));
+    assert!(bubble.top() >= px(0.) && bubble.bottom() <= px(WINDOW_MIN_H));
+    assert!(bubble.contains(&act.center()), "{act:?} in {bubble:?}");
+    click_on(cx, "yard removal far remove");
+    assert!(goes(&view, cx).is_none() && !listed(&view, cx) && !token.exists());
+
+    // With nothing written for it and no token of its own, it says neither.
+    click_on(cx, "yard menu this machine");
+    click_on(cx, "yard remove this machine");
+    let said = goes(&view, cx).unwrap();
+    let token = cfg!(windows);
+    assert_eq!(said.contains("token goes with it"), token, "{said}");
+    assert!(said.ends_with("The yard itself stays as it is."), "{said}");
+}

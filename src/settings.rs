@@ -1180,6 +1180,25 @@ impl Settings {
         credential_file
     }
 
+    /// Whether the file of the token of the yard called `name`, and that of
+    /// its session, would go with it from the list, as
+    /// [`Settings::without`] takes them. Nothing is changed.
+    pub fn goes_with(&self, name: &str, file: Option<&Path>) -> (bool, bool) {
+        let Some(yard) = self.yard(name).filter(|yard| yard.is_far()) else {
+            return (false, false);
+        };
+        let goes = |held: &str, managed: fn(&Path) -> bool| {
+            yard::is_bare(held) && yard::token_path(held, file).is_ok_and(|path| managed(&path))
+        };
+        (
+            self.shares(name, file).is_none()
+                && goes(&yard.token_file, yard::is_managed_token_file),
+            yard.is_hosted()
+                && self.session_shares(name, file).is_none()
+                && goes(&yard.session_file, yard::is_managed_session_file),
+        )
+    }
+
     /// Without the yard called `name`, and what became of its token's
     /// file and its session's file. Each is deleted only where it is a
     /// bare name beside the settings, footplate wrote it, and no other
@@ -2657,7 +2676,11 @@ mod tests {
         }
 
         // A bare name beside the settings, and no other yard's: deleted.
-        // The open yard removed leaves the first to open.
+        // The open yard removed leaves the first to open. What is to go is
+        // told before, and is what goes.
+        assert_eq!(set.goes_with("plantime", Some(&file)), (true, false));
+        assert_eq!(set.goes_with("shop", Some(&file)), (false, false));
+        assert_eq!(set.goes_with(HERE, Some(&file)), (false, false));
         let (less, left, _) = set.clone().without("plantime", Some(&file));
         assert_eq!(left, TokenLeft::Deleted(beside("yard-plantime.token")));
         assert!(!beside("yard-plantime.token").exists() && beside("yard.token").exists());
@@ -2750,6 +2773,7 @@ mod tests {
             )
             .unwrap();
 
+        assert_eq!(set.goes_with("external", Some(&file)), (false, false));
         let (less, left, _) = set.without("external", Some(&file));
         assert_eq!(left, TokenLeft::Unmanaged(token.clone()));
         assert_eq!(
@@ -2839,6 +2863,8 @@ mod tests {
         crate::yard::keep_session_token(&beside("yard-south.session"), "kratos-dev-kept").unwrap();
 
         // Both files footplate's own: both go, and both are said.
+        assert_eq!(set.goes_with("south", Some(&file)), (true, true));
+        assert_eq!(set.goes_with("mac", Some(&file)), (false, false));
         let (less, token, session) = set.clone().without("south", Some(&file));
         assert_eq!(token, TokenLeft::Deleted(beside("yard-south.token")));
         assert_eq!(session, TokenLeft::Deleted(beside("yard-south.session")));

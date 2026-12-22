@@ -856,6 +856,13 @@ impl Drafts {
         }
     }
 
+    /// Whether anything is written for `yard` and not sent: words, or a file
+    /// attached to them.
+    pub fn holds(&self, yard: &str) -> bool {
+        let mut drafts = self.yards.get(yard).into_iter().flat_map(HashMap::values);
+        drafts.any(|draft| !empty(&draft.text, &draft.attachments))
+    }
+
     /// Nothing is kept of `yard`: it is no longer among the window's. The
     /// attachment ids let the window release their drawn image previews too.
     pub fn forget(&mut self, yard: &str) -> Vec<u64> {

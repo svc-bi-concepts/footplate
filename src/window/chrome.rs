@@ -746,9 +746,17 @@ impl Footplate {
         // debug build's alone, as above.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-yards-rename") {
-            this.adding = Some(Adding::Rename("far".to_string()));
-            this.yard_name
-                .update(cx, |input, cx| input.set_value("far", window, cx));
+            // Or the question before it is taken off the list, as it is asked
+            // where this device has a token of it and words are not sent.
+            if std::env::var("FOOTPLATE_SHOT_STEP").as_deref() == Ok("remove") {
+                let listed = this.settings.yard("far");
+                this.yard_removing =
+                    listed.map(|yard| super::yards::removal(yard, (true, false), true));
+            } else {
+                this.adding = Some(Adding::Rename("far".to_string()));
+                this.yard_name
+                    .update(cx, |input, cx| input.set_value("far", window, cx));
+            }
         }
         // The setup shot is step 2 of setting up a yard here, posed: no
         // yard answers, and the first run stands at the yard's form. A
@@ -5701,6 +5709,8 @@ pub(crate) struct LeaveState {
     pub about: bool,
     /// The question before a plugin is removed, in the settings.
     pub plugin_removal: bool,
+    /// The question before a yard is taken off the list, in the settings.
+    pub yard_removal: bool,
     /// The Feedback form.
     pub feedback: bool,
     /// What is asked for a yard, in its dialog.
@@ -5806,6 +5816,7 @@ pub(crate) enum LeaveStep {
     Keys,
     About,
     PluginRemoval,
+    YardRemoval,
     Feedback,
     Screen,
     PictureMenu,
@@ -5874,6 +5885,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.keys => LeaveStep::Keys,
         _ if state.about => LeaveStep::About,
         _ if state.plugin_removal && state.settings => LeaveStep::PluginRemoval,
+        _ if state.yard_removal && state.settings => LeaveStep::YardRemoval,
         _ if state.feedback => LeaveStep::Feedback,
         // What is asked for a yard stands over all that is under it here.
         _ if state.adding => LeaveStep::Adding,
@@ -6002,6 +6014,7 @@ impl Footplate {
             keys: self.show_keys,
             about: self.about.is_some(),
             plugin_removal: self.plugins.removing.is_some(),
+            yard_removal: self.yard_removing.is_some(),
             feedback: self.feedback.is_some(),
             adding: in_dialog(self.adding.as_ref()),
             screen: self.screen_open.is_some(),
@@ -6087,6 +6100,7 @@ impl Footplate {
             }
             LeaveStep::About => self.shut_about(cx),
             LeaveStep::PluginRemoval => self.cancel_remove(cx),
+            LeaveStep::YardRemoval => self.keep_yard(cx),
             LeaveStep::Feedback => self.shut_feedback(window, cx),
             LeaveStep::Adding => self.leave_adding(window, cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
@@ -6226,6 +6240,7 @@ impl Footplate {
     /// goes to a line that is not in view.
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_menu();
+        self.yard_removing = None;
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
         self.agents_open = false;
@@ -6949,6 +6964,7 @@ impl Footplate {
     /// yard's menu shuts: it is of the yards section.
     pub(crate) fn pick_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.shut_menu();
+        self.yard_removing = None;
         // Each section stands from its top.
         self.settings_scroll.set_offset(gpui::Point::default());
         self.set(
@@ -7248,6 +7264,41 @@ impl Footplate {
         cx.notify();
     }
 
+    /// Remove… in a yard's menu: the question at its ⋯, which says what goes
+    /// with it. Nothing goes until that is answered.
+    pub(crate) fn ask_remove_yard(&mut self, name: &str, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(listed) = self.settings.yard(name) else {
+            return;
+        };
+        // The last yard of this machine stands in the list again, with what
+        // was written for it.
+        let stays = self.settings.yards.len() == 1 && name == settings::HERE;
+        let files = self.settings.goes_with(name, self.kept.as_deref());
+        let unsent = !stays && self.holds_unsent(name, cx);
+        self.yard_removing = Some(super::yards::removal(listed, files, unsent));
+    }
+
+    /// The question is left, and the yard stays.
+    pub(crate) fn keep_yard(&mut self, cx: &mut Context<Self>) {
+        self.yard_removing = None;
+        cx.notify();
+    }
+
+    /// Whether anything is written for the yard called `name` and not sent:
+    /// what goes with it where it is forgotten ([`Footplate::forget_yard`]).
+    fn holds_unsent(&self, name: &str, cx: &App) -> bool {
+        let open = name == self.yard;
+        let (words, files) = match open {
+            true => (Some(&self.ask_words), Some(&self.note_files)),
+            false => (self.kept_words.get(name), self.kept_note_files.get(name)),
+        };
+        self.drafts.holds(name)
+            || words.is_some_and(|words| words.values().any(|words| !words.trim().is_empty()))
+            || files.is_some_and(|files| files.values().any(|files| !files.is_empty()))
+            || (open && !self.line.read(cx).value().trim().is_empty())
+    }
+
     /// Takes the yard called `name` off the list, with what the window
     /// kept for it, and says what became of its token's file and how the
     /// device is removed at the yard: taking it off here does not. Where
@@ -7312,6 +7363,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         self.shut_menu();
+        self.yard_removing.take_if(|asked| asked.yard == name);
         if matches!(&self.adding, Some(Adding::Again(at) | Adding::SignInAgain(at) | Adding::Rename(at)) if at == name)
         {
             self.shut_adding(cx);

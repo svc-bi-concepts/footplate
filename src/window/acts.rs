@@ -245,7 +245,8 @@ impl Footplate {
                     && !self.over_panes()
                     && self.about.is_none()
                     && self.picture_menu.is_none()
-                    && !(self.settings_open && self.plugins.removing.is_some())
+                    && !(self.settings_open
+                        && (self.plugins.removing.is_some() || self.yard_removing.is_some()))
             }
             Id::Places | Id::PreviousMode | Id::NextMode => model.is_some(),
             Id::JumpNewest | Id::JumpOldest => {

@@ -1150,6 +1150,9 @@ pub struct Footplate {
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
+    /// The question before a yard is taken off the list, at its ⋯ in the
+    /// settings.
+    yard_removing: Option<state::Removal>,
     /// Agents & you in the Yard view: the near yard's operator settings.
     /// The chosen style, the line about the operator as it is typed, what
     /// of the two is underway, whether the yard's own stand in them, and
@@ -1828,6 +1831,7 @@ impl Footplate {
             switch_troubles: Vec::new(),
             switch_note: None,
             switch_question: None,
+            yard_removing: None,
             operator_style: 0,
             operator_about,
             operator_busy: None,
@@ -39114,6 +39118,8 @@ yardr.dev
         // device at the yard, and the first of the list is opened.
         click_on(cx, "yard menu FAR");
         click_on(cx, "yard remove FAR");
+        assert!(view.read_with(cx, |v, _| v.settings.yard("FAR").is_some()));
+        click_on(cx, "yard removal FAR remove");
         let said = yard_said(&view, cx);
         assert!(
             said.starts_with(&format!(
@@ -39135,6 +39141,7 @@ yardr.dev
         // has no token to say anything of.
         click_on(cx, "yard menu second home");
         click_on(cx, "yard remove second home");
+        click_on(cx, "yard removal second home remove");
         assert_eq!(
             yard_said(&view, cx),
             "second home is removed from the list. Its yard is as it was."
@@ -39146,6 +39153,7 @@ yardr.dev
         });
         click_on(cx, "yard menu far");
         click_on(cx, "yard remove far");
+        click_on(cx, "yard removal far remove");
         let said = yard_said(&view, cx);
         assert!(said.ends_with("yardr user device rm jo laptop"), "{said}");
         assert!(!beside("yard-far.token").exists());

@@ -29,7 +29,8 @@
 # scrolled out of its pane, does not: the pointer is over what covers it.
 # FOOTPLATE_SHOT_STEP=advanced|login|code|folder|work|yards|refused|left poses the setup state at
 # another step of the first run, with its defaults open, with a second yard listed, or left at
-# the login over the stopped yard it made.
+# the login over the stopped yard it made. On settings-yards-rename,
+# FOOTPLATE_SHOT_STEP=remove asks the question before the yard is taken off the list.
 set -eu
 
 caller=$PWD

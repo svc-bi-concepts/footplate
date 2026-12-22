@@ -14,8 +14,8 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, button::Button};
 use super::Footplate;
 use super::add_yard::in_dialog;
 use super::agents::{
-    MenuAct, MenuEntry, dots_control, kit_hang, kit_hang_aligned, menu_frame_through,
-    menu_on_right_press,
+    CONFIRM_TALL, MenuAct, MenuEntry, Question, confirm_popover, dots_control, kit_hang,
+    kit_hang_aligned, menu_frame_through, menu_on_right_press,
 };
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
@@ -1515,9 +1515,30 @@ impl Footplate {
                 let spot = self.panel_spots.spot(&at);
                 menu_frame_through(format!("{at} list"), popup, spot, cx)
             });
+        // Remove… asks where the menu stood.
+        let removal = (self.yard_removing.as_ref())
+            .filter(|asked| asked.yard == name)
+            .map(|asked| {
+                let name = name.clone();
+                confirm_popover(
+                    Question::new(
+                        format!("yard removal {name}"),
+                        asked.question.clone(),
+                        self.panel_spots.hang(&at, CONFIRM_TALL),
+                    )
+                    .body(asked.goes.clone()),
+                    "remove",
+                    "Remove",
+                    true,
+                    palette,
+                    cx,
+                    Self::keep_yard,
+                    move |this, cx| this.remove_yard(&name, cx),
+                )
+            });
         let dots = dots_control(
             at.clone(),
-            menu.is_some(),
+            menu.is_some() || removal.is_some(),
             cx.listener({
                 let name = name.clone();
                 move |this, _, _, cx| this.toggle_menu(&name, cx)
@@ -1534,7 +1555,7 @@ impl Footplate {
             div().relative().flex_none().child(dots),
             at,
             &self.panel_spots,
-            menu,
+            removal.or(menu),
         ));
         let reach = match kind {
             Some(kind) => format!("{kind} \u{b7} {}", Self::yard_reach(listed)),
@@ -3056,15 +3077,52 @@ fn yard_keys(mac: bool) -> String {
 /// where they go: mail the yard sent is read by being shown, with no key.
 pub(crate) const YARD_MAIL_READ: &str = "Mail is read when shown here";
 
+/// The question before the yard `listed` is taken off the list: what goes
+/// with it from this device, its token's file and its session's (`files`) and
+/// what is written for it and not sent (`unsent`), what coming back takes, and
+/// that the yard itself stays.
+pub(crate) fn removal(
+    listed: &settings::Yard,
+    files: (bool, bool),
+    unsent: bool,
+) -> super::state::Removal {
+    let name = match listed.name == settings::HERE {
+        true => "this machine\u{2019}s yard",
+        false => &listed.name,
+    };
+    let files = match files {
+        (true, true) => {
+            "This device\u{2019}s token and its sign-in go with it, so coming back needs signing in and pairing again. "
+        }
+        (true, false) => {
+            "This device\u{2019}s token goes with it, so coming back needs pairing again. "
+        }
+        (false, true) => {
+            "This device\u{2019}s sign-in goes with it, so coming back needs signing in again. "
+        }
+        (false, false) => "",
+    };
+    let unsent = match unsent {
+        true => "What you wrote for it and have not sent goes too. ",
+        false => "",
+    };
+    super::state::Removal {
+        yard: listed.name.clone(),
+        question: format!("Remove {name} from the list?"),
+        goes: format!("{files}{unsent}The yard itself stays as it is."),
+    }
+}
+
 /// The entries of the ⋯ menu on the card of the yard `listed`, in the
 /// order the card offered them: pair again (a far yard paired by no
-/// member), sign in again (a hosted one), rename and remove.
+/// member), sign in again (a hosted one) and rename; then, apart, remove,
+/// which asks first.
 pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
     let name = listed.name.clone();
     let entry = |what: &str, label: &str, act: MenuAct| MenuEntry {
         selector: format!("yard {what} {name}"),
         label: label.to_string(),
-        separated: false,
+        separated: what == "remove",
         danger: what == "remove",
         disabled: false,
         act,
@@ -3095,8 +3153,8 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
     let removed = name.clone();
     entries.push(entry(
         "remove",
-        "Remove",
-        Box::new(move |this, _, cx| this.remove_yard(&removed, cx)),
+        "Remove\u{2026}",
+        Box::new(move |this, _, cx| this.ask_remove_yard(&removed, cx)),
     ));
     entries
 }
@@ -3223,6 +3281,42 @@ mod tests {
                 "Running \u{b7} you are not its operator"
             );
         }
+    }
+
+    /// The question before a yard is taken off the list says what goes from
+    /// this device and no more: nothing of a token that is not footplate's,
+    /// nothing unsent where there is none, and always that the yard stays.
+    #[test]
+    fn a_yard_s_removal_says_what_goes_with_it() {
+        let far = settings::Yard::far("far", "https://far.example", "yard-far.token");
+        for (files, unsent, goes) in [
+            ((false, false), false, "The yard itself stays as it is."),
+            (
+                (true, false),
+                false,
+                "This device\u{2019}s token goes with it, so coming back needs pairing again. The yard itself stays as it is.",
+            ),
+            (
+                (true, true),
+                false,
+                "This device\u{2019}s token and its sign-in go with it, so coming back needs signing in and pairing again. The yard itself stays as it is.",
+            ),
+            (
+                (false, true),
+                true,
+                "This device\u{2019}s sign-in goes with it, so coming back needs signing in again. What you wrote for it and have not sent goes too. The yard itself stays as it is.",
+            ),
+        ] {
+            let asked = removal(&far, files, unsent);
+            assert_eq!(asked.yard, "far");
+            assert_eq!(asked.question, "Remove far from the list?");
+            assert_eq!(asked.goes, goes);
+        }
+        let here = settings::Yard::near(settings::HERE, "");
+        assert_eq!(
+            removal(&here, (false, false), false).question,
+            "Remove this machine\u{2019}s yard from the list?"
+        );
     }
 
     /// The button says Install where yardr was never there, and Try Again
