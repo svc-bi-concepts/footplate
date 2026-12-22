@@ -42,7 +42,7 @@ use super::metrics::{
     build_tiles_wide, build_track, build_widths,
 };
 use super::motion;
-use super::stagefile::{RESTORE, StageAt, change_box};
+use super::stagefile::{EditAt, RESTORE, StageAt, change_box};
 use super::ui::{
     self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, person_glyph, plus_glyph,
     select as kit_select, terminal_glyph_at, text_measured,
@@ -190,6 +190,40 @@ impl Footplate {
                 pick.depot == edit.depot && pick.flow == edit.flow && pick.stage == edit.stage
             })
             .map(|pick| (pick, renamed.from.clone()));
+    }
+
+    /// Whether the panel of the stage picked, in the flow Build shows, is of
+    /// what `at` edits: what a save of it left is said there.
+    pub(crate) fn build_panel_is_of(&self, at: &EditAt) -> bool {
+        let Some((pick, model)) = self.build_pick.as_ref().zip(self.model.as_ref()) else {
+            return false;
+        };
+        let BuildPick {
+            depot,
+            flow,
+            flow_type,
+            stage,
+        } = pick;
+        let open = Selected::Flow(depot.clone(), flow.clone(), flow_type.clone());
+        if model.selected() != Some(&open) {
+            return false;
+        }
+        if let Some(at) = at.stage() {
+            return (&at.depot, &at.flow, &at.flow_type, &at.stage)
+                == (depot, flow, flow_type, stage);
+        }
+        let Some((of, PromptOwner::Group(group))) = at.prompt_of() else {
+            return false;
+        };
+        of == depot
+            && model.line_read_for(depot).is_some_and(|line| {
+                (line.flows.iter())
+                    .filter(|read| read.name == *flow && read.flow_type == *flow_type)
+                    .flat_map(|read| &read.stages)
+                    .filter(|read| read.stage == *stage)
+                    .filter_map(|read| read.route.as_ref()?.chain.first())
+                    .any(|served| served.name == *group)
+            })
     }
 
     /// After each read of a depot's line: a question before a stage is

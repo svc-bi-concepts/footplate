@@ -772,11 +772,15 @@ impl Footplate {
     /// line under it are not in view. None where they are. A prompt that was
     /// saved from the Yard view is said by that view, whatever page is open
     /// (`sync_group_prompt`); why one was not stands in its editor alone.
+    /// Build's sheet goes with a save that went, which the panel under it says
+    /// only where it is of what was saved.
     fn save_unseen(&self, answer: &Result<String, String>) -> Option<model::Notice> {
         let at = &self.stage_edit.as_ref()?.at;
         let from_yard =
             self.group_prompt_opened(at) && (answer.is_ok() || self.group_prompt_shown());
-        if from_yard || self.stands(&[Layer::BuildEditor]) || self.drawer_stands_on(at) {
+        let in_build =
+            self.stands(&[Layer::BuildEditor]) && (answer.is_err() || self.build_panel_is_of(at));
+        if from_yard || in_build || self.context_shows(at) {
             return None;
         }
         let told = answered_words(at, answer);
@@ -784,6 +788,18 @@ impl Footplate {
             Ok(_) => model::Notice::done(told),
             Err(_) => model::Notice::fault(told),
         })
+    }
+
+    /// What a toast says still of a save over `at` that did not go is said no
+    /// longer: it is tried again, or it is seen to have gone after all.
+    fn save_unsaid(&mut self, at: &EditAt) {
+        let of = capital(&at.words());
+        if let Some(model) = self.model.as_mut()
+            && model.notice.fault
+            && (model.notice.text.strip_prefix(&of)).is_some_and(|on| on.starts_with([' ', ':']))
+        {
+            model.notice = model::Notice::default();
+        }
     }
 
     /// Whether the focus is in a field of the stage file's editor or of the
@@ -896,6 +912,12 @@ impl Footplate {
             None => (STAGE_FILE_NONE.to_string(), String::new(), String::new()),
         };
         if file.as_ref().is_some_and(|(_, text, _)| text == &proposed) {
+            // The words of its answer said that it did not go.
+            let told = self.save_unseen(&Ok(saved_words(true, &warning)));
+            self.save_unsaid(&EditAt::StageFile(at.clone()));
+            if let Some(told) = told {
+                self.say_in(self.session, told, cx);
+            }
             self.stage_edit = None;
             self.stage_saved = Some(StageSaved {
                 at: EditAt::StageFile(at),
@@ -1214,28 +1236,9 @@ impl Footplate {
     /// prompt's is the stage drawer's, where it names the group, or the
     /// crew drawer's on the member.
     fn show_stage_review(&self, at: &EditAt) {
-        if self.drawer_stands_on(at) {
+        if self.context_shows(at) {
             self.context_scroll.scroll_to_bottom();
         }
-    }
-
-    /// Whether the context drawer stands on what is edited.
-    fn drawer_stands_on(&self, at: &EditAt) -> bool {
-        self.context.as_ref().is_some_and(|open| match at {
-            EditAt::StageFile(at) => open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage),
-            EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
-                match (&open.subject, owner) {
-                    (model::ContextSubject::Stage { depot: on, .. }, PromptOwner::Group(_)) => {
-                        on == depot
-                    }
-                    (
-                        model::ContextSubject::Crew { depot: on, member },
-                        PromptOwner::Crew(whose),
-                    ) => on == depot && member == whose,
-                    _ => false,
-                }
-            }
-        })
     }
 
     /// Puts the focus where the step is typed: in the field while the text
@@ -1369,6 +1372,7 @@ impl Footplate {
         }
         let (at, over_digest) = (edit.at.clone(), edit.over_digest.clone());
         let (editor, typeback) = (edit.field.entity_id(), edit.typeback.clone());
+        self.save_unsaid(&at);
         if let Some(edit) = self.stage_edit.as_mut() {
             edit.sending = true;
             edit.said = None;

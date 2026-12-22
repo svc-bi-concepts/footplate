@@ -20,7 +20,7 @@ use super::Footplate;
 use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, PANE_SIDE, READING_WIDTH, grown};
 use super::motion;
-use super::stagefile::StageAt;
+use super::stagefile::{EditAt, StageAt};
 use super::ui::{
     MarkShape, button_bezel, button_plain, button_symbol, kit_link, measure, pane_head, segmented,
     status_mark, tip_of,
@@ -742,6 +742,35 @@ impl Footplate {
         self.context.as_ref().is_some_and(|open| {
             (self.model.as_ref()).is_some_and(|model| model.context() == Some(&open.subject))
         })
+    }
+
+    /// Whether the drawer shows what `at` edits, with its editor and what a
+    /// save of it came to: it stands, since a sheet shuts it, on the tab that
+    /// has it, and the line has what it stands on still.
+    pub(crate) fn context_shows(&self, at: &EditAt) -> bool {
+        let Some((open, model)) = self.context.as_ref().zip(self.model.as_ref()) else {
+            return false;
+        };
+        if !self.context_stands() {
+            return false;
+        }
+        let stage = Self::context_stage(open, model);
+        match (open.tab, at.stage(), at.prompt_of()) {
+            (ContextTab::Stage, Some(at), _) => {
+                stage.is_some() && open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage)
+            }
+            (ContextTab::Prompt, _, Some((depot, PromptOwner::Group(group)))) => {
+                open.subject.depot() == depot
+                    && (stage.and_then(|stage| stage.route.as_ref()?.chain.first()))
+                        .is_some_and(|served| served.name == *group)
+            }
+            (ContextTab::Role, _, Some((depot, PromptOwner::Crew(member)))) => {
+                open.subject.depot() == depot
+                    && open.crew_member() == Some(member)
+                    && Self::context_role(open, model).is_some()
+            }
+            _ => false,
+        }
     }
 
     /// The context drawer at the window's right: one stage's file,

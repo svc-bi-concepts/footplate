@@ -1472,6 +1472,9 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     on_the_copy(cx);
     assert_eq!(stage_typed(&view, cx), None);
     view.read_with(cx, |v, _| assert!(v.stage_saved.is_some()));
+    // No stage of the copy is picked, so no panel says it.
+    let went = "The stage file of new: The depot's flows are copied into the yard, and this stage file is saved.";
+    assert_eq!(toast(cx), (false, went.to_string()));
 }
 
 /// What became of a save is said where the person looks: in the editor or
@@ -1564,12 +1567,9 @@ fn a_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(toast(cx), (true, refused.to_string()));
-    // In view the editor says it, and no toast does.
-    save(
-        "Build it thus.\n",
-        &|v, _, cx| v.notice(String::new(), cx),
-        cx,
-    );
+    // In view the editor says it, and no toast does: that of the last try has
+    // gone with this one.
+    save("Build it thus.\n", &|_, _, _| {}, cx);
     assert_eq!(toast(cx).1, "");
     let said = view.read_with(cx, |v, _| v.stage_edit.as_ref().unwrap().said.clone());
     assert!(said.unwrap().contains("the store is locked"));
@@ -1629,6 +1629,79 @@ fn a_stage_file_s_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAp
     assert!(fault && said.starts_with("The stage file of new"), "{said}");
     assert!(said.contains("the store is locked"), "{said}");
     assert_eq!(yard.asked("PutStageFile").len(), 1);
+}
+
+/// The context drawer says what became of a save that was made in it while it
+/// shows what was saved: on another tab or stage, or under a sheet, the toast
+/// does.
+#[gpui::test]
+fn a_save_the_drawer_shows_no_more_is_said_by_the_toast(cx: &mut TestAppContext) {
+    use super::super::context::ContextTab;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &stage_file_flows());
+    let line = role_prompt_line("Build the thing.\n", "Mind the yard.\n", ROLE_COMMIT);
+    yard.answer_for("Line", "depot", "yardr", &line);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    to_timetable(&view, cx);
+    view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
+    fn stand(v: &mut Footplate, stage: &str, tab: ContextTab, cx: &mut Context<Footplate>) {
+        let [depot, flow] = ["yardr", "default"].map(String::from);
+        v.open_context(depot, flow, String::new(), stage.into(), cx);
+        v.context_tab(tab, cx);
+    }
+    let toast = |text: &str,
+                 leaves: &dyn Fn(&mut Footplate, &mut Window, &mut Context<Footplate>),
+                 cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.shut_sheets();
+            stand(v, "new", ContextTab::Prompt, cx);
+        });
+        wait(cx, "the prompt", |cx| drawn(cx, "context prompt file"));
+        if stage_typed(&view, cx).is_none() {
+            click_on(cx, "context edit");
+        }
+        stage_type(&view, cx, text);
+        view.update_in(cx, |v, window, cx| {
+            v.review_stage_edit(window, cx);
+            v.confirm_stage_edit(cx);
+            assert!(v.stage_edit.as_ref().unwrap().sending);
+            leaves(v, window, cx);
+        });
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| !v.stage_edit.as_ref().is_some_and(|e| e.sending))
+        });
+        cx.run_until_parked();
+        let told = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.clone());
+        (told.fault, told.text)
+    };
+    let refused = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
+    yard.answer("FileBead", refused);
+    let said = "The prompt of group builders was not filed: the store is locked";
+    let said = (true, said.to_string());
+    let group = |v: &mut Footplate, _: &mut Window, cx: &mut Context<Footplate>| {
+        v.context_tab(ContextTab::Group, cx)
+    };
+    assert_eq!(toast("One.\n", &group, cx), said);
+    // In view the drawer says it, and what the last try came to is gone.
+    let none = (false, String::new());
+    assert_eq!(toast("Two.\n", &|_, _, _| {}, cx), none);
+    let edit = view.read_with(cx, |v, _| v.stage_edit.as_ref().unwrap().said.clone());
+    assert_eq!(edit.as_deref(), Some("not filed: the store is locked"));
+    let review = |v: &mut Footplate, _: &mut Window, cx: &mut Context<Footplate>| {
+        stand(v, "review", ContextTab::Prompt, cx)
+    };
+    assert_eq!(toast("Three.\n", &review, cx), said);
+    let yard_view = |v: &mut Footplate, window: &mut Window, cx: &mut Context<Footplate>| {
+        v.toggle_agents(window, cx)
+    };
+    assert_eq!(toast("Four.\n", &yard_view, cx), said);
+
+    yard.answer("FileBead", &role_bead_filed());
+    let filed =
+        "The prompt of group builders: Filed yd-role in yardr: the new text applies once it lands.";
+    assert_eq!(toast("Five.\n", &group, cx), (false, filed.to_string()));
 }
 
 /// `answer`'s flows, those of its first depot or of its line, given to `change`.
@@ -1766,6 +1839,9 @@ fn an_editor_whose_flow_is_gone_can_still_be_left(cx: &mut TestAppContext) {
         (put["flow"].as_str(), put["stage"].as_str()),
         (Some("default"), Some("new"))
     );
+    // The panel that was picked is the lost flow's: the toast says it.
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), "The stage file of new: Saved.");
 
     // And one whose file reads otherwise.
     serve(Some(("yardr.repo", "")), read);
