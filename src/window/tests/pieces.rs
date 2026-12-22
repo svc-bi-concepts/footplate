@@ -160,3 +160,236 @@ fn a_form_has_a_key_context_of_its_own() {
         assert_ne!(keys::FORM_CONTEXT, other);
     }
 }
+
+/// Everything a pane is made of, in a pane of `width`.
+fn a_pane(cx: &mut TestAppContext, width: f32) -> &mut VisualTestContext {
+    alone(cx, move |palette, _, _| {
+        let symbol = |id: &'static str| {
+            ui::button_symbol(
+                id,
+                gpui_kit::component::IconName::Plus,
+                ui::tip_words("New"),
+            )
+        };
+        let views: [(&str, &str, Option<ui::Tip>); 2] = [
+            ("view list", "List", Some(ui::tip_of("List", None))),
+            ("view board", "Board", None),
+        ];
+        let head = ui::pane_head(
+            "bead",
+            "A name that is longer than the narrowest pane of the window",
+            palette,
+        )
+        .back("Lines", |_, _, _| {})
+        .quiet("and words that go first")
+        .trail(symbol("one"))
+        .trail(symbol("two"));
+        let rows = ui::group("rows", palette)
+            .child(ui::group_row("first", true, palette).child("jo"))
+            .child(ui::group_row("second", false, palette).child("al"));
+        let settings = ui::group("settings", palette)
+            .child(ui::setting_row(
+                "motion",
+                "Reduce Motion",
+                Some("What opens stands at once."),
+                ui::switch("on it", true, None, |_, _, _| {}),
+                true,
+                palette,
+            ))
+            .child(ui::setting_row(
+                "login",
+                "Start at Login",
+                None,
+                ui::switch("off it", false, Some(ui::tip_words("Off")), |_, _, _| {}),
+                false,
+                palette,
+            ));
+        div()
+            .w(px(width))
+            .child(head)
+            .child(ui::segmented("views", &views, 0, |_, _, _| {}))
+            .child(ui::section_label("kept", "Any Words", palette))
+            .child(ui::measure(560., false, rows))
+            .child(settings)
+            .into_any_element()
+    })
+}
+
+/// A pane's head stays one row high in the narrowest pane: its title gives
+/// way, and what trails stands whole inside it.
+#[gpui::test]
+fn a_pane_s_head_keeps_what_trails_in_the_narrowest_pane(cx: &mut TestAppContext) {
+    let cx = a_pane(cx, 290.);
+    let head = bounds_of(cx, "bead head");
+    assert_eq!(head.size.height, px(45.), "{head:?}");
+    let (one, two) = (bounds_of(cx, "one"), bounds_of(cx, "two"));
+    for at in [one, two] {
+        assert_eq!(at.size, gpui::size(px(28.), px(28.)));
+    }
+    assert!(one.right() <= two.left() && two.right() <= head.right() - px(24.));
+    let (back, title) = (bounds_of(cx, "bead back"), bounds_of(cx, "bead title"));
+    assert!(back.right() <= title.left() && title.right() <= one.left());
+    assert!(title.size.width > px(60.), "{title:?}");
+}
+
+/// A head with no title has its lead in the title's place, which gives way
+/// as a title does; and a second row stands under the first.
+#[gpui::test]
+fn a_lead_stands_in_the_title_s_place_and_a_second_row_under_it(cx: &mut TestAppContext) {
+    let cx = alone(cx, |palette, _, _| {
+        let named = |name: &'static str, wide: f32| {
+            div()
+                .debug_selector(move || name.to_string())
+                .h(px(20.))
+                .w(px(wide))
+        };
+        let head = |code: &str, title: &'static str| {
+            ui::pane_head(code, title, palette)
+                .lead(named("crumbs", 60.))
+                .trail(named("views", 90.))
+        };
+        div()
+            .w(px(290.))
+            .child(head("flow", "").second(named("filters", 80.)))
+            .into_any_element()
+    });
+    assert!(!drawn(cx, "flow title"));
+    let (crumbs, views) = (bounds_of(cx, "crumbs"), bounds_of(cx, "views"));
+    assert_eq!((crumbs.left(), views.right()), (px(24.), px(266.)));
+    assert_eq!(views.size.width, px(90.));
+    let filters = bounds_of(cx, "filters");
+    assert!(filters.top() >= px(44.) && filters.left() == px(24.));
+    assert_eq!(bounds_of(cx, "flow head").size.height, px(81.));
+}
+
+/// The rows of a group keep their least heights, and a line stands over each
+/// but the first, from where its words start.
+#[gpui::test]
+fn a_group_s_rows_have_their_least_heights_and_a_line_between(cx: &mut TestAppContext) {
+    let cx = a_pane(cx, 640.);
+    let (rows, second) = (bounds_of(cx, "rows"), bounds_of(cx, "second"));
+    assert_eq!(rows.size.width, px(560.));
+    assert_eq!(bounds_of(cx, "first").size.height, px(48.));
+    assert_eq!(second.size.height, px(48.));
+    assert!(!drawn(cx, "first line"));
+    let line = bounds_of(cx, "second line");
+    assert_eq!(line.top(), second.top());
+    assert_eq!(line.left(), second.left() + px(16.));
+    assert_eq!(line.right(), second.right());
+    assert!(bounds_of(cx, "motion").size.height >= px(44.));
+    assert_eq!(bounds_of(cx, "login").size.height, px(44.));
+    assert!(drawn(cx, "section kept"));
+}
+
+/// A switch has one selector to press and one for what it says; a segment
+/// keeps the name it was given.
+#[gpui::test]
+fn a_switch_says_its_state_and_a_choice_its_segments(cx: &mut TestAppContext) {
+    let pressed: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = pressed.clone();
+    let cx = alone(cx, move |_, _, _| {
+        let (a, b, c) = (seen.clone(), seen.clone(), seen.clone());
+        div()
+            .child(ui::switch("motion", true, None, move |on, _, _| {
+                a.borrow_mut().push(format!("motion {on}"))
+            }))
+            .child(ui::switch("login", false, None, move |on, _, _| {
+                b.borrow_mut().push(format!("login {on}"))
+            }))
+            .child(ui::segmented(
+                "views",
+                &[("view list", "List", None), ("view board", "Board", None)],
+                0,
+                move |at, _, _| c.borrow_mut().push(format!("view {at}")),
+            ))
+            .into_any_element()
+    });
+    assert!(drawn(cx, "motion switch on") && !drawn(cx, "motion switch off"));
+    assert!(drawn(cx, "login switch off") && !drawn(cx, "login switch on"));
+    for name in ["motion switch", "login switch", "view board", "view list"] {
+        click_on(cx, name);
+    }
+    assert_eq!(
+        *pressed.borrow(),
+        ["motion false", "login true", "view 1", "view 0"]
+    );
+}
+
+/// What is code wraps and is whole, and its button copies all of it; an
+/// empty pane has its one button; a mark keeps to a lamp's room.
+#[gpui::test]
+fn code_is_copied_whole_and_an_empty_pane_has_its_button(cx: &mut TestAppContext) {
+    let command = "yardr serve --home /Users/jo/.yardr --at 127.0.0.1:4780 ".repeat(3);
+    let text = command.clone();
+    let cx = alone(cx, move |palette, _, _| {
+        let mark = |name: &'static str, shape| {
+            ui::status_mark(shape, palette.ok, palette).debug_selector(move || name.to_string())
+        };
+        let empty = ui::empty_state(
+            "nothing",
+            div().into_any_element(),
+            "Nothing Waits for You",
+            "What a crew asks of you comes here.",
+            Some(button_bezel("show", "Show Answered")),
+            palette,
+        );
+        div()
+            .w(px(300.))
+            .child(ui::code_block("command", text.clone(), true, palette))
+            .child(ui::setting_note("note", "All of it.", palette))
+            .child(ui::group_heads(
+                vec![("Group".into(), px(100.).into())],
+                palette,
+            ))
+            .child(ui::focus_ring(div().id("ringed"), palette))
+            .child(mark("dot", ui::MarkShape::Dot))
+            .child(mark("ring", ui::MarkShape::Ring))
+            .child(mark("triangle", ui::MarkShape::Triangle))
+            .child(empty)
+            .into_any_element()
+    });
+    let block = bounds_of(cx, "command");
+    assert!(block.size.height > px(60.), "{block:?}");
+    click_on(cx, "command copy");
+    let kept = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(kept.as_deref(), Some(command.as_str()));
+    let (empty, button) = (bounds_of(cx, "nothing"), bounds_of(cx, "show"));
+    assert!(empty.size.width <= px(440.) && button.bottom() <= empty.bottom());
+    assert!(drawn(cx, "note"));
+    for name in ["dot", "ring", "triangle"] {
+        assert_eq!(bounds_of(cx, name).size, gpui::size(px(8.), px(8.)));
+    }
+}
+
+/// A list's row stands a control's height at the least, its words where the
+/// column's head has its own, with the same room whether it is open or not.
+#[gpui::test]
+fn a_list_s_row_starts_its_words_at_the_head_s_inset(cx: &mut TestAppContext) {
+    let cx = alone(cx, |palette, _, _| {
+        let row = |id: &str, chosen| {
+            chrome::row_shell(id.to_string(), chosen, palette).child(
+                div()
+                    .debug_selector({
+                        let id = format!("{id} words");
+                        move || id
+                    })
+                    .child("jo"),
+            )
+        };
+        div()
+            .w(px(288.))
+            .text_size(gpui::rems(crate::theme::TYPE_LABEL))
+            .child(row("open", true))
+            .child(row("shut", false))
+            .into_any_element()
+    });
+    for id in ["open", "shut"] {
+        let row = bounds_of(cx, id);
+        assert!(row.size.height >= px(32.), "{row:?}");
+        assert_eq!((row.left(), row.right()), (px(8.), px(280.)));
+        assert_eq!(
+            bounds_of(cx, &format!("{id} words")).left(),
+            px(metrics::HEAD_INSET)
+        );
+    }
+}

@@ -443,6 +443,7 @@ impl Footplate {
     ) -> Div {
         let mut list = self.list_body().child(section_head(
             "Depots",
+            "Depots",
             model.depots().len().to_string(),
             palette,
         ));
@@ -451,7 +452,13 @@ impl Footplate {
                 .child(self.depot_tree_row(model, depot, palette, cx))
                 .children(self.open_depot_flows(model, depot, palette, cx));
         }
-        self.column(list, palette, top, window, cx)
+        self.column(
+            super::ui::scrolls(list, &self.rows),
+            palette,
+            top,
+            window,
+            cx,
+        )
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {

@@ -2,7 +2,7 @@
 //! its buttons, and the texts a run holds.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*,
+    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
     rems,
 };
 use gpui_kit::component::{
@@ -12,6 +12,7 @@ use gpui_kit::component::{
 };
 
 use super::keys::{MAC, spell};
+use super::metrics::HEAD_INSET;
 use super::ui::{key_tip, key_tip_before, key_tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
@@ -20,29 +21,31 @@ use crate::theme::{Palette, TYPE_META};
 
 /// A section's head in the left list, in the one shape every list's group
 /// head has ([`group_head`]): its title and count quiet at the meta size.
+/// `code` names it for a test, whatever the title's words become.
 pub(crate) fn section_head(
+    code: &'static str,
     title: &'static str,
     count: String,
     palette: Palette,
 ) -> impl IntoElement {
     div()
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .child(
             div()
-                .debug_selector(move || format!("section {title}"))
+                .debug_selector(move || format!("section {code}"))
                 .child(title),
         )
         .child(
             div()
-                .debug_selector(move || format!("section {title} count"))
+                .debug_selector(move || format!("section {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(count),
         )
@@ -54,6 +57,7 @@ pub(crate) fn section_head(
 /// say it takes a press, which the caller gives it.
 pub(crate) fn fold_head(
     id: &'static str,
+    code: &'static str,
     title: &'static str,
     count: String,
     open: bool,
@@ -62,7 +66,7 @@ pub(crate) fn fold_head(
     div()
         .id(id)
         .debug_selector(move || format!("{id} toggle"))
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .cursor_pointer()
@@ -70,17 +74,17 @@ pub(crate) fn fold_head(
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .hover(|style| style.text_color(palette.text))
         .child(
             div()
-                .debug_selector(move || format!("section {title}"))
+                .debug_selector(move || format!("section {code}"))
                 .child(title),
         )
         .child(
             div()
-                .debug_selector(move || format!("section {title} count"))
+                .debug_selector(move || format!("section {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(count),
         )
@@ -97,36 +101,37 @@ pub(crate) fn fold_head(
 /// says so (`This yard's crew  2`), and where it folds (`open` given), the
 /// fold's chevron at its right end.
 pub(crate) fn group_head(
+    code: &'static str,
     title: &'static str,
     count: Option<usize>,
     open: Option<bool>,
     palette: Palette,
 ) -> Div {
     div()
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .flex()
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .child(
             div()
-                .debug_selector(move || format!("group {title}"))
+                .debug_selector(move || format!("group {code}"))
                 .child(title),
         )
         .children(count.map(|n| {
             div()
-                .debug_selector(move || format!("group {title} count"))
+                .debug_selector(move || format!("group {code} count"))
                 .font_weight(FontWeight::NORMAL)
                 .child(n.to_string())
         }))
         .when_some(open, |el, open| {
             el.child(div().flex_1()).child(
                 div()
-                    .debug_selector(move || format!("group {title} chevron {open}"))
+                    .debug_selector(move || format!("group {code} chevron {open}"))
                     .flex_none()
                     .child(super::ui::fold_chevron(open, palette.faint)),
             )

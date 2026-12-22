@@ -39,12 +39,13 @@ use super::ask::{
     teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
+use super::chrome::row_shell;
 use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, APPROVE_KEY, MAC, spell};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, KIT_BUTTON_XSMALL, LAMP_LINE_OFFSET,
-    LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H,
-    THREAD_PIC_W, on_line,
+    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, HEAD_INSET, KIT_BUTTON_XSMALL,
+    LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
+    THREAD_PIC_H, THREAD_PIC_W, on_line,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -2979,7 +2980,7 @@ impl Footplate {
             body = body.child(
                 div()
                     .debug_selector(|| "waiting too old".to_string())
-                    .px_3()
+                    .px(px(HEAD_INSET))
                     .py_1()
                     .text_sm()
                     .text_color(palette.faint)
@@ -2991,9 +2992,16 @@ impl Footplate {
             // The dealt-with stands against what is above it, with no gap:
             // the fold's own top margin is for a head that starts a section.
             body = body.child(
-                fold_head("decided", "Decided", decided_words(decided), open, palette)
-                    .mt_0()
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
+                fold_head(
+                    "decided",
+                    "Decided",
+                    "Decided",
+                    decided_words(decided),
+                    open,
+                    palette,
+                )
+                .mt_0()
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
             );
             if open {
                 body = body.child(self.decided_filter(palette, cx));
@@ -3002,7 +3010,7 @@ impl Footplate {
                 if groups.iter().all(|group| group.rows.is_empty()) {
                     body = body.child(
                         div()
-                            .px_3()
+                            .px(px(HEAD_INSET))
                             .py_1()
                             .text_sm()
                             .text_color(palette.faint)
@@ -3019,7 +3027,7 @@ impl Footplate {
                                 let day = group.day.clone();
                                 move || format!("decided day {day}")
                             })
-                            .px_3()
+                            .px(px(HEAD_INSET))
                             .pt_1()
                             .text_size(rems(TYPE_META))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -3054,7 +3062,7 @@ impl Footplate {
         if model.is_operator() || model.pair_offered() {
             let open = !self.groups_folded.contains(YARD_GROUP);
             body = body.child(
-                group_head(YARD_GROUP, None, Some(open), palette)
+                group_head(YARD_GROUP, YARD_GROUP, None, Some(open), palette)
                     .id("group fold Yard")
                     .debug_selector(|| "group fold Yard".to_string())
                     .cursor_pointer()
@@ -3079,7 +3087,13 @@ impl Footplate {
         // The list's own width, as Crew's and Lines' are: the card stands
         // centred in the pane at a width of its own, so the pane needs no
         // room the column would take.
-        self.column(body, palette, top, window, cx)
+        self.column(
+            super::ui::scrolls(body, &self.rows),
+            palette,
+            top,
+            window,
+            cx,
+        )
     }
 
     /// The history's last row while asks it finds are not drawn: it says
@@ -3095,8 +3109,8 @@ impl Footplate {
         div()
             .id("decided more")
             .debug_selector(|| "decided more".to_string())
-            .mx_1()
-            .px_2()
+            .mx_2()
+            .px_3()
             .py_1()
             .rounded_md()
             .cursor_pointer()
@@ -3127,7 +3141,7 @@ impl Footplate {
         div()
             .id("decided filter")
             .debug_selector(|| "decided filter".to_string())
-            .mx_1()
+            .mx_2()
             .mt_1()
             .child(kit_input(&self.filter))
     }
@@ -3140,8 +3154,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         div()
-            .mx_1()
-            .px_2()
+            .mx_2()
+            .px_3()
             .py_1()
             .flex()
             .flex_wrap()
@@ -3199,22 +3213,10 @@ impl Footplate {
                 }
             }
         };
-        div()
-            .id("row grants")
-            .debug_selector(|| "row grants".to_string())
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
+        row_shell("row grants".into(), selected, palette)
             .flex_col()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(selected, |el| el.bg(palette.open))
-            .when(!selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .items_stretch()
+            .gap_0()
             .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Grants, window, cx)))
             .child(
                 div()
@@ -3260,22 +3262,10 @@ impl Footplate {
                 n => format!("{n} teammates"),
             },
         };
-        div()
-            .id("row teammates")
-            .debug_selector(|| "row teammates".to_string())
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
+        row_shell("row teammates".into(), selected, palette)
             .flex_col()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(selected, |el| el.bg(palette.open))
-            .when(!selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .items_stretch()
+            .gap_0()
             .on_click(
                 cx.listener(|this, _, window, cx| this.select(Selected::Teammates, window, cx)),
             )
@@ -3320,22 +3310,10 @@ impl Footplate {
             (false, Some(pairing)) => format!("open for {}", model::plain(&pairing.device)),
             (false, None) => "no pairing open".to_string(),
         };
-        div()
-            .id("row pairing")
-            .debug_selector(|| "row pairing".to_string())
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
+        row_shell("row pairing".into(), selected, palette)
             .flex_col()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(selected, |el| el.bg(palette.open))
-            .when(!selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .items_stretch()
+            .gap_0()
             .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
             .child(
                 div()
@@ -7615,10 +7593,10 @@ fn decided_lines(
     };
     let (icon_key, head_key, outcome_key) = (key.clone(), key.clone(), key);
     div()
-        .mx_1()
-        .px_2()
+        .mx_2()
+        .px_3()
         .py_1p5()
-        .rounded_md()
+        .rounded(px(RADIUS_CONTROL))
         .flex()
         .items_start()
         .cursor_pointer()

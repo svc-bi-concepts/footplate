@@ -89,10 +89,13 @@ pub(crate) fn ledger_fits(pane: f32, rem: f32) -> bool {
 pub(crate) const ROW_LAMP: f32 = 8.;
 pub(crate) const ROW_LAMP_GAP: f32 = 8.;
 
+/// The room between a list column's edge and its rows' ground, in pixels.
+pub(crate) const LIST_INSET: f32 = 8.;
+
 /// Left indent of a sub-row nested under a `row_shell` entry in a list
 /// column, in pixels: Routing's stages under "Routing" and Decide's depots
 /// under "Waiting".
-pub(crate) const SUB_ROW_INDENT: f32 = 22.;
+pub(crate) const SUB_ROW_INDENT: f32 = 28.;
 
 /// Vertical offset of a [`ROW_LAMP`] beside a top-aligned [`TYPE_LABEL`]
 /// line, in pixels, so the dot sits centred against the first line of text.
@@ -660,17 +663,13 @@ pub(crate) const PANE_SIDE: f32 = 24.;
 pub(crate) const FORM_WIDTH: f32 = 560.;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const TABLE_MAX: f32 = 1040.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const ALONE_WIDTH: f32 = 440.;
 
 /// The least heights of a row, in pixels; a larger text makes it taller. One
 /// line of words, two, a setting with its control, and the quiet line under
 /// a column's head that says how the yard is.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const ROW_ONE: f32 = 32.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const ROW_TWO: f32 = 48.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const SETTING_ROW: f32 = 44.;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const STATUS_ROW: f32 = 28.;
@@ -841,8 +840,6 @@ mod tests {
         // The radii nest: a control 4 in from a card's edge has its own.
         assert_eq!(RADIUS_CARD - 4., RADIUS_CONTROL);
         const { assert!(RADIUS_FLOAT > RADIUS_CARD) }
-        // The head's height stands in the Yard view's own file as well.
-        assert_eq!(PANE_HEAD, providers::PANE_HEAD);
     }
 
     #[test]

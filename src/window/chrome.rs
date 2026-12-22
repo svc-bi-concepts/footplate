@@ -31,7 +31,7 @@ use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
 use crate::fetch::Seen;
 use crate::model::{
-    self, Dot, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
+    self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
     Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
@@ -39,7 +39,7 @@ use crate::select::{self, Tooltip};
 use crate::session::{self, Update};
 use crate::settings::{self, Notify, Section, Settings};
 use crate::setup;
-use crate::theme::{Look, Palette, TYPE_LABEL, TYPE_META, crew_dot, yard_color, yard_ink};
+use crate::theme::{Look, Palette, TYPE_LABEL, TYPE_META, crew_dot, veiled, yard_color, yard_ink};
 use crate::titlebar::Gesture;
 use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
@@ -51,9 +51,9 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_LABEL_LINE,
-    RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
-    pane_width,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, LIST_INSET, MAIL_NEAR_TOP, RADIUS_CONTROL, RAIL,
+    RAIL_LABEL, RAIL_LABEL_LINE, RAIL_TILE, ROW_LAMP, ROW_ONE, ROW_TWO, VOICE_LABEL,
+    build_column_fits, build_pane, grown, list_cap, pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
@@ -68,7 +68,7 @@ use super::ui::{
     track_glyph,
 };
 use super::views::View;
-use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
+use super::words::{crew_shape, footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
@@ -117,33 +117,40 @@ fn voice_label(text: &'static str) -> Div {
     div().w(rems(VOICE_LABEL)).flex_none().child(text)
 }
 
+/// The room over and under a list row's words, in pixels: with one line of
+/// a label the row is [`ROW_ONE`] high.
+const ROW_PAD: f32 = 7.;
+
 /// The shell of one row of the list column: its width and padding, the open
-/// row's fill, a hairline where the pointer is on a row that is not open (hover
-/// drawn apart from selection, so exactly one row ever reads open), and the
-/// pointer's cursor. `id` is its element id and its debug selector. What the
+/// row's fill, and a fainter one where the pointer is or presses (hover drawn
+/// apart from selection, so exactly one row ever reads open). It stands
+/// [`ROW_ONE`] high at the least; a caller of two lines says [`ROW_TWO`].
+/// `id` is its element id and its debug selector. What the
 /// row says and what a press does are the caller's: the crew's and the yard's
 /// rows through [`Footplate::row`], the Agents view's entries by theirs.
 pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<Div> {
     div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
-        .mx_1()
+        .mx(px(LIST_INSET))
         // A gap above and below, so that a chosen row's fill and a hovered
-        // row's edge stand apart from the rows beside them.
-        .my_0p5()
-        .px_2()
-        .py_1p5()
-        .rounded_md()
+        // row's stand apart from the rows beside them.
+        .my(px(1.))
+        .min_h(px(ROW_ONE))
+        .px_3()
+        .py(px(ROW_PAD))
+        .rounded(px(RADIUS_CONTROL))
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
-        .cursor_pointer()
-        .border_1()
-        .border_color(rgba(0x00000000))
         .when(chosen, |el| el.bg(palette.open))
-        .when(!chosen, |el| {
-            el.hover(|style| style.border_color(palette.line))
+        .hover(move |style| style.bg(palette.under_pointer(chosen)))
+        .active(move |style| {
+            style.bg(match chosen {
+                true => veiled(palette.pressed, palette.open),
+                false => palette.pressed,
+            })
         })
 }
 
@@ -8299,7 +8306,7 @@ impl Footplate {
                 // again; folded, the open row still stands under it.
                 let folded = self.groups_folded.contains(title);
                 body = body.child(
-                    group_head(title, Some(rows.len()), Some(!folded), palette)
+                    group_head(title, title, Some(rows.len()), Some(!folded), palette)
                         .id(SharedString::from(format!("group fold {title}")))
                         .debug_selector(move || format!("group fold {title}"))
                         .cursor_pointer()
@@ -8344,7 +8351,7 @@ impl Footplate {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(body)
+            .child(super::ui::scrolls(body, &self.rows))
             .child(foot);
         self.column(body, palette, top, window, cx)
     }
@@ -8469,28 +8476,23 @@ impl Footplate {
             Some((who, peer)) => (who.to_string(), Some(format!("@{peer}"))),
             None => (name.clone(), None),
         };
-        // The lamp: a crew member's state, filled where its session runs
-        // and a hollow ring where none does, in the room every row keeps
-        // for one, so that all the names stand in one line.
+        // The lamp: a crew member's state, a dot where it works or waits, a
+        // ring where it rests and a triangle where it failed, in the room
+        // every row keeps for one, so that all the names stand in one line.
         let dot = row.dot.map(|state| {
-            let dot = div()
+            super::ui::status_mark(crew_shape(state), crew_dot(state, palette), palette)
                 .debug_selector(|| format!("row dot {}", name))
-                .size(px(ROW_LAMP))
-                .rounded_full()
-                .flex_none();
-            match state {
-                Dot::Stopped => dot.border_1().border_color(crew_dot(state, palette)),
-                _ => dot.bg(crew_dot(state, palette)),
-            }
         });
         let lamp = div()
             .flex_none()
-            .w(px(ROW_LAMP + ROW_LAMP_GAP))
+            // The row's own gap stands after it, which is a lamp's.
+            .w(px(ROW_LAMP))
             .h(select::line_of(TYPE_LABEL))
             .flex()
             .items_center()
             .children(dot);
         row_shell(id, row.selected, palette)
+            .min_h(px(ROW_TWO))
             .items_start()
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .child(lamp)

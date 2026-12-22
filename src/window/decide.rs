@@ -18,7 +18,9 @@ use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::keys::{APPROVE_KEY, MAC, Row, row, spell};
-use super::metrics::{PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::metrics::{
+    HEAD_INSET, LIST_INSET, PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, SUB_ROW_INDENT,
+};
 use super::providers::pill;
 use super::ui::{fold_chevron, key_tip, key_tipped, keys_hint};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
@@ -235,7 +237,7 @@ fn decide_head(
     div()
         .id(id)
         .debug_selector(move || id.to_string())
-        .px_3()
+        .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
         .cursor_pointer()
@@ -243,7 +245,7 @@ fn decide_head(
         .items_center()
         .gap_2()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .hover(|style| style.text_color(palette.text))
         .child(title)
@@ -524,7 +526,7 @@ impl Footplate {
                 div()
                     .id("decide parked more")
                     .debug_selector(|| "decide parked more".to_string())
-                    .pl(px(SUB_ROW_INDENT))
+                    .pl(px(LIST_INSET + SUB_ROW_INDENT))
                     .pt_1()
                     .cursor_pointer()
                     .text_size(rems(TYPE_META))
@@ -961,7 +963,6 @@ impl Footplate {
         let head_key = key.clone();
         row_shell(format!("decide row {key}"), chosen, palette)
             .items_start()
-            .pl(px(SUB_ROW_INDENT - ROW_LAMP - ROW_LAMP_GAP))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.decide_section = DecideSection::Waiting;
                 this.open_decide(open.clone(), cx);
@@ -969,7 +970,7 @@ impl Footplate {
             .child(
                 div()
                     .flex_none()
-                    .w(px(ROW_LAMP + ROW_LAMP_GAP))
+                    .w(px(ROW_LAMP))
                     .h(select::line_of(TYPE_LABEL))
                     .flex()
                     .items_center()

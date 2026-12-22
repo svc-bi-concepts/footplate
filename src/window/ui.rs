@@ -4,9 +4,9 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, BoxShadow, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*,
-    px, rems,
+    AnyElement, AnyView, AnyWindowHandle, App, BoxShadow, ClickEvent, ClipboardItem, Context,
+    DismissEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Length, Pixels, Rgba,
+    ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
@@ -14,14 +14,25 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
+    scroll::ScrollableElement as _,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    switch::Switch,
+    tab::{Tab, TabBar},
 };
 
 use super::Footplate;
-use super::metrics::{CONTROL_H, CONTROL_ROW_H, RADIUS_CARD, RADIUS_FLOAT};
+#[cfg(debug_assertions)]
+use super::metrics::FORM_WIDTH;
+use super::metrics::{
+    ALONE_WIDTH, CONTROL_H, CONTROL_ROW_H, PANE_HEAD, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
+    RADIUS_FLOAT, ROW_LAMP, ROW_TWO, SETTING_ROW,
+};
 use crate::model::Outcome;
 use crate::select::Tooltip;
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
+use crate::theme::{
+    LINE_META, LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION,
+    TYPE_TITLE,
+};
 
 /// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
@@ -376,6 +387,9 @@ pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
     Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))
+        // The kit's underline shows under the pointer alone: at rest the
+        // colour says it is a link.
+        .text_decoration_0()
         .child(div().debug_selector(move || id).child(label))
 }
 
@@ -677,6 +691,591 @@ pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
         BoxShadow::new(px(0.), px(drop), palette.shadow.into()).blur_radius(px(blur)),
         BoxShadow::new(px(0.), px(0.), palette.ring.into()).spread_radius(px(1.)),
     ])
+}
+
+/// The head of a pane: one row [`PANE_HEAD`] high over a hairline, the
+/// title at its leading edge and at most two groups of controls at its
+/// trailing one. Built by [`pane_head`] and the calls that follow it.
+///
+/// What gives way where the pane is narrow: the quiet words first, then the
+/// title, which ends in an ellipsis. What trails never shrinks, wraps or
+/// leaves the pane.
+#[derive(IntoElement)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct PaneHead {
+    code: SharedString,
+    title: SharedString,
+    quiet: Option<SharedString>,
+    leads: Vec<AnyElement>,
+    back: Option<Button>,
+    trails: Vec<AnyElement>,
+    second: Option<AnyElement>,
+    palette: Palette,
+}
+
+/// A pane's head titled `title`. `code` names it for a test, and stays where
+/// the title's words change: `{code} head`, `{code} title`, `{code} back`.
+/// An empty title is none, for a head whose `lead` stands in its place.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Palette) -> PaneHead {
+    PaneHead {
+        code: code.to_string().into(),
+        title: title.into(),
+        quiet: None,
+        leads: Vec::new(),
+        back: None,
+        trails: Vec::new(),
+        second: None,
+        palette,
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl PaneHead {
+    /// Words beside the title that are the first to go.
+    pub(crate) fn quiet(mut self, words: impl Into<SharedString>) -> Self {
+        self.quiet = Some(words.into());
+        self
+    }
+
+    /// What stands before the title and its way back, or in the title's
+    /// place where the head has none: crumbs, a picker, the yard's button.
+    pub(crate) fn lead(mut self, el: impl IntoElement) -> Self {
+        self.leads.push(el.into_any_element());
+        self
+    }
+
+    /// The way back to `parent`, before the title.
+    pub(crate) fn back(
+        mut self,
+        parent: &str,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let id = format!("{} back", self.code);
+        let tip = tip_of(format!("Back to {parent}"), Some("Esc".into()));
+        self.back =
+            Some(button_symbol(SharedString::from(id), IconName::ChevronLeft, tip).on_click(on));
+        self
+    }
+
+    /// A group of controls at the trailing end, in the order of the calls:
+    /// two at the most.
+    pub(crate) fn trail(mut self, el: impl IntoElement) -> Self {
+        debug_assert!(self.trails.len() < 2, "a third group in a pane's head");
+        self.trails.push(el.into_any_element());
+        self
+    }
+
+    /// A second row, for what one row was never meant to hold.
+    pub(crate) fn second(mut self, el: impl IntoElement) -> Self {
+        self.second = Some(el.into_any_element());
+        self
+    }
+}
+
+/// How much sooner than the title the quiet words of a pane's head give
+/// way: they are gone before the title loses a letter.
+const QUIET_SHRINK: f32 = 10_000.;
+
+/// The height of a pane head's second row, in pixels.
+const PANE_HEAD_SECOND: f32 = 36.;
+
+impl RenderOnce for PaneHead {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let palette = self.palette;
+        let (head, title) = (
+            format!("{} head", self.code),
+            format!("{} title", self.code),
+        );
+        let titled = !self.title.is_empty();
+        let row = div()
+            .w_full()
+            .min_h(px(PANE_HEAD))
+            .px(px(PANE_SIDE))
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .overflow_hidden()
+                    // Beside a title a lead is a control, at its own size;
+                    // in the title's place it is what ends in an ellipsis.
+                    .children(self.leads.into_iter().map(|lead| {
+                        div()
+                            .min_w_0()
+                            .when(titled, |el| el.flex_none())
+                            .child(lead)
+                    }))
+                    // Set back by its own padding, so that the chevron and
+                    // not its square stands at the pane's edge.
+                    .children(
+                        self.back
+                            .map(|back| div().flex_none().ml(px(-6.)).child(back)),
+                    )
+                    .when(titled, |el| {
+                        el.child(
+                            div()
+                                .debug_selector(move || title)
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(TYPE_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.title),
+                        )
+                    })
+                    .children(self.quiet.map(|words| {
+                        div()
+                            .min_w_0()
+                            .flex_shrink(QUIET_SHRINK)
+                            .truncate()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(words)
+                    })),
+            )
+            .children(
+                self.trails
+                    .into_iter()
+                    .map(|el| div().flex_none().flex().items_center().gap_1().child(el)),
+            );
+        div()
+            .debug_selector(move || head)
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(row)
+            .children(self.second.map(|el| {
+                div()
+                    .w_full()
+                    .min_h(px(PANE_HEAD_SECOND))
+                    .px(px(PANE_SIDE))
+                    .pb_2()
+                    .flex()
+                    .items_center()
+                    .child(el)
+            }))
+    }
+}
+
+/// The head of a group of rows in a pane or a column: small, semibold and
+/// quiet, with room over it. `code` names it for a test (`section {code}`),
+/// whatever its words become.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn section_label(code: &str, title: &str, palette: Palette) -> Div {
+    let selector = format!("section {code}");
+    div()
+        .flex_none()
+        .pt_4()
+        .pb(px(6.))
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .child(title.to_string()),
+        )
+}
+
+/// The rows that belong together, in one container of the pane: a raised
+/// ground in a hairline, which clips them. `id` is its selector.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn group(id: &str, palette: Palette) -> Div {
+    let selector = id.to_string();
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(palette.raised)
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(RADIUS_CARD))
+        .overflow_hidden()
+}
+
+/// One row of a [`group`], its id its selector: a line over it that starts
+/// where its words do, unless it is the first.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn group_row(
+    id: impl Into<SharedString>,
+    first: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
+    let line = format!("{selector} line");
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .relative()
+        .w_full()
+        .min_h(px(ROW_TWO))
+        .px(px(GROUP_SIDE))
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .when(!first, |el| {
+            el.child(
+                div()
+                    .debug_selector(move || line)
+                    .absolute()
+                    .top_0()
+                    .left(px(GROUP_SIDE))
+                    .right_0()
+                    .h(px(1.))
+                    .bg(palette.line),
+            )
+        })
+}
+
+/// The room at both sides of a group's row, in pixels.
+const GROUP_SIDE: f32 = 16.;
+
+/// The heads of a group's columns, said once over its first row: each cell's
+/// words and the width its column has in the rows.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn group_heads(cells: Vec<(SharedString, Length)>, palette: Palette) -> Div {
+    div()
+        .w_full()
+        .px(px(GROUP_SIDE))
+        .pt_2()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(
+            cells
+                .into_iter()
+                .map(|(words, width)| div().w(width).min_w_0().truncate().child(words)),
+        )
+}
+
+/// One setting in a [`group`]: its label with its help line under it, two
+/// lines at the most, and its control at the trailing end. What is said in
+/// consent or of a consequence is no help line: it is a [`setting_note`],
+/// which is never cut. `id` is the row's selector.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn setting_row(
+    id: &str,
+    label: &str,
+    help: Option<&str>,
+    control: impl IntoElement,
+    first: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    group_row(id.to_string(), first, palette)
+        .min_h(px(SETTING_ROW))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .text_size(rems(TYPE_LABEL))
+                .child(label.to_string())
+                .children(help.map(|help| {
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(help.to_string())
+                })),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// Words of consent, cost or consequence under a setting: small and quiet,
+/// and always whole.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
+    let selector = id.to_string();
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .text_size(rems(TYPE_META))
+        .line_height(rems(TYPE_META * LINE_META))
+        .text_color(palette.faint)
+        .child(words.into())
+}
+
+/// What a pane says that has nothing to show: one glyph (32 pixels, in
+/// `faint`, the caller's), a title, a sentence and at most one button, in the
+/// middle of its parent. `id` is its selector.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn empty_state(
+    id: &str,
+    glyph: AnyElement,
+    title: &str,
+    sentence: &str,
+    button: Option<Button>,
+    palette: Palette,
+) -> Div {
+    let selector = id.to_string();
+    div()
+        .size_full()
+        .p(px(PANE_SIDE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .w_full()
+                .max_w(rems(ALONE_WIDTH / 16.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .text_center()
+                .child(glyph)
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(rems(TYPE_QUESTION))
+                        .line_height(rems(TYPE_QUESTION * LINE_QUESTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(sentence.to_string()),
+                )
+                .children(button.map(|button| div().pt_2().child(button))),
+        )
+}
+
+/// A choice of a few that stand side by side, one of them chosen: the kit's
+/// segmented tabs. Each segment is its selector, its label and what it says
+/// under the pointer where it says anything.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn segmented(
+    id: &str,
+    segments: &[(&str, &str, Option<Tip>)],
+    chosen: usize,
+    on: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let mut bar = TabBar::new(SharedString::from(id.to_string()))
+        .segmented()
+        .small()
+        .flex_none()
+        .selected_index(chosen)
+        .on_click(on);
+    for (code, label, tip) in segments {
+        let selector = code.to_string();
+        let mut tab = Tab::new()
+            .label(label.to_string())
+            .text_size(rems(TYPE_LABEL))
+            .debug_selector(move || selector);
+        if let Some(tip) = tip {
+            key_tip_kept(code, &tip_said(tip));
+            tab = tab.tooltip(tip.clone().build());
+        }
+        bar = bar.child(tab);
+    }
+    bar
+}
+
+/// A choice of on and off, which acts at once: the kit's small switch. A
+/// press is on `{name} switch`, whose state is `{name} switch on` or `off`.
+/// (`agents::switch_control` is the same switch under the selectors its
+/// callers gave it.)
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn switch(
+    name: &str,
+    on: bool,
+    tip: Option<Tip>,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let id = format!("{name} switch");
+    let state = format!("{id} {}", if on { "on" } else { "off" });
+    let selector = id.clone();
+    let control = Switch::new(SharedString::from(id.clone()))
+        .checked(on)
+        .small()
+        .tab_stop(false)
+        .accessibility_label(name.to_string())
+        .on_click(on_click);
+    let outer = div()
+        .id(SharedString::from(format!("{id} place")))
+        .debug_selector(move || selector)
+        .flex_none()
+        .child(div().debug_selector(move || state).child(control));
+    match tip {
+        Some(tip) => tipped_row(outer, &id, tip),
+        None => outer,
+    }
+}
+
+/// Text in the code face at the size its parent set, which only a window
+/// knows the name of.
+#[derive(IntoElement)]
+struct Coded(SharedString);
+
+impl RenderOnce for Coded {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .w_full()
+            .when_some(crate::select::mono(cx), |el, face| el.font_family(face))
+            .child(self.0)
+    }
+}
+
+/// Code, a command or a path, on its own ground: it wraps and is never cut.
+/// With `copy`, a button at its top trailing corner puts the whole text on
+/// the clipboard (`{id} copy`). `id` is its selector.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn code_block(
+    id: &str,
+    text: impl Into<SharedString>,
+    copy: bool,
+    palette: Palette,
+) -> Div {
+    let text = text.into();
+    let (selector, copy_id) = (id.to_string(), format!("{id} copy"));
+    div()
+        .debug_selector(move || selector)
+        .w_full()
+        .p_3()
+        .flex()
+        .items_start()
+        .gap_2()
+        .bg(palette.code)
+        .rounded(px(RADIUS_CONTROL))
+        .text_size(rems(TYPE_CODE))
+        .child(div().flex_1().min_w_0().child(Coded(text.clone())))
+        .when(copy, |el| {
+            let button = button_symbol(
+                SharedString::from(copy_id),
+                IconName::Copy,
+                tip_of("Copy", None),
+            )
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()))
+            });
+            // Its square stands in the block's own padding, so that a line
+            // of text and not the button sets the block's height.
+            el.child(
+                div()
+                    .flex_none()
+                    .my(px(-4.))
+                    .mr(px(-4.))
+                    .child(in_row(button)),
+            )
+        })
+}
+
+/// The ring round what the keys reached: 3 pixels of the accent at half
+/// strength, outside the edge, and none for what the pointer pressed.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn focus_ring<E: Styled + InteractiveElement>(el: E, palette: Palette) -> E {
+    let ring = Rgba {
+        a: 0.5,
+        ..palette.accent
+    };
+    el.focus_visible(move |style| {
+        style.shadow(vec![
+            BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(3.)),
+        ])
+    })
+}
+
+/// `child` at most `width` wide, a number of pixels at the usual text size
+/// that grows with the text, and as wide as its parent under it: in the
+/// middle, or at the leading edge.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn measure(width: f32, centred: bool, child: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .max_w(rems(width / 16.))
+        .when(centred, |el| el.mx_auto())
+        .child(child)
+}
+
+/// `body`, which scrolls by `handle`, with the kit's scrollbar over its
+/// trailing edge: it takes no room, and shows as the system shows its own.
+/// The body is the one that takes the room its parent leaves.
+pub(crate) fn scrolls(body: impl IntoElement, handle: &ScrollHandle) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(body)
+        .vertical_scrollbar(handle)
+}
+
+/// The shape a status is drawn in, beside its colour, so that neither is
+/// read alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkShape {
+    /// It runs, or it waits on the person.
+    Dot,
+    /// It rests: off, paused, next, idle.
+    Ring,
+    /// It went wrong.
+    Triangle,
+}
+
+/// A status in the room of a row's lamp ([`ROW_LAMP`]): a dot, a ring or a
+/// triangle. A ring is always in `disabled`, the quietest colour that is
+/// seen on every ground; `color` is the others'.
+pub(crate) fn status_mark(shape: MarkShape, color: Rgba, palette: Palette) -> Div {
+    let mark = div().flex_none().size(px(ROW_LAMP));
+    match shape {
+        MarkShape::Dot => mark.rounded_full().bg(color),
+        MarkShape::Ring => mark.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        bounds.size.width / 2.,
+                        gpui::transparent_black(),
+                        px(1.5),
+                        palette.disabled,
+                        gpui::BorderStyle::Solid,
+                    ));
+                },
+            )
+            .size_full(),
+        ),
+        MarkShape::Triangle => mark.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    // Half a pixel wider than its room at each side, since a
+                    // triangle of a dot's width looks smaller than the dot.
+                    let mut path = gpui::PathBuilder::fill();
+                    path.move_to(gpui::point(bounds.center().x, bounds.top()));
+                    path.line_to(gpui::point(bounds.right() + px(0.5), bounds.bottom()));
+                    path.line_to(gpui::point(bounds.left() - px(0.5), bounds.bottom()));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                },
+            )
+            .size_full(),
+        ),
+    }
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:
@@ -1030,7 +1629,9 @@ impl SelectDelegate for ChoiceList {
 /// 14-rem list height so a long list fits under its field inside the
 /// window instead of covering its own field.
 pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
-    Select::new(&picker.state).menu_max_h(rems(14.))
+    Select::new(&picker.state)
+        .menu_max_h(rems(14.))
+        .icon(IconName::ChevronsUpDown)
 }
 
 /// The kit's one-line Input element over an [`InputState`].
@@ -1412,6 +2013,7 @@ pub(crate) fn gallery(palette: Palette) -> impl IntoElement {
                 .gap_5()
                 .child(buttons(false))
                 .child(buttons(true))
+                .child(pieces_of_a_pane(palette))
                 .child(
                     row()
                         .gap_8()
@@ -1419,6 +2021,98 @@ pub(crate) fn gallery(palette: Palette) -> impl IntoElement {
                         .child(float(Level::Sheet, "sheet")),
                 ),
         )
+}
+
+/// The gallery's heads, groups and what stands in them.
+#[cfg(debug_assertions)]
+fn pieces_of_a_pane(palette: Palette) -> Div {
+    let mark = |shape, color| status_mark(shape, color, palette);
+    let marks = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(mark(MarkShape::Dot, palette.ok))
+        .child(mark(MarkShape::Dot, palette.accent))
+        .child(mark(MarkShape::Ring, palette.ok))
+        .child(mark(MarkShape::Triangle, palette.warn))
+        .child(kit_link("piece link".into(), "A link"));
+    let name = |words: &'static str| div().w(px(140.)).text_size(rems(TYPE_LABEL)).child(words);
+    let heads: Vec<(SharedString, Length)> = vec![
+        ("Group".into(), px(140.).into()),
+        ("Runs".into(), px(140.).into()),
+    ];
+    let views: [(&str, &str, Option<Tip>); 3] = [
+        ("piece list", "List", Some(tip_of("List", None))),
+        ("piece board", "Board", None),
+        ("piece build", "Build", None),
+    ];
+    let head = pane_head("piece", "Agent Groups", palette)
+        .back("Decide", |_, _, _| {})
+        .quiet("4 groups, 2 at work, and words that are the first to go")
+        .trail(segmented("piece views", &views, 1, |_, _, _| {}))
+        .trail(button_bezel("piece new", "New Group\u{2026}"));
+    let settings = group("piece settings", palette)
+        .child(setting_row(
+            "piece setting one",
+            "Reduce Motion",
+            Some("What opens stands at once."),
+            switch("piece one", true, Some(tip_words("On")), |_, _, _| {}),
+            true,
+            palette,
+        ))
+        .child(setting_row(
+            "piece setting two",
+            "Start at Login",
+            None,
+            switch("piece two", false, None, |_, _, _| {}),
+            false,
+            palette,
+        ));
+    let table = group("piece table", palette)
+        .child(group_heads(heads, palette))
+        .child(
+            group_row("piece row one", true, palette)
+                .child(name("builders"))
+                .child(marks),
+        )
+        .child(group_row("piece row two", false, palette).child(name("reviewers")));
+    let glyph = Icon::new(IconName::Inbox)
+        .size(px(32.))
+        .text_color(palette.faint)
+        .into_any_element();
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().mx(px(-PANE_SIDE)).child(head))
+        .child(measure(
+            FORM_WIDTH,
+            false,
+            div()
+                .child(section_label("piece", "General", palette))
+                .child(settings)
+                .child(div().pt_2().child(setting_note(
+                    "piece note",
+                    "What this sends stands here whole, however long it is, since it is what the person agrees to.",
+                    palette,
+                )))
+                .child(section_label("piece table", "Agents", palette))
+                .child(table),
+        ))
+        .child(code_block(
+            "piece code",
+            "yardr serve --home /Users/jo/.yardr --at 127.0.0.1:4780",
+            true,
+            palette,
+        ))
+        .child(div().h(px(220.)).child(empty_state(
+            "piece empty",
+            glyph,
+            "Nothing Waits for You",
+            "What a crew asks of you comes here.",
+            Some(button_bezel("piece empty button", "Show Answered")),
+            palette,
+        )))
 }
 
 #[cfg(test)]

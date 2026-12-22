@@ -164,9 +164,7 @@ pub const TYPE_READ: f32 = crate::select::ROOT_TEXT_REM;
 /// 22, tighter, since it is large and seldom more than two lines, and a
 /// second line's 16 at 11, looser, since it is small.
 // No view sets them yet; the first that does drops the allowance.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const LINE_QUESTION: f32 = 28. / 22.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const LINE_META: f32 = 16. / 11.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

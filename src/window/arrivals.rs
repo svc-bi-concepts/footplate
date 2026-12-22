@@ -15,12 +15,13 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::section_head;
+use super::chrome::row_shell;
 use super::metrics::{
     BACKLOG_TITLES, BOARD_BEAD, BOARD_EXPECTED, BOARD_LINE, BOARD_PLATFORM, BOARD_REMARK, FLOW_ID,
     LINE_COLUMN, LINE_HEAD, QUIET_NAME, ROW_MARK, TRACK_STATION, flow_strip_overflows, grown,
     panel_head_chip_fits,
 };
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::metrics::{HEAD_INSET, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
 use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
@@ -235,7 +236,12 @@ impl Footplate {
             .collect();
         if !active.is_empty() || !model.unassigned().is_empty() {
             let rows = active.len() + usize::from(!model.unassigned().is_empty());
-            body = body.child(section_head("Depots", with_beads_words(rows), palette));
+            body = body.child(section_head(
+                "Depots",
+                "Depots",
+                with_beads_words(rows),
+                palette,
+            ));
         }
         // Each depot one row; the open one with its flows under it.
         for depot in active {
@@ -252,7 +258,7 @@ impl Footplate {
                 div()
                     .id("quiet")
                     .debug_selector(|| "quiet".to_string())
-                    .px_3()
+                    .px(px(HEAD_INSET))
                     .pt_3()
                     .pb_1()
                     .cursor_pointer()
@@ -283,11 +289,17 @@ impl Footplate {
                 }
             }
         }
-        self.column(body, palette, top, window, cx)
+        self.column(
+            super::ui::scrolls(body, &self.rows),
+            palette,
+            top,
+            window,
+            cx,
+        )
     }
 
     /// One tree row's shell: the list row's shape — the open row filled,
-    /// a row under the pointer told by its hairline — opening `to`.
+    /// a row under the pointer told by a fainter fill — opening `to`.
     fn tree_row(
         &self,
         id: String,
@@ -296,23 +308,9 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .mx_1()
-            .my_0p5()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
+        row_shell(id, open, palette)
             .items_start()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(open, |el| el.bg(palette.open))
-            .when(!open, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .gap_0()
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
     }
 
@@ -3493,8 +3491,8 @@ impl Footplate {
                 let bead = bead.clone();
                 move || format!("no line bead {bead}")
             })
-            .mx_1()
-            .px_2()
+            .mx_2()
+            .px_3()
             .py_1p5()
             .rounded_md()
             .flex()

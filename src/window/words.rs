@@ -3,14 +3,15 @@
 
 use std::collections::HashSet;
 
-use gpui::{Div, Rgba, div, prelude::*, rems};
+use gpui::{Div, Rgba, prelude::*};
 
 use super::panel::waits_head;
+use super::ui;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
 use crate::model::{
-    self, ArrivalDetail, Route, Selected, WorkingGroup, WorkingSplit, backlog_count, held_by_you,
-    is_held, waits_on_you,
+    self, ArrivalDetail, Dot, Route, Selected, WorkingGroup, WorkingSplit, backlog_count,
+    held_by_you, is_held, waits_on_you,
 };
 use crate::theme::Palette;
 
@@ -561,21 +562,36 @@ pub(crate) fn lamp_color(lamp: &str, palette: Palette) -> Option<Rgba> {
     }
 }
 
-/// A lamp as a dot: red for fault, rust for `you`, quiet strong for
-/// `turn`, the running green for moving, and no dot where none burns.
+/// The shape a lamp of [`lamp_color`] is drawn in: what moves or waits on
+/// the reader is a dot, what waits on another person a ring, a fault a
+/// triangle.
+pub(crate) fn lamp_shape(lamp: &str) -> ui::MarkShape {
+    match lamp {
+        "fault" => ui::MarkShape::Triangle,
+        "turn" => ui::MarkShape::Ring,
+        _ => ui::MarkShape::Dot,
+    }
+}
+
+/// The shape of a crew member's state, whose colour is `theme::crew_dot`'s:
+/// a dot for one at work or waiting on the person, a ring for one that rests
+/// or has no session, a triangle for one that failed.
+pub(crate) fn crew_shape(dot: Dot) -> ui::MarkShape {
+    match dot {
+        Dot::Working | Dot::Blocked => ui::MarkShape::Dot,
+        Dot::Idle | Dot::Stopped => ui::MarkShape::Ring,
+        Dot::Failed => ui::MarkShape::Triangle,
+    }
+}
+
+/// A lamp as a mark: a red triangle for fault, a rust dot for `you`, a quiet
+/// ring for `turn`, a green dot for moving, and none where none burns.
 /// A stage's is drawn from [`stage_lamp`] or [`stage_state`], so an
 /// empty stage stands unlit; the panel's worked headcode wears the
 /// same dot.
 pub(crate) fn lamp_dot(lamp: &str, selector: String, palette: Palette) -> Option<Div> {
     let color = lamp_color(lamp, palette)?;
-    Some(
-        div()
-            .debug_selector(move || selector.clone())
-            .size(rems(0.5))
-            .rounded_full()
-            .bg(color)
-            .flex_none(),
-    )
+    Some(ui::status_mark(lamp_shape(lamp), color, palette).debug_selector(move || selector.clone()))
 }
 
 /// A plain chip's headcode colour on the panel, for the person `me`
@@ -671,5 +687,24 @@ pub(crate) fn count_words(n: usize, one: &str, more: &str) -> Option<String> {
         0 => None,
         1 => Some(format!("1 {one}")),
         n => Some(format!("{n} {more}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lamp_has_a_shape() {
+        use ui::MarkShape::{Dot as Filled, Ring, Triangle};
+        assert_eq!(lamp_shape("moving"), Filled);
+        assert_eq!(lamp_shape("you"), Filled);
+        assert_eq!(lamp_shape("turn"), Ring);
+        assert_eq!(lamp_shape("fault"), Triangle);
+        assert_eq!(crew_shape(Dot::Working), Filled);
+        assert_eq!(crew_shape(Dot::Blocked), Filled);
+        assert_eq!(crew_shape(Dot::Idle), Ring);
+        assert_eq!(crew_shape(Dot::Stopped), Ring);
+        assert_eq!(crew_shape(Dot::Failed), Triangle);
     }
 }

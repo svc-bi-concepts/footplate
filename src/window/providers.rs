@@ -31,7 +31,8 @@ use super::agents::{
     kit_hang, menu_frame, menu_on_right_press, own_press, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
-use super::ui::{kit_link, text_measured};
+use super::ui::{kit_link, status_mark, text_measured};
+use super::words::{lamp_color, lamp_shape};
 use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
@@ -85,9 +86,6 @@ const WINDOW_GAP: f32 = 14.;
 /// and its switch with their gaps (the frame's 1fr at 1200, about 150).
 /// [`LEDGER_LEAST`](super::metrics::LEDGER_LEAST) adds it to the cells.
 pub(crate) const END_LEAST: f32 = 150. / 16.;
-
-/// The pane's head, in pixels: as high as the list column's head beside it.
-pub(crate) const PANE_HEAD: f32 = 44.;
 
 /// The gap between a row's lamp and its text, in pixels.
 pub(crate) const LAMP_GAP: f32 = 9.;
@@ -840,19 +838,26 @@ pub(crate) fn tint_edge(palette: Palette) -> Rgba {
     mix(palette.accent, 0.45, palette.raised)
 }
 
-/// A row's state lamp. The accent ring marks a next step or a warning.
+/// A row's state lamp, in the shapes and colours every lamp of the window
+/// has.
 pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
-    let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
+    let word = lamp_word(state);
+    let color = lamp_color(word, palette).unwrap_or(palette.disabled);
+    status_mark(lamp_shape(word), color, palette)
+}
+
+/// The lamp of `words::lamp_color` a row's state burns: what is off, paused
+/// or only next is at rest, and what it wants stands in words beside it.
+fn lamp_word(state: Lamp) -> &'static str {
     match state {
-        Lamp::Ok => dot.bg(palette.ok),
-        Lamp::Failed => dot.bg(palette.warn),
-        Lamp::Paused | Lamp::Off => dot.border_1().border_color(palette.disabled),
-        Lamp::Next => dot.border_1().border_color(palette.accent),
+        Lamp::Ok => "moving",
+        Lamp::Failed => "fault",
+        Lamp::Paused | Lamp::Off | Lamp::Next => "turn",
     }
 }
 
 /// What a row's lamp says. A step's lamp is green where the step is done,
-/// in the accent's outline where it is the row's next, and hollow otherwise.
+/// and a ring otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lamp {
     Ok,

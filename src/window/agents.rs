@@ -50,13 +50,12 @@ use super::Footplate;
 use super::chrome::row_shell;
 use super::keys::{MAC, Row, row, spell};
 use super::metrics::{
-    RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
-    ledger_fits,
+    PANE_HEAD, RADIUS_CARD, RADIUS_FLOAT, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP,
+    SUB_ROW_INDENT, ledger_fits,
 };
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
-    quiet, when,
+    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PageActs, Use, blocks, counted, crew,
+    kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available, quiet, when,
 };
 use super::ui::{Choice, Picker, input as kit_input, key_tip, promise_row, select as kit_select};
 use super::yard::{YardEntry, step};
@@ -2534,6 +2533,7 @@ impl Footplate {
                             )
                             .children(count(entry).map(|words| {
                                 meta_line(words, palette)
+                                    .truncate()
                                     .debug_selector(move || count_selector.clone())
                             })),
                     )
@@ -2599,7 +2599,7 @@ impl Footplate {
         div()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
-            .mx_1()
+            .mx_2()
             .mb(px(1.))
             .pl(px(SUB_ROW_INDENT))
             .pr_2p5()
@@ -4428,6 +4428,12 @@ impl Footplate {
                     return dialog;
                 };
                 let palette = Palette::now(window, cx);
+                // A dialog is a sheet: the kit has no slot for its ground,
+                // its edge or its corners.
+                let dialog = dialog
+                    .bg(palette.float)
+                    .border_color(palette.ring)
+                    .rounded(px(RADIUS_FLOAT));
                 let this = view.read(cx);
                 if let Some(about) = this.about.as_ref() {
                     this.about_dialog(dialog, about, weak.clone(), palette, window)
