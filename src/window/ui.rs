@@ -12,7 +12,7 @@ use gpui_kit::base::actions::SelectDown;
 #[cfg(debug_assertions)]
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    ActiveTheme, Icon, IconName, IndexPath, Sizable, Size,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
@@ -1122,28 +1122,66 @@ pub(crate) fn segmented(
     chosen: usize,
     on: impl Fn(&usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let mut bar = TabBar::new(SharedString::from(id.to_string()))
-        .segmented()
-        .small()
-        .flex_none()
-        .selected_index(chosen)
-        .on_click(on);
-    for (code, label, tip) in segments {
-        let selector = code.to_string();
-        let mut tab = Tab::new()
-            .label(label.to_string())
-            .text_size(rems(TYPE_LABEL))
-            .debug_selector(move || selector);
-        if let Some(tip) = tip {
-            key_tip_kept(code, &tip_said(tip));
-            tab = tab.tooltip(tip.clone().build());
-        }
-        bar = bar.child(tab);
+    Segmented {
+        id: id.to_string().into(),
+        segments: segments
+            .iter()
+            .map(|(code, label, tip)| (code.to_string(), label.to_string(), tip.clone()))
+            .collect(),
+        chosen,
+        on: Box::new(on),
     }
-    div()
-        .flex_none()
-        .capture_any_mouse_down(|_, window, _| window.prevent_default())
-        .child(bar)
+}
+
+/// What a press on a segment does, told which.
+type Chosen = Box<dyn Fn(&usize, &mut Window, &mut App)>;
+
+/// What [`segmented`] draws, which only a window knows the text's size of.
+#[derive(IntoElement)]
+struct Segmented {
+    id: SharedString,
+    segments: Vec<(String, String, Option<Tip>)>,
+    chosen: usize,
+    on: Chosen,
+}
+
+/// The kit's size of a segment at a rem of `rem` pixels: its tabs have fixed
+/// heights, 18 pixels for the words of a small one and 24 of the next, and cut
+/// what is taller, so the segment grows as its words do.
+fn segment_size(rem: f32) -> Size {
+    // The kit's line of a tab's words.
+    let line = TYPE_LABEL * rem * 1.25;
+    match line <= 18. {
+        true => Size::Small,
+        false => Size::Medium,
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut bar = TabBar::new(self.id)
+            .segmented()
+            .with_size(segment_size(window.rem_size().into()))
+            .flex_none()
+            .selected_index(self.chosen)
+            .on_click(self.on);
+        for (code, label, tip) in self.segments {
+            // The words are a child with a size of their own: a tab sets its
+            // label at the kit's, over what it is given.
+            let mut tab = Tab::new()
+                .aria_label(label.clone())
+                .child(div().text_size(rems(TYPE_LABEL)).child(label));
+            if let Some(tip) = tip {
+                key_tip_kept(&code, &tip_said(&tip));
+                tab = tab.tooltip(tip.build());
+            }
+            bar = bar.child(tab.debug_selector(move || code));
+        }
+        div()
+            .flex_none()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(bar)
+    }
 }
 
 /// A choice of on and off, which acts at once: the kit's small switch. A

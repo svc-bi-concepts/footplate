@@ -92,6 +92,13 @@ fn nothing_of_a_section_leaves_a_narrow_pane(cx: &mut TestAppContext) {
             "text usual",
         ],
     );
+    // Both of its controls go under their words together, from one edge:
+    // beside the three looks the largest text broke the row's own word.
+    let (look, text) = (
+        bounds_now(cx, "look auto").left(),
+        bounds_now(cx, "text smaller").left(),
+    );
+    assert!((look - text).abs() <= px(4.), "{look:?} and {text:?}");
     holds(
         cx,
         Section::Voice,
@@ -101,6 +108,7 @@ fn nothing_of_a_section_leaves_a_narrow_pane(cx: &mut TestAppContext) {
             "voice microphone",
             "voice idle 5",
             "voice idle 10",
+            "voice idle 30",
         ],
     );
     let (words, control) = (

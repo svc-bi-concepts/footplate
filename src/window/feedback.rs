@@ -295,6 +295,7 @@ impl Footplate {
                         .flex()
                         .flex_col()
                         .gap_4()
+                        .pt_2()
                         .text_size(rems(TYPE_BODY))
                         .child(feedback_field(
                             MESSAGE_WORDS,

@@ -317,6 +317,48 @@ fn a_switch_says_its_state_and_a_choice_its_segments(cx: &mut TestAppContext) {
     );
 }
 
+/// The segments grow with the text and hold a line of it whole at the largest
+/// a person can set, where the kit's small tab, a fixed height, cut its foot.
+#[gpui::test]
+fn a_choice_s_words_are_whole_at_every_text_size(cx: &mut TestAppContext) {
+    let cx = alone(cx, move |_, _, _| {
+        div()
+            .child(ui::segmented(
+                "look",
+                &[("look light", "Light", None), ("look dark", "Dark", None)],
+                0,
+                |_, _, _| {},
+            ))
+            .into_any_element()
+    });
+    let usual = bounds_of(cx, "look light");
+    assert_eq!(usual.size.height, px(24.), "{usual:?}");
+    for text in settings::TEXT_MIN..=settings::TEXT_MAX {
+        let rem = Settings {
+            text,
+            ..Settings::default()
+        }
+        .rem();
+        cx.update(|window, _| {
+            window.set_rem_size(rem);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        // The kit's room for the words is 18 of a small tab's 24 pixels, and
+        // 24 of the next one's 32.
+        let segment = bounds_now(cx, "look light");
+        let room = match segment.size.height > px(24.) {
+            true => segment.size.height - px(8.),
+            false => px(18.),
+        };
+        let line = rem * theme::TYPE_LABEL * 1.25;
+        assert!(
+            room >= line,
+            "{segment:?} cuts a line of {line:?} at {text}"
+        );
+    }
+}
+
 /// A press on a segment leaves the keys where they were: what is typed next
 /// still goes to the field, and is no key of the window's.
 #[gpui::test]

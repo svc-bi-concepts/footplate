@@ -7609,7 +7609,14 @@ impl Footplate {
             self.settings.look,
             cx.listener(|this, at: &usize, _, cx| this.look(Look::ALL[*at], cx)),
         );
-        let look = setting_row("setting look", "Appearance", None, look, true, palette);
+        let look = field_row(
+            "setting look",
+            "Appearance",
+            None,
+            look,
+            (true, stacked),
+            palette,
+        );
         let look = tipped_row(
             look,
             "setting look",
@@ -7693,7 +7700,7 @@ impl Footplate {
         let block = group("settings group notify", palette).child(setting_row(
             "setting notify",
             "Notifications",
-            Some("Of what you can't see in the window right now"),
+            Some("About what you can't see in the window right now"),
             control,
             true,
             palette,
