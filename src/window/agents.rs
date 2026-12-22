@@ -645,7 +645,7 @@ impl Pick {
 /// with the yard, and what the foot says of the last save that did not go,
 /// in red where the yard refused it. `open_asked` is a picker whose list is
 /// to open once the panel is drawn: the shot's, which has no pointer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GroupDraft {
     /// Distinguishes this open from a later edit of the same group, whose
     /// draft a pending save must not close or mark as refused.
@@ -2109,7 +2109,7 @@ impl Footplate {
     /// The Edit panel's settings as they stand: the draft's, with the
     /// effort typed in its field once the field holds this panel's, where
     /// the Effort is a field (a picked level is the draft's already).
-    fn draft_now(&self, cx: &App) -> Option<Settings> {
+    pub(crate) fn draft_now(&self, cx: &App) -> Option<Settings> {
         let draft = self.agents_editing.as_ref()?;
         let typed = (self.agents_fields.as_ref())
             .filter(|_| self.edit_effort_levels().is_none())
@@ -4140,8 +4140,7 @@ impl Footplate {
                     // Its words end where the fields over it do.
                     .mr(px(-8.))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.shut_group_edit(Some(window), cx);
-                        this.edit_group_prompt(&name, cx);
+                        this.edit_panel_prompt(&name, window, cx);
                     })),
                 )
             });

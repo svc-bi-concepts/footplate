@@ -14765,13 +14765,18 @@ pub struct BuildCard {
 /// where the review of a stage file shows three.
 const CARD_CONTEXT: usize = 1;
 
-/// The change box's words: the lines taken out and put in.
+/// The change box's words, and a review's: the lines taken out and put in,
+/// each only where there are any.
 pub fn build_change_words(taken: usize, put: usize) -> String {
     let lines = |n: usize| match n {
         1 => "1 line".to_string(),
         n => format!("{n} lines"),
     };
-    format!("{} taken out, {} put in", lines(taken), lines(put))
+    match (taken, put) {
+        (taken, 0) => format!("{} taken out", lines(taken)),
+        (0, put) => format!("{} put in", lines(put)),
+        (taken, put) => format!("{} taken out, {} put in", lines(taken), lines(put)),
+    }
 }
 
 /// The change from `over` to `proposed` as a card's change box shows it,
@@ -26716,7 +26721,7 @@ mod tests {
                 vec![1]
             ))
         );
-        assert_eq!(flow_card.words, "0 lines taken out, 1 line put in");
+        assert_eq!(flow_card.words, "1 line put in");
         assert_eq!(
             flow_card.rows,
             [
@@ -28162,7 +28167,8 @@ mod tests {
         );
         assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
         assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
-        assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
+        assert_eq!(build_change_words(0, 1), "1 line put in");
+        assert_eq!(build_change_words(3, 0), "3 lines taken out");
     }
 
     /// A rename writes the flow with the stage and every move to it renamed,

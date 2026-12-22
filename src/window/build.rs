@@ -2014,7 +2014,6 @@ impl Footplate {
                 flow,
                 stage,
                 &format!("build stagefile {}", stage.stage),
-                true,
                 palette,
                 cx,
             )
@@ -2100,9 +2099,7 @@ impl Footplate {
             palette,
             cx,
         );
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette, cx)
-        {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", palette, cx) {
             read = read.child(saved);
         }
         read
@@ -2454,7 +2451,7 @@ impl Footplate {
     /// Its head names the file and the stage, under it stand where the text
     /// comes from, and the editor of `src/window/stagefile.rs` is drawn
     /// whole under that over a field that takes what the sheet leaves. Its
-    /// Cancel, Save…, review and Confirm save are that editor's.
+    /// Cancel, Review…, review and Save are that editor's.
     fn build_sheet(
         &self,
         at: &StageAt,
@@ -2470,7 +2467,6 @@ impl Footplate {
             "Stage file",
             &at.stage,
             model::line_flow_heading(flow),
-            mono.clone(),
             palette,
         );
         let path = stage
@@ -2570,8 +2566,8 @@ impl Footplate {
     /// file's is. Its head names the prompt and its group, under it stand
     /// the prompt's file and what it is, and the editor of
     /// `src/window/stagefile.rs` is drawn whole under that over a field that
-    /// takes what the sheet leaves. Its Cancel, Save…, review and Confirm
-    /// save are that editor's.
+    /// takes what the sheet leaves. Its Cancel, Review…, review and Save
+    /// are that editor's.
     #[allow(clippy::too_many_arguments)]
     fn build_prompt_sheet(
         &self,
@@ -2585,13 +2581,7 @@ impl Footplate {
     ) -> AnyElement {
         let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
-        let head = sheet_head(
-            "Prompt",
-            group,
-            model::line_flow_heading(flow),
-            mono.clone(),
-            palette,
-        );
+        let head = sheet_head("Prompt", group, model::line_flow_heading(flow), palette);
         let path = self
             .model
             .as_ref()
@@ -2600,9 +2590,7 @@ impl Footplate {
             .map(|prompt| model::build_path_words(&prompt.path, 4));
         let from = sheet_from(
             path,
-            Some(format!(
-                "the prompt of the group {group} · read when each of its sessions starts"
-            )),
+            Some("read when each of its sessions starts".to_string()),
             mono,
             palette,
         );
@@ -2639,7 +2627,6 @@ impl Footplate {
             "",
             "Cards to File",
             model::count_phrase(cards.len(), "card", "cards"),
-            mono.clone(),
             palette,
         );
         // The cards scroll between the words over them and the buttons under
@@ -3111,14 +3098,7 @@ fn build_moved(change: &Change) -> Option<()> {
 
 /// The head of a sheet over Build's pane: its name in the title role, then
 /// what it is (`kicker`, none where it is empty) and what it is of, quiet.
-/// `_mono` was the kicker's face and is kept for the callers.
-pub(crate) fn sheet_head(
-    kicker: &str,
-    title: &str,
-    meta: String,
-    _mono: Option<SharedString>,
-    palette: Palette,
-) -> Div {
+pub(crate) fn sheet_head(kicker: &str, title: &str, meta: String, palette: Palette) -> Div {
     let quiet = |el: Div| el.text_size(rems(TYPE_META)).text_color(palette.faint);
     div()
         .flex()

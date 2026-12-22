@@ -1,24 +1,28 @@
-//! A group's prompt edited from the Yard view's Agent groups entry: the ⋯
-//! menu's Edit prompt… opens the editor of `stagefile.rs` in a sheet over
+//! A group's prompt edited from the Yard view's Agent Groups entry: the ⋯
+//! menu's Edit Prompt…, or the one in the group's Edit panel, opens the editor of `stagefile.rs` in a sheet over
 //! the pane, with the yardmaster's conversation in the list's place, as it
 //! stands beside Build, to ask about the text. The prompt is read through a
 //! depot's `Line`, as Build reads it, so the window first finds a depot
 //! whose line names the group (`prompt_depots`, one read after another)
 //! and the model keeps that line while the editor stands
 //! (`Model::open_assist`). The editor, its review, its gate and its save
-//! are `stagefile.rs`'s, unchanged.
+//! are `stagefile.rs`'s, unchanged. Nothing typed goes with a press that did
+//! not ask for it: what was changed in the Edit panel is kept while the
+//! prompt is edited and stands again after it, and a prompt with text typed
+//! stands again where the person left the view and came back.
 
 use gpui::{
     AnyElement, Context, Div, Focusable as _, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, px, rems,
 };
-use gpui_kit::component::{Sizable as _, button::Button};
 
 use super::Footplate;
+use super::agents::GroupDraft;
 use super::bead::Thread;
 use super::build::{sheet_from, sheet_head};
 use super::metrics::{BUILD_COLUMN, PANE_HEAD, grown};
 use super::stagefile::EditAt;
+use super::ui;
 use super::yard::YardEntry;
 use crate::api::Route;
 use crate::model::{self, Model, PromptOwner};
@@ -34,6 +38,9 @@ pub(crate) struct GroupPrompt {
     pub depots: Vec<String>,
     pub at: usize,
     pub opened: bool,
+    /// The group's Edit panel as it stood when its Edit Prompt… was pressed,
+    /// which stands again once the prompt's editor has shut.
+    pub panel: Option<GroupDraft>,
 }
 
 impl GroupPrompt {
@@ -105,7 +112,7 @@ fn editor_is(at: &EditAt, depot: &str, owner: &PromptOwner) -> bool {
 }
 
 impl Footplate {
-    /// Edit prompt… on a group's band: the editor is asked for, and opens
+    /// Edit Prompt… on a group's row: the editor is asked for, and opens
     /// once a depot's line has told the prompt (`sync_group_prompt`).
     pub(crate) fn edit_group_prompt(&mut self, name: &str, cx: &mut Context<Self>) {
         self.next_act();
@@ -127,8 +134,36 @@ impl Footplate {
             depots,
             at: 0,
             opened: false,
+            panel: None,
         });
         cx.notify();
+    }
+
+    /// Edit Prompt… in the group's Edit panel: the panel makes room for the
+    /// prompt's editor and keeps what was changed in it, the effort typed in
+    /// its field too, over the settings it was opened over. Nothing while its
+    /// save is with the yard, whose answer the panel waits for.
+    pub(crate) fn edit_panel_prompt(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.agents_editing.as_ref()).is_some_and(|draft| draft.sending) {
+            return;
+        }
+        let now = self.draft_now(cx);
+        let panel = self.agents_editing.take().map(|draft| GroupDraft {
+            now: now.unwrap_or_else(|| draft.now.clone()),
+            ..draft
+        });
+        window.focus(&self.focus.clone(), cx);
+        self.edit_group_prompt(name, cx);
+        match self.agents_prompt.as_mut() {
+            Some(open) => open.panel = panel,
+            // No line reads the prompt, which a notice says: the panel stays.
+            None => self.agents_editing = panel,
+        }
     }
 
     /// Whether the editor of a group's prompt stands in the Yard view.
@@ -139,7 +174,8 @@ impl Footplate {
     }
 
     /// The editor is gone, with what was typed in it: the line is Build's
-    /// or the drawer's again, and the list has its column back.
+    /// or the drawer's again, the list has its column back, and the Edit
+    /// panel it was opened from stands as it was left.
     pub(crate) fn shut_group_prompt(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.agents_prompt.take() else {
             return;
@@ -150,6 +186,12 @@ impl Footplate {
         {
             self.stage_edit = None;
         }
+        if self.agents_shown()
+            && self.yard_entry() == YardEntry::Groups
+            && self.agents_editing.is_none()
+        {
+            self.agents_editing = open.panel;
+        }
         self.change(cx, Model::close_assist);
         cx.notify();
     }
@@ -158,15 +200,25 @@ impl Footplate {
     /// model told which depot's line the editor stands on, the editor
     /// opened once that line has told the prompt, the next depot tried
     /// where it names none, and the whole let go once the editor has shut
-    /// (Cancel, a save) or the Yard view shows another page.
+    /// (Cancel, a save) or the Yard view shows another page. With text typed
+    /// it waits there instead, out of the way, for the page to be back.
     pub(crate) fn sync_group_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.agents_prompt.clone() else {
             return;
         };
-        if !self.group_prompt_shown() || self.model.is_none() {
-            return self.shut_group_prompt(cx);
-        }
         let (depot, owner) = (open.depot().to_string(), open.owner());
+        if !self.group_prompt_shown() || self.model.is_none() {
+            let typed = (self.stage_edit.as_ref())
+                .filter(|edit| editor_is(&edit.at, &depot, &owner))
+                .is_some_and(|edit| edit.sending || edit.changed(cx));
+            return match typed {
+                true if (self.model.as_ref()).is_some_and(|model| model.assist().is_some()) => {
+                    self.change(cx, Model::close_assist)
+                }
+                true => {}
+                false => self.shut_group_prompt(cx),
+            };
+        }
         if self.model.as_ref().and_then(Model::assist) != Some(depot.as_str()) {
             let on = depot.clone();
             return self.change(cx, move |model| model.open_assist(&on));
@@ -244,11 +296,26 @@ impl Footplate {
         }
     }
 
+    /// The `agents-prompt` shot: builders' prompt open in its editor, as Edit
+    /// Prompt… on its ⋯ menu leaves it, once the groups and the routes that
+    /// say which depot reads it are both read.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shot_group_prompt(&mut self, cx: &mut Context<Self>) {
+        let read = (self.model.as_ref())
+            .is_some_and(|model| model.groups().is_some() && model.routes().is_some());
+        if read
+            && self.agents_prompt.is_none()
+            && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("agents-prompt")
+        {
+            self.edit_group_prompt("builders", cx);
+        }
+    }
+
     /// The `on` line of a mail written beside the editor: the view and the
     /// depot the prompt was read for.
     pub(crate) fn group_prompt_on(&self) -> String {
         let depot = (self.agents_prompt.as_ref()).map_or("", GroupPrompt::depot);
-        model::on_line(&["Agent groups", depot])
+        model::on_line(&[YardEntry::Groups.title(), depot])
     }
 
     /// Discuss: what the person will talk about goes in the yardmaster's
@@ -292,7 +359,7 @@ impl Footplate {
         )
     }
 
-    /// The sheet the prompt's editor stands in, over the Agent groups pane
+    /// The sheet the prompt's editor stands in, over the Agent Groups pane
     /// under its head: its head names the prompt, its group and the depot
     /// it was read for, with Discuss where the yardmaster stands beside it;
     /// under it the prompt's file, and the editor whole. While the line is
@@ -311,11 +378,7 @@ impl Footplate {
         let (depot, owner) = (open.depot(), open.owner());
         let mono = select::mono(cx);
         let discuss = (model.assisting() && model.room() && open.opened).then(|| {
-            Button::new("agents prompt discuss")
-                .outline()
-                .small()
-                .label("Discuss")
-                .debug_selector(|| "agents prompt discuss".to_string())
+            ui::button_bezel("agents prompt discuss", "Discuss")
                 .on_click(cx.listener(|this, _, window, cx| this.discuss_group_prompt(window, cx)))
         });
         let head = div()
@@ -325,10 +388,9 @@ impl Footplate {
             .gap_2()
             .child(
                 sheet_head(
-                    "prompt",
+                    "Prompt",
                     &open.group,
                     format!("as {depot} reads it"),
-                    mono.clone(),
                     palette,
                 )
                 .flex_1()
@@ -341,10 +403,7 @@ impl Footplate {
             .map(|prompt| model::build_path_words(&prompt.path, 4));
         let from = sheet_from(
             path,
-            Some(format!(
-                "the prompt of the group {} \u{b7} read when each of its sessions starts",
-                open.group
-            )),
+            Some("read when each of its sessions starts".to_string()),
             mono,
             palette,
         );

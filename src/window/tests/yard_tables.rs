@@ -181,8 +181,9 @@ fn tab_goes_round_the_editor_s_own_controls(cx: &mut TestAppContext) {
     assert!(yard.asked("PutGroupSettings").is_empty());
 }
 
-/// "Edit Prompt…" in the Edit panel shuts it and opens the prompt's editor,
-/// as the menu's does; a group with no prompt has no such button.
+/// "Edit Prompt…" in the Edit panel leads to the prompt's editor, as the
+/// menu's does (`tests/editors.rs` has the way there and back). A group with
+/// no prompt has no such button.
 #[gpui::test]
 fn the_editor_leads_to_the_prompt_s(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();

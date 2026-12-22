@@ -529,16 +529,16 @@ fn prime_list(
 
 /// What an edit does, under Edit on either drawer's prompt: it saves in
 /// place, after the review and the gate, with no card.
-const EDIT_NOTE: &str = "Save… shows the change line by line first. Once you confirm it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
+pub(crate) const EDIT_NOTE: &str = "Review… shows the change line by line first. Once you save it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
 
 /// What an edit does, under Edit on either drawer's prompt: `EDIT_NOTE`, or
 /// for a depot's own role file, which the yard does not write, that a bead is
 /// filed in the depot for a builder to commit and the text applies once it
 /// lands.
-fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
+pub(crate) fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
     match model::prompt_is_role_file(prompt) {
         true => format!(
-            "Save… shows the change line by line first. Once you confirm it, a bead is filed in {depot} with the new text for a builder to commit; the prompt changes once that lands."
+            "Review… shows the change line by line first. Once you press File Bead, a bead is filed in {depot} with the new text for a builder to commit; the prompt changes once that lands."
         ),
         false => EDIT_NOTE.to_string(),
     }
@@ -1029,6 +1029,10 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut file = div()
+            .debug_selector({
+                let selector = format!("{selector} text");
+                move || selector.clone()
+            })
             .px(px(PANE_SIDE))
             .py_3()
             .text_size(rems(TYPE_BODY))
@@ -1094,8 +1098,8 @@ impl Footplate {
             return div();
         };
         let at = StageAt::of(depot, read, &stage.stage);
-        let section = self.stage_file_source(&at, read, stage, "context stage", true, palette, cx);
-        let editor = self.stage_file_editor(&at, "context stage", true, palette, cx);
+        let section = self.stage_file_source(&at, read, stage, "context stage", palette, cx);
+        let editor = self.stage_file_editor(&at, "context stage", palette, cx);
         let mut tab = div().flex().flex_col();
         match stage.stage_file.as_ref() {
             None => {
@@ -1509,14 +1513,18 @@ impl Footplate {
             palette,
             cx,
         ));
-        tab = tab.child(self.context_file(
-            key,
-            "context prompt",
-            &prompt.text,
-            open.prompt_whole,
-            palette,
-            cx,
-        ));
+        // The editor holds the text while it stands, as on the Stage tab.
+        let owner = PromptOwner::Group(group.name.clone());
+        if self.prompt_edit_at(depot, &owner).is_none() {
+            tab = tab.child(self.context_file(
+                key,
+                "context prompt",
+                &prompt.text,
+                open.prompt_whole,
+                palette,
+                cx,
+            ));
+        }
         if prompt.text.is_empty() && !prompt.error.is_empty() {
             tab = tab.child(
                 div()
@@ -1531,13 +1539,10 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Group(group.name.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", true, palette, cx)
-        {
-            tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(editor));
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", palette, cx) {
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(editor));
         }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette, cx)
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context prompt", palette, cx)
         {
             tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(saved));
         }
@@ -1573,14 +1578,17 @@ impl Footplate {
             palette,
             cx,
         ));
-        tab = tab.child(self.context_file(
-            key,
-            "context role",
-            &prompt.text,
-            open.role_whole,
-            palette,
-            cx,
-        ));
+        let owner = PromptOwner::Crew(member.clone());
+        if self.prompt_edit_at(depot, &owner).is_none() {
+            tab = tab.child(self.context_file(
+                key,
+                "context role",
+                &prompt.text,
+                open.role_whole,
+                palette,
+                cx,
+            ));
+        }
         if prompt.text.is_empty() && !prompt.error.is_empty() {
             tab = tab.child(
                 div()
@@ -1595,13 +1603,10 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Crew(member.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", true, palette, cx) {
-            tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(editor));
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", palette, cx) {
+            tab = tab.child(div().px(px(PANE_SIDE)).py_3().child(editor));
         }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context role", true, palette, cx)
-        {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context role", palette, cx) {
             tab = tab.child(div().px(px(PANE_SIDE)).pb_3().child(saved));
         }
         tab
@@ -1690,7 +1695,7 @@ impl Footplate {
     /// A stage drawer's foot: Copy Path on a file, and on a prompt
     /// Edit… with what an edit does. The Group tab carries none: its
     /// Served by… stands in its body. None while the prompt's editor stands
-    /// open: its Cancel and Save… are the foot then.
+    /// open: its Cancel and Review… are the foot then.
     fn context_footer(
         &self,
         open: &ContextOpen,
@@ -1847,7 +1852,7 @@ mod tests {
         };
         assert_eq!(
             edit_note(&role, "yardr"),
-            "Save… shows the change line by line first. Once you confirm it, a bead is filed in yardr with the new text for a builder to commit; the prompt changes once that lands."
+            "Review… shows the change line by line first. Once you press File Bead, a bead is filed in yardr with the new text for a builder to commit; the prompt changes once that lands."
         );
     }
 

@@ -20953,7 +20953,7 @@ yardr.dev
         assert_eq!(stage_step(&view, cx), Some(Review));
 
         // A line read again that says the prompt is another holds the save:
-        // the editor says so, Confirm save and Save… send nothing, and the
+        // the editor says so, Save and Review… send nothing, and the
         // text typed stays for the person to copy.
         yard.answer_for(
             "Line",
@@ -21048,7 +21048,7 @@ yardr.dev
         .to_string()
     }
 
-    /// Before Save…, a prompt's editor says whose the prompt is and where it
+    /// Before Review…, a prompt's editor says whose the prompt is and where it
     /// is read: every stage of every depot the yard serves, and every crew
     /// member, whose prompt is the same file. The other depots' lines are
     /// asked for once as the editor opens, and again by none of its steps;
@@ -21242,15 +21242,15 @@ yardr.dev
             vec![("broken".to_string(), "store busy".to_string())]
         );
         assert!(!all);
-        // Eight rows stand, the rest wait behind "and 3 more", and the
+        // Four rows stand, the rest wait behind "and 7 more", and the
         // depot that was not read is named under them.
-        for n in 0..8 {
+        for n in 0..4 {
             assert!(
                 drawn(cx, &format!("context prompt editor reach use {n}")),
                 "{n}"
             );
         }
-        assert!(!drawn(cx, "context prompt editor reach use 8"));
+        assert!(!drawn(cx, "context prompt editor reach use 4"));
         assert!(drawn(cx, "context prompt editor reach more"));
         assert!(drawn(cx, "context prompt editor reach unread broken"));
         assert!(!drawn(cx, "context prompt editor reach unread other"));
@@ -21539,7 +21539,7 @@ yardr.dev
         assert_eq!(stage_step(&view, cx), Some(Review));
 
         // A line read again that says the file is another holds the save:
-        // the editor says so, Confirm save and Save… send nothing, and the
+        // the editor says so, Save and Review… send nothing, and the
         // text typed stays for the person to copy.
         yard.answer_for(
             "Line",
@@ -22521,7 +22521,7 @@ yardr.dev
         wait(cx, "the prompt", |cx| drawn(cx, "context prompt file"));
 
         // Edit, in the foot, opens the editor under the prompt over the text
-        // that stands, and the foot gives way to it; Save… is held while
+        // that stands, and the foot gives way to it; Review… is held while
         // nothing is changed.
         assert!(drawn(cx, "context foot note"));
         click_on(cx, "context edit");
@@ -22535,7 +22535,7 @@ yardr.dev
         );
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
 
-        // Save… and Confirm save write once, after the gate, and the line is
+        // Review… and Save write once, after the gate, and the line is
         // read again; nothing is mailed, and the saved line stands under the
         // prompt.
         click_on(cx, "context prompt editor");
@@ -27452,7 +27452,7 @@ yardr.dev
         );
         assert_eq!(
             view.read_with(cx, |v, _| v.rail_on()),
-            model::on_line(&["Agent groups", "yardr"])
+            model::on_line(&["Agent Groups", "yardr"])
         );
 
         // Discuss names the prompt in the yardmaster's line, where letters
@@ -31431,7 +31431,7 @@ yardr.dev
     /// stage file and its group's prompt, each read in place and folded
     /// past eight lines behind "Show the whole file". The stage file's Edit
     /// opens its editor in a sheet under the line's name, whose field takes
-    /// the room the sheet leaves, and Save…, the review and Confirm save are
+    /// the room the sheet leaves, and Review…, the review and Save are
     /// the drawer's: one write to the yard, over the digest the file was
     /// read at, after the gate. Esc leaves the field with the text kept,
     /// and Cancel drops it.
@@ -31535,8 +31535,8 @@ yardr.dev
         });
         assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
 
-        // Edit again: Save… is held until the text changes, then shows the
-        // review, and Confirm save writes once, over the digest the file was
+        // Edit again: Review… is held until the text changes, then shows the
+        // review, and Save writes once, over the digest the file was
         // read at, after the gate: a cancelled unlock writes nothing.
         click_on(cx, "build read stagefile edit");
         wait(cx, "the sheet again", |cx| drawn(cx, "build sheet"));
@@ -32342,7 +32342,7 @@ yardr.dev
         assert!(yard.asked("Mail").is_empty());
 
         // The prompt of the reviewers: Edit opens its sheet under the line's
-        // name, over the text that stands, and Save… is held while the text
+        // name, over the text that stands, and Review… is held while the text
         // is that text.
         click_on(cx, "build stage review");
         wait(cx, "the panel", |cx| drawn(cx, "build read prompt edit"));
@@ -32370,7 +32370,7 @@ yardr.dev
             assert!(v.stage_edit.is_some());
             assert!(!v.stage_field_focused(window, cx));
         });
-        // A line put in the text, and Save… shows the change and its weight,
+        // A line put in the text, and Review… shows the change and its weight,
         // under the sheet's own head. Nothing is asked of the yard yet.
         let longer = format!("{rules}- the rule 11\n");
         stage_type(&view, cx, &longer);
@@ -32382,7 +32382,7 @@ yardr.dev
             assert!(drawn(cx, &format!("build prompt editor {part}")), "{part}");
         }
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
-        // Confirm save passes the gate and writes once, whole, over the
+        // Save passes the gate and writes once, whole, over the
         // digest the prompt was read at: the sheet shuts, the line is read
         // again, and what the save left stands under the prompt's read. The
         // prompt is no change on the line and no stage carries the mark.
@@ -32829,20 +32829,13 @@ yardr.dev
             (pane.left(), pane.size.width)
         );
         assert_eq!(sheet.top(), pane.top());
-        // The sheet is taller than the pane by a few lines of the editor's
-        // words, which a pane this narrow breaks in five, with the field
-        // at the three rems it has at the least: the sheet's layer scrolls
-        // to the buttons.
+        // The buttons stand in the pane with nothing scrolled, under a field
+        // of a few lines, and the sheet is no higher than the pane.
         let cancel = bounds_of(cx, "build stagefile new editor cancel");
-        let over = cancel.bottom() - pane.bottom();
-        assert!(over < px(60.), "{cancel:?} in {pane:?}");
+        assert!(cancel.bottom() <= pane.bottom(), "{cancel:?} in {pane:?}");
+        assert!(sheet.bottom() <= pane.bottom(), "{sheet:?} in {pane:?}");
         let field = bounds_of(cx, "build stagefile new editor");
         assert!(field.size.height >= px(48.), "{field:?}");
-        view.update(cx, |v, _| {
-            v.decision
-                .set_offset(gpui::point(px(0.), px(0.) - over - px(8.)))
-        });
-        cx.run_until_parked();
         click_on(cx, "build stagefile new editor cancel");
         wait(cx, "the page again", |cx| drawn(cx, "build back"));
         // The way back, at the page's top, lets the pick go and leaves the

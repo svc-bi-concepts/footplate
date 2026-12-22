@@ -2324,7 +2324,8 @@ impl Footplate {
                         Ok(
                             "agents-groups-edit"
                             | "agents-groups-edit-model"
-                            | "agents-groups-saved",
+                            | "agents-groups-saved"
+                            | "agents-prompt",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Groups;
@@ -5097,7 +5098,10 @@ impl Footplate {
                             if session == this.session {
                                 this.drop_stale_undo();
                                 #[cfg(debug_assertions)]
-                                this.shot_group_edit(cx);
+                                {
+                                    this.shot_group_edit(cx);
+                                    this.shot_group_prompt(cx);
+                                }
                             }
                         }
                         Err(err) => {
@@ -5118,6 +5122,7 @@ impl Footplate {
                                 this.drop_stale_route_undo();
                                 #[cfg(debug_assertions)]
                                 {
+                                    this.shot_group_prompt(cx);
                                     let handle = this.handle;
                                     let entity = cx.entity();
                                     cx.defer(move |cx| {

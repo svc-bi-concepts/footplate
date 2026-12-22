@@ -866,6 +866,8 @@ its model changed from `claude-sonnet-5-5` to `claude-opus-5-5`, the foot
 showing the change as before → after with the weight line, Cancel and Save),
 `agents-groups-edit-model` (that panel with its Model's list open, floating
 over the panel's lower lines and foot, which stand where they stood),
+`agents-prompt` (that page with builders' prompt open in its editor over the
+pane, and the yardmaster's conversation where the list was),
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,

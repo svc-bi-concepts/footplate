@@ -405,6 +405,7 @@ pub const STATES: &[&str] = &[
     "agents-groups-saved",
     "agents-groups-edit",
     "agents-groups-edit-model",
+    "agents-prompt",
     "agents-routing",
     "agents-routing-new",
     "agents-routing-edit",
@@ -1679,6 +1680,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-saved"
             | "agents-groups-edit"
             | "agents-groups-edit-model"
+            | "agents-prompt"
             | "agents-routing"
             | "agents-routing-new"
             | "agents-routing-edit"
@@ -2981,6 +2983,19 @@ fn populate(yard: &Yard, state: &str) {
         // the track, and two more of the flows the timetable lists.
         if builds(state) {
             let line = build_line(state);
+            // A prompt's editor reads every other depot's line, to say where
+            // the prompt is used: two of them do not name it, and one cannot
+            // be read in the picture of the review.
+            for depot in ["footplate", "drafts", "signalbox"] {
+                let read = match (state, depot) {
+                    ("build-prompt-review", "signalbox") => {
+                        json!({"error": {"code": "error", "message": "the store is busy"}})
+                    }
+                    _ => json!({"result": {"depot": depot, "kind": "git", "flows": [],
+                        "crew": []}}),
+                };
+                yard.answer_for("Line", "depot", depot, &read.to_string());
+            }
             yard.shot_line(if state == "build-deleted-toast" {
                 build_line("build-rest")
             } else {
@@ -3209,6 +3224,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-saved"
         | "agents-groups-edit"
         | "agents-groups-edit-model"
+        | "agents-prompt"
         | "agents-routing"
         | "agents-routing-new"
         | "agents-routing-edit"
@@ -3380,11 +3396,12 @@ fn populate(yard: &Yard, state: &str) {
                 | "agents-groups-failed"
                 | "agents-groups-saved"
                 | "agents-groups-edit"
-                | "agents-groups-edit-model" => {
+                | "agents-groups-edit-model"
+                | "agents-prompt" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                     // Each depot's line names every agent group with its
-                    // prompt, so that Edit prompt… has a text to open over.
+                    // prompt, so that Edit Prompt… has a text to open over.
                     for depot in ["yardr", "footplate"] {
                         yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
                     }
@@ -7931,6 +7948,7 @@ mod tests {
                 | "agents-groups-saved"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
+                | "agents-prompt"
                 | "agents-routing"
                 | "agents-routing-new"
                 | "agents-routing-edit"

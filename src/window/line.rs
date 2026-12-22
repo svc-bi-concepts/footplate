@@ -9,24 +9,20 @@
 
 #[cfg(debug_assertions)]
 use gpui::Window;
-#[cfg(debug_assertions)]
-use gpui::px;
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, div, prelude::*, px, rems};
 #[cfg(debug_assertions)]
 use gpui_kit::component::input::Position;
-use gpui_kit::component::{
-    Disableable as _, Selectable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::{Disableable as _, Selectable as _};
 
 use super::Footplate;
 #[cfg(debug_assertions)]
 use super::stagefile::StageAt;
+use super::ui;
 use crate::api::Event;
 #[cfg(debug_assertions)]
 use crate::model::PromptOwner;
 use crate::model::{self, Model};
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_BODY};
 
 /// The last stage or server filing the window mailed: what it asked
 /// for, in the window's words, and the yardmaster's answer once one has
@@ -89,7 +85,7 @@ pub(crate) fn filed_said(
 ) -> Div {
     let mut row = div().flex().flex_col().gap_1().child(
         div()
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .debug_selector(move || selector.to_string())
             .child(words.to_string()),
@@ -98,7 +94,7 @@ pub(crate) fn filed_said(
         row = row.child(
             div()
                 .min_w_0()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .debug_selector(move || format!("{selector} answer"))
                 .child(format!("The yardmaster wrote: {answer}")),
         );
@@ -313,13 +309,13 @@ impl Footplate {
             Some(marked) if marked.as_str() != current => Some(marked.clone()),
             _ => None,
         };
-        let mut picker = div().flex().flex_col().gap_1();
+        let mut picker = div().flex().flex_col().gap_3();
         // The head stands on its own line, never sharing a wrapping row
         // with the buttons: at the drawer's widths the first button would
         // hang on the label's line and read as a mistake.
         picker = picker.child(
             div()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .debug_selector({
                     let (stage, token) = (stage.to_string(), token.clone());
@@ -338,25 +334,17 @@ impl Footplate {
             let picked = name == current;
             let is_marked = marked.as_deref() == Some(name.as_str());
             row = row.child(
-                Button::new(SharedString::from(format!(
-                    "line serve {stage} {token} {name}"
-                )))
-                .outline()
-                .label(label)
-                .debug_selector({
-                    let (stage, token, name) = (stage.clone(), token.clone(), name.clone());
-                    move || format!("line serve {stage} {token} {name}")
-                })
-                .selected(picked)
-                .when(is_marked, |el| el.border_color(palette.accent))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if name == current {
-                        this.line_served_marks.remove(&key);
-                    } else {
-                        this.line_served_marks.insert(key.clone(), name.clone());
-                    }
-                    cx.notify();
-                })),
+                ui::button_bezel(format!("line serve {stage} {token} {name}"), label)
+                    .selected(picked)
+                    .when(is_marked, |el| el.border_color(palette.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if name == current {
+                            this.line_served_marks.remove(&key);
+                        } else {
+                            this.line_served_marks.insert(key.clone(), name.clone());
+                        }
+                        cx.notify();
+                    })),
             );
         }
         picker = picker.child(row);
@@ -406,7 +394,7 @@ impl Footplate {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector({
                             let (stage, token) = (stage.to_string(), token.clone());
@@ -414,15 +402,11 @@ impl Footplate {
                         })
                         .child(words),
                 )
-                .child({
-                    let id = format!("line served {stage} {token} send");
-                    Button::new(SharedString::from(id.clone()))
-                        .primary()
-                        .label(send.to_string())
-                        .debug_selector(move || id.clone())
+                .child(
+                    ui::button_filled(format!("line served {stage} {token} send"), send)
                         .disabled(click.is_none())
-                        .when_some(click, |el, click| el.on_click(click))
-                }),
+                        .when_some(click, |el, click| el.on_click(click)),
+                ),
         );
         picker
     }
@@ -438,14 +422,16 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         filed_said("line filed", &filed.words, filed.answer.as_deref(), palette).child(
-            Button::new(SharedString::from("line filed clear"))
-                .outline()
-                .label("Clear")
-                .debug_selector(|| "line filed clear".to_string())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.line_filed = None;
-                    cx.notify();
-                })),
+            // Set back by its own padding, so that its word stands under the
+            // line over it.
+            div().flex().ml(px(-12.)).child(
+                ui::button_plain("line filed clear", "Clear").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.line_filed = None;
+                        cx.notify();
+                    },
+                )),
+            ),
         )
     }
 }
@@ -597,7 +583,7 @@ impl Footplate {
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
-                // of the second bullet made two), and Save… is pressed, so
+                // of the second bullet made two), and Review… is pressed, so
                 // that the review shows the change and its weight under the
                 // pack's words.
                 let found = self
@@ -632,7 +618,7 @@ impl Footplate {
     /// pointer gives it; `build-added` has a stage added there (`security`,
     /// dashed and proposed, with no moves); `build-prompt-edit` is the
     /// reviewers' prompt in its sheet with the kit's line typed in it, and
-    /// `build-prompt-review` that sheet with Save… pressed, at its review;
+    /// `build-prompt-review` that sheet with Review… pressed, at its review;
     /// `build-command-card` is the script's multiword command proposed and
     /// Save pressed, so the general card's whole command is visible;
     /// `build-flow-card` the stage added and Save pressed. Each card is the
@@ -764,7 +750,7 @@ impl Footplate {
                         line.set_cursor_position(Position::new(0, 0), window, cx);
                     });
                 }
-                // The review is the sheet with Save… pressed: the change, its
+                // The review is the sheet with Review… pressed: the change, its
                 // weight and the gate.
                 if shot == "build-prompt-review" {
                     self.review_stage_edit(window, cx);
