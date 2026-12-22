@@ -487,10 +487,10 @@ impl Footplate {
                             .map(|unit| unit.said())
                             .collect();
                         if !failed.is_empty() {
-                            this.notice(failed.join("\n"), cx);
+                            this.notice_sent(failed.join("\n"), cx);
                         }
                     }
-                    LoginDid::Checked(Err(why)) => this.notice(why, cx),
+                    LoginDid::Checked(Err(why)) => this.notice_sent(why, cx),
                     LoginDid::Unchecked(Ok(uninstalled)) => {
                         if uninstalled.removed && uninstalled.unloaded && running {
                             this.start_yard(cx);
@@ -504,7 +504,7 @@ impl Footplate {
                             cx,
                         );
                     }
-                    LoginDid::Unchecked(Err(why)) => this.notice(why, cx),
+                    LoginDid::Unchecked(Err(why)) => this.notice_sent(why, cx),
                 }
                 this.refresh_switch(cx);
                 cx.notify();
@@ -2187,7 +2187,7 @@ impl Footplate {
                         .min_w_0()
                         .truncate()
                         .text_color(palette.warn)
-                        .child(format!("not reached: {why}")),
+                        .child(format!("Not reached: {why}")),
                 )
                 .children(self.switcher_fix(yard, why, cx)),
             None => second
@@ -2984,7 +2984,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
         SwitchState::NoYard => said("No yard", rests, None),
         SwitchState::NoHome => Status {
             selector: "switch no home",
-            ..said("the entry names no yard home", rests, None)
+            ..said("The entry names no yard home", rests, None)
         },
         SwitchState::Troubles(words) => Status {
             tip: Some(words.clone()),
@@ -3273,7 +3273,7 @@ mod tests {
             ),
             (SwitchState::Unread, "\u{2026}", None),
             (SwitchState::NoYard, "No yard", None),
-            (SwitchState::NoHome, "the entry names no yard home", None),
+            (SwitchState::NoHome, "The entry names no yard home", None),
             (SwitchState::Troubles(why()), "away", Some(Start)),
             (
                 SwitchState::NoYardr { running: true },

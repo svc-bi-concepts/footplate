@@ -826,6 +826,16 @@ pub(crate) fn begun(text: &str) -> String {
     }
 }
 
+/// What a toast says of `notice`. A fault in the window's own words is a line
+/// as any is; what went well may begin with the name of a stage or a group,
+/// and what yardr said of its own failure stands as it said it.
+pub(crate) fn notice_line(notice: &model::Notice) -> String {
+    match notice.fault && !notice.sent {
+        true => begun(&notice.text),
+        false => notice.text.clone(),
+    }
+}
+
 /// The words that stay small inside a label in title case, unless they are
 /// its first or its last.
 #[cfg(test)]
@@ -903,6 +913,21 @@ mod tests {
         ] {
             assert_eq!(begun(as_sent), as_sent);
         }
+    }
+
+    /// A toast's fault begins with a capital only where the words are the
+    /// window's own.
+    #[test]
+    fn a_toast_shows_what_yardr_said_as_it_said_it() {
+        let text = "the login service could not be loaded";
+        assert_eq!(
+            notice_line(&model::Notice::fault(text.into())),
+            "The login service could not be loaded"
+        );
+        assert_eq!(notice_line(&model::Notice::sent(text.into())), text);
+        assert!(model::Notice::sent(text.into()).fault, "it is a fault");
+        let done = "approved, on a line of its own, added";
+        assert_eq!(notice_line(&model::Notice::done(done.into())), done);
     }
 
     #[test]

@@ -3210,7 +3210,7 @@ mod tests {
             picture(&view, cx, &other) == "here"
         });
         wait(cx, "that the other image is gone", |cx| {
-            picture(&view, cx, &gone) == "image cdcdcdcd: the yard no longer has it"
+            picture(&view, cx, &gone) == "Image cdcdcdcd: the yard no longer has it"
         });
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -8592,7 +8592,7 @@ yardr.dev
             picture(&view, cx, &held) == "here"
         });
         wait(cx, "that the other image is gone", |cx| {
-            picture(&view, cx, &gone) == "image cdcdcdcd: the yard no longer has it"
+            picture(&view, cx, &gone) == "Image cdcdcdcd: the yard no longer has it"
         });
         // The newest note stands directly under the cards, before the
         // older note in the same thread.
@@ -18251,7 +18251,7 @@ yardr.dev
         // stand; the words are shown as they are in the head, and in the
         // Voice section, which says it where a person who refused the prompt
         // looks.
-        let no = "the microphone may not be used: allow Footplate in System Settings, Privacy & Security, Microphone, and try again";
+        let no = "The microphone may not be used: allow Footplate in System Settings, Privacy & Security, Microphone, and try again";
         for consent in [Consent::Denied, Consent::Restricted] {
             *voicing.consent.lock().unwrap() = consent;
             tap(&view, cx, Button::Voice);
@@ -21037,11 +21037,11 @@ yardr.dev
         click_on(cx, "context prompt editor confirm");
         wait(cx, "the old yard", |_| yard.asked("PutPrompt").len() == 2);
         wait(cx, "its words", |cx| {
-            said(&view, cx).is_some_and(|said| said.starts_with("this yard is older"))
+            said(&view, cx).is_some_and(|said| said.starts_with("This yard is older"))
         });
         assert_eq!(
             said(&view, cx).as_deref(),
-            Some("this yard is older than saving a prompt in place; update yardr")
+            Some("This yard is older than saving a prompt in place; update yardr")
         );
         assert_eq!(
             stage_typed(&view, cx).as_deref(),

@@ -172,13 +172,14 @@ fn words_of(code: &str, text: &str, at: usize, all: &[(String, String)]) -> Vec<
 
 /// What makes a thing that is pressed or that heads one, with the place of its
 /// words among what it is given.
-const SAYS: [(&str, usize); 14] = [
+const SAYS: [(&str, usize); 15] = [
     ("button_filled(", 1),
     ("button_bezel(", 1),
     ("button_plain(", 1),
     ("button_danger(", 1),
     (".label(", 0),
     ("kit_link(", 1),
+    ("stage_control(", 1),
     ("yard_submit(", 0),
     ("tip_of(", 0),
     ("section_label(", 1),
@@ -269,6 +270,47 @@ fn said_by_hand(hands: &[String]) -> Vec<String> {
         }
     }
     found
+}
+
+/// Fixed point 2 and 5.3: what the yard or OpenAI sent is drawn as it came,
+/// so nothing that draws only their words puts a capital to them.
+#[test]
+fn what_another_sent_is_given_no_capital() {
+    let all = sources();
+    for (file, begins, ends) in [
+        ("waiting.rs", "fn move_error(", "\n}\n"),
+        (
+            "asks.rs",
+            "model::Outside::Refused(why) =>",
+            "\n            }\n",
+        ),
+        ("bead.rs", "fn voice_refusal_line(", "\n    }\n"),
+    ] {
+        let text = &all.iter().find(|(name, _)| name == file).unwrap().1;
+        let from = text.find(begins).unwrap_or_else(|| panic!("{begins}"));
+        let body = &text[from..from + text[from..].find(ends).unwrap()];
+        for recased in ["begun(", "capital(", "sentence("] {
+            assert!(!body.contains(recased), "{file}: {begins} {recased}");
+        }
+    }
+}
+
+/// 5.1: what the window says of a yard too old, or read only at the yard,
+/// begins with a capital wherever it stands.
+#[test]
+fn what_the_window_says_of_an_older_yard_begins_with_a_capital() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model.rs");
+    let text = std::fs::read_to_string(model).expect("the model's source reads");
+    let mut read = 0;
+    for name in ["_TOO_OLD: &str", "_ON_THE_YARD: &str", "_READ_ONLY: &str"] {
+        for (at, _) in text.match_indices(name) {
+            let told = &text[at..at + text[at..].find(";\n").unwrap()];
+            let words = strings(told).concat();
+            read += 1;
+            assert!(words.starts_with(char::is_uppercase), "{words}");
+        }
+    }
+    assert!(read > 10, "the walk read {read}");
 }
 
 /// What reads the sources reads them as they are written: a comma in a string

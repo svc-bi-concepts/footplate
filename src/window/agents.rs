@@ -62,7 +62,7 @@ use super::ui::{
     self, Choice, Picker, Tip, input as kit_input, promise_row, select as kit_select, tip_of,
     tip_words, tipped_row, yard_glyph,
 };
-use super::words::capital;
+use super::words::{begun, capital};
 use super::yard::{self, YardEntry, step};
 use super::{FocusNext, FocusPrevious, Footplate};
 use crate::api::{
@@ -1579,7 +1579,7 @@ fn read_lines(
         body = body.child(quiet(selector, ASKING.to_string(), palette).mb(px(extra_gap)));
     }
     if let Some(notice) = read.notice {
-        body = body.child(quiet("agents notice", notice.to_string(), palette).mb(px(extra_gap)));
+        body = body.child(quiet("agents notice", begun(notice), palette).mb(px(extra_gap)));
     }
     body
 }
@@ -2846,14 +2846,10 @@ impl Footplate {
                     body = body.child(quiet("providers asking", ASKING.to_string(), palette));
                 }
                 if let Some(notice) = model.providers_notice() {
-                    body = body.child(quiet("providers notice", notice.to_string(), palette));
+                    body = body.child(quiet("providers notice", begun(notice), palette));
                 }
                 if let Some(notice) = model.provider_status_notice() {
-                    body = body.child(quiet(
-                        "providers status notice",
-                        notice.to_string(),
-                        palette,
-                    ));
+                    body = body.child(quiet("providers status notice", begun(notice), palette));
                 }
                 let failed = self.providers_failed.as_ref().and_then(|(kind, step)| {
                     let words = model.provider_step_refused(kind)?;

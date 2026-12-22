@@ -25,6 +25,7 @@ use super::ui::{
     MarkShape, button_bezel, button_plain, button_symbol, kit_link, measure, pane_head, segmented,
     status_mark, tip_of,
 };
+use super::words::begun;
 use crate::api::{
     Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
     PrimeMemory, PrimeOperator,
@@ -916,7 +917,7 @@ impl Footplate {
             div()
                 .debug_selector(|| "context empty".to_string())
                 .text_color(palette.faint)
-                .child(words.to_string()),
+                .child(begun(words)),
         );
         if !depot.is_empty()
             && model.line_read_for(depot).is_none()
@@ -925,7 +926,7 @@ impl Footplate {
             && model.line_notice().is_some()
         {
             let retry = match &open.subject {
-                ContextSubject::Stage { .. } => "Press the station again to try again.",
+                ContextSubject::Stage { .. } => "Press the stage again to try again.",
                 ContextSubject::Crew { .. } => "Press Context again to try again.",
             };
             empty = empty.child(
@@ -1670,7 +1671,7 @@ impl Footplate {
                 (Some(prime), _) => {
                     return tab.child(prime_list(prime, member, mono.as_ref(), palette));
                 }
-                (None, Some(notice)) => ("context prime notice", notice.to_string()),
+                (None, Some(notice)) => ("context prime notice", begun(notice)),
                 (None, None) => ("context prime reading", "Reading the prime…".to_string()),
             }
         };

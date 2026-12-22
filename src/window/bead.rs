@@ -1219,7 +1219,7 @@ impl Footplate {
                 .debug_selector(|| name.to_string())
                 .text_size(rems(TYPE_BODY))
                 .text_color(palette.warn)
-                .child(super::words::begun(words))
+                .child(words.clone())
         })
     }
 

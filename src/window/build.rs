@@ -46,6 +46,7 @@ use super::ui::{
     self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph,
     plus_glyph, select as kit_select, terminal_glyph_at, text_measured,
 };
+use super::words::begun;
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
 use crate::model::{
@@ -798,7 +799,7 @@ impl Footplate {
         }
         let Some(line) = model.line_read_for(depot) else {
             let words = match model.line_notice() {
-                Some(notice) => notice.to_string(),
+                Some(notice) => begun(notice),
                 None => "Reading the line…".to_string(),
             };
             return body
@@ -2944,7 +2945,7 @@ impl Footplate {
                     .child("Or pick a ready-made one"),
             );
         let rows = match (model.ready_stages(), model.ready_notice()) {
-            (_, Some(notice)) => return Some(list.child(quiet(notice.to_string()))),
+            (_, Some(notice)) => return Some(list.child(quiet(begun(notice)))),
             (None, None) => {
                 return Some(list.child(quiet("Reading the yard's lines…".to_string())));
             }

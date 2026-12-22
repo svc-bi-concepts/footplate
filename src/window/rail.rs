@@ -30,12 +30,12 @@ impl Picture {
                 match model::image_type(&bytes).and_then(ImageFormat::from_mime_type) {
                     Some(format) => Picture::Here(Arc::new(Image::from_bytes(format, bytes))),
                     None => Picture::Not(format!(
-                        "image {short}: neither a PNG nor a JPEG, and not shown"
+                        "Image {short}: neither a PNG nor a JPEG, and not shown"
                     )),
                 }
             }
-            Ok(None) => Picture::Not(format!("image {short}: the yard no longer has it")),
-            Err(err) => Picture::Not(format!("image {short}: {err}")),
+            Ok(None) => Picture::Not(format!("Image {short}: the yard no longer has it")),
+            Err(err) => Picture::Not(format!("Image {short}: {err}")),
         }
     }
 }

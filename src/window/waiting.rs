@@ -55,7 +55,11 @@ pub(crate) const STAGE_HELP: &str =
 /// A broken flow or template belongs beside the affected moves in
 /// both panes. It is part of the card, independent of the window toast.
 pub(crate) fn move_error(bead: &str, kind: &str, why: &str, palette: Palette) -> Div {
-    fault_line(&format!("waiting {kind} error {bead}"), begun(why), palette)
+    fault_line(
+        &format!("waiting {kind} error {bead}"),
+        why.to_string(),
+        palette,
+    )
 }
 
 /// The keys under a bead's move block. Several moves are picked by number;

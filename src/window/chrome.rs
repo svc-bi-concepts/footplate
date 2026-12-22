@@ -4155,6 +4155,11 @@ impl Footplate {
         self.notice_in(self.session, text, cx);
     }
 
+    /// Says a failure in yardr's words, as it printed them.
+    pub(crate) fn notice_sent(&mut self, text: String, cx: &mut Context<Self>) {
+        self.say_in(self.session, model::Notice::sent(text), cx);
+    }
+
     pub(crate) fn notice_in(&mut self, session: u64, text: String, cx: &mut Context<Self>) {
         self.say_in(session, model::Notice::fault(text), cx);
     }
@@ -4361,11 +4366,7 @@ impl Footplate {
                     el.child(div().text_color(palette.faint).child(parts.result.clone()))
                 });
         } else {
-            // What went well may begin with the name of a stage or a group.
-            words = words.child(match notice.fault {
-                true => super::words::begun(&notice.text),
-                false => notice.text.clone(),
-            });
+            words = words.child(super::words::notice_line(notice));
         }
         // One button at the trailing end: the act of what went well, and
         // Close on a fault.
@@ -6849,7 +6850,7 @@ impl Footplate {
                             ];
                         }
                     }
-                    Err(why) => this.notice(why, cx),
+                    Err(why) => this.notice_sent(why, cx),
                 }
                 this.refresh_switch(cx);
                 cx.notify();
@@ -6911,10 +6912,10 @@ impl Footplate {
                     Ok(down) => {
                         let troubles = down.troubles();
                         if !troubles.is_empty() {
-                            this.notice(troubles.join("\n"), cx);
+                            this.notice_sent(troubles.join("\n"), cx);
                         }
                     }
-                    Err(why) => this.notice(why, cx),
+                    Err(why) => this.notice_sent(why, cx),
                 }
                 this.refresh_switch(cx);
                 cx.notify();
@@ -6951,10 +6952,10 @@ impl Footplate {
                     Ok(down) => {
                         let troubles = down.troubles();
                         if !troubles.is_empty() {
-                            this.notice(troubles.join("\n"), cx);
+                            this.notice_sent(troubles.join("\n"), cx);
                         }
                     }
-                    Err(why) => this.notice(why, cx),
+                    Err(why) => this.notice_sent(why, cx),
                 }
                 this.refresh_switch(cx);
                 cx.notify();

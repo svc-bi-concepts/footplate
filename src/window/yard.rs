@@ -32,7 +32,7 @@ use super::ui::{
     band, button_bezel, button_plain, group, group_row, input as kit_input, measure, segmented,
     setting_note, switch, text_measured, tip_of, tip_words, tipped, tipped_row,
 };
-use super::words::capital;
+use super::words::{begun, capital};
 use super::yards::status_line;
 use crate::api::{Address, Reach, TelemetryPreview};
 use crate::model::{self, Effect, Model, Selected};
@@ -1067,7 +1067,7 @@ impl Footplate {
             return page_of([match notice {
                 Some(notice) => rows.child(noted(row(None))).child(under_row(fault_line(
                     "telemetry notice",
-                    notice.to_string(),
+                    begun(notice),
                     palette,
                 ))),
                 None => rows.child(row(Some(setting_help(

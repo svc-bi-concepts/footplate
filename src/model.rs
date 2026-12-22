@@ -1471,6 +1471,9 @@ pub struct ArrivalDetail {
 pub struct Notice {
     pub text: String,
     pub fault: bool,
+    /// Whether the whole line is another's, yardr's as it printed it: it is
+    /// then shown as it came, with no capital put to it.
+    pub sent: bool,
     pub approval: Option<ApprovalNotice>,
     /// The one act it offers. A fault has none: it has Close.
     pub act: Option<NoticeAct>,
@@ -1623,6 +1626,14 @@ impl Notice {
             text,
             fault: true,
             ..Self::default()
+        }
+    }
+
+    /// What yardr said of its own failure, shown as it said it.
+    pub fn sent(text: String) -> Self {
+        Self {
+            sent: true,
+            ..Self::fault(text)
         }
     }
 
@@ -13006,6 +13017,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
     Notice {
         text: approval_state(ran, &command),
         fault: ran.failed,
+        sent: false,
         act: None,
         approval: Some(ApprovalNotice {
             headline,
@@ -13163,7 +13175,7 @@ pub fn grants_too_old(err: &api::Error) -> bool {
 /// place of the grants it would list: plain words, never the wire's
 /// method name, and never in red.
 pub const GRANTS_TOO_OLD: &str =
-    "this yard's yardr is older than the grants view (it needs yardr from 21 Oct 2026 or later)";
+    "This yard's yardr is older than the grants view (it needs yardr from 21 Oct 2026 or later)";
 
 /// Whether the yard refused the grant list because the request came down
 /// the link from its edge: it serves the list to no device that comes so,
@@ -13180,7 +13192,7 @@ pub fn grants_over_the_link(err: &api::Error) -> bool {
 /// plain words, never in red, since nothing is wrong. A window reaches a
 /// hosted yard by its edge, and the yard serves no such call down the link.
 pub const GRANTS_ON_THE_YARD: &str =
-    "the grants are read on the yard's machine: yardr source grants";
+    "The grants are read on the yard's machine: yardr source grants";
 
 /// Whether the yard has no Teammates call: one from before the teammates
 /// view, which says it has no such method. That is no error: the
@@ -13195,7 +13207,7 @@ pub fn teammates_too_old(err: &api::Error) -> bool {
 /// in place of the teammates it would list: plain words, never the wire's
 /// method name, and never in red.
 pub const TEAMMATES_TOO_OLD: &str =
-    "this yard's yardr is older than the teammates view (it needs yardr from 28 Oct 2026 or later)";
+    "This yard's yardr is older than the teammates view (it needs yardr from 28 Oct 2026 or later)";
 
 /// Whether the yard has no pairing calls: one from before the Pair a
 /// phone pane, which says it has no such method. That is no error: the
@@ -13210,7 +13222,7 @@ pub fn pairing_too_old(err: &api::Error) -> bool {
 /// view, in place of the pairing it would show: plain words, never the
 /// wire's method name, and never in red.
 pub const PAIRING_TOO_OLD: &str =
-    "this yard's yardr is older than the pairing view (it needs yardr from 30 Oct 2026 or later)";
+    "This yard's yardr is older than the pairing view (it needs yardr from 30 Oct 2026 or later)";
 
 /// Whether the yard refused a session's screen because the request came
 /// down the link from its edge: a yard from before it served the screen to
@@ -13252,7 +13264,7 @@ pub fn put_prompt_too_old(err: &api::Error) -> bool {
 /// red: the way on is to update the yard, since the window files no mail
 /// for a prompt any more.
 pub const PUT_PROMPT_TOO_OLD: &str =
-    "this yard is older than saving a prompt in place; update yardr";
+    "This yard is older than saving a prompt in place; update yardr";
 
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
@@ -13381,7 +13393,7 @@ fn signed_out_who(crew: &str, group: &str) -> String {
 /// What the context drawer and Build say of a yard from before the call,
 /// in place of the line they would draw: plain words, never the wire's
 /// method name, and never in red.
-pub const LINE_TOO_OLD: &str = "this yard's yardr is older than reading a depot's line (it needs yardr from 17 Nov 2026 or later)";
+pub const LINE_TOO_OLD: &str = "This yard's yardr is older than reading a depot's line (it needs yardr from 17 Nov 2026 or later)";
 
 /// Whether the yard has no Prime call: one from before it, which says it
 /// has no such method. That is no error: the crew drawer's Prime tab says
@@ -13396,23 +13408,23 @@ pub fn prime_too_old(err: &api::Error) -> bool {
 /// the prime it would list: plain words, never the wire's method name,
 /// and never in red.
 pub const PRIME_TOO_OLD: &str =
-    "this yard's yardr is older than the Prime read (it needs yardr from 24 Nov 2026 or later)";
+    "This yard's yardr is older than the Prime read (it needs yardr from 24 Nov 2026 or later)";
 
 /// What the Agent groups entry says of a yard from before the `Groups` call,
 /// in place of the groups it would list: plain words, never the wire's method
 /// name, and never in red.
-pub const GROUPS_TOO_OLD: &str = "this yard's yardr is older than the Agent groups read (it needs yardr from 2 Dec 2026 or later)";
+pub const GROUPS_TOO_OLD: &str = "This yard's yardr is older than the Agent Groups read (it needs yardr from 2 Dec 2026 or later)";
 
 /// What the Routing entry says of a yard from before the `Routes` call, as
 /// [`GROUPS_TOO_OLD`] says it of the groups.
 pub const ROUTES_TOO_OLD: &str =
-    "this yard's yardr is older than the Routing read (it needs yardr from 2 Dec 2026 or later)";
+    "This yard's yardr is older than the Routing read (it needs yardr from 2 Dec 2026 or later)";
 
 /// What the Prime tab says of a yard at an address, in place of the prime
 /// it would list: one line of plain words, never in red, since nothing is
 /// wrong. The yard serves the call to no device, down the link from its
 /// edge too, so it is read on the yard's machine and not asked for.
-pub const PRIME_ON_THE_YARD: &str = "the prime is read on the yard's machine";
+pub const PRIME_ON_THE_YARD: &str = "The prime is read on the yard's machine";
 
 /// Who serves a stage, in the flow map's words: `agents` for a herdr
 /// group, `script` for an exec one, `people` for a manual one, `peer`
@@ -16283,7 +16295,7 @@ pub fn telemetry_router_refused(err: &api::Error) -> bool {
 /// change from where the window reaches it: one sentence, never in red,
 /// since nothing is wrong, with Open beside it where the yard's web view
 /// answers.
-pub const TELEMETRY_READ_ONLY: &str = "the switch is changed in the yard's web view";
+pub const TELEMETRY_READ_ONLY: &str = "The switch is changed in the yard's web view";
 
 /// The consent words the switch is turned on under, as every surface
 /// shares them: copied from yardr's `internal/telemetry` (`Questions`,

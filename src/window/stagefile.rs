@@ -47,7 +47,7 @@ use super::Footplate;
 use super::line::sendable;
 use super::metrics::RADIUS_CONTROL;
 use super::ui::{self, input as kit_input, set_input_value, textarea as kit_textarea};
-use super::words::plural;
+use super::words::{begun, plural};
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
 use crate::select;
@@ -2090,7 +2090,7 @@ impl Footplate {
         if source.copies_first() && copying.is_none() {
             line = line.child(Self::stage_control(
                 format!("{selector} copy"),
-                "Copy Flows into Yard…",
+                "Copy Flows Into Yard…",
                 cx.listener(move |this, _, win, cx| this.ask_copy_flow(at.clone(), win, cx)),
             ));
         }
@@ -2139,7 +2139,7 @@ impl Footplate {
         }
         if let Some(said) = &copy.said {
             block = block.child(Self::stage_fault(
-                said.clone(),
+                begun(said),
                 format!("{selector} said"),
                 palette,
             ));
@@ -2610,7 +2610,7 @@ impl Footplate {
                     .id(SharedString::from(format!("{selector} said box")))
                     .when(grows, |el| el.max_h(rems(SAID_MOST)).overflow_y_scroll())
                     .child(Self::stage_fault(
-                        said.clone(),
+                        begun(said),
                         format!("{selector} said"),
                         palette,
                     )),
@@ -3006,7 +3006,7 @@ mod tests {
         };
         assert_eq!(
             prompt_failed_words(&refused("no such method PutPrompt")),
-            "this yard is older than saving a prompt in place; update yardr"
+            "This yard is older than saving a prompt in place; update yardr"
         );
         assert_eq!(
             prompt_failed_words(&refused("group builders: it changed since it was read")),

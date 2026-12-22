@@ -235,7 +235,7 @@ impl WorkerFields {
 
     pub(super) fn validate(&self, m: &Model, group: &str, cx: &App) -> Result<(), String> {
         if let Some(why) = m.groups_notice().or_else(|| m.routes_notice()) {
-            return Err(why.into());
+            return Err(crate::window::words::begun(why));
         }
         if m.groups_unserved() || m.routes_unserved() {
             return Err("This yard cannot list groups and routes.".into());

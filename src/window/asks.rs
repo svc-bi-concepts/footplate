@@ -5252,7 +5252,8 @@ impl Footplate {
                 .into_iter()
                 .collect(),
             model::Outside::Refused(why) => {
-                vec![fault_line(&format!("{id} refused"), begun(why), palette).into_any_element()]
+                // The yard's own words, as it sent them.
+                vec![fault_line(&format!("{id} refused"), why.clone(), palette).into_any_element()]
             }
         }
     }
@@ -6761,7 +6762,7 @@ impl Footplate {
                     .text_color(palette.faint)
                     .debug_selector(|| format!("pair ended {bead} {ask}"))
                     .child(match expired {
-                        true => "the code ran out".to_string(),
+                        true => "The code ran out".to_string(),
                         false => "The pairing ended".to_string(),
                     }),
             )
