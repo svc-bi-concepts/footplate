@@ -194,12 +194,19 @@ impl Footplate {
         this.watch = watch;
         this.retry = retry;
         this.reopen(cx);
-        // A screenshot state that opens the settings (shot.rs): a debug
-        // build's alone, on the section the state names.
         #[cfg(debug_assertions)]
-        if let Some(section) = shot_section() {
-            this.settings_open = true;
-            this.settings.section = section;
+        if let Ok(state) = std::env::var("FOOTPLATE_SHOT") {
+            // A screenshot shows the key hints as a Mac's default has them,
+            // whatever system draws it and whichever build (a test build's
+            // stand-in draws them, and the picture harness is one): the
+            // key-hints state alone stands them on. A debug build's alone.
+            this.means.hints = shot_hints(&state);
+            // A screenshot state that opens the settings (shot.rs): a debug
+            // build's alone, on the section the state names.
+            if let Some(section) = shot_section(&state) {
+                this.settings_open = true;
+                this.settings.section = section;
+            }
         }
         // Picking Plugins through the settings would start a real fetch.
         #[cfg(debug_assertions)]
@@ -1412,7 +1419,7 @@ impl Footplate {
                 effects.extend(model.ask_agents());
                 model.fold_stages(&kept.folded_stages);
                 #[cfg(all(debug_assertions, unix))]
-                if fresh && crate::shot::view_refused() {
+                if fresh && crate::shot::view_open() {
                     let view = crate::plugins::shot_view();
                     self.installed = vec![view.clone()];
                     self.panel.plugin = Some(view);
@@ -1848,8 +1855,13 @@ impl Footplate {
                         }
                         // The Edit panel's state: builders' panel open
                         // with its model changed, posed once the groups
-                        // are read (`shot_group_edit`).
-                        Ok("agents-groups-edit" | "agents-groups-edit-model") => {
+                        // are read (`shot_group_edit`), as builders' limit
+                        // just saved is.
+                        Ok(
+                            "agents-groups-edit"
+                            | "agents-groups-edit-model"
+                            | "agents-groups-saved",
+                        ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Groups;
                         }
@@ -5470,6 +5482,28 @@ impl Footplate {
         self.settings.closing_hides(cfg!(target_os = "macos"))
     }
 
+    /// Whether the window draws its key hints: the hint bars at a pane's
+    /// foot, the key caps in its buttons and the "? all keys" links. What
+    /// the person chose in the settings, else this system's default
+    /// (`Means::hints`). It is the one lever: every such place asks it and
+    /// nothing else decides, and where it says no, a button says its key
+    /// under the pointer (`ui::key_tipped`) and the cheatsheet has them all.
+    pub(crate) fn hints(&self) -> bool {
+        self.settings.key_hints.unwrap_or(self.means.hints)
+    }
+
+    /// The window draws its key hints, or no longer: the person's choice,
+    /// kept from now on.
+    pub(crate) fn key_hints_on(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set(
+            Settings {
+                key_hints: Some(on),
+                ..self.settings.clone()
+            },
+            cx,
+        );
+    }
+
     /// footplate has its item in the menu bar, or no longer.
     pub(crate) fn menu_bar_on(&mut self, on: bool, cx: &mut Context<Self>) {
         self.set(
@@ -6597,6 +6631,30 @@ impl Footplate {
                 );
             }
         }
+        // Whether the window draws its key hints (`Footplate::hints`),
+        // with where the keys are found while it draws none, and the door
+        // to the cheatsheet, which the settings have no key for. The link
+        // stands on a line of its own under the switch: beside it, it read
+        // as the switch's label.
+        let hints = self.hints();
+        let key_hints = setting(KEY_HINTS_NAME.to_string(), KEY_HINTS_WHERE.to_string())
+            .child(div().flex().child(super::agents::switch_control(
+                "key hints switch".to_string(),
+                hints,
+                key_hints_tip(hints).to_string(),
+                Some(cx.listener(move |this, _: &bool, window, cx| {
+                    // The kit's Switch focuses itself on a click: the
+                    // window's keys go back to the window.
+                    window.focus(&this.focus, cx);
+                    this.key_hints_on(!hints, cx);
+                })),
+            )))
+            .child(
+                div().flex().child(
+                    kit_link("key hints sheet".to_string(), KEY_SHEET_LINK)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx))),
+                ),
+            );
         // The item is in a Mac's menu bar and in a Linux desktop's tray.
         // Closing hides on a Mac alone: elsewhere it quits either way.
         let menu_bar = {
@@ -6741,26 +6799,37 @@ impl Footplate {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(div().text_sm().text_color(palette.faint).child("·"))
+                            // The dot parts the link from what stands on
+                            // both sides of it: with no key hints it ends
+                            // the foot alone.
+                            .when(hints, |el| {
+                                el.child(div().text_sm().text_color(palette.faint).child("·"))
+                            })
                             .child(
                                 kit_link("settings reveal".to_string(), "reveal")
                                     .on_click(move |_, _, cx| (open)(&url, cx)),
                             )
                     })),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(format!("{SECONDARY}+, or esc goes back"))
-                    .child("·")
-                    .child(keys_hint("keys hint settings", cx)),
-            );
+            // The keys that leave the settings and the cheatsheet's hint,
+            // while the window draws its key hints: where it draws none,
+            // the head's button goes back and Show key hints' row opens
+            // the cheatsheet.
+            .when(hints, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap_1()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .child(format!("{SECONDARY}+, or esc goes back"))
+                        .child("·")
+                        .child(keys_hint("keys hint settings", cx)),
+                )
+            });
         // The sheet stands centred in the window, over whatever stood
         // open: its own sections, not the timetable's rows beside them.
         let sheet = div()
@@ -6800,8 +6869,12 @@ impl Footplate {
                                 .children(match open {
                                     // Windows draws no such item: its controls are
                                     // left out there, as they would do nothing.
-                                    Section::ThisWindow if cfg!(windows) => vec![size, about],
-                                    Section::ThisWindow => vec![size, menu_bar, mark, about],
+                                    Section::ThisWindow if cfg!(windows) => {
+                                        vec![size, key_hints, about]
+                                    }
+                                    Section::ThisWindow => {
+                                        vec![size, key_hints, menu_bar, mark, about]
+                                    }
                                     Section::Appearance => vec![look],
                                     Section::Notifications => vec![notifications],
                                     Section::Yards => vec![yard],
@@ -7178,11 +7251,29 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
+        // A list longer than the window scrolls under its title, and "esc
+        // closes" stays in view below it.
+        let mut list = div()
+            .id("keys list")
+            .debug_selector(|| "keys list".to_string())
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1();
         let mut keys = keys_for(view, self.drawer.is_some());
         if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
         {
             keys.splice(0..0, super::keys::inline_keys());
+        }
+        // A plugin's view in the pane has keys of its own, which its key
+        // hint bar names where the window draws one: they answer while no
+        // bead drawer stands beside it (`line_view::CONTEXT`).
+        if view == KeysView::Timetable
+            && matches!(self.rail_view(), View::Plugin(_))
+            && self.drawer.is_none()
+        {
+            keys.splice(0..0, super::keys::line_view_keys());
         }
         for (key, does) in keys {
             list = list.child(
@@ -7225,7 +7316,6 @@ impl Footplate {
                     .debug_selector(|| "keys card".to_string())
                     .max_w(rems(38.))
                     .max_h(relative(0.9))
-                    .overflow_y_scroll()
                     .rounded_lg()
                     .border_1()
                     .border_color(palette.line)
@@ -7243,6 +7333,7 @@ impl Footplate {
                     .child(list)
                     .child(
                         div()
+                            .debug_selector(|| "keys esc".to_string())
                             .text_sm()
                             .text_color(palette.faint)
                             .child("esc closes"),
@@ -8389,7 +8480,10 @@ impl Footplate {
                     palette,
                     cx,
                 )))
-                .child(
+                // The cheatsheet's hint at the drawer's foot, while the
+                // window draws its key hints: where it draws none the bead
+                // has the foot's height.
+                .children(self.hints().then(|| {
                     div()
                         .flex_none()
                         .px_3()
@@ -8398,10 +8492,46 @@ impl Footplate {
                         .flex_row()
                         .justify_end()
                         .text_xs()
-                        .child(keys_hint("keys hint drawer", cx)),
-                ),
+                        .child(keys_hint("keys hint drawer", cx))
+                })),
         )
     }
+}
+
+/// What the settings call the row that turns the window's key hints on and
+/// off (`Footplate::hints`).
+pub(crate) const KEY_HINTS_NAME: &str = "Show key hints";
+
+/// What the row's switch says under the pointer while the hints are drawn:
+/// what a press does then, as the row's own name says it while they are not.
+pub(crate) const KEY_HINTS_HIDE: &str = "Hide key hints";
+
+/// What the row's switch says under the pointer: what a press on it does,
+/// which while the hints are off is the row's own name.
+pub(crate) fn key_hints_tip(hints: bool) -> &'static str {
+    match hints {
+        true => KEY_HINTS_HIDE,
+        false => KEY_HINTS_NAME,
+    }
+}
+
+/// What the settings say under that name: where the keys are found while
+/// the window draws no hint of them. `?` opens the sheet of the view it is
+/// pressed in and no other, is a typed character while a line has the
+/// keys, which esc gives back, and is no key in the settings, whose own
+/// sheet the row's link opens: the words promise no more than that.
+pub(crate) const KEY_HINTS_WHERE: &str = "while it is off, a button says its key under the pointer, and ? opens Keyboard Shortcuts for the view it is pressed in, after esc where text is being typed \u{b7} the link opens the settings' own";
+
+/// What the row's link reads, which opens the cheatsheet from the
+/// settings, where `?` is no key.
+pub(crate) const KEY_SHEET_LINK: &str = "Keyboard Shortcuts";
+
+/// Whether a screenshot state draws the window's key hints where its
+/// settings choose neither: as a Mac's default has them, the pictures'
+/// system, but for the state that shows them on. A debug build's alone.
+#[cfg(debug_assertions)]
+pub(crate) fn shot_hints(state: &str) -> bool {
+    state == "key-hints" || settings::key_hints_default(true)
 }
 
 /// What a screenshot state takes the web view as at its address, in place
@@ -8446,15 +8576,15 @@ fn shot_run() -> Option<Reach> {
 /// the yards one for the rename shot too, else none. A debug build's
 /// alone.
 #[cfg(debug_assertions)]
-fn shot_section() -> Option<Section> {
-    match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("settings") => Some(Section::ThisWindow),
-        Ok("settings-appearance") => Some(Section::Appearance),
-        Ok("settings-yards") => Some(Section::Yards),
-        Ok("settings-yards-rename") => Some(Section::Yards),
-        Ok("member-pair") => Some(Section::Yards),
-        Ok("settings-notifications") => Some(Section::Notifications),
-        Ok("settings-voice") | Ok("settings-voice-list") | Ok("settings-voice-microphone") => {
+fn shot_section(state: &str) -> Option<Section> {
+    match state {
+        "settings" => Some(Section::ThisWindow),
+        "settings-appearance" => Some(Section::Appearance),
+        "settings-yards" => Some(Section::Yards),
+        "settings-yards-rename" => Some(Section::Yards),
+        "member-pair" => Some(Section::Yards),
+        "settings-notifications" => Some(Section::Notifications),
+        "settings-voice" | "settings-voice-list" | "settings-voice-microphone" => {
             Some(Section::Voice)
         }
         _ => None,
@@ -8543,7 +8673,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-menu") => {
             return Some(Selected::Waiting("footplate-s5b9".into()));
         }
-        Ok("decide-ask" | "toast-done" | "toast-fault")
+        Ok("decide-ask" | "key-hints" | "toast-done" | "toast-fault")
         | Ok("decide-unfolded")
         | Ok("decide-ask-long") => {
             return Some(Selected::Decision("yd-p1js".into()));
@@ -8580,7 +8710,13 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board" | "lines-lamps") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow" | "lines-folded" | "lines-view-refused" | "settings-view-refused") => {
+        Ok(
+            "lines-flow"
+            | "lines-folded"
+            | "lines-view-refused"
+            | "lines-view-failed"
+            | "settings-view-refused",
+        ) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         // The typed Build shots stand on the design flow, a flow of a bead
@@ -8706,5 +8842,45 @@ mod tests {
         ] {
             assert!(VOICE_PLAIN.contains(named), "{named}");
         }
+    }
+
+    /// A screenshot draws the window as a Mac's default has its key hints,
+    /// on whatever system it is taken, so the pictures show what a Mac's
+    /// person sees first; the key-hints state alone shows them on. A debug
+    /// build's alone, as the shots are.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_shot_has_the_mac_s_key_hints_but_for_the_state_that_shows_them() {
+        assert_eq!(shot_hints("decide-ask"), settings::key_hints_default(true));
+        assert_eq!(shot_hints("settings"), settings::key_hints_default(true));
+        assert!(shot_hints("key-hints"));
+    }
+
+    /// The row that turns the key hints off says where the keys are found
+    /// then: under the pointer on a button, and in Keyboard Shortcuts,
+    /// which `?` opens and the row's link opens too.
+    #[test]
+    fn the_key_hints_row_says_where_the_keys_are_found_when_it_is_off() {
+        assert_eq!(KEY_HINTS_NAME, "Show key hints");
+        assert_eq!(KEY_SHEET_LINK, "Keyboard Shortcuts");
+        for named in ["while it is off", "under the pointer", "?", KEY_SHEET_LINK] {
+            assert!(KEY_HINTS_WHERE.contains(named), "{named}");
+        }
+        // It promises no more than the window does: `?` opens the sheet of
+        // the view it is pressed in, not of every view; where text is
+        // typed it is a character until esc; and in the settings, where it
+        // is no key, the link opens the settings' own sheet.
+        for named in [
+            "for the view it is pressed in",
+            "after esc where text is being typed",
+            "the link opens the settings' own",
+        ] {
+            assert!(KEY_HINTS_WHERE.contains(named), "{named}");
+        }
+        assert!(!KEY_HINTS_WHERE.contains("every key"));
+        // The switch says under the pointer what a press does, in the
+        // row's own name while the hints are off.
+        assert_eq!(key_hints_tip(false), KEY_HINTS_NAME);
+        assert_eq!(key_hints_tip(true), "Hide key hints");
     }
 }

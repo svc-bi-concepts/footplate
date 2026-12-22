@@ -56,6 +56,26 @@ pub(super) fn inline_keys() -> [(String, String); 6] {
     ]
 }
 
+/// A line view's own keys, which the cheatsheet names ahead of Lines' while
+/// a plugin's view stands in the pane with no bead drawer beside it: its key
+/// hint bar names them, and the window may draw no bar
+/// (`Footplate::hints`).
+pub(super) fn line_view_keys() -> [(String, String); 5] {
+    [
+        ("← →".into(), "the wagon before, after".into()),
+        (
+            "enter".into(),
+            "opens the bead of the wagon they are on".into(),
+        ),
+        ("= · -".into(), "zooms in, out".into()),
+        (
+            "0".into(),
+            "fits the line, or draws a view that failed again".into(),
+        ),
+        ("shift+← ↑ ↓ →".into(), "pans".into()),
+    ]
+}
+
 /// Where no line is typed in: the yard row, and a decision with the window
 /// focused, where a number key picks and `x` puts aside. With a
 /// conversation open, with the line focused to type words in, with the
@@ -177,6 +197,10 @@ impl KeysView {
     }
 }
 
+/// What the cheatsheet says the key that takes an answer back does, on a
+/// card and on a parked bead's: Decide's key hint bar names it on both.
+const LAST_ANSWER_AGAIN: &str = "the last ask answered here again, where it can be picked again";
+
 /// Every key the open `view` answers to, each with what it does: the
 /// view's own keys first, then the window's, which answer everywhere.
 /// Named as the footers and docs/window.md name them. With the bead drawer
@@ -268,7 +292,14 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ],
         KeysView::Card => vec![
             ("1–9".into(), "choose an option".into()),
-            ("↑↓".into(), "choose, even while words are typed".into()),
+            // In Decide the arrows open the card before and the card after
+            // (`Footplate::decide_steps`): they choose on a card opened
+            // from the history alone, which stands by itself.
+            (
+                "↑↓".into(),
+                "the card before, after; on a card from the history, choose; even while words are typed"
+                    .into(),
+            ),
             (
                 "enter".into(),
                 "sends the pick with the line's words".into(),
@@ -283,6 +314,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 "/".into(),
                 "in decisions, the history with its filter typed in".into(),
             ),
+            (".".into(), "in decisions, opens the card's menu".into()),
+            (format!("{SECONDARY}+z"), LAST_ANSWER_AGAIN.into()),
             (
                 format!("{SECONDARY}+enter"),
                 "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
@@ -305,7 +338,13 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ],
         KeysView::Waiting => vec![
             ("1–9".into(), "pick a move".into()),
-            ("↑↓".into(), "pick, even while a note is typed".into()),
+            // A parked bead's card stands in Decide, where the arrows open
+            // the card before and the card after; under a bead's details
+            // in Lines (`KeysView::Moves`) they pick a move.
+            (
+                "↑↓".into(),
+                "the card before, after, even while a note is typed".into(),
+            ),
             (
                 "enter".into(),
                 "makes the move picked, with the note typed".into(),
@@ -316,6 +355,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 "/".into(),
                 "in decisions, the history with its filter typed in".into(),
             ),
+            (".".into(), "in decisions, opens the card's menu".into()),
+            (format!("{SECONDARY}+z"), LAST_ANSWER_AGAIN.into()),
             ("esc".into(), "leaves the line, the pick, then the note".into()),
             (
                 "tab · shift+tab".into(),
@@ -500,3 +541,96 @@ pub(crate) const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
 } else {
     "\u{2303}\u{21b5}"
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(view: KeysView) -> Vec<String> {
+        keys_for(view, false)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// The cheatsheet lists every key a key hint bar names for its view,
+    /// so that a window that draws no bar (`Footplate::hints`) still says
+    /// each of them: Decide's bar on an ask's card and on a parked bead's,
+    /// the Yard view's three bars, the Pages foot's, and a line view's.
+    /// `e` is left out of a parked bead's: its bar names the key, and the
+    /// key does nothing there.
+    #[test]
+    fn the_cheatsheet_lists_every_key_a_hint_bar_names() {
+        let undo = format!("{SECONDARY}+z");
+        let approve = format!("{SECONDARY}+enter");
+        // Decide, an ask's card: the picks, Enter, the approval, put
+        // aside, decline, the cards, the scroll, the menu, the whole bead
+        // and the answer taken back.
+        for key in [
+            "1–9",
+            "enter",
+            approve.as_str(),
+            "x",
+            "d",
+            "↑↓",
+            "pageup · pagedown",
+            ".",
+            "e",
+            undo.as_str(),
+        ] {
+            assert!(keys(KeysView::Card).contains(&key.to_string()), "{key}");
+        }
+        // Decide, a parked bead's card.
+        for key in ["1–9", "↑↓", "pageup · pagedown", ".", undo.as_str()] {
+            assert!(keys(KeysView::Waiting).contains(&key.to_string()), "{key}");
+        }
+        // The arrows' row says what the bar said of them, that they open
+        // the card before and the card after, and never that they choose
+        // there: a row that named another act would send a person with no
+        // bar to the wrong key.
+        for view in [KeysView::Card, KeysView::Waiting] {
+            let arrows = keys_for(view, false)
+                .into_iter()
+                .find(|(key, _)| key == "↑↓")
+                .map(|(_, does)| does)
+                .unwrap_or_default();
+            assert!(arrows.starts_with("the card before, after"), "{arrows}");
+        }
+        // Under a bead's details in Lines they pick a move, as before.
+        assert!(keys_for(KeysView::Moves, false).contains(&(
+            "↑↓".to_string(),
+            "pick, even while a note is typed".to_string()
+        )));
+        // The Yard view: Providers', Agent groups' and Routing's bars.
+        for key in [
+            "tab · shift+tab",
+            "space",
+            ".",
+            "g",
+            "enter",
+            "↑↓",
+            "n",
+            "esc",
+            undo.as_str(),
+        ] {
+            assert!(keys(KeysView::Agents).contains(&key.to_string()), "{key}");
+        }
+        // Pages: the versions, the folds, and what the page asked to open.
+        for key in ["[ · ]", "c", "f", "o", "x", "r"] {
+            assert!(keys(KeysView::Pages).contains(&key.to_string()), "{key}");
+        }
+        assert!(keys(KeysView::PagesHosted).contains(&format!("{SECONDARY}+o")));
+        // A line view: the wagons, Enter, the zoom, the fit or the retry,
+        // and the pan, ahead of Lines' own, which have its tab.
+        let line: Vec<String> = line_view_keys().into_iter().map(|(key, _)| key).collect();
+        assert_eq!(line, ["← →", "enter", "= · -", "0", "shift+← ↑ ↓ →"]);
+        assert!(keys(KeysView::Timetable).contains(&"tab · shift+tab".to_string()));
+        // The switcher's foot and the yard row's.
+        for key in ["↑↓", "enter", "esc", "+", "?"] {
+            assert!(keys(KeysView::Switcher).contains(&key.to_string()), "{key}");
+        }
+        for key in ["x", "shift+x"] {
+            assert!(keys(KeysView::Yard).contains(&key.to_string()), "{key}");
+        }
+    }
+}

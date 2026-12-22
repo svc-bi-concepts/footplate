@@ -871,8 +871,10 @@ pub(crate) fn shot_view() -> Arc<Plugin> {
     Arc::new(Plugin {
         entry: checked(OLD, TEST, "linux", "x86_64").unwrap().0,
         enabled: true,
+        // The picture harness is a test build, which has no store: the
+        // view is refused before its file is read.
         path: root()
-            .expect("the shot's private store")
+            .unwrap_or_else(|_| env::temp_dir())
             .join("stops.fpview"),
         #[cfg(test)]
         launch_refusal: None,

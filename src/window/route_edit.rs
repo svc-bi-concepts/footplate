@@ -23,7 +23,8 @@ use super::agents::{
     EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage, undo_key,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, input as kit_input, select as kit_select, textarea as kit_textarea,
+    Choice, Picker, SEARCH_AT, input as kit_input, key_tip, select as kit_select,
+    textarea as kit_textarea,
 };
 use super::yard::YardEntry;
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
@@ -211,6 +212,19 @@ pub(crate) fn delete_call(read: &Route) -> RouteCall {
         edit: None,
         expect: Some(read.chain_body()),
     }
+}
+
+/// What Routing's foot says while its last change can still be taken back
+/// and the window draws no key hints, as `agents::group_undo_line` says a
+/// group's: what the one undo puts back, by the change it was, then the
+/// key as a button's tip writes it.
+pub(crate) fn route_undo_line(op: RouteOp, key: &str) -> String {
+    let words = match op {
+        RouteOp::Set => "the route's change can be taken back",
+        RouteOp::Add => "the new route can be taken out again",
+        RouteOp::Rm => "the deleted route can be put back",
+    };
+    key_tip(words, key)
 }
 
 /// The one call that puts back what `op` did, from the yard's answer to it
@@ -904,6 +918,17 @@ impl Footplate {
         }
     }
 
+    /// What Routing's foot keeps of its key hint bar where the window draws
+    /// none (`agents.rs`'s `undo_promise`): that the last change can be
+    /// taken back, and by which key, exactly while the bar would name that
+    /// undo, with neither the panel nor the popover standing.
+    pub(crate) fn route_undo_promise(&self) -> Option<String> {
+        if self.agents_route_editing.is_some() || self.agents_route_confirm.is_some() {
+            return None;
+        }
+        (self.agents_route_saved.as_ref()).map(|(op, _)| route_undo_line(*op, undo_key()))
+    }
+
     /// Routing's key hint bar, each key with its word: while the panel
     /// stands its keys alone (esc cancels, and Enter saves once it can), and
     /// while the popover does esc and Enter's Delete; else the walk, the
@@ -1306,6 +1331,29 @@ mod tests {
             condition_line("5h<90,\nweekly<80\r\n,machine.load<80"),
             "5h<90,weekly<80,machine.load<80"
         );
+    }
+
+    /// With no key hint bar the foot still says that Routing's last change
+    /// can be taken back: what the undo puts back, by the change it was,
+    /// and the key after it, on a Mac and elsewhere.
+    #[test]
+    fn the_foot_says_what_the_undo_puts_back_and_its_key_for_each_change() {
+        assert_eq!(
+            route_undo_line(RouteOp::Set, "\u{2318}Z"),
+            "the route's change can be taken back (\u{2318}Z)"
+        );
+        assert_eq!(
+            route_undo_line(RouteOp::Add, "Ctrl+Z"),
+            "the new route can be taken out again (Ctrl+Z)"
+        );
+        assert_eq!(
+            route_undo_line(RouteOp::Rm, "Ctrl+Z"),
+            "the deleted route can be put back (Ctrl+Z)"
+        );
+        // Each names the key the bar named, whatever the change.
+        for op in [RouteOp::Set, RouteOp::Add, RouteOp::Rm] {
+            assert!(route_undo_line(op, undo_key()).ends_with(&format!("({})", undo_key())));
+        }
     }
 
     /// Edit links… sends a `set` of the new chain held to the one read, and

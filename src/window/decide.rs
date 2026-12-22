@@ -19,7 +19,7 @@ use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
 use super::providers::{PANE_HEAD, pill};
-use super::ui::{fold_chevron, keys_hint};
+use super::ui::{fold_chevron, key_tip, key_tipped, keys_hint};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use super::words::lamp_dot;
 use crate::api::DecidedAsk;
@@ -770,10 +770,12 @@ impl Footplate {
                     .children(foot)
                     .children(thumb),
             )
-            .child(
+            // The key hint bar is a key hint: where the window draws
+            // none, the pane's body has its height.
+            .children(self.hints().then(|| {
                 key_bar_fitted("decide", &keys, palette)
-                    .child(keys_hint("keys hint card", cx).flex_none()),
-            )
+                    .child(keys_hint("keys hint card", cx).flex_none())
+            }))
     }
 
     /// Whether the open band's answer row stands pinned at the pane's foot:
@@ -1465,6 +1467,9 @@ impl Footplate {
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, detail.bead.clone()));
         let picked = detail.moves.iter().any(|how| how.chosen);
+        // A move's number is its key: on its chip while the window draws
+        // its key hints, and under the pointer where it draws none.
+        let hints = self.hints();
         let mut row = div().flex().flex_wrap().items_center().gap_2();
         for (at, how) in detail.moves.iter().enumerate() {
             let waits = how.note_required && !has_words;
@@ -1475,9 +1480,10 @@ impl Footplate {
                     this.make_move(bead.clone(), number, cx)
                 })
             });
-            row = row.child(answer_move_button(
-                format!("{prefix}decide move {} {}", detail.bead, how.number),
-                how.number.to_string(),
+            let id = format!("{prefix}decide move {} {}", detail.bead, how.number);
+            let button = answer_move_button(
+                id.clone(),
+                hints.then(|| how.number.to_string()),
                 how.label.clone(),
                 match waits {
                     true => NEEDS_NOTE.to_string(),
@@ -1486,7 +1492,11 @@ impl Footplate {
                 how.chosen || (!picked && at == 0),
                 palette,
                 click,
-            ));
+            );
+            row = row.child(match hints {
+                true => button,
+                false => key_tipped(button, &id, key_tip(&how.label, &how.number.to_string())),
+            });
         }
         self.clear_of_toast(row)
     }
@@ -1507,7 +1517,14 @@ impl Footplate {
             Some(ask) => {
                 let detail: DecisionDetail = model.decision_detail(&card.bead, &now)?;
                 let found = detail.asks.iter().find(|a| a.ask == ask)?.clone();
-                Some(self.card_answers(&detail, &found, prefix, palette, cx))
+                let row = self.card_answers(&detail, &found, prefix, palette, cx);
+                // The line under a run card's own moves is below the fold
+                // with them: their copy has its own.
+                let promise = self.run_promise(&card.bead, &found, "promise pinned", palette);
+                Some(match promise {
+                    Some(promise) => div().flex().flex_col().gap_2p5().child(row).child(promise),
+                    None => row,
+                })
             }
             None => {
                 let detail = model.waiting_detail(&card.bead, &now)?;

@@ -100,6 +100,11 @@ pub struct Means {
     /// This is a Mac: git comes with Apple's own installer, and a terminal
     /// opens a login shell, which is asked for its PATH.
     pub apple: bool,
+    /// Whether the window draws its key hints where the person has not
+    /// chosen (`Settings::key_hints` is none): this system's default,
+    /// `settings::key_hints_default`. A test draws them, so that it finds
+    /// the bars and the caps where they stand.
+    pub hints: bool,
     /// Where the window's content reaches up into its title bar, as on a
     /// Mac, what the window does for a gesture on its top strip. None where
     /// the desktop draws a title bar above the window, and in a test, whose
@@ -159,6 +164,12 @@ impl Means {
             machine,
             open: Rc::new(|url, cx| cx.open_url(url)),
             apple: cfg!(target_os = "macos"),
+            // Tests draw the hints on every system: they find the bars and
+            // the key caps by their selectors.
+            #[cfg(not(test))]
+            hints: crate::settings::key_hints_default(cfg!(target_os = "macos")),
+            #[cfg(test)]
+            hints: true,
             titlebar: (cfg!(target_os = "macos") && !cfg!(test))
                 .then(|| Rc::new(titlebar::perform) as Strip),
             // Tests send nothing: a test that sends feedback stands in for

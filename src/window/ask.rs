@@ -11,6 +11,7 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::ui::{key_tip, key_tip_before, key_tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
 use crate::model::{self, DecidedDetail, DecisionAsk};
@@ -387,24 +388,41 @@ pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
 /// The keys of a secret ask's card, with the way for a person without the
 /// field: the same answer in a terminal on the yard's machine. Where the
 /// Mac's unlock stands in front, Enter opens it first; where the card
-/// takes its number back, `i` types the number before the value.
+/// takes its number back, `i` types the number before the value. What of
+/// it is a promise and no key hint is [`secret_promises`], which the line
+/// ends in, or ends in before `a`.
 pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bool) -> String {
+    let promises = secret_promises(bead, ask, approval);
     let keys = match approval {
-        Approval::Direct => format!(
-            "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::Unlock => format!(
-            "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::TypeBack => format!(
-            "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
-        ),
-        Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
+        Approval::Direct | Approval::Unlock => format!("i types it · {promises}"),
+        Approval::TypeBack => format!("i types the number, then it · {promises}"),
+        Approval::Nowhere => promises,
     };
     if writable {
         format!("{keys} · a ask about this")
     } else {
         keys
+    }
+}
+
+/// What a secret ask's card promises under its field, which stays in view
+/// where the window draws no key hints: where Enter sends the value and
+/// through what, that leaving sends nothing, and the way for a person
+/// without the field, the same answer in a terminal on the yard's
+/// machine. The words are [`secret_keys`]'s own, less the keys that only
+/// say what types what.
+pub(crate) fn secret_promises(bead: &str, ask: u64, approval: Approval) -> String {
+    match approval {
+        Approval::Direct => format!(
+            "enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::Unlock => format!(
+            "enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::TypeBack => format!(
+            "enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        ),
+        Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
     }
 }
 
@@ -519,13 +537,24 @@ pub(crate) fn typeback_mismatch(ask: u64) -> String {
 /// nothing here; where the card takes its number back, `i` types it.
 pub(crate) fn run_keys(approval: Approval) -> String {
     let mut keys: Vec<String> = Vec::new();
-    if !matches!(approval, Approval::Nowhere) {
-        keys.push("enter alone approves nothing".to_string());
+    let promises = run_promises(approval);
+    if !promises.is_empty() {
+        keys.push(promises);
     }
     if matches!(approval, Approval::TypeBack) {
         keys.push("i types the number".to_string());
     }
     keys.join(" · ")
+}
+
+/// What a run ask's card promises beside its keys, which stays in view
+/// where the window draws no key hints: that Enter alone approves nothing,
+/// while the card can be approved from here. Nothing where it cannot.
+pub(crate) fn run_promises(approval: Approval) -> String {
+    match approval {
+        Approval::Nowhere => String::new(),
+        _ => "enter alone approves nothing".to_string(),
+    }
 }
 
 /// A command as a text that is drawn as one code block: whole, wrapped
@@ -793,13 +822,15 @@ pub(crate) fn approve_move_label(yard: &str, unlock: bool) -> String {
 }
 
 /// One move of an open card's row: its label with its key on a chip
-/// beside it. Filled is the card's one fill (Approve, Answer); the rest
-/// are outlined. Without a click it stands disabled and takes none, as a
-/// held or waited card's moves do.
+/// beside it, where it is given one. Filled is the card's one fill
+/// (Approve, Answer); the rest are outlined. Without a click it stands
+/// disabled and takes none, as a held or waited card's moves do. A move
+/// the window draws is [`keyed_move_button`]'s, which gives the key its
+/// chip or its place under the pointer.
 pub(crate) fn move_button(
     id: String,
     label: String,
-    key: String,
+    key: Option<String>,
     filled: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
@@ -807,17 +838,53 @@ pub(crate) fn move_button(
     card_kit_button(id, enabled)
         .map(|el| if filled { el.primary() } else { el.outline() })
         .label(label)
-        .child(Kbd::label(key))
+        .children(key.map(Kbd::label))
         .when_some(click, |el, click| el.on_click(click))
+}
+
+/// [`move_button`] with its key where the window shows keys now: on its
+/// chip while it draws its key hints (`hints`, `Footplate::hints`), and
+/// where it draws none under the pointer, the move's words and then the
+/// key as the chip spelled it, so that the button is its words and the
+/// key is one hover away.
+pub(crate) fn keyed_move_button(
+    id: String,
+    label: String,
+    key: &str,
+    filled: bool,
+    hints: bool,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> Button {
+    if hints {
+        return move_button(id, label, Some(key.to_string()), filled, click);
+    }
+    let tip = key_tip(&label, key);
+    key_tipped(
+        move_button(id.clone(), label, None, filled, click),
+        &id,
+        tip,
+    )
+}
+
+/// What Decline says under the pointer on a card that is no run ask's:
+/// that declining is no pick, after its key where the window draws no key
+/// hints and the button has no chip to say it.
+pub(crate) fn decline_tip(hints: bool) -> String {
+    match hints {
+        true => DECLINE_IS_NO_PICK.to_string(),
+        false => key_tip_before("Decline", "d", DECLINE_IS_NO_PICK),
+    }
 }
 
 /// A parked bead's move in Decide's answer row, as the held frame draws
 /// it: its key on a chip first, its label, then the small words of what it
 /// does (`1 Accept to the backlog`). Filled is the row's one fill; without
-/// a click it stands disabled, as `move_button`'s do.
+/// a click it stands disabled, as `move_button`'s do. With no key it has
+/// no chip, and its caller says the key under the pointer
+/// (`ui::key_tipped`).
 pub(crate) fn answer_move_button(
     id: String,
-    key: String,
+    key: Option<String>,
     label: String,
     small: String,
     filled: bool,
@@ -829,7 +896,7 @@ pub(crate) fn answer_move_button(
         .map(|el| if filled { el.primary() } else { el.outline() })
         .accessibility_label(label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(Kbd::label(key))
+        .children(key.map(Kbd::label))
         .child(label)
         .when(!small.is_empty(), |el| {
             el.child(
@@ -1108,5 +1175,79 @@ mod tests {
         assert_eq!(fold_label(1, false), "Show all · 1 more line");
         assert_eq!(fold_label(12, false), "Show all · 12 more lines");
         assert_eq!(fold_label(12, true), "Fold");
+    }
+
+    /// What a secret card promises is its keys line less the keys that only
+    /// say what types what: where Enter sends the value and through what,
+    /// that leaving sends nothing, and the terminal's way. The window draws
+    /// that line whole with its key hints and the promises alone without
+    /// them, so the consent stays in view either way.
+    #[test]
+    fn a_secret_card_s_promises_are_its_keys_line_less_the_keys() {
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Direct),
+            "enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Unlock),
+            "enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::TypeBack),
+            "enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        assert_eq!(
+            secret_promises("bead-s", 7, Approval::Nowhere),
+            "in a terminal: yardr bead answer bead-s 7 --secret"
+        );
+        // The keys line is the same words after its keys, and before `a`.
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Direct, false),
+            format!(
+                "i types it · {}",
+                secret_promises("bead-s", 7, Approval::Direct)
+            )
+        );
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::TypeBack, true),
+            format!(
+                "i types the number, then it · {} · a ask about this",
+                secret_promises("bead-s", 7, Approval::TypeBack)
+            )
+        );
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Nowhere, false),
+            secret_promises("bead-s", 7, Approval::Nowhere)
+        );
+    }
+
+    /// A run card promises that Enter alone approves nothing wherever it
+    /// can be approved from here, with the key hints or without them; the
+    /// key that types its number is a hint and no promise.
+    #[test]
+    fn a_run_card_promises_that_enter_alone_approves_nothing() {
+        for approval in [Approval::Direct, Approval::Unlock, Approval::TypeBack] {
+            assert_eq!(run_promises(approval), "enter alone approves nothing");
+            assert!(run_keys(approval).starts_with(&run_promises(approval)));
+        }
+        assert_eq!(run_promises(Approval::Nowhere), "");
+        assert_eq!(run_keys(Approval::Nowhere), "");
+        assert_eq!(
+            run_keys(Approval::TypeBack),
+            "enter alone approves nothing · i types the number"
+        );
+        assert_eq!(run_keys(Approval::Direct), "enter alone approves nothing");
+    }
+
+    /// Decline says that it is no pick under the pointer, as ever; where
+    /// the window draws no key hints its key comes first, since the button
+    /// has no chip to say it.
+    #[test]
+    fn decline_says_its_key_ahead_of_its_warning_where_no_hint_is_drawn() {
+        assert_eq!(decline_tip(true), DECLINE_IS_NO_PICK);
+        assert_eq!(
+            decline_tip(false),
+            format!("Decline (d) · {DECLINE_IS_NO_PICK}")
+        );
     }
 }

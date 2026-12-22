@@ -3,8 +3,9 @@ use super::metrics::DRAWER_WIDTH;
 use super::{
     Footplate,
     agents::key_bar_fitted,
-    ask::section_head,
+    ask::{move_button, section_head},
     renderer::{Painted, Request, Screen, Snapshot, Worker},
+    ui::{key_tip, key_tipped},
 };
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
@@ -15,6 +16,7 @@ use gpui::{
     Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
     prelude::*, px, rems,
 };
+use gpui_kit::component::Sizable;
 use serde_json::json;
 use std::{
     sync::Arc,
@@ -64,16 +66,7 @@ pub(super) fn actions(root: Div, cx: &mut Context<Footplate>) -> Div {
         .on_action(cx.listener(|this, _: &PanRight, _, cx| this.panel.pan(64., 0., cx)))
         .on_action(cx.listener(|this, _: &PanUp, _, cx| this.panel.pan(0., -64., cx)))
         .on_action(cx.listener(|this, _: &PanDown, _, cx| this.panel.pan(0., 64., cx)))
-        .on_action(cx.listener(|this, _: &FitLine, _, cx| {
-            let p = &mut this.panel;
-            if p.failure.is_some() {
-                p.reset();
-            } else {
-                p.camera = FIT;
-                p.send();
-            }
-            cx.notify();
-        }))
+        .on_action(cx.listener(|this, _: &FitLine, _, cx| this.fit_line(cx)))
         .on_action(cx.listener(|this, _: &OpenWagon, window, cx| {
             if this.panel.can_open()
                 && let Some(frame) = &this.panel.painted
@@ -584,6 +577,18 @@ impl Footplate {
         });
         panel.send();
     }
+    /// Fits the line in the pane, or draws a view that failed again: `0`,
+    /// and "Try Again" under a failed view's reason.
+    fn fit_line(&mut self, cx: &mut Context<Self>) {
+        let p = &mut self.panel;
+        if p.failure.is_some() {
+            p.reset();
+        } else {
+            p.camera = FIT;
+            p.send();
+        }
+        cx.notify();
+    }
     fn step_wagon(&mut self, next: bool, cx: &mut Context<Self>) {
         let Some(p) = &self.panel.painted else {
             return;
@@ -623,7 +628,8 @@ impl Footplate {
         if self.drawer.is_none() && frame.is_some() {
             keys.extend([("±", "zoom"), ("0", "fit"), ("shift ← ↑ ↓ →", "pan")]);
         }
-        if panel.failure.is_some() && plugins::supported().is_ok() {
+        let failed = panel.failure.is_some() && plugins::supported().is_ok();
+        if failed {
             keys.push(("0", "retry"));
         }
         let head = div()
@@ -849,6 +855,21 @@ impl Footplate {
                     _ if panel.requested.is_none() => "No stages",
                     _ => "Drawing the line…",
                 });
+            let status = div()
+                .debug_selector(|| "line view status".into())
+                .child(status.to_string());
+            // That a failed view can be drawn again is its bar's `0 retry`:
+            // with no bar a button says it, and does it. While a bead's
+            // drawer stands beside the view, `0` is not the view's.
+            let again = (failed && !self.hints()).then(|| {
+                let (id, label) = ("line view retry", "Try Again");
+                let press = cx.listener(|this, _, _, cx| this.fit_line(cx));
+                let button = move_button(id.into(), label.into(), None, false, Some(press)).small();
+                match self.drawer {
+                    None => key_tipped(button, id, key_tip(label, "0")),
+                    Some(_) => button,
+                }
+            });
             body = body
                 .flex()
                 .items_center()
@@ -856,11 +877,16 @@ impl Footplate {
                 .text_color(palette.faint)
                 .px_4()
                 .text_center()
-                .child(
-                    div()
-                        .debug_selector(|| "line view status".into())
-                        .child(status.to_string()),
-                );
+                .child(match again {
+                    None => status,
+                    Some(button) => div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(status)
+                        .child(button),
+                });
         }
         div()
             .flex_1()
@@ -877,7 +903,12 @@ impl Footplate {
                     .overflow_hidden()
                     .child(body),
             )
-            .child(key_bar_fitted("line view", &keys, palette))
+            // The key hint bar, while the window draws its key hints: where
+            // it draws none the picture has the bar's height.
+            .children(
+                self.hints()
+                    .then(|| key_bar_fitted("line view", &keys, palette)),
+            )
     }
 }
 

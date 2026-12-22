@@ -28,15 +28,15 @@ use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind,
-    PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate,
-    answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
-    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
-    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
-    lever_words, move_button, pair_door, read_label, recommended_line, run_keys, run_runs,
-    run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
-    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send,
+    CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL,
+    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label,
+    approval, approval_words, approve_button, approve_move_label, ask_file_name, ask_line,
+    card_head, decided_keys, decline_tip, description_line, fenced, fold_head, fold_label,
+    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run,
+    keyed_move_button, lever_plate, lever_words, pair_door, read_label, recommended_line, run_keys,
+    run_promises, run_runs, run_texts, secret_goes, secret_keys, secret_promises, send_button,
+    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
+    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -49,8 +49,9 @@ use super::metrics::{
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
-    input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, set_textarea_placeholder, textarea as kit_textarea,
+    input as kit_input, key_tip, key_tipped, key_tipped_row, keys_row, kit_link, outcome_glyph,
+    promise_row, send_held, set_input_masked, set_input_placeholder, set_input_value,
+    set_textarea_placeholder, textarea as kit_textarea,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -695,6 +696,25 @@ impl Footplate {
             .is_some_and(|m| !m.weight(bead, ask).is_empty());
         let elsewhere = self.approve_elsewhere.contains(&(bead.to_string(), ask));
         approval(weighty, self.unlock_available(), elsewhere)
+    }
+
+    /// What an open run card says of Enter while the window draws no key
+    /// hints. The card never drew its keys line: the bar named the key
+    /// that approves, which is not Enter. With no bar, what the card
+    /// promises of Enter stands under its moves, and under their copy at
+    /// the pane's foot, quiet, as a decided run card's does: Enter answers
+    /// every other card, and must not be taken to run a command. None on
+    /// another card, or where this one cannot be approved from here.
+    pub(crate) fn run_promise(
+        &self,
+        bead: &str,
+        ask: &DecisionAsk,
+        selector: &'static str,
+        palette: Palette,
+    ) -> Option<Div> {
+        let promises = run_promises(self.card_approval(bead, ask.ask));
+        (ask.run.is_some() && !self.hints() && !promises.is_empty())
+            .then(|| promise_row(promises, selector, palette))
     }
 
     /// Where the ask's card stands with the yard for a write, while it is
@@ -4011,24 +4031,25 @@ impl Footplate {
                         .child(asked_meta),
                 )
                 .when(inline, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(Kbd::label("o"))
-                            .child(
-                                kit_link(
-                                    format!("inline open {bead_id} {ask_seq}"),
-                                    "In Decide".to_string(),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.open_inline(&bead_open, ask_seq, window, cx)
-                                    },
-                                )),
-                            ),
-                    )
+                    // The link's key on its cap, or under the pointer where
+                    // the window draws no key hints.
+                    let hints = self.hints();
+                    let open = format!("inline open {bead_id} {ask_seq}");
+                    let row = div()
+                        .id(SharedString::from(format!("{open} row")))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .children(hints.then(|| Kbd::label("o")));
+                    let row = match hints {
+                        true => row,
+                        false => key_tipped_row(row, &open, key_tip("In Decide", "o")),
+                    };
+                    el.child(row.child(kit_link(open, "In Decide".to_string()).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_inline(&bead_open, ask_seq, window, cx)
+                        }),
+                    )))
                 }),
         );
         // The question. The current ask's stands at the question size, the
@@ -4270,19 +4291,24 @@ impl Footplate {
             // carries each key on its control, and lists none. Every card
             // carries the cheatsheet's hint. A secret card's own keys
             // stand under it: the pane's key bar says a pick's and a run's.
-            let keys = match &ask.secret {
-                Some(_) => secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
-                None => String::new(),
-            };
-            if !keys.is_empty() {
+            // Where the window draws no key hints, what the line promises
+            // of the value stays, quiet, where the line stood.
+            if ask.secret.is_some() && self.hints() {
                 card = card.child(keys_row(
-                    keys,
+                    secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
                     "keys text card",
                     "keys hint card",
                     palette,
                     cx,
                 ));
+            } else if ask.secret.is_some() {
+                card = card.child(promise_row(
+                    secret_promises(&bead_id, ask_seq, approval),
+                    "promise card",
+                    palette,
+                ));
             }
+            card = card.children(self.run_promise(&bead_id, ask, "promise card", palette));
         } else {
             let bead_click = bead_id.clone();
             card = card.child(
@@ -4950,21 +4976,27 @@ impl Footplate {
                     .child(Kbd::label(key))
                     .child(word)
             };
+            // The card's own keys beside its move are key hints, and
+            // nothing else: drawn only while the window draws them. The
+            // cheatsheet has them where it does not.
+            let hints = self.hints();
             return self
                 .clear_of_toast(div())
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(move_button(id, label, key.into(), true, click).small())
-                .child(
-                    hint("F6", "card")
-                        .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
-                )
-                .when(approval == Approval::TypeBack, |el| {
+                .child(keyed_move_button(id, label, key, true, hints, click).small())
+                .when(hints, |el| {
+                    el.child(
+                        hint("F6", "card")
+                            .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
+                    )
+                })
+                .when(hints && approval == Approval::TypeBack, |el| {
                     el.child(hint("t", "number"))
                 })
-                .when(!run, |el| el.child(hint("i", "words")))
+                .when(hints && !run, |el| el.child(hint("i", "words")))
                 .when(held, |el| el.child(send_held(palette)))
                 .when_some(
                     self.sending_words(&bead_id, ask_seq, palette),
@@ -4975,12 +5007,14 @@ impl Footplate {
         // A pick, words or secret card's row draws no Ask control where
         // the asker cannot be written to: the line saying so stands
         // under the row, where it wraps, as a run card's does.
+        let hints = self.hints();
         let ask_about = unwritable.is_none().then(|| {
-            move_button(
+            keyed_move_button(
                 format!("{prefix}ask {bead_id} {ask_seq}"),
                 "Ask about this".to_string(),
-                "a".to_string(),
+                "a",
                 false,
+                hints,
                 Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
             )
         });
@@ -4994,10 +5028,10 @@ impl Footplate {
         // waits for.
         let moves_row = ask.run.is_some();
         if moves_row {
-            // A run card's four moves in one row of buttons
-            // with key chips: Approve filled, the rest outlined. One
-            // fill holds, and a held or waited card's moves take no
-            // second write.
+            // A run card's four moves in one row of buttons, with key
+            // chips while the window draws its key hints: Approve filled,
+            // the rest outlined. One fill holds, and a held or waited
+            // card's moves take no second write.
             let approve_enabled = sends && self.approving.is_none() && !held && !waiting;
             let approve_click =
                 approve_enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
@@ -5012,38 +5046,43 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_0p5()
-                .child(move_button(
+                .child(keyed_move_button(
                     format!("{prefix}approve {bead_id} {ask_seq}"),
                     approve_move_label(&self.yard, matches!(approval, Approval::Unlock)),
-                    APPROVE_KEY.to_string(),
+                    APPROVE_KEY,
                     true,
+                    hints,
                     approve_click,
                 ))
-                .child(move_button(
+                .child(keyed_move_button(
                     format!("{prefix}ask {bead_id} {ask_seq}"),
                     "Ask about this".to_string(),
-                    "a".to_string(),
+                    "a",
                     false,
+                    hints,
                     ask_click,
                 ))
-                .child(move_button(
+                .child(keyed_move_button(
                     format!("{prefix}later {bead_id} {ask_seq}"),
                     PUT_ASIDE.to_string(),
-                    "x".to_string(),
+                    "x",
                     false,
+                    hints,
                     later_click,
                 ))
-                .child(move_button(
+                .child(keyed_move_button(
                     format!("{prefix}decline {bead_id} {ask_seq}"),
                     "Decline".to_string(),
-                    "d".to_string(),
+                    "d",
                     false,
+                    hints,
                     decline_click,
                 ))
         } else {
             // A pick, words or secret card's moves in one row with the
-            // run card's: Answer filled with its key on a chip, the
-            // rest outlined. Give shows no key, as before.
+            // run card's: Answer filled, with its key on a chip while the
+            // window draws its key hints, the rest outlined. Give shows
+            // no key, as before.
             self.clear_of_toast(div())
                 .flex()
                 .flex_wrap()
@@ -5052,7 +5091,7 @@ impl Footplate {
                 .when_some(answer, |el, (id, text, enabled)| {
                     let click = (enabled && !held && !waiting)
                         .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(move_button(id, text, "↵".to_string(), true, click))
+                    el.child(keyed_move_button(id, text, "↵", true, hints, click))
                 })
                 .when_some(give, |el, (id, text, enabled)| {
                     el.child(send_button(id, text, enabled && !held && !waiting, cx))
@@ -5065,28 +5104,33 @@ impl Footplate {
                     |el, words| el.child(words),
                 )
                 .children(ask_about)
-                .child(move_button(
+                .child(keyed_move_button(
                     format!("{prefix}later {bead_id} {ask_seq}"),
                     PUT_ASIDE.to_string(),
-                    "x".to_string(),
+                    "x",
                     false,
+                    hints,
                     (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx))),
                 ))
-                .child(
-                    move_button(
-                        format!("{prefix}decline {bead_id} {ask_seq}"),
+                .child({
+                    let id = format!("{prefix}decline {bead_id} {ask_seq}");
+                    keyed_move_button(
+                        id.clone(),
                         "Decline".to_string(),
-                        "d".to_string(),
+                        "d",
                         false,
+                        hints,
                         (!waiting).then(|| {
                             cx.listener(|this, _, window, cx| this.decline_now(window, cx))
                         }),
                     )
                     // Declining is not a pick, and a run ask has no
                     // pick to take it for: only another ask's button
-                    // says so.
-                    .when(ask.run.is_none(), |el| el.tooltip(DECLINE_IS_NO_PICK)),
-                )
+                    // says so, after its key where it has no chip.
+                    .when(ask.run.is_none(), |el| {
+                        key_tipped(el, &id, decline_tip(hints))
+                    })
+                })
         }
     }
 
@@ -6220,11 +6264,12 @@ impl Footplate {
                     bead.to_string(),
                     !self.reconnecting() && self.write_sending(bead, ask).is_none(),
                 );
-                body = body.child(div().flex().child(move_button(
+                body = body.child(div().flex().child(keyed_move_button(
                     format!("change {bead} {ask}"),
                     CHANGE_WORDS.to_string(),
-                    "\u{23ce}".to_string(),
+                    "\u{23ce}",
                     false,
+                    self.hints(),
                     enabled.then(|| {
                         cx.listener(move |this, _, _, cx| {
                             this.open_change(change_bead.clone(), ask, cx)
@@ -6492,19 +6537,24 @@ impl Footplate {
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
             // Answering early, it can be declined as an open card can: the
             // same key and call.
+            let hints = self.hints();
             body = body.when(detail.answerable, |body| {
+                let id = format!("decline {bead} {ask}");
                 body.child(
                     div().flex().child(
-                        move_button(
-                            format!("decline {bead} {ask}"),
+                        keyed_move_button(
+                            id.clone(),
                             "Decline".to_string(),
-                            "d".to_string(),
+                            "d",
                             false,
+                            hints,
                             (!waiting).then(|| {
                                 cx.listener(|this, _, window, cx| this.decline_now(window, cx))
                             }),
                         )
-                        .when(detail.run.is_none(), |el| el.tooltip(DECLINE_IS_NO_PICK)),
+                        .when(detail.run.is_none(), |el| {
+                            key_tipped(el, &id, decline_tip(hints))
+                        }),
                     ),
                 )
             });
@@ -6512,19 +6562,35 @@ impl Footplate {
                 true => approval,
                 false => Approval::Nowhere,
             };
-            let keys = match detail.secret {
-                Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
-                Some(_) => String::new(),
-                None if detail.run.is_some() => run_keys(run_approval),
-                None => decided_keys(&detail),
-            };
-            body = body.child(keys_row(
-                keys,
-                "keys text decided",
-                "keys hint decided",
-                palette,
-                cx,
-            ));
+            if hints {
+                let keys = match detail.secret {
+                    Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
+                    Some(_) => String::new(),
+                    None if detail.run.is_some() => run_keys(run_approval),
+                    None => decided_keys(&detail),
+                };
+                body = body.child(keys_row(
+                    keys,
+                    "keys text decided",
+                    "keys hint decided",
+                    palette,
+                    cx,
+                ));
+            } else {
+                // Where the window draws no key hints, what the line
+                // promised stays, quiet, where the line stood: where a
+                // value given again goes, and that Enter alone approves
+                // nothing. A card whose line was keys alone has none.
+                let promises = match detail.secret {
+                    Some(_) if giving.is_some() => secret_promises(bead, ask, approval),
+                    Some(_) => String::new(),
+                    None if detail.run.is_some() => run_promises(run_approval),
+                    None => String::new(),
+                };
+                if !promises.is_empty() {
+                    body = body.child(promise_row(promises, "promise decided", palette));
+                }
+            }
             let expand_label = if detail.expanded { "fold" } else { "expand" };
             let bead_click = bead.to_string();
             body = body.child(

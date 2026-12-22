@@ -181,7 +181,10 @@ use crate::yard::Env;
 /// yardmaster's conversation, as the running ones do; the window opens
 /// with the way's fields standing, so the yard answers under them. The
 /// script answers the switch's yardr for every state, so the status row
-/// draws the same on every shot.
+/// draws the same on every shot. Every state stands the window's key hints
+/// as a Mac's default has them (`settings::key_hints_default`, in
+/// `Footplate::watching`), whatever system draws it; the key-hints state
+/// is the decide-ask one with them on.
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
@@ -201,6 +204,7 @@ pub const STATES: &[&str] = &[
     "decide-triage",
     "decide-menu",
     "decide-ask",
+    "key-hints",
     "toast-done",
     "toast-fault",
     "decide-unfolded",
@@ -339,6 +343,7 @@ pub const STATES: &[&str] = &[
     "lines-flow",
     "lines-folded",
     "lines-view-refused",
+    "lines-view-failed",
     "settings-view-refused",
     "settings-catalog-missing",
     "settings-catalog-down",
@@ -381,6 +386,7 @@ pub const STATES: &[&str] = &[
     "agents-groups",
     "agents-groups-menu",
     "agents-groups-failed",
+    "agents-groups-saved",
     "agents-groups-edit",
     "agents-groups-edit-model",
     "agents-routing",
@@ -1610,6 +1616,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups"
             | "agents-groups-menu"
             | "agents-groups-failed"
+            | "agents-groups-saved"
             | "agents-groups-edit"
             | "agents-groups-edit-model"
             | "agents-routing"
@@ -2472,13 +2479,24 @@ pub(crate) fn view_refused() -> bool {
     )
 }
 
+/// Whether the state stands an installed view in the pane: those two, and
+/// the one that fails on a system that could launch it, which the pane
+/// offers to draw again.
+pub(crate) fn view_open() -> bool {
+    view_refused() || std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-view-failed")
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
-        "lines-folded" | "lines-view-refused" | "settings-view-refused" => "lines-flow",
+        "lines-folded" | "lines-view-refused" | "lines-view-failed" | "settings-view-refused" => {
+            "lines-flow"
+        }
+        // The decide-ask yard, drawn with the window's key hints on.
+        "key-hints" => "decide-ask",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -2932,6 +2950,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups"
         | "agents-groups-menu"
         | "agents-groups-failed"
+        | "agents-groups-saved"
         | "agents-groups-edit"
         | "agents-groups-edit-model"
         | "agents-routing"
@@ -3115,6 +3134,7 @@ fn populate(yard: &Yard, state: &str) {
                 "agents-groups"
                 | "agents-groups-menu"
                 | "agents-groups-failed"
+                | "agents-groups-saved"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model" => {
                     yard.answer("Groups", &frame_groups_shot());
@@ -7639,6 +7659,7 @@ mod tests {
                 | "agents-groups"
                 | "agents-groups-menu"
                 | "agents-groups-failed"
+                | "agents-groups-saved"
                 | "agents-groups-edit"
                 | "agents-groups-edit-model"
                 | "agents-routing"
@@ -7981,6 +8002,7 @@ mod tests {
                 | "lines-flow"
                 | "lines-folded"
                 | "lines-view-refused"
+                | "lines-view-failed"
                 | "settings-view-refused" => {
                     // The rich flows with a quiet flow on yardr, the
                     // arrivals board over the shared one, two open asks
@@ -8569,9 +8591,9 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
-                | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long"
-                | "decide-none" => {
+                "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "toast-done"
+                | "toast-fault" | "decide-unfolded" | "decide-run" | "decide-many"
+                | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.

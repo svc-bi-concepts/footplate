@@ -2045,7 +2045,9 @@ impl Footplate {
         // line, since a wrapping footer inside a content-sized list
         // mis-measures: on Linux at the largest text size the footer
         // stood one line tall with its last child laid out on a
-        // second, past the list's edge.
+        // second, past the list's edge. Where the window draws no key
+        // hints the footer is its one act, "+ add a yard", alone.
+        let hints = self.hints();
         list = list.child(
             div()
                 .flex()
@@ -2056,28 +2058,31 @@ impl Footplate {
                 .py_1()
                 .text_xs()
                 .text_color(palette.faint)
-                .debug_selector(|| "switch hint".to_string())
-                .child(
-                    // No grow: the hints stand left, as ever, and only
-                    // give way where the list is narrower than them.
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child("↑↓ move · ↵ open · esc close ·"),
-                )
+                .when(hints, |el| {
+                    el.debug_selector(|| "switch hint".to_string()).child(
+                        // No grow: the hints stand left, as ever, and only
+                        // give way where the list is narrower than them.
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child("↑↓ move · ↵ open · esc close ·"),
+                    )
+                })
                 .child(kit_link("switch add".to_string(), "+ add a yard").on_click(
                     cx.listener(|this, _, window, cx| this.add_yard_from_switcher(window, cx)),
                 ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .child("·")
-                        .child(keys_hint("keys hint switch", cx).flex_none()),
-                ),
+                .when(hints, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap_1()
+                            .child("·")
+                            .child(keys_hint("keys hint switch", cx).flex_none()),
+                    )
+                }),
         );
         // The list between its narrowest and its widest, capped at the
         // window's width less the rail and 8 pixels' margin each side, so
@@ -2598,10 +2603,20 @@ impl Footplate {
         // line and run past the pane's right edge at the window's floor. No
         // flex_1, which would push the hint to the right edge. The row keeps
         // its own text size and padding, so it does not call `keys_row`.
-        let keys = div()
-            .debug_selector(|| "keys text yard".to_string())
-            .min_w_0()
-            .child("x marks one notice read, X all of them; mail is read when shown here");
+        // Where the window draws no key hints the keys and the
+        // cheatsheet's hint go, and what the line promises of the mail
+        // stays, quiet, where the line stood.
+        let hints = self.hints();
+        let keys = match hints {
+            true => div()
+                .debug_selector(|| "keys text yard".to_string())
+                .min_w_0()
+                .child(format!("{YARD_KEYS}; {YARD_MAIL_READ}")),
+            false => div()
+                .debug_selector(|| "promise yard".to_string())
+                .min_w_0()
+                .child(YARD_MAIL_READ),
+        };
         pane.children(self.reconnect_strip(palette))
             .child(head)
             .child(list)
@@ -2617,11 +2632,20 @@ impl Footplate {
                     .text_sm()
                     .text_color(palette.faint)
                     .child(keys)
-                    .child("·")
-                    .child(keys_hint("keys hint yard", cx)),
+                    .when(hints, |el| {
+                        el.child("·").child(keys_hint("keys hint yard", cx))
+                    }),
             )
     }
 }
+
+/// The keys of the yard row's foot, which mark its notices read: a key
+/// hint, drawn while the window draws them.
+pub(crate) const YARD_KEYS: &str = "x marks one notice read, X all of them";
+
+/// What the yard row's foot promises after its keys, which stays in view
+/// where they go: mail the yard sent is read by being shown, with no key.
+pub(crate) const YARD_MAIL_READ: &str = "mail is read when shown here";
 
 /// The entries of the ⋯ menu on the card of the yard `listed`, in the
 /// order the card offered them: pair again (a far yard paired by no
@@ -2666,4 +2690,21 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
         Box::new(move |this, _, cx| this.remove_yard(&removed, cx)),
     ));
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The yard row's foot says its keys and then when mail is read, as
+    /// one line while the window draws its key hints; what it promises of
+    /// the mail names no key, and stands alone where it draws none.
+    #[test]
+    fn the_yard_row_s_foot_is_its_keys_then_what_it_promises_of_mail() {
+        assert_eq!(
+            format!("{YARD_KEYS}; {YARD_MAIL_READ}"),
+            "x marks one notice read, X all of them; mail is read when shown here"
+        );
+        assert_eq!(YARD_MAIL_READ, "mail is read when shown here");
+    }
 }

@@ -61,12 +61,12 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::key_bar_fitted;
-use super::ask::move_button;
+use super::ask::keyed_move_button;
 use super::chrome::row_shell;
 use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
 use super::painted::PageText;
 use super::providers::{PANE_HEAD, meta_line, quiet};
-use super::ui::{kit_link, set_textarea_value, textarea as kit_textarea};
+use super::ui::{key_tip, key_tipped, kit_link, set_textarea_value, textarea as kit_textarea};
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
 use crate::select::Tooltip;
@@ -1957,6 +1957,9 @@ impl Footplate {
             .child(buttons)
             .children(open_host);
 
+        // A button's key stands on its cap while the window draws its key
+        // hints, and under the pointer where it draws none.
+        let hints = self.hints();
         // The address the page asked to open, outside the page: only a
         // press here opens it, once it has stood a second.
         let asked = self.pages.asked.as_ref().map(|(address, at)| {
@@ -1982,21 +1985,23 @@ impl Footplate {
                         .child(format!("This page wants to open {address}")),
                 )
                 .child(
-                    move_button(
+                    keyed_move_button(
                         "page asked open".to_string(),
                         "Open in browser".to_string(),
-                        "o".to_string(),
+                        "o",
                         false,
+                        hints,
                         ready.then(|| cx.listener(|this, _, _, cx| this.open_asked(cx))),
                     )
                     .small(),
                 )
                 .child(
-                    move_button(
+                    keyed_move_button(
                         "page asked dismiss".to_string(),
                         "Dismiss".to_string(),
-                        "x".to_string(),
+                        "x",
                         false,
+                        hints,
                         Some(cx.listener(|this, _, _, cx| this.dismiss_asked(cx))),
                     )
                     .small()
@@ -2019,11 +2024,12 @@ impl Footplate {
             .py_5()
             .gap_2();
         let reload = || {
-            move_button(
+            keyed_move_button(
                 "page reload".to_string(),
                 "Reload".to_string(),
-                "r".to_string(),
+                "r",
                 false,
+                hints,
                 Some(cx.listener(|this, _, _, cx| this.reload_page(cx))),
             )
             .small()
@@ -2274,18 +2280,25 @@ impl Footplate {
             }
             open.push(list);
         }
-        let fold = |id: &'static str, label: String, key: &str, open: bool| {
+        // A fold's key stands on its cap while the window draws its key
+        // hints; where it draws none the fold says it under the pointer,
+        // after `what` it folds.
+        let hints = self.hints();
+        let fold = |id: &'static str, label: String, what: &str, key: &str, open: bool| {
             let mark = match open {
                 true => "▴",
                 false => "▾",
             };
-            Button::new(id)
+            let button = Button::new(id)
                 .debug_selector(move || id.to_string())
                 .small()
                 .ghost()
                 .tab_stop(false)
-                .label(format!("{label} {mark}"))
-                .child(gpui_kit::component::kbd::Kbd::label(key.to_string()))
+                .label(format!("{label} {mark}"));
+            match hints {
+                true => button.child(gpui_kit::component::kbd::Kbd::label(key.to_string())),
+                false => key_tipped(button, id, key_tip(what, key)),
+            }
         };
         let folds = div()
             .flex()
@@ -2296,6 +2309,7 @@ impl Footplate {
                 fold(
                     "page comments",
                     format!("Comments ({count})"),
+                    "Comments",
                     "c",
                     self.pages.comments_open,
                 )
@@ -2306,6 +2320,7 @@ impl Footplate {
                     fold(
                         "page files",
                         files_words(n, !words.is_empty(), files.len()),
+                        "Files",
                         "f",
                         self.pages.files_open,
                     )
@@ -2348,7 +2363,9 @@ impl Footplate {
                     .child(folds)
                     .children(self.note_box(palette, cx)),
             )
-            .child(key_bar_fitted("page", &keys, palette))
+            // The key hint bar, while the window draws its key hints:
+            // where it draws none the page has the bar's height.
+            .children(hints.then(|| key_bar_fitted("page", &keys, palette)))
     }
 
     /// The note box under a page, with Comment, and what the yard said of

@@ -38,6 +38,15 @@ pub const VOICE_IDLE: u8 = 5;
 pub const VOICE_IDLE_MIN: u8 = 1;
 pub const VOICE_IDLE_MAX: u8 = 60;
 
+/// Whether the window draws its key hints where the person has not chosen
+/// (`Settings::key_hints` is none): off on a Mac (`mac`), where an
+/// application's keys stand in its menus and under the pointer, and on
+/// elsewhere until the window has a menu of its own there. One line, so
+/// that the design chooses otherwise in one place.
+pub fn key_hints_default(mac: bool) -> bool {
+    !mac
+}
+
 /// What the one yard is called that a file names none for: this machine's,
 /// by this run's socket.
 pub const HERE: &str = "this machine";
@@ -427,6 +436,13 @@ pub struct Settings {
     /// The size of the window's text, in pixels.
     pub text: u8,
     pub look: Look,
+    /// Whether the window draws its key hints: the hint bars at a pane's
+    /// foot, the key caps in buttons and the "? all keys" links. None until
+    /// the person chooses, which is the system's default
+    /// ([`key_hints_default`]), and left out of the file until then, so
+    /// that a file from before the setting is as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_hints: Option<bool>,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
     /// one yard nobody chose, so the file of a person who never chose is
@@ -560,6 +576,7 @@ fn nobody_chose(yards: &[Yard]) -> bool {
 struct Kept {
     text: u8,
     look: Look,
+    key_hints: Option<bool>,
     yards: Vec<Yard>,
     open: String,
     modes: BTreeMap<String, Mode>,
@@ -586,6 +603,7 @@ impl Default for Kept {
         Kept {
             text: TEXT,
             look: Look::Auto,
+            key_hints: None,
             yards: Vec::new(),
             open: String::new(),
             modes: BTreeMap::new(),
@@ -670,6 +688,7 @@ impl From<Kept> for Settings {
             yards,
             text: kept.text,
             look: kept.look,
+            key_hints: kept.key_hints,
             open,
             modes: kept.modes,
             timetable_seen: kept.timetable_seen,
@@ -778,6 +797,7 @@ impl Default for Settings {
         Settings {
             text: TEXT,
             look: Look::Auto,
+            key_hints: None,
             yards: vec![Yard::near(HERE, "")],
             open: String::new(),
             modes: BTreeMap::new(),
@@ -1498,6 +1518,60 @@ mod tests {
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(Settings::read(&file), set(17));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn key_hints_are_off_on_a_mac_and_on_elsewhere_until_chosen() {
+        // A Mac's keys stand in its menus and under the pointer; the other
+        // systems have no menu of the window's yet, so the hints stay.
+        assert!(!key_hints_default(true));
+        assert!(key_hints_default(false));
+    }
+
+    #[test]
+    fn key_hints_are_left_out_of_the_file_until_chosen_and_kept_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        // Nobody chose: the file says nothing of it, and reads as none.
+        assert_eq!(Settings::default().key_hints, None);
+        Settings::default().write(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("key_hints"), "{text}");
+        assert_eq!(Settings::read(&file).key_hints, None);
+        // Either choice is kept, off as well as on, right after the look.
+        for chosen in [false, true] {
+            let set = Settings {
+                key_hints: Some(chosen),
+                ..Settings::default()
+            };
+            set.write(&file).unwrap();
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                format!(
+                    "{{\n  \"text\": 14,\n  \"look\": \"auto\",\n  \"key_hints\": {chosen}\n}}\n"
+                )
+            );
+            assert_eq!(Settings::read(&file), set);
+            assert_eq!(Settings::read(&file).key_hints, Some(chosen));
+        }
+        // A file from before the setting loads as it did, with no choice
+        // made, and is written back without one.
+        fs::write(&file, "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n").unwrap();
+        let old = Settings::read(&file);
+        assert_eq!(
+            old,
+            Settings {
+                text: 17,
+                look: Look::Dark,
+                ..Settings::default()
+            }
+        );
+        assert_eq!(old.key_hints, None);
+        old.write(&file).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "{\n  \"text\": 17,\n  \"look\": \"dark\"\n}\n"
+        );
     }
 
     #[test]

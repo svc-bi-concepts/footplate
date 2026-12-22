@@ -5,11 +5,12 @@ use std::cell::Cell;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
+    Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    button::Button,
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
@@ -17,6 +18,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use crate::model::Outcome;
+use crate::select::Tooltip;
 use crate::theme::{Palette, TYPE_META};
 
 /// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
@@ -375,11 +377,74 @@ pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
         .child(div().debug_selector(move || id).child(label))
 }
 
+/// What a button says of its key under the pointer while the window draws
+/// no key hints (`Footplate::hints`): the act's words, then the key as its
+/// cap spelled it, as the window's other tooltips name a key (`Put aside
+/// (x)`, `Approve in home (⌘↵)`).
+pub(crate) fn key_tip(words: &str, key: &str) -> String {
+    format!("{words} ({key})")
+}
+
+/// [`key_tip`] for a button that has words of its own under the pointer:
+/// the act and its key first, then those words as they stood.
+pub(crate) fn key_tip_before(words: &str, key: &str, tip: &str) -> String {
+    format!("{} · {tip}", key_tip(words, key))
+}
+
+#[cfg(test)]
+thread_local! {
+    static KEY_TIPS: std::cell::RefCell<std::collections::HashMap<String, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// `button` with `tip` under the pointer: what a button whose key stands on
+/// no cap is drawn through, so that its key is still one hover away. `id`
+/// is the button's selector; a test reads what the button `id` was last
+/// given by [`key_tip_given`], since the kit's tooltip has no selector and
+/// the test platform reads no text back.
+pub(crate) fn key_tipped(button: Button, id: &str, tip: String) -> Button {
+    key_tip_kept(id, &tip);
+    button.tooltip(tip)
+}
+
+/// [`key_tipped`] for what is no kit button: a link's row, whose key
+/// stood on a cap beside it.
+pub(crate) fn key_tipped_row(row: Stateful<Div>, id: &str, tip: String) -> Stateful<Div> {
+    key_tip_kept(id, &tip);
+    row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
+/// Keeps for a test what `id` says under the pointer; nothing in a build
+/// that is no test.
+fn key_tip_kept(id: &str, tip: &str) {
+    #[cfg(test)]
+    KEY_TIPS.with(|tips| {
+        tips.borrow_mut().insert(id.to_string(), tip.to_string());
+    });
+    #[cfg(not(test))]
+    let _ = (id, tip);
+}
+
+/// The tooltip [`key_tipped`] last gave the button `id`, or none: a test
+/// forgets them with [`key_tips_forget`] before the frame it asks about.
+#[cfg(test)]
+pub(crate) fn key_tip_given(id: &str) -> Option<String> {
+    KEY_TIPS.with(|tips| tips.borrow().get(id).cloned())
+}
+
+/// Forgets every tooltip [`key_tipped`] gave.
+#[cfg(test)]
+pub(crate) fn key_tips_forget() {
+    KEY_TIPS.with(|tips| tips.borrow_mut().clear());
+}
+
 /// "? all keys", which opens the cheatsheet of the open view's keys:
 /// the hint where keys are listed in prose, and where `?` is the
 /// line's text. It takes its size from where it stands. `id` names
 /// the place, one per hint, and the test finds it by that name: two
-/// hints can stand at once, as the switcher's does over a card's.
+/// hints can stand at once, as the switcher's does over a card's. It is
+/// a key hint: asked for only while the window draws them
+/// (`Footplate::hints`).
 pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
     Link::new(id)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)))
@@ -393,7 +458,9 @@ pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
 /// The row of keys under a card: its `keys` in words, a dot, and the
 /// cheatsheet's hint (`keys_hint`, named `hint`). A card that carries each
 /// key on its control lists none, and its hint stands alone. `words` names
-/// the words' bounds for a test, as `hint` names the hint's.
+/// the words' bounds for a test, as `hint` names the hint's. Asked for
+/// only while the window draws its key hints: where it draws none,
+/// [`promise_row`] has what of the line is no key hint.
 pub(crate) fn keys_row(
     keys: String,
     words: &'static str,
@@ -424,6 +491,28 @@ pub(crate) fn keys_row(
         }))
         .children(prose.then(|| div().child("·")))
         .child(keys_hint(hint, cx))
+}
+
+/// What stays of a row of keys while the window draws no key hints: the
+/// sentences in it that are no key hint but a promise or a consequence
+/// (that Enter alone approves nothing, that nothing is sent), as a quiet
+/// line where the row stood. `selector` names its bounds for a test. Not
+/// asked for where there is no such sentence.
+pub(crate) fn promise_row(words: String, selector: &'static str, palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_baseline()
+        .gap_1()
+        .text_xs()
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || selector.to_string())
+                .min_w_0()
+                .child(words),
+        )
 }
 
 /// A fold's chevron, which says that a head opens its rows: Lucide's
@@ -1023,4 +1112,24 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
             window.paint_path(path, color);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_tip_is_the_acts_words_then_its_key_as_the_cap_spelled_it() {
+        assert_eq!(key_tip("Put aside", "x"), "Put aside (x)");
+        assert_eq!(
+            key_tip("Approve in home", "\u{2318}\u{21b5}"),
+            "Approve in home (\u{2318}\u{21b5})"
+        );
+        // A button with words of its own under the pointer keeps them,
+        // after the act and its key.
+        assert_eq!(
+            key_tip_before("Decline", "d", "Say no to all options."),
+            "Decline (d) \u{b7} Say no to all options."
+        );
+    }
 }

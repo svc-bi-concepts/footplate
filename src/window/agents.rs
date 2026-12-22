@@ -57,7 +57,7 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
     quiet, when,
 };
-use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
+use super::ui::{Choice, Picker, input as kit_input, key_tip, promise_row, select as kit_select};
 use super::yard::{YardEntry, step};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
@@ -378,6 +378,19 @@ pub(crate) fn undo_key() -> &'static str {
         false => "Ctrl+Z",
     }
 }
+
+/// What the Agent groups page's foot says while the last save of a group's
+/// settings can still be taken back and the window draws no key hints: the
+/// bar named that undo, and with no bar nothing else would say that the
+/// save can be put back, or by which key. The key stands after the words,
+/// as a button's tip writes it (`ui::key_tip`).
+pub(crate) fn group_undo_line(group: &str, key: &str) -> String {
+    key_tip(&format!("the change to {group} can be taken back"), key)
+}
+
+/// The selector of the quiet line a page's foot keeps of its key hint bar
+/// where the window draws none: that the last save can be taken back.
+pub(crate) const UNDO_PROMISE: &str = "promise agents undo";
 
 /// What the Edit panel's foot says over Save where the change is weighty:
 /// more than an effort alone or a limit alone changes what each session of
@@ -2355,14 +2368,27 @@ impl Footplate {
     /// The `agents-groups-edit` shot: builders' Edit panel open, its model
     /// changed to the frame's other Claude model, as a press would leave it
     /// (a shot has no pointer); `agents-groups-edit-model` the same with
-    /// its Model's list open over the panel. Posed once, when the groups
-    /// are first read.
+    /// its Model's list open over the panel; and `agents-groups-saved`, the
+    /// page after builders' limit was saved, which its foot says can be
+    /// taken back. Posed once, when the groups are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
         let state = std::env::var("FOOTPLATE_SHOT");
         let open = match state.as_deref() {
             Ok("agents-groups-edit") => false,
             Ok("agents-groups-edit-model") => true,
+            Ok("agents-groups-saved") => {
+                let groups = self.model.as_ref().and_then(|model| model.groups());
+                let is = groups.and_then(|all| all.iter().find(|group| group.name == "builders"));
+                self.agents_saved = is.map(|is| GroupChange {
+                    was: Group {
+                        limit: is.limit - 1,
+                        ..is.clone()
+                    },
+                    is: is.clone(),
+                });
+                return;
+            }
             _ => return,
         };
         if self.agents_editing.is_some() {
@@ -2827,8 +2853,15 @@ impl Footplate {
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => body,
         };
-        // The key hint bar: the keys that act on the page, where any does.
+        // The key hint bar: the keys that act on the page, where any does,
+        // while the window draws its key hints. Where it draws none the
+        // pane's body has the bar's height, and the cheatsheet has the keys;
+        // what the bar said that is no key hint, that the last save can
+        // still be taken back, stays as a quiet line where the bar stood.
         let foot = match entry {
+            _ if !self.hints() => self
+                .undo_promise(entry, model)
+                .map(|words| undo_foot(words, narrow, palette)),
             YardEntry::Groups => (model.groups())
                 .is_some_and(|groups| groups.iter().any(agent_group))
                 .then(|| {
@@ -2868,6 +2901,30 @@ impl Footplate {
             | YardEntry::StartAtLogin => None,
         };
         self.pane_frame(entry, beside, pills, body, foot, narrow, palette)
+    }
+
+    /// What the page's foot keeps of its key hint bar where the window draws
+    /// none: that the last save can still be taken back, and by which key.
+    /// It stands exactly while the bar would name that undo: the page lists
+    /// what its keys act on, and no panel or popover stands open with keys
+    /// of its own. A save's undo is one press of that key and nothing else
+    /// in the window, so with neither a bar nor this line a person would
+    /// not know that a save just made can be put back.
+    fn undo_promise(&self, entry: YardEntry, model: &Model) -> Option<String> {
+        match entry {
+            YardEntry::Groups => {
+                let listed = (model.groups()).is_some_and(|groups| groups.iter().any(agent_group));
+                let saved = self.agents_saved.as_ref()?;
+                (listed && self.agents_editing.is_none())
+                    .then(|| group_undo_line(&saved.is.name, undo_key()))
+            }
+            YardEntry::Routing => self.route_undo_promise(),
+            YardEntry::Providers
+            | YardEntry::AgentsYou
+            | YardEntry::Connection
+            | YardEntry::Telemetry
+            | YardEntry::StartAtLogin => None,
+        }
     }
 
     /// The scrolling column an entry's page stands in. Each entry's has an
@@ -2956,6 +3013,23 @@ fn count_pill(selector: String, count: usize, state: Lamp, palette: Palette) -> 
         .text_color(palette.faint)
         .child(lamp(state, palette))
         .child(count.to_string())
+}
+
+/// The page's foot where the window draws no key hints and the last save
+/// can still be taken back: the one sentence of the bar that is no key
+/// hint, as a quiet line (`ui::promise_row`) under the bar's hairline and
+/// in its place. A bar high, and taller where a narrow pane wraps the line.
+fn undo_foot(words: String, narrow: bool, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .min_h(px(FOOT_HIGH))
+        .flex()
+        .items_center()
+        .when(narrow, |el| el.px_3p5())
+        .when(!narrow, |el| el.px_6())
+        .border_t_1()
+        .border_color(palette.line)
+        .child(promise_row(words, UNDO_PROMISE, palette).min_w_0())
 }
 
 /// The page's foot (look.md's key hint bar): one line under a hairline,
@@ -5484,6 +5558,22 @@ mod tests {
         let width = takes_column(30, 0.6);
         assert!(width > TAKES_LEAST && width < TAKES_MOST, "{width}");
         assert_eq!(takes_column(80, 0.6), TAKES_MOST);
+    }
+
+    /// With no key hint bar the foot still says that a group's last save
+    /// can be taken back: the group it changed, as the bar named it, and
+    /// the key after the words, on a Mac and elsewhere.
+    #[test]
+    fn the_foot_says_which_group_s_save_can_be_taken_back_and_by_which_key() {
+        assert_eq!(
+            group_undo_line("builders", "\u{2318}Z"),
+            "the change to builders can be taken back (\u{2318}Z)"
+        );
+        assert_eq!(
+            group_undo_line("gpt-reviewers", "Ctrl+Z"),
+            "the change to gpt-reviewers can be taken back (Ctrl+Z)"
+        );
+        assert!(group_undo_line("builders", undo_key()).ends_with(&format!("({})", undo_key())));
     }
 
     /// A save sends the changed settings alone, each held to the value read

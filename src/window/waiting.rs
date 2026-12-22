@@ -11,7 +11,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::card_kit_button;
-use super::ui::keys_hint;
+use super::ui::{key_tip, key_tipped, keys_hint};
 use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
 use crate::theme::{Palette, TYPE_META};
 
@@ -193,7 +193,7 @@ impl Footplate {
                         this.make_move(bead.clone(), number, cx)
                     })
                 });
-                buttons = buttons.child(move_button(&bead, how, waits, click));
+                buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
             }
         }
         block = block.child(self.clear_of_toast(buttons));
@@ -228,6 +228,11 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(MOVE_UNDERWAY),
             );
+        }
+        // The keys under the moves are key hints and nothing else: the
+        // line stands only while the window draws them.
+        if !self.hints() {
+            return block;
         }
         block.child(
             div()
@@ -417,24 +422,31 @@ impl Footplate {
 
 /// One move of a card as a button, in the yard's words and as it served
 /// them. The pick is the one to take: the primary button, ending in the key
-/// that makes it; the rest are secondaries. A move that wants words says so
-/// on its button until the line holds some, and stands quiet, as a held or
-/// underway move does. A click is the move made.
+/// that makes it while the window draws its key hints (`hints`), and
+/// saying that key under the pointer where it draws none; the rest are
+/// secondaries. A move that wants words says so on its button until the
+/// line holds some, and stands quiet, as a held or underway move does. A
+/// click is the move made.
 fn move_button(
     bead: &str,
     how: &WaitingMove,
     waits: bool,
+    hints: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>,
 ) -> Button {
     let id = format!("waiting move {bead} {}", how.number);
     let enabled = click.is_some();
-    card_kit_button(id, enabled)
+    card_kit_button(id.clone(), enabled)
         .map(|el| {
             if how.chosen {
                 el.primary()
             } else {
                 el.outline()
             }
+        })
+        .map(|el| match how.chosen && !hints {
+            true => key_tipped(el, &id, key_tip(&how.label, "↵")),
+            false => el,
         })
         .accessibility_label(how.label.clone())
         .when_some(click, |el, click| el.on_click(click))
@@ -446,7 +458,7 @@ fn move_button(
                 .items_center()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(how.label.clone()))
-                .when(how.chosen, |el| el.child(Kbd::label("↵"))),
+                .when(how.chosen && hints, |el| el.child(Kbd::label("↵"))),
         )
         .when(waits, |el| {
             el.child(
