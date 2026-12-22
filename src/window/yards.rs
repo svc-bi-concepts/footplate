@@ -1278,8 +1278,7 @@ impl Footplate {
         };
         let email = self.email.read(cx).value().trim().to_string();
         if email.is_empty() {
-            self.yard_said =
-                Some("An email is wanted: the Kratos account to sign in as.".to_string());
+            self.yard_said = Some("An email is wanted: your account's at the host.".to_string());
             return;
         }
         // The masked field gives up the password before the request starts,
@@ -1288,7 +1287,7 @@ impl Footplate {
         self.password
             .update(cx, |input, cx| input.set_value("", window, cx));
         if password.is_empty() {
-            self.yard_said = Some("A password is wanted: the Kratos account's.".to_string());
+            self.yard_said = Some("A password is wanted: your account's at the host.".to_string());
             return;
         }
         self.signing_in = true;

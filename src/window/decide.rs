@@ -758,7 +758,7 @@ impl Footplate {
         // Opening a card stands the pane at its top.
         let opened = open.map(|at| card_key(&cards[at]));
         if opened != self.decide_opened.take() {
-            self.decision.scroll_to_top_of_item(0);
+            self.pane_to_top();
         }
         self.decide_opened.set(opened);
         let mut bands = div()

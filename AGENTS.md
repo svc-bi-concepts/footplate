@@ -395,8 +395,9 @@ The window, its state and the yard:
 
     Esc is one table, `leave_step` over a `LeaveState`: one press leaves one
     thing that is in view (a yard's new name before the settings it is typed
-    in, `LeaveStep::YardRename`), and never drops the text typed in an editor,
-    which is Cancel's to drop. A toast (`notice_toast`) keeps clear of what a
+    in, `LeaveStep::YardRename`; an edit's review for its text,
+    `LeaveStep::Review`), and never drops the text typed in an editor, which is
+    Cancel's to drop. A toast (`notice_toast`) keeps clear of what a
     person acts on: a row of buttons is drawn through `clear_of_toast`, and a
     foot that stays in view is wrapped in `foot_clear`. A fault waits for Esc
     or Close; a success goes after its `ToastTimer`, and its act (`NoticeAct`)
@@ -1120,7 +1121,8 @@ Text and drawing helpers:
 - `src/select.rs`: a message's text with mouse selection, one at a time; the
   line the window's text stands on (`LEADING`, `LEADING_READ` for what is
   read, `line_of`, the room a mark beside a line is centred in); and
-  `Tooltip`, which every tooltip of the window is built through, since gpui
+  `Tooltip`, which every tooltip of the window is built through (it is gone
+  with a press or a key until the pointer has left, `tips_watch`), since gpui
   lays one out where no line of the window's reaches (a test walks the sources
   for the kit's own).
 - `src/markdown.rs`: the light Markdown messages draw with (code, one-level
@@ -1438,6 +1440,8 @@ Setup, release and tests:
   `PutPrompt` scripts its refusal as `no such method`.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
+  `Yard::live` has the demo's yard take what is written to it: mail stands in
+  its conversation, and an ask that was dealt with goes to the history.
   `Yard::hold` scripts a mapping card's held
   messages for the person it asks alone, and `Yard::deliver` and
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or

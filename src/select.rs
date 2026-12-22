@@ -16,19 +16,21 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use gpui::prelude::{FluentBuilder as _, InteractiveElement as _, ParentElement as _};
 use gpui::{
-    AnyTooltip, AnyView, App, Bounds, ClipboardItem, Context, CursorStyle, DefiniteLength,
-    DispatchPhase, Display, Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, SharedString,
-    Style, StyleRefinement, Styled, StyledText, TextAlign, TextLayout, TextRun, TextStyle,
-    TextStyleRefinement, UnderlineStyle, Window, fill, point, px, relative, rems, size,
+    AnyTooltip, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, CursorStyle,
+    DefiniteLength, DispatchPhase, Display, Element, ElementId, Entity, FlexDirection, FontStyle,
+    FontWeight, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems,
+    Render, SharedString, Style, StyleRefinement, Styled, StyledText, TextAlign, TextLayout,
+    TextRun, TextStyle, TextStyleRefinement, UnderlineStyle, Window, canvas, div, fill, point, px,
+    relative, rems, size,
 };
 use gpui_kit::component::tooltip::Tooltip as KitTooltip;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::markdown::{self, Align, Block, Cell, Kind, Marks, NamedLink};
-use crate::theme::{Palette, TYPE_CODE};
+use crate::theme::{Palette, TYPE_CODE, TYPE_META};
 
 /// What is selected in the talk, if anything is.
 #[derive(Default)]
@@ -1096,12 +1098,125 @@ impl Tooltip {
     }
 
     fn lined(tip: KitTooltip) -> Self {
-        Self(tip.line_height(relative(LEADING)))
+        Self(
+            tip.line_height(relative(LEADING))
+                .text_size(rems(TYPE_META)),
+        )
     }
 
-    /// The view gpui shows under the pointer.
+    /// The view gpui shows under the pointer. It draws nothing once the
+    /// person has acted, as on a Mac: not over what a press or a key opened,
+    /// and not again for the control that was pressed until the pointer has
+    /// left it ([`tips_rest`]).
     pub(crate) fn build(self, window: &mut Window, cx: &mut App) -> AnyView {
+        let acted = Acted::now(cx);
+        let rests = acted.is_near(window.mouse_position());
+        let tip = self.0.build(window, cx);
+        cx.new(|cx| {
+            cx.observe_global::<Acted>(|_, cx| cx.notify()).detach();
+            Resting {
+                tip,
+                made: acted.count,
+                rests,
+            }
+        })
+        .into()
+    }
+
+    /// [`Tooltip::build`] for a tip that opens nothing and is all there is to
+    /// see of what it says: a shortened link's whole address, which stands for
+    /// as long as the pointer is on the link.
+    fn build_standing(self, window: &mut Window, cx: &mut App) -> AnyView {
         self.0.build(window, cx)
+    }
+}
+
+/// When the person last acted in the window, and where the pointer was then,
+/// for as long as it has not gone from there.
+#[derive(Clone, Copy, Default)]
+struct Acted {
+    count: u64,
+    at: Option<Point<Pixels>>,
+}
+
+impl Global for Acted {}
+
+/// How far the pointer goes from where it pressed before a tooltip may show
+/// again: past a button, and along a row far enough to be meant.
+const TIP_LEAVES: Pixels = px(28.);
+
+impl Acted {
+    fn now(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    fn is_near(self, pointer: Point<Pixels>) -> bool {
+        self.at.is_some_and(|at| near(at, pointer))
+    }
+}
+
+/// Whether `pointer` is still where it was at `at`, as far as a tooltip goes.
+fn near(at: Point<Pixels>, pointer: Point<Pixels>) -> bool {
+    (pointer.x - at.x).abs() < TIP_LEAVES && (pointer.y - at.y).abs() < TIP_LEAVES
+}
+
+/// Hears every press and every move of the pointer in the window, whatever
+/// is under it: a press takes the tooltips away, and the pointer brings them
+/// back once it has left where it pressed.
+pub(crate) fn tips_watch() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    tips_rest(window, cx);
+                }
+            });
+            window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    tips_back(event.position, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// The person pressed or typed: the tooltip that stands goes, and one that
+/// was about to show does not. gpui takes a tooltip down at a press, and
+/// shows it again at the next move of the pointer, over the menu that the
+/// press opened, and it hears no key at all.
+pub(crate) fn tips_rest(window: &Window, cx: &mut App) {
+    let at = window.mouse_position();
+    let acted = cx.default_global::<Acted>();
+    acted.count += 1;
+    acted.at = Some(at);
+}
+
+/// The pointer moved to `pointer`: once it has left where the person acted,
+/// a tooltip shows again.
+fn tips_back(pointer: Point<Pixels>, cx: &mut App) {
+    let acted = Acted::now(cx);
+    if acted.at.is_some() && !acted.is_near(pointer) {
+        cx.default_global::<Acted>().at = None;
+    }
+}
+
+/// A tooltip that draws nothing once the person has acted since it was made.
+struct Resting {
+    tip: AnyView,
+    made: u64,
+    rests: bool,
+}
+
+impl Render for Resting {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rests = self.rests || Acted::now(cx).count != self.made;
+        div().when(!rests, |el| {
+            el.debug_selector(|| "tooltip".to_string())
+                .child(self.tip.clone())
+        })
     }
 }
 
@@ -2007,7 +2122,9 @@ impl Element for Text {
             let view = match &self.tip {
                 Some((at, view)) if at == &url => view.clone(),
                 _ => {
-                    let view = Tooltip::new(url.clone()).max_w(rems(30.)).build(window, cx);
+                    let view = Tooltip::new(url.clone())
+                        .max_w(rems(30.))
+                        .build_standing(window, cx);
                     self.tip = Some((url.clone(), view.clone()));
                     view
                 }

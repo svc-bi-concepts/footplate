@@ -2566,6 +2566,7 @@ fn populate_demo(yard: &Yard) {
     serve_pages(yard, "pages");
     yard.answer("Providers", &providers_ledger_shot());
     yard.answer("ProviderStatus", &usage_status_shot(true));
+    yard.live();
 }
 
 /// A bead for each parked row of `waiting`, so that every one of them opens.

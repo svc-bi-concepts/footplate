@@ -4580,12 +4580,13 @@ pub(crate) fn switch_control(
     let switch = Switch::new(id)
         .checked(on)
         .small()
-        .tooltip(tip)
         .tab_stop(false)
         .when_some(on_click, |el, click| el.on_click(click));
     div()
+        .id(SharedString::from(format!("{selector} tip")))
         .flex_none()
         .debug_selector(move || selector.clone())
+        .tooltip(tip_words(tip).build())
         .child(div().debug_selector(move || state.clone()).child(switch))
 }
 

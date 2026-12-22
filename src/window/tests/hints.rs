@@ -97,6 +97,63 @@ fn paints_under_the_pointer(cx: &mut VisualTestContext, selector: &str, tip: &st
     cx.run_until_parked();
 }
 
+/// A press takes the tooltip away for good, over the menu it opened and
+/// beside it: neither one that stood nor one that was about to show is there
+/// again until the pointer has left the control. A key takes it away too.
+#[gpui::test]
+fn a_tooltip_goes_with_a_press_or_a_key_until_the_pointer_has_left(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let none = gpui::Modifiers::default();
+    let rest = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    let away = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(gpui::point(px(500.), px(300.)), None, none);
+        rest(cx);
+        assert!(!drawn(cx, "tooltip"));
+    };
+    let tile = "settings";
+    let nudge = |cx: &mut VisualTestContext| {
+        let at = bounds_of(cx, tile).center() + gpui::point(px(3.), px(2.));
+        cx.simulate_mouse_move(at, None, none);
+    };
+    away(cx);
+    hover_on(cx, tile);
+    rest(cx);
+    assert!(drawn(cx, "tooltip"), "it shows where the pointer rests");
+
+    // The one that stands, and the one that the next move would bring.
+    click_on(cx, tile);
+    assert!(view.read_with(cx, |v, _| v.settings_open));
+    nudge(cx);
+    rest(cx);
+    assert!(!drawn(cx, "tooltip"), "a press takes it away");
+
+    // The one that is about to show as the button is pressed.
+    away(cx);
+    hover_on(cx, tile);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    let at = bounds_of(cx, tile).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, none);
+    cx.simulate_mouse_up(at, MouseButton::Left, none);
+    rest(cx);
+    assert!(!drawn(cx, "tooltip"), "nor does it come after the press");
+
+    // The pointer has left: it shows again, and a key takes it away.
+    away(cx);
+    hover_on(cx, tile);
+    rest(cx);
+    assert!(drawn(cx, "tooltip"), "it shows again");
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "tooltip"), "a key takes it away");
+}
+
 /// The cheatsheet opened by `?`, with each of `rows` listed, and shut again
 /// by esc.
 fn sheet_lists(view: &Entity<Footplate>, cx: &mut VisualTestContext, rows: &[&str]) {

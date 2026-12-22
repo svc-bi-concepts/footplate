@@ -30,7 +30,7 @@ const FORM_WIDE: f32 = 30.;
 
 /// What an operator's pairing code is and what it seals, under the field it
 /// is typed in.
-const OPERATOR: &str = "The yard's operator opens a pairing on the yard's own screen. Paste the full QR, including its fourth field, to seal this device. At a hosted yard, its own-screen code, typed or read aloud, seals it through a PAKE the edge cannot read. A code from the edge's own page is known to it, and does not seal this device.";
+const OPERATOR: &str = "The yard's operator opens a pairing on the yard's own screen. Paste the whole text of its QR code here: that encrypts everything between this device and the yard. At a hosted yard, the short code on that screen does the same. A code from the host's own web page does not, since the host knows it.";
 
 /// What is asked for a yard, beside the ways to add one: its title, which
 /// yard it is about where it is one of the list, its fields, the button that
@@ -261,21 +261,21 @@ impl Footplate {
                 about: None,
                 fields: vec![name, ("socket", self.socket.clone())],
                 act: ("yard pair", "Add Yard"),
-                help: "A yard of this machine is reached by its socket: no token or pairing. This field starts at this run's socket; change it to another home's yard socket (<its home>/.yardr/yard.sock).".to_string(),
+                help: "A yard on this machine needs no code. For one in another home folder, type the path of its socket: <its home>/.yardr/yard.sock.".to_string(),
             },
             Adding::Far => YardForm {
                 title: "Add Yard",
                 about: None,
                 fields: vec![name, address, code],
                 act: pair,
-                help: "This form pairs directly with an address. A typed code goes to that address; a QR with a fourth field seals it and pins the yard's key. For a hosted yard, use its sign-in flow instead: a code from the yard's own screen can be typed or read aloud through a PAKE. A member code from the edge's page is known to it and does not seal this device. With no name it is called by its address's host. The device's token is kept in a file of this yard's own beside the settings, for you alone, and never with the settings.".to_string(),
+                help: "The code is on the yard's own screen. Paste the whole text of its QR code, which only that yard can read; a short code goes to whatever answers at the address. For a yard at a host, choose Hosted. This device's token is kept in a file for you alone, never with the settings.".to_string(),
             },
             Adding::Hosted => YardForm {
                 title: "Add Yard",
                 about: None,
                 fields: vec![name, address, ("yard", self.edge_yard.clone()), email, password],
                 act: sign,
-                help: "The edge's one origin, as the ready page shows it, which of the account's yards there, and the Kratos account's email and password. Empty is the account's own yard. Signing in keeps the session in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen.".to_string(),
+                help: "The address is the one your host's ready page shows. Leave the yard empty for your account's own. Next you pair this device with the QR code from the yard's own screen. Your sign-in is kept in a file for you alone, never with the settings.".to_string(),
             },
             Adding::Again(name) => {
                 let (about, help) = self.pairing_words(name);
@@ -309,7 +309,7 @@ impl Footplate {
                     )),
                     fields: vec![email, password],
                     act: sign,
-                    help: format!("The Kratos account's email and password. {session}"),
+                    help: format!("The email and password of your account at the host. {session}"),
                 }
             }
             Adding::Rename(_) => return None,
@@ -348,7 +348,7 @@ impl Footplate {
             Some(yard) => (
                 format!("Pair this device with {}, at {address}", yard.title()),
                 format!(
-                    "Pairing from this page cannot seal the app: the edge reads the code it gives a member, so a typed code does not seal this device. Ask the yard's operator to open a pairing QR on the yard's own screen, then paste the full QR here. {token}"
+                    "Ask the yard's operator to open a pairing on the yard's own screen, then paste the whole text of its QR code here. A code from the host's web page does not encrypt this device's calls, since the host knows it. {token}"
                 ),
             ),
             None => (

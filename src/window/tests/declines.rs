@@ -142,6 +142,25 @@ fn a_decline_begun_is_one_still_on_the_way_back(cx: &mut TestAppContext) {
     }
 }
 
+/// A command's card says that Return alone approves nothing, but not while it
+/// is being declined: Return sends the words then.
+#[gpui::test]
+fn a_command_being_declined_says_nothing_of_return(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(1600.)));
+    to_card(&view, "bead-s", cx);
+    assert!(drawn(cx, "promise card"));
+    begins(&view, "not mine to take", cx);
+    assert!(!drawn(cx, "promise card") && !drawn(cx, "promise pinned"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(drawn(cx, "promise card"));
+}
+
 /// It goes with its yard under another name, given to it while the window shows
 /// another.
 #[gpui::test]

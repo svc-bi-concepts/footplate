@@ -556,6 +556,58 @@ fn esc_goes_on_after_a_prompt_s_editor_is_shut(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |v, _| v.agents_shown()));
 }
 
+/// Esc in the review of an edit goes back to the text, as Back to Edit does,
+/// with what was typed and the keys in it; a second leaves the field alone,
+/// and nothing typed is dropped.
+#[gpui::test]
+fn esc_goes_back_from_the_review_to_the_text(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer(
+        "Line",
+        &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    wait(cx, "the yardmaster", |cx| {
+        drawn(cx, "talk context yardmaster")
+    });
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the role", |cx| drawn(cx, "context role file"));
+    click_on(cx, "context edit");
+    wait(cx, "the editor", |cx| drawn(cx, "context role editor"));
+    cx.simulate_input("Mind the gap. ");
+    let step = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let edit = v.stage_edit.as_ref().unwrap();
+            (edit.step, edit.field.read(cx).value().to_string())
+        })
+    };
+    let (_, typed) = step(&view, cx);
+    assert!(typed.contains("Mind the gap. "));
+    for unlock in [true, false] {
+        view.update_in(cx, |v, window, cx| {
+            v.test_unlock = Some((unlock, false));
+            v.review_stage_edit(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(step(&view, cx).0, stagefile::StageStep::Review);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(step(&view, cx), (stagefile::StageStep::Edit, typed.clone()));
+        cx.update(|window, cx| assert!(view.read(cx).stage_field_focused(window, cx)));
+    }
+    cx.simulate_keystrokes("escape");
+    assert_eq!(step(&view, cx), (stagefile::StageStep::Edit, typed.clone()));
+    assert!(window_has_keys(&view, cx));
+    // In the conversation's line beside the review Esc is that line's.
+    view.update_in(cx, |v, window, cx| v.review_stage_edit(window, cx));
+    super::declines::focus_the_line(&view, cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(step(&view, cx).0, stagefile::StageStep::Review);
+}
+
 /// A drawer closed with its button while its editor has the keys leaves them
 /// to the window: Go to… opens at its key, with no click first.
 #[gpui::test]

@@ -476,6 +476,39 @@ fn on_a_tall_question<'a>(
     (view, cx)
 }
 
+/// A question taller than the pane opens at its top, with the pane's own
+/// margin over it, from a place where nothing was scrolled and after another
+/// card was read to its end.
+#[gpui::test]
+fn a_tall_question_opens_at_its_very_top(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_tall_question(&yard, cx);
+    let top = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.decision.offset().y)
+    };
+    assert_eq!(top(cx), px(0.));
+    for bead in ["yardr-55a8", "yd-p1js"] {
+        view.update(cx, |v, cx| {
+            v.decision.scroll_to_bottom();
+            cx.notify();
+        });
+        next_frame(cx);
+        cx.run_until_parked();
+        assert!(top(cx) < px(-40.), "{bead}");
+        let ask = [31600, 31590][usize::from(bead == "yd-p1js")];
+        open_band(&view, cx, &format!("{bead} {ask}"));
+        wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
+        assert_eq!(top(cx), px(0.), "{bead}");
+    }
+    // Decide left and opened again.
+    view.update_in(cx, |v, window, cx| v.select(Selected::Yard, window, cx));
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| drawn(cx, "decide bands"));
+    assert_eq!(top(cx), px(0.));
+}
+
 /// `i`, Decline… and `d` on a question taller than the pane bring its words'
 /// field into view with the keys in it: nothing is typed out of sight.
 #[gpui::test]

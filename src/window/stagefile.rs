@@ -814,6 +814,22 @@ impl Footplate {
             .is_some_and(|copy| copy.typeback.focus_handle(cx).is_focused(window))
     }
 
+    /// Whether the review of an edit is what the person has at hand: it is
+    /// in view, its save is not on its way, and the keys are in it or in the
+    /// window, not in a line typed in beside it.
+    pub(crate) fn stage_review_at_hand(&self, window: &Window, cx: &App) -> bool {
+        let Some(edit) = self.stage_edit.as_ref() else {
+            return false;
+        };
+        let building = self.model.as_ref().is_some_and(model::Model::building);
+        edit.step == StageStep::Review
+            && !edit.sending
+            && (self.focus.is_focused(window) || edit.typeback.focus_handle(cx).is_focused(window))
+            && (self.group_prompt_shown()
+                || (!self.sheet_open()
+                    && (self.context_shows(&edit.at) || (building && self.build_editor_stands()))))
+    }
+
     /// The flow as the line reads it now, by its name and type. None where
     /// the line is not read at the moment, or the flow is gone from it.
     fn stage_flow_read(&self, at: &StageAt) -> Option<&LineFlow> {

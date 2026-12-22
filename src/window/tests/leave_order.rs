@@ -64,6 +64,7 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::BuildRename, |s| s.build_rename = true),
         arm(LeaveStep::BuildWorker, |s| s.build_worker = true),
         arm(LeaveStep::Invite, |s| s.invite = true),
+        arm(LeaveStep::Review, |s| s.in_review = true),
         arm(LeaveStep::GroupPrompt, |s| {
             s.yard = true;
             s.group_prompt = true;
@@ -182,34 +183,35 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::BuildRename => 15,
         LeaveStep::BuildWorker => 16,
         LeaveStep::Invite => 17,
-        LeaveStep::GroupPrompt => 18,
-        LeaveStep::GroupEdit => 19,
-        LeaveStep::RouteEdit => 20,
-        LeaveStep::RouteDelete => 21,
-        LeaveStep::ShellCards => 22,
-        LeaveStep::BandPopover => 23,
-        LeaveStep::Menu => 24,
-        LeaveStep::Toast { .. } => 25,
-        LeaveStep::YardRename => 26,
-        LeaveStep::Settings => 27,
-        LeaveStep::Yard => 28,
-        LeaveStep::Pages => 29,
-        LeaveStep::FirstRun => 30,
-        LeaveStep::Declining => 31,
-        LeaveStep::Filter => 32,
-        LeaveStep::Field => 33,
-        LeaveStep::BuildCards => 34,
-        LeaveStep::Drawer => 35,
-        LeaveStep::Context => 36,
-        LeaveStep::InlineCard => 37,
-        LeaveStep::History => 38,
-        LeaveStep::Parked { .. } => 39,
-        LeaveStep::Secret => 40,
-        LeaveStep::Number => 41,
-        LeaveStep::Line => 42,
-        LeaveStep::Pick { .. } => 43,
-        LeaveStep::Words { .. } => 44,
-        LeaveStep::Nothing => 45,
+        LeaveStep::Review => 18,
+        LeaveStep::GroupPrompt => 19,
+        LeaveStep::GroupEdit => 20,
+        LeaveStep::RouteEdit => 21,
+        LeaveStep::RouteDelete => 22,
+        LeaveStep::ShellCards => 23,
+        LeaveStep::BandPopover => 24,
+        LeaveStep::Menu => 25,
+        LeaveStep::Toast { .. } => 26,
+        LeaveStep::YardRename => 27,
+        LeaveStep::Settings => 28,
+        LeaveStep::Yard => 29,
+        LeaveStep::Pages => 30,
+        LeaveStep::FirstRun => 31,
+        LeaveStep::Declining => 32,
+        LeaveStep::Filter => 33,
+        LeaveStep::Field => 34,
+        LeaveStep::BuildCards => 35,
+        LeaveStep::Drawer => 36,
+        LeaveStep::Context => 37,
+        LeaveStep::InlineCard => 38,
+        LeaveStep::History => 39,
+        LeaveStep::Parked { .. } => 40,
+        LeaveStep::Secret => 41,
+        LeaveStep::Number => 42,
+        LeaveStep::Line => 43,
+        LeaveStep::Pick { .. } => 44,
+        LeaveStep::Words { .. } => 45,
+        LeaveStep::Nothing => 46,
     };
     after + 1
 }
@@ -344,6 +346,13 @@ fn text_typed_in_a_group_s_prompt_holds_the_press() {
         ..state.clone()
     };
     assert_eq!(leave_step(&untouched), LeaveStep::GroupPrompt);
+    // Its review goes back to the text, which drops nothing.
+    let review = LeaveState {
+        in_review: true,
+        in_editor: false,
+        ..state.clone()
+    };
+    assert_eq!(leave_step(&review), LeaveStep::Review);
     let over = [
         arm(LeaveStep::Keys, |s| s.keys = true),
         arm(LeaveStep::Invite, |s| s.invite = true),

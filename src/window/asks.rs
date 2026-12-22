@@ -1022,8 +1022,8 @@ impl Footplate {
     /// key hints: a promise is none. It stands under the card's acts and
     /// under their copy at the pane's foot, quiet, as a decided run card's
     /// does: Enter answers every other card, and must not be taken to run a
-    /// command. None on another card, or where this one cannot be approved
-    /// from here.
+    /// command. None on another card, where this one cannot be approved from
+    /// here, or while it is being declined, when Enter sends the words.
     pub(crate) fn run_promise(
         &self,
         bead: &str,
@@ -1032,7 +1032,7 @@ impl Footplate {
         palette: Palette,
     ) -> Option<Div> {
         let promises = run_promises(self.card_approval(bead, ask.ask), MAC);
-        (ask.run.is_some() && !promises.is_empty())
+        (ask.run.is_some() && !promises.is_empty() && !self.declines(bead, ask.ask))
             .then(|| promise_row(promises, selector, palette))
     }
 

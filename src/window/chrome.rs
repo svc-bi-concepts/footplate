@@ -1695,7 +1695,7 @@ impl Footplate {
         // A card that is to be put back where it stood is not told to its
         // top after that.
         if self.returning.is_none() {
-            self.decision.scroll_to_item(0);
+            self.pane_to_top();
         }
         self.shown(cx);
         // A yard that is away is asked for nothing: what the row wants is
@@ -2721,7 +2721,7 @@ impl Footplate {
                 // A card that is to be put back where it stood is not
                 // told to its top after that.
                 if self.returning.is_none() {
-                    self.decision.scroll_to_item(0);
+                    self.pane_to_top();
                 }
                 // What the yard did not give while it was away is asked for
                 // again.
@@ -2969,7 +2969,7 @@ impl Footplate {
                 | Some(Selected::Pairing)
                 | Some(Selected::Arrivals)
                 | Some(Selected::Bead(_)) => {
-                    self.decision.scroll_to_item(0);
+                    self.pane_to_top();
                 }
                 // A scrolled conversation keeps its place. At the end,
                 // a card may have grown from its preview while in Decide.
@@ -6021,6 +6021,9 @@ pub(crate) struct LeaveState {
     pub declining: bool,
     /// The history's filter.
     pub in_filter: bool,
+    /// The review of a stage file's or a prompt's edit, in view, with the
+    /// keys in it or in the window and its save not on its way.
+    pub in_review: bool,
     /// The editor of a stage file or a prompt, or the name its review takes
     /// back.
     pub in_editor: bool,
@@ -6080,6 +6083,8 @@ pub(crate) enum LeaveStep {
     /// Another worker chosen for the picked stage and not saved.
     BuildWorker,
     Invite,
+    /// The review of an edit, for the text it is of.
+    Review,
     GroupPrompt,
     GroupEdit,
     RouteEdit,
@@ -6156,6 +6161,9 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.build_worker && !sheet => LeaveStep::BuildWorker,
         // The Teammates pane's Invite form shuts first, filing nothing.
         _ if state.invite => LeaveStep::Invite,
+        // The review of an edit goes back to the text, as its Back to Edit
+        // does: nothing typed is dropped.
+        _ if state.in_review => LeaveStep::Review,
         // A group's prompt editor shuts where nothing is typed in it, and
         // the view stays; text typed there is Cancel's to drop.
         _ if state.group_prompt && state.prompt_typed => LeaveStep::Nothing,
@@ -6259,6 +6267,13 @@ impl Footplate {
         self.perform_leave(step, window, cx);
     }
 
+    /// The pane of a card or a page stands at its very top. A scroll to its
+    /// first item would stand that at the pane's edge, past the margin over
+    /// it.
+    pub(crate) fn pane_to_top(&self) {
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
+    }
+
     /// What stands in the window for Esc to leave, as it is now.
     pub(crate) fn leave_state(&self, window: &Window, cx: &App) -> LeaveState {
         // The away screen hides the cards of a yard that was read before:
@@ -6325,6 +6340,7 @@ impl Footplate {
                 && !self.decide_history_list()
                 && !in_filter,
             in_filter,
+            in_review: self.stage_review_at_hand(window, cx),
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),
             build_cards: building && self.build_cards.is_some(),
@@ -6392,6 +6408,7 @@ impl Footplate {
                 cx.notify();
             }
             LeaveStep::Invite => self.shut_invite(Some(window), cx),
+            LeaveStep::Review => self.back_to_stage_edit(window, cx),
             LeaveStep::GroupPrompt => self.shut_group_prompt(cx),
             LeaveStep::GroupEdit => self.shut_group_edit(Some(window), cx),
             LeaveStep::RouteEdit => self.shut_route_edit(Some(window), cx),

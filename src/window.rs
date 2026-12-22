@@ -1637,6 +1637,7 @@ impl Footplate {
                 this.typing_on(&key, window, cx);
                 this.key_down = Some(key);
             });
+            crate::select::tips_rest(window, cx);
         })
         .detach();
         // The frame the window is moved or resized to is kept for the next
@@ -2308,7 +2309,9 @@ impl Render for Footplate {
             (None, None) => vec![self.rail(palette, top, cx).into_any_element()],
         };
         let held = self.keys_held(window, cx);
-        let shown = root.children(held).children(place);
+        let shown = (root.child(select::tips_watch()))
+            .children(held)
+            .children(place);
         // The row it names brings itself in view as it is drawn; one that is
         // on no page is asked for no longer.
         if let Some(name) = self.agents_group_scroll_to.as_ref() {
@@ -51674,9 +51677,9 @@ yardr.dev
             else {
                 return false;
             };
-            // The card keeps the pane's inset of 16 over it.
+            // The card keeps the pane's own margin over it.
             let gap = band.top() + v.decision.offset().y - v.decision.bounds().top();
-            gap > px(-1.) && gap < px(17.)
+            (gap - px(metrics::GROUP_GAP)).abs() < px(1.)
         })
     }
 

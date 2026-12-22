@@ -297,6 +297,8 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. What a person agrees to, a
   cost, what an approval runs and a failure never stand in a tooltip alone.
+  A press or a key takes it away, and it does not come back over what they
+  opened: it shows again once the pointer has left (`select::tips_rest`).
 - **Buttons are the kit's `Button` in five looks, 28 high and 24 in a row
   (`in_row`).** `button_filled` is the one thing the view is for, and what
   Return does; a view has one at the most. `button_bezel` is any other act.

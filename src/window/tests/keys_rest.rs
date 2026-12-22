@@ -298,6 +298,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         // The field or the card that has the focus, in a pane that is in
         // view: what is typed there is text.
         in_filter: _,
+        in_review: _,
         in_editor: _,
         in_build_field: _,
         in_inline_card: _,

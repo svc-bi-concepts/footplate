@@ -126,6 +126,8 @@ struct Reply {
 #[derive(Default)]
 struct State {
     answers: HashMap<String, Reply>,
+    /// The yard takes what is written to it ([`Yard::live`]).
+    live: bool,
     // Keep the Build shot's station metadata even when a rule disappears.
     // Undo carries just the flow rules, not routes, groups or files.
     shot_line: Option<Value>,
@@ -438,6 +440,14 @@ impl Yard {
     /// as it is printed: none for a device paired plainly.
     pub fn pinned_key(&self, token: &str) -> Option<String> {
         self.shared.state.lock().unwrap().pinned.get(token).cloned()
+    }
+
+    /// The yard takes what a person writes to it, for the demo window that
+    /// is tried by hand: mail stands in its conversation, and an ask that is
+    /// answered, declined or put aside leaves the queue for the history.
+    #[cfg(all(unix, debug_assertions))]
+    pub fn live(&self) {
+        self.shared.state.lock().unwrap().live = true;
     }
 
     /// Original station details for the shot's local flow set and Undo.
@@ -1685,6 +1695,10 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
             chunk: None,
         }
     });
+    if state.live {
+        live_write(&mut state, method, &args);
+        shared.changed.notify_all();
+    }
     let once = state.once.get_mut(method).and_then(VecDeque::pop_front);
     let held = (method == "Conversation")
         .then(|| conversation(&state, &args))
@@ -1864,6 +1878,58 @@ fn shot_route_line(state: &mut State) -> Option<()> {
         }
     }
     reply.body = line.to_string();
+    Some(())
+}
+
+/// What a write of the person's leaves in a yard that is [`Yard::live`]: an
+/// event for a mail, and for an ask its row among the decided.
+fn live_write(state: &mut State, method: &str, args: &Value) -> Option<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    if method == "Mail" {
+        let head = state.answers.get_mut("Head")?;
+        let seq = serde_json::from_str::<Value>(&head.body).ok()?["result"].as_u64()? + 1;
+        head.body = serde_json::json!({ "result": seq }).to_string();
+        let mut data = serde_json::json!({ "to": args["to"], "text": args["text"] });
+        if !args["files"].is_null() {
+            data["files"] = args["files"].clone();
+        }
+        let event = serde_json::json!({"seq": seq, "kind": "mail", "actor": args["actor"],
+            "at": now, "data": data});
+        state.events.push(event.to_string());
+        return Some(());
+    }
+    let ended = match method {
+        "AnswerAsk" | "ApproveAsk" => "answered",
+        "DeclineAsk" => "declined",
+        "DeferAsk" => "put aside",
+        _ => return None,
+    };
+    let end = |ask: &mut Value| {
+        ask["state"] = ended.into();
+        for said in ["option", "picks", "words"] {
+            if !args[said].is_null() {
+                ask[said] = args[said].clone();
+            }
+        }
+    };
+    // `ApproveAsk` goes to the socket in its arguments' order.
+    let (bead, ask) = (
+        args["bead"].as_str().or_else(|| args[0].as_str())?,
+        args["ask"].as_u64().or_else(|| args[1].as_u64())?,
+    );
+    let reply = state.answers.get_mut("UserAsks")?;
+    let mut queue: Value = serde_json::from_str(&reply.body).ok()?;
+    let open = queue["result"]["open"].as_array_mut()?;
+    let mut row = open.remove(open.iter().position(|row| row["ask"] == ask)?);
+    end(&mut row);
+    queue["result"]["decided"].as_array_mut()?.insert(0, row);
+    reply.body = queue.to_string();
+    let of = ("Bead".to_string(), "bead".to_string(), bead.to_string());
+    let reply = state.answers_for.get_mut(&of)?;
+    let mut read: Value = serde_json::from_str(&reply.body).ok()?;
+    let mut asks = read["result"]["asks"].as_array_mut()?.iter_mut();
+    end(asks.find(|row| row["ask"] == ask)?);
+    reply.body = read.to_string();
     Some(())
 }
 

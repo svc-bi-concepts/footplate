@@ -566,6 +566,10 @@ fn spec(menu: MenuName, bar: &Bar) -> MenuSpec {
             && match command.id {
                 Id::OpenManual => !MANUAL.is_empty(),
                 Id::SendFeedback => bar.feedback,
+                // A Mac puts its own Enter Full Screen in the View menu, with
+                // the key its keyboards print: ours beside it would be a
+                // second. The key answers all the same.
+                Id::ToggleFullScreen => !bar.mac,
                 // It opens the menu, and is no row of it.
                 Id::OpenAppMenu => false,
                 _ => true,
@@ -820,6 +824,16 @@ mod tests {
         assert!(!offered.contains(&Item::Row(Id::OpenManual)));
         let none = items(menu_bar(&Bar::first(true)));
         assert!(!none.contains(&Item::Row(Id::SendFeedback)));
+    }
+
+    /// A Mac puts its own full screen item in the View menu, so ours is not
+    /// beside it; the other systems have ours, and the sheet lists the key
+    /// everywhere.
+    #[test]
+    fn a_mac_s_view_menu_has_one_full_screen_item_its_own() {
+        let ours = Item::Row(Id::ToggleFullScreen);
+        assert!(!items(menu_bar(&bar(true))).contains(&ours));
+        assert!(items(menu_bar(&bar(false))).contains(&ours));
     }
 
     /// A title that follows the state says what the item would do now.

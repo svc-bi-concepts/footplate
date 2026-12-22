@@ -1069,7 +1069,8 @@ yard with its own, and is there again when you come back.
   future session in this stage reads`, and on a repository's flow the copy's
   beside it: `WEIGHTY · code: copies the depot's repository flows into the
   yard, which then holds them instead of the repository`;
-- **Cancel**, **Back to Edit**, which keeps what was typed, and **Save**.
+- **Cancel**, **Back to Edit** (or `esc`), which keeps what was typed, and
+  **Save**.
 
 **Save** passes the weighty gate before anything is written: the system's
 unlock where it offers one (Touch ID or the login password on a Mac, polkit on
