@@ -3572,7 +3572,6 @@ impl Footplate {
         }
         // The rows stand in one child with their room over them, so that a
         // page scrolled to its top shows that room too.
-        let side = if page { PANE_SIDE } else { DRAWER_SIDE };
         pane.child(
             div()
                 .id("bead")
@@ -3581,7 +3580,7 @@ impl Footplate {
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .child(
-                    div().px(px(side)).pt_4().pb(px(PANE_SIDE)).child(
+                    div().px(px(PANE_SIDE)).pt_4().pb(px(PANE_SIDE)).child(
                         measure(READING_WIDTH, true, column)
                             .when(page, |el| el.debug_selector(|| "bead page".to_string())),
                     ),
@@ -3889,9 +3888,6 @@ impl Footplate {
         out
     }
 }
-
-/// The room at the sides of a bead in the drawer, in pixels.
-const DRAWER_SIDE: f32 = 16.;
 
 /// The bead's page in the yard's web view.
 const OPEN_IN_BROWSER: &str = "Open in Browser";
