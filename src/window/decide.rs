@@ -1545,6 +1545,7 @@ impl Footplate {
             this.decide_section = DecideSection::Waiting;
             let open = open.clone();
             this.change(cx, |m| m.select(open));
+            this.card_opened();
         }))
     }
 
@@ -2110,6 +2111,9 @@ impl Footplate {
                         }
                         m.select(open)
                     });
+                    // The card takes this list's place under the pointer, so
+                    // it stays held: the second press of a double click may
+                    // be on its Answer.
                     this.row_to.set(true);
                 }))
                 .child(

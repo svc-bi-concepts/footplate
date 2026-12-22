@@ -686,6 +686,85 @@ fn the_card_that_opens_by_itself_is_not_answered_unread(cx: &mut TestAppContext)
     wait(cx, "the answer", |_| yard.asked("AnswerAsk").len() == 3);
 }
 
+/// So is a card reached with Tab, and one opened from its row under Taken by
+/// Default. A row of Put Aside and of Answered Today stands where its card
+/// opens, so that card lets the second press of a double click go by.
+#[gpui::test]
+fn a_card_reached_with_tab_is_answered_at_once(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_only_question(&yard, cx);
+    hold_cards(&view, cx);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-a".into()))
+    );
+    cx.simulate_keystrokes("1 enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+    assert_eq!(
+        yard.asked("AnswerAsk"),
+        [json!({"bead": "bead-a", "ask": 3, "option": 1, "actor": "jo"})]
+    );
+
+    // A bead with all the questions is one row, and Tab goes nowhere: the
+    // question that opened by itself is not answered unread for it.
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    hold_cards(&view, cx);
+    waiting_without(&yard, &[3]);
+    cx.simulate_keystrokes("enter");
+    let_go(cx, "enter");
+    wait(cx, "the next card", |cx| current_ask_of(&view, cx) == 4);
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    assert_eq!(current_ask_of(&view, cx), 4);
+    assert_eq!(yard.asked("AnswerAsk").len(), 1);
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let row = |ask: u64, more: Value| {
+        let mut row = json!({"bead": "bead-d", "bead_title": "Switch the inbox", "topic": "",
+            "ask": ask, "question": "Now?", "asker": "mayor",
+            "since": now, "state": "answered", "option": 2,
+            "option_label": "Add only the three", "answered_at": now});
+        for (name, value) in more.as_object().unwrap() {
+            row[name] = value.clone();
+        }
+        row
+    };
+    let aside = json!({"state": "put aside", "return_at": "2099-10-13T09:30:00Z"});
+    let taken = json!({"default": [2], "default_at": now, "by_default": true});
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    queue["result"]["decided"] = json!([row(11, taken), row(12, json!({})), row(13, aside)]);
+    yard.answer("UserAsks", &queue.to_string());
+    yard.answer("Bead", &bead_three());
+    yard.answer_for("Bead", "bead", "bead-d", &bead_decided());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the rows", |cx| drawn(cx, "decide taken bead-d 11"));
+    hold_cards(&view, cx);
+    for (list, row, ask) in [
+        (None, "decide taken bead-d 11", 11),
+        (Some("decide aside"), "decide done bead-d 13", 13),
+        (Some("decide answered"), "decide done bead-d 12", 12),
+    ] {
+        click_on(cx, "decide row bead-a 3");
+        if let Some(list) = list {
+            click_on(cx, list);
+        }
+        wait(cx, row, |cx| drawn(cx, row));
+        click_on(cx, row);
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decided("bead-d".into(), ask))
+        );
+        let held = view.update(cx, |v, _| v.card_held());
+        assert_eq!(held, list.is_some(), "{row}");
+    }
+}
+
 /// The second press of a double click on a parked bead's move is on the bead
 /// that opened under it, and moves nothing.
 #[gpui::test]

@@ -5705,8 +5705,13 @@ impl Footplate {
             return;
         }
         self.shut_sheets();
-        let mode = self.mode();
+        let (mode, before) = (self.mode(), self.answering());
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
+        // With one row a step goes nowhere, and what stands may be a card that
+        // opened by itself.
+        if self.answering() != before {
+            self.card_opened();
+        }
         self.row_to.set(true);
         self.focus_row(window, cx);
     }
