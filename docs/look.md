@@ -273,7 +273,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   labels go and each row says at its end where it leads. The chosen row is
   filled with the text at a tenth over `float`, since `open` is nearly that
   ground in the dark. A row opens what a press elsewhere opens, and does
-  nothing else.
+  nothing else: the Return that went there does nothing more while it is held
+  down (`hold_return`), so that no card it opened is answered by it.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. What a person agrees to, a
   cost, what an approval runs and a failure never stand in a tooltip alone.
@@ -321,6 +322,16 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **The About card and the Feedback form are the kit's Dialog.** Each is
   modal, takes focus while open and restores it on close, and shuts on
   Esc, its Close or Cancel button, or a press on the backdrop.
+- **A yard is added, paired and signed in to in one Dialog**
+  (`src/window/add_yard.rs`), 480 wide (`FORM_WIDE`), over whatever shows.
+  The ways to add one are the segmented control at its top; under it each
+  field has its name at its left, all of them in one column, and what the yard
+  said of the last try stands under the fields, beside the red triangle where
+  it refused. The help under that is always whole. Cancel and the one filled
+  button stay at the foot where the fields scroll. What is typed of a name or
+  an address stays from one way to another; a code or a password never does.
+  A press outside shuts nothing, since what is typed would be gone: Cancel and
+  Esc do, and the keys go back where they were.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view, but Open in Decide, where an ask is met
   outside it.
@@ -587,9 +598,12 @@ and below the flow's head. Its own head (`sheet_head`) is the stage in the
 title role with what it is and of which flow quiet after it (`Stage file`,
 `Prompt`); under it stand the path in the code role on `code`, with where the
 text comes from in the meta role, and the editor, whose field takes the rest
-of the height down to three rems, over its words and its buttons. At the floor
-it covers the page and fills the pane, with no edge, radius or shadow, 12 of
-padding and 8 between its parts.
+of the height down to four rems (`FIELD_LEAST`), over its words and its
+buttons. At the floor it covers the page and fills the pane, with no edge,
+radius or shadow, 12 of padding and 8 between its parts. A group's prompt
+opened from Agent Groups has the same sheet over that pane
+(`group_prompt_sheet`), with Discuss at its head's right where the
+yardmaster's conversation has room beside it.
 
 What is proposed stands dashed in the accent until the yard has it, with the
 word `proposed` under it in the meta role, quiet. A stage's disc
@@ -647,17 +661,31 @@ to Yardmaster, the filled one, at the right. The sheet is 756 wide at the most
 and as high as its cards are, up to the pane's own height (an editor's is 584
 at the most).
 
-A bead's detail pane opens from Lines or a mail reference with the bead's
-head, its body and its notes. Where the yard holds an open ask on the bead
-put to the viewer, each ask stands above the body on `raised` with a 1px
-`line` border, `Waiting on you` in `text_accent` beside the ask number and
-asker in `faint`, the question's first line in the label role, and one
-filled primary button, `Answer in Decide`, which opens that ask in Decide;
-open asks to others only keep the quiet count words. Where the bead has no
-open ask to the viewer and the yard serves moves for them — parked in
-`Waiting` or at a flow's first stage via `BeadMoves` — the detail ends with
-the same move buttons, note field and keys line as a parked bead's Decide
-card (or the one quiet stage-help line where the yard predates `Waiting`).
+A bead opened from Lines, or from a mail where no drawer fits, is a page
+(`talk_bead`) under the pane's head: the way back, named for where it leads
+(Overview, Arrivals, the flow or the depot), the bead's id as the title, and
+Open in Browser at the right where the web view answers. It is one centred
+column of at most 720, its parts 16 apart. First the bead's title whole, in
+the question role; its depot and labels in one quiet line; its route as a
+strip of stages with the one it is at; what the yard remarks of it in the
+remark's own colour, with when it is expected quiet after it; and who works
+it, with Screen beside it. Then its open asks put to you, each a card
+answered where it stands, as under a letter in Crew. A secret, an identity and
+a sign-in code are a preview with Open in Decide. Where every open ask is for
+another, one quiet line counts them. Then the body in the read role, and under
+Notes each note, the newest first, with its author semibold and its time in
+the meta role over it. A bead the yard serves moves for, one that is parked or
+at its flow's first stage, ends with them in a row that wraps, the picked one
+filled; the note's line is not drawn until Add a Note asks for it or the move
+picked needs one. A yard from before `Waiting` has the one quiet stage-help
+line there.
+
+Opened from a mail where the window has the room, the same bead stands in a
+drawer beside the reading pane: 320 wide (`DRAWER_WIDTH`), grown with the
+text, on `ground` with a hairline at its left and 16 at its sides. Its head
+has Open, which leads to the page, and Close. There the title is in the title
+role, Open in Browser is a link under it, every ask opens in Decide, and no
+moves are offered.
 
 A press on a station opens the stage's context drawer at the window's
 right. It is 440 wide (`CONTEXT_WIDTH`), grown with the text, on the pane's
@@ -685,75 +713,87 @@ its first group stands one line per group (`then …`, `where …` past it). A
 stage that no route serves says so beside the red triangle, with Served by…
 under it, and a stage that closes the bead says that no group serves it,
 quiet, with no pick. The foot holds Copy Path, which returns the path whole,
-and on a prompt Edit… with the note of what an edit does over them. The stage
-file's editor stands in the file's place, a prompt's under the prompt, with
-the line a save left after it, a prompt's foot going while its editor stands.
+and on a prompt Edit… with the note of what an edit does over them. An editor
+stands in its text's place, and a prompt's foot goes while its editor stands.
 
 The Stage tab has one section for what can be done with the text
-(`stagefile.rs`). Each line is quiet in the meta role except two. The
-yard's warning of a broken `## Ask` stands first, right under the file line,
-in `warn`: its words are the yard's. Where the yard says the store flow
-differs from the repository's, one line follows it, in the accent text colour
+(`stagefile.rs`), its lines in the body role. The yard's warning of a broken
+`## Ask` stands first, right under the file line, in `warn` beside the red
+triangle: its words are the yard's. Where the yard says the store flow
+differs from the repository's, one line follows it, in the text's own colour
 and never in `warn`, since a difference is no error (`differs from the
 repository's file: …` on the stage whose file differs, `this flow
 differs from the repository's: …` on any other stage of the flow). Then
-the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
-where the yard kept the text before the last save; a repository's stage has
-them too. While the editor stands over the stage the controls give way to it,
-and the file's rendered text with them.
+the controls: Edit, or Add Stage File where none stands, and Restore Prior
+Text… where the yard kept the text before the last save; a repository's stage
+has them too. What the last save left is the last line, quiet, or a fault
+where the yard warned of the saved file's `## Ask`. While the editor stands
+over the stage the controls give way to it, and the file's rendered text with
+them.
 
 Where the flow's stage files come from is said once, on the flow's top line,
-and under no stage: one quiet line in the same meta role, in the second row of
+and under no stage: one quiet line in the meta role, in the second row of
 Build's head. Its
 parts stand in a row with 8px between them and wrap onto the next line where
 the pane is narrow. A repository's flow has Copy Flows into Yard… in the row
-after the words, a small button like the stage's controls, and its
+after the words, a button like the stage's controls, and its
 confirmation stands under the line; a store flow the yard's read says is a
 copy says where the flows went and from which file and source, with the file
 and the yard's command for going back each in the code role on the `code`
-ground, a 4px radius and 6px of padding at its sides.
+ground, a 6px radius and 6px of padding at its sides.
 
-The editor, a stage file's and a prompt's alike, is the window's field (the
-`side` ground, a hairline, 8 rems high at the least) with one quiet line of
-what Save… does, and Cancel and Save…, the primary button disabled
-while there is nothing to save. Save… opens the review in its
-place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
-change in a box on the `raised` ground with a hairline and a 6px radius,
-and under it the weight in the accent text colour, as a card's head
-says it (`WEIGHTY · code: …`), never in red; on a repository's flow a second
-weight of the same colour follows it, the copy's, and one sentence in quiet
-text stands between the change and the weights, that the save first copies
-the depot's flows. The change is set in the
+The editor, a stage file's and a prompt's alike, is one step to Review… and
+one to Save (`stage_editor`). What is read or typed stands over a foot of what
+the act does and its buttons, which stay in view: in a sheet the field, and
+the change after it, take the room that is left and scroll in their own box;
+in a drawer the field is 20 rems high and the drawer scrolls whole.
+
+The first step is the window's field, and under it one quiet sentence of what
+Review… does, whose tooltip says which text it stands over, then Cancel and
+Review…, off while there is nothing to save. Over a prompt's field stand whose
+the prompt is and where else its file is read (`Assigned: …`, `Used by: 2
+stages in 2 depots`), the first four places in quiet rows and the rest behind
+`and N more`. Until every depot has answered it says so in one quiet line, and
+a depot that could not be read is named beside the red triangle.
+
+The second is `Review Change` in the section role, semibold, with a quiet count
+after it (`1 line taken out, 2 lines put in`), and the change in a box on the
+`raised` ground with a hairline and a 6px radius. The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either
 side of a change and a longer run as one quiet row (`12 unchanged
-lines`). Where the system offers no unlock, the stage's name (a prompt's:
-the group's or the crew member's) is typed back in a field under the weight,
-with the words that ask for it above it. Cancel, Back to edit and Confirm save stand under it, the last the
-filled button. A refusal and a name that was not typed back stand over
-the buttons in `warn`; a file that moved says so in quiet text.
-What the last save left stands under the section as one quiet
-line, or in `warn` where the yard warned of the saved file's `## Ask`; a
-prompt's stands under the prompt, and says where the old text is kept and
-that a session already running keeps what it started with.
+lines`). A prompt's reach stands under it again. The foot has the weight in the
+body role, semibold, in the text's colour as on a card (`WEIGHTY · code: …`);
+on a repository's flow one quiet sentence before it, that the save first
+copies the depot's flows, and the copy's weight after it. Where the system
+offers no unlock, the stage's name (a prompt's: the group's or the crew
+member's) is typed back in a field under the weight, with the words that ask
+for it above it, the name and what is typed both in the code face. A file that
+moved says so in the text's colour; a refusal and a name that was not typed
+back stand in `warn` beside the red triangle. Last, at the right, are Cancel,
+Back to Edit and Save, the filled button.
+
+What a prompt's save left stands under the prompt as one quiet line, which says
+where the old text is kept and that a session already running keeps what it
+started with.
 
 A depot's own role file has the same editor and review, with two differences.
-No weight is passed, since the save files a bead and changes nothing until a
-builder's commit of it has landed, so the review says what the save does in the
-weight's place, in the same accent text colour and with no `WEIGHTY · code:`
-before it (`Files a bead in yardr: applies after a builder commits it and it
-lands`), and no unlock or name stands under it. What the save left stands under
-the prompt as one quiet row in the meta role, its
+Its button is File Bead, since that files a bead and changes nothing until a
+builder's commit of it has landed: the review says what it does in the
+weight's place, in the same type and with no `WEIGHTY · code:` before it
+(`Files a bead in yardr: applies after a builder commits it and it
+lands`), and no unlock or name stands under it. What it left stands under
+the prompt as one quiet row in the body role, its
 parts 4 apart and wrapping where the pane is narrow: `Filed`, the bead's id,
 and `in yardr: the new text applies once it lands.`. The id stands as a bead's
-does in mail, in the code role on the `code` ground with a 4px radius and 6px of
-padding at its sides, in the link colour with no underline, and a press opens
-the bead.
+does in mail, in the code role on the `code` ground with a 6px radius and 6px of
+padding at its sides, in the link colour and underlined under the pointer, and a
+press opens the bead.
 
 Copy Flows into Yard… opens its confirmation under the top line the same way:
-what it copies, the weight, the depot's name where no unlock is offered, and
-Cancel and Confirm copy.
+what it copies in quiet text, the weight, the depot's name where no unlock is
+offered, and Cancel and Copy Flows at the right.
 
 ## Crew
 
@@ -788,8 +828,8 @@ lines · read when its session starts` — and the role as the window's
 Markdown, folded past 30 lines behind `N more lines · Show the whole
 file`. Where the read has no role prompt it says `No role prompt.`
 The foot holds the note of what an edit does over Copy Path and Edit…;
-the editor stands under the role, with the line a save left after it, the
-foot going while the editor stands.
+the editor stands in the role's place and the foot goes while it does. The
+line a save left stands under the role.
 
 The Prime tab opens with what the member's session reads when it
 starts, in order, with the yard's command for the whole (`yardr prime
