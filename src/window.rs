@@ -29356,7 +29356,7 @@ yardr.dev
     }
 
     /// While the yard is asked, the pane shows the last read with one
-    /// quiet line, "asking the yard", or that line alone before any read;
+    /// quiet line, "Asking the yard", or that line alone before any read;
     /// a read that fails says so over what it last read, in no red, and
     /// opening the pane again tries again.
     #[gpui::test]

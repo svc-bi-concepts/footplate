@@ -46,7 +46,7 @@ use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 pub(crate) const DEFAULT_MODEL: &str = "harness default";
 
 /// The one quiet line while the yard is asked, over what was read or alone.
-pub(crate) const ASKING: &str = "asking the yard";
+pub(crate) const ASKING: &str = "Asking the yard";
 
 /// What a provider's block says where the source could not read its usage:
 /// the source's own words stand behind the pointer.

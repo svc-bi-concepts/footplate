@@ -811,7 +811,7 @@ pub(crate) fn capital(words: &str) -> String {
 /// The plain words a line of the window's own opens with where it was made
 /// with a small letter, since the same words also stand after a mark or a
 /// name. None of them is a name, a program or a command.
-const OPENERS: [&str; 29] = [
+const OPENERS: [&str; 31] = [
     "a",
     "an",
     "decline",
@@ -832,6 +832,8 @@ const OPENERS: [&str; 29] = [
     "putting",
     "reading",
     "removal",
+    "speaking",
+    "starting…",
     "taken",
     "that",
     "the",
@@ -931,6 +933,11 @@ mod tests {
             "Not sent: no such project"
         );
         assert_eq!(begun("listening"), "Listening");
+        // The voice's state beside the composer's button: each of its words
+        // begins as "Listening" does, and a name stands as it is written.
+        assert_eq!(begun("starting…"), "Starting…");
+        assert_eq!(begun("speaking"), "Speaking");
+        assert_eq!(begun("yardmaster is working"), "yardmaster is working");
         assert_eq!(
             begun("approved, ran: yardr peer"),
             "Approved, ran: yardr peer"
