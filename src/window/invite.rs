@@ -21,7 +21,8 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{EDIT_LABEL, kit_hang, switch_control};
-use super::ui::{input as kit_input, set_input_value};
+use super::keys::{MAC, spell};
+use super::ui::{input as kit_input, key_tip, set_input_value};
 use crate::api::Invite;
 use crate::model::{self, Effect, Selected, Width};
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
@@ -348,7 +349,7 @@ impl Footplate {
             .outline()
             .small()
             .label("Invite")
-            .tooltip("Invite a teammate (N)")
+            .tooltip(key_tip("Invite a teammate", &spell("n", MAC)))
             .tab_stop(false)
             .on_click(cx.listener(|this, _, window, cx| this.open_invite(window, cx)));
         let panel = self
