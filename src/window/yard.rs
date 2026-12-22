@@ -702,7 +702,7 @@ impl Footplate {
     /// the pointer it says how the yard is reached and how it stands. The one
     /// yard the environment names has no other to switch to: it is named
     /// here, and is no button.
-    fn yard_button(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn yard_button(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let switches = self.env.yard.is_none();
         let reach = switches
             .then(|| self.settings.yard(&self.yard).map(Footplate::yard_reach))

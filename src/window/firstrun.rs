@@ -22,24 +22,28 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Task, Window,
-    div, prelude::*, rems,
+    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, Pixels,
+    ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, Sizable as _,
+    button::Button,
     input::{InputEvent, InputState},
+    spinner::Spinner,
 };
 
+use super::agents::form;
 use super::keys::{MAC, spell};
-use super::ui::{input as kit_input, key_tip, set_input_value};
+use super::metrics::{ALONE_WIDTH, CONTROL_ROW_H, PANE_HEAD, PANE_SIDE, ROW_ONE};
+use super::ui::{self, input as kit_input, set_input_value};
+use super::yard::YardEntry;
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
-use crate::select;
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
-use crate::theme::Palette;
+use crate::theme::{LINE_QUESTION, Palette, TYPE_BODY, TYPE_META, TYPE_QUESTION};
 use crate::titlebar::{self, Gesture};
 use crate::voice::{Mic, Queue, Start, Update};
 
@@ -347,26 +351,92 @@ pub enum Step {
 impl Step {
     fn title(self) -> &'static str {
         match self {
-            Step::Yardr => "yardr itself",
-            Step::Needs => "What this needs",
-            Step::Terminal => "Your terminal",
-            Step::Yard => "Your yard",
-            Step::Login => "Logging in",
-            Step::Start => "Start the yard",
-            Step::Depot => "A folder to work in",
-            Step::Bead => "A first piece of work",
+            Step::Yardr => "Install yardr",
+            Step::Needs => "What a Yard Needs",
+            Step::Terminal => "Your Terminal",
+            Step::Yard => "Create Your Yard",
+            Step::Login => "Log In Your Agents",
+            Step::Start => "Start the Yard",
+            Step::Depot => "Choose a Folder",
+            Step::Bead => "A First Piece of Work",
         }
     }
+}
 
-    fn number(self) -> usize {
-        match self {
-            Step::Yardr | Step::Needs | Step::Terminal => 1,
-            Step::Yard => 2,
-            Step::Login => 3,
-            Step::Start => 4,
-            Step::Depot | Step::Bead => 5,
-        }
+/// The steps this machine takes, in order, once doctor has said what it
+/// has: the terminal's only where a terminal does not find the programs,
+/// and nothing of a new yard where the machine has one. Before the check
+/// nobody knows how many there are.
+fn steps(doctor: Option<&Doctor>, terminal: bool) -> Option<Vec<Step>> {
+    let yard = doctor?.yard;
+    let mut steps = vec![Step::Yardr, Step::Needs];
+    steps.extend(terminal.then_some(Step::Terminal));
+    match yard {
+        true => steps.push(Step::Start),
+        false => steps.extend([
+            Step::Yard,
+            Step::Login,
+            Step::Start,
+            Step::Depot,
+            Step::Bead,
+        ]),
     }
+    Some(steps)
+}
+
+/// Where the person is in `steps`, as the head says it.
+fn place_of(step: Step, steps: Option<&[Step]>) -> String {
+    let at =
+        steps.and_then(|steps| Some((steps.iter().position(|one| *one == step)?, steps.len())));
+    match at {
+        Some((at, of)) => format!("Step {} of {of}", at + 1),
+        None => "Step 1".to_string(),
+    }
+}
+
+/// How yardr says a program is installed by hand, with the command it names
+/// taken out of the middle: what stands before the command and what stands
+/// after it, every word as sent. Where the command is not in the line, the
+/// line is whole and stands before it.
+fn around(get: &str, command: Option<&str>) -> (String, String) {
+    match command.and_then(|command| get.split_once(command)) {
+        Some((before, after)) => (before.trim().to_string(), after.trim().to_string()),
+        None => (get.to_string(), String::new()),
+    }
+}
+
+/// The least and the most height of the column in a window `high` pixels
+/// high: least enough that the title and the foot stay where they are from
+/// one short step to the next, and at most what the window's top line and a
+/// margin leave, past which the step's body scrolls.
+fn column_heights(high: Pixels, rem: Pixels) -> (Pixels, Pixels) {
+    let most = (high - px(PANE_HEAD + COLUMN_OVER + COLUMN_UNDER)).max(px(0.));
+    ((rem * COLUMN_LEAST).min(most), most)
+}
+
+/// The room over and under the column, in pixels, and its least height, in
+/// rems.
+const COLUMN_OVER: f32 = 8.;
+const COLUMN_UNDER: f32 = 20.;
+const COLUMN_LEAST: f32 = 27.;
+
+/// What a press on a command's "Copy" says.
+const COPIED: &str = "Copied.";
+
+/// Where what was chosen here is changed later, by the name that place has.
+fn change_later() -> String {
+    format!(
+        "You can change this and the line about you later, in Yard, under {}.",
+        YardEntry::AgentsYou.title()
+    )
+}
+
+/// What a step shows: what it says and asks, and its acts at the foot's
+/// trailing end, the one to take last.
+#[derive(Default)]
+struct Shown {
+    body: Vec<AnyElement>,
+    acts: Vec<AnyElement>,
 }
 
 /// How the first run ended.
@@ -394,6 +464,9 @@ pub struct FirstRun {
     /// `~/.local/bin`, where doctor's check found anything to do: it is
     /// asked with the check, which is off the window's thread.
     reach: Option<Reach>,
+    /// Whether that check found the terminal's step to be one of this
+    /// machine's: the count of steps keeps it once it is answered.
+    terminal: bool,
     /// The harnesses that another program answers for while the one
     /// fetched for them stands already: their rows offer no fetch, which
     /// would do nothing. Read with the check, beside `reach`.
@@ -437,6 +510,15 @@ pub struct FirstRun {
     goal: Entity<InputState>,
     /// Whether the person is told when a bead lands.
     tell: bool,
+    /// Whether "Advanced" is open.
+    advanced: bool,
+    /// The person left, and may come back to what stands here: nothing looks
+    /// again by itself meanwhile, and what ends does not take the window.
+    left: bool,
+    /// The step's body, which scrolls where the window is low, and the step
+    /// it was drawn for last.
+    scroll: ScrollHandle,
+    scrolled: Option<Step>,
     focus: FocusHandle,
     /// The window this is drawn in: a field the login asks for has the
     /// keys when it comes, which is with no key or click of its own.
@@ -498,6 +580,35 @@ impl FirstRun {
         this.model_pick = harness.as_deref().and_then(|kind| this.recommended(kind));
         this.harness = harness;
         this.step = Step::Yard;
+        // The steps after it, and this one with its defaults open, by the
+        // name FOOTPLATE_SHOT_STEP has for it.
+        match std::env::var("FOOTPLATE_SHOT_STEP").as_deref() {
+            Ok("advanced") => this.advanced = true,
+            Ok("login") => this.step = Step::Login,
+            Ok("code") => {
+                this.step = Step::Login;
+                this.page = Some("https://claude.com/cai/oauth/authorize".to_string());
+                this.need = Some(Need::Input {
+                    text: "Paste the code".to_string(),
+                });
+            }
+            Ok("folder") => {
+                this.step = Step::Depot;
+                for (field, text) in [
+                    (&this.folder, "/Users/jo/essays"),
+                    (&this.depot, "essays"),
+                    (&this.base, "main"),
+                ] {
+                    field.update(cx, |field, cx| field.set_value(text, window, cx));
+                }
+            }
+            Ok("work") => {
+                this.step = Step::Bead;
+                this.made = "essays".to_string();
+            }
+            _ => {}
+        }
+        this.form.harness = "claude".to_string();
         this
     }
 
@@ -523,6 +634,7 @@ impl FirstRun {
             line: setup::path_line(Some(setup::Shell::Zsh)),
             home,
         });
+        this.terminal = true;
         this.step = Step::Terminal;
         this
     }
@@ -611,12 +723,13 @@ impl FirstRun {
             yardr: None,
             doctor: None,
             reach: None,
+            terminal: false,
             shadowed: Vec::new(),
             existing: false,
             form: Form::default(),
             operator: field("Jo", name, window, cx),
             yardmaster: field("yardmaster", "yardmaster", window, cx),
-            model: field("the pick above stands", "", window, cx),
+            model: field("The pick above stands", "", window, cx),
             about: field("I teach history and do not read code", "", window, cx),
             harness: None,
             model_pick: None,
@@ -641,6 +754,10 @@ impl FirstRun {
                 cx,
             ),
             tell: true,
+            advanced: false,
+            left: false,
+            scroll: ScrollHandle::new(),
+            scrolled: None,
             focus: cx.focus_handle(),
             handle,
         }
@@ -676,10 +793,10 @@ impl FirstRun {
 
     /// Step 0: the yardr on this machine.
     fn find(&mut self, cx: &mut Context<Self>) {
-        self.step = Step::Yardr;
+        self.stand(Step::Yardr, cx);
         let find = self.means.yardr.clone();
         self.work(
-            "looking for yardr…",
+            "Looking for yardr…",
             move || find(),
             |this, found, cx| match found {
                 Ok((program, note)) => {
@@ -698,7 +815,7 @@ impl FirstRun {
     /// word, showing what it prints.
     fn install_yardr(&mut self, cx: &mut Context<Self>) {
         let install = self.means.install.clone();
-        let installing = "installing yardr…".to_string();
+        let installing = "Installing yardr…".to_string();
         let (send, progress) = async_channel::bounded(1);
         self.work(
             &installing,
@@ -730,7 +847,7 @@ impl FirstRun {
         let Some(mut yardr) = self.yardr.clone() else {
             return;
         };
-        self.step = Step::Needs;
+        self.stand(Step::Needs, cx);
         self.stop_looking();
         // A Mac and a Linux box both fetch programs to `~/.local/bin`. What
         // `reach` asks (the shell's file, and a Mac's login shell) is asked
@@ -739,7 +856,7 @@ impl FirstRun {
         // drawn.
         let (machine, apple) = (self.means.machine.clone(), self.means.apple);
         self.work(
-            "looking at what this machine has…",
+            "Checking this machine…",
             move || {
                 let doctor = yardr.needs();
                 let (reach, shadowed) = match doctor.as_ref().ok() {
@@ -753,6 +870,7 @@ impl FirstRun {
             },
             |this, (yardr, doctor, reach, shadowed), cx| {
                 this.yardr = Some(yardr);
+                this.terminal = reach.is_some();
                 this.reach = reach;
                 this.shadowed = shadowed;
                 let ready = match doctor {
@@ -786,7 +904,7 @@ impl FirstRun {
     /// Where all is installed, nothing is scheduled. A check that failed
     /// counts as missing: doctor is asked anew.
     fn look_again(&mut self, cx: &mut Context<Self>, ready: bool) {
-        if ready {
+        if ready || self.left {
             return;
         }
         let wait = self.again_after;
@@ -854,8 +972,8 @@ impl FirstRun {
             return;
         };
         let host = wanted.url.split('/').nth(2).unwrap_or_default().to_string();
-        let fetching = format!("fetching {program} {} from {host}…", wanted.version);
-        let installing = format!("installing {program}…");
+        let fetching = format!("Fetching {program} {} from {host}…", wanted.version);
+        let installing = format!("Installing {program}…");
         let (send, progress) = async_channel::bounded(1);
         self.work(
             &fetching,
@@ -881,7 +999,7 @@ impl FirstRun {
                 if this
                     .update(cx, |this, cx| {
                         let is_installing = this.busy.as_deref().is_some_and(|busy| {
-                            busy.starts_with("fetching ") || busy.starts_with(&installing)
+                            busy.starts_with("Fetching ") || busy.starts_with(&installing)
                         });
                         if is_installing {
                             this.busy = Some(format!("{installing} {line}"));
@@ -912,7 +1030,7 @@ impl FirstRun {
         }
         self.stop_looking();
         if self.reach.is_some() {
-            self.step = Step::Terminal;
+            self.stand(Step::Terminal, cx);
             self.said = None;
             cx.notify();
             return;
@@ -942,7 +1060,8 @@ impl FirstRun {
                 return;
             }
         };
-        self.past_terminal(window, cx);
+        self.reach = None;
+        self.past_programs(window, cx);
         // Beside what the step after it says of itself.
         self.said = Some(match self.said.take() {
             Some(next) => format!("{said}\n{next}"),
@@ -951,12 +1070,52 @@ impl FirstRun {
         cx.notify();
     }
 
-    /// The terminal's step is over, and nothing was written: not now, or a
-    /// shell whose file is not known. Nothing is kept of it, so the step
-    /// comes again in a later run.
-    fn past_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reach = None;
-        self.past_programs(window, cx);
+    /// "Back", from a step before anything is written: the terminal's, or the
+    /// yard's form. What was typed and chosen stays.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let step = match self.step {
+            Step::Terminal => Step::Needs,
+            Step::Yard if self.reach.is_some() => Step::Terminal,
+            Step::Yard => Step::Needs,
+            _ => return,
+        };
+        self.said = None;
+        self.stand(step, cx);
+        cx.notify();
+    }
+
+    /// The first run stands at `step`. The keys go with it where they were
+    /// in it: to the first field of a step that is a form, and else to the
+    /// first run itself, since the field that had them is gone, and nothing
+    /// would hear Esc.
+    fn stand(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.step == step {
+            return;
+        }
+        self.step = step;
+        let to = match step {
+            Step::Yard => self.operator.focus_handle(cx),
+            Step::Depot => self.folder.focus_handle(cx),
+            Step::Bead => self.title.focus_handle(cx),
+            _ => self.focus.clone(),
+        };
+        self.hand_keys(to, cx);
+    }
+
+    /// Gives the keys to `to` where the first run has them now.
+    fn hand_keys(&self, to: FocusHandle, cx: &mut Context<Self>) {
+        let (handle, own) = (self.handle, self.focus.clone());
+        // Afterwards: the window is not to be had from here.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if own.contains_focused(window, cx) {
+                    window.focus(&to, cx);
+                }
+            });
+        });
     }
 
     /// What follows the programs: the yard's form, or the start of a yard
@@ -969,18 +1128,27 @@ impl FirstRun {
         // say is the yard's own already.
         if doctor.yard {
             self.existing = true;
-            self.step = Step::Start;
+            self.stand(Step::Start, cx);
             self.said = Some("This machine has a yard already, which is not running.".to_string());
             cx.notify();
             return;
         }
-        let harness = doctor
-            .installed()
-            .first()
-            .and_then(|item| item.harness.clone());
-        self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
-        self.harness = harness;
-        self.step = Step::Yard;
+        // What was picked before stands for as long as the machine has it:
+        // the person may have come back to this step.
+        let picked = self.harness.as_deref().and_then(|kind| {
+            let offers = &self.installed_item(kind)?.offers;
+            let pick = self.model_pick.as_deref();
+            Some(pick.is_none_or(|pick| offers.iter().any(|offer| offer.model == pick)))
+        });
+        if picked != Some(true) {
+            let harness = match picked {
+                Some(_) => self.harness.clone(),
+                None => (doctor.installed().first()).and_then(|item| item.harness.clone()),
+            };
+            self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
+            self.harness = harness;
+        }
+        self.stand(Step::Yard, cx);
         self.said = None;
         window.focus(&self.operator.focus_handle(cx), cx);
         cx.notify();
@@ -1026,13 +1194,13 @@ impl FirstRun {
         yardr.actor = Some(form.operator.clone());
         let (asked, made) = (form.clone(), yardr.clone());
         self.work(
-            "creating the yard…",
+            "Creating the yard…",
             move || yardr.init(&asked),
-            move |this, created, _| match created {
+            move |this, created, cx| match created {
                 Ok(()) => {
                     this.yardr = Some(made);
                     this.form = form;
-                    this.step = Step::Login;
+                    this.stand(Step::Login, cx);
                 }
                 Err(why) => this.said = Some(why),
             },
@@ -1139,7 +1307,7 @@ impl FirstRun {
             Need::Page(page) => self.page = Some(page),
             Need::Done { proved, said } => {
                 self.leave_login(cx);
-                self.step = Step::Start;
+                self.stand(Step::Start, cx);
                 self.said = Some(match (proved, said.is_empty()) {
                     (true, _) => "Logged in, and the harness answers.".to_string(),
                     (false, true) => "Logged in.".to_string(),
@@ -1170,6 +1338,7 @@ impl FirstRun {
         self._leading = None;
         self.need = None;
         self.page = None;
+        self.hand_keys(self.focus.clone(), cx);
         set_input_value(self.handle, &self.code, String::new(), cx);
     }
 
@@ -1185,7 +1354,9 @@ impl FirstRun {
         // What was asked is answered: the next thing the login needs
         // takes its place, and a page stays for as long as it is good.
         self.need = None;
-        if let Err(why) = answer(login) {
+        let answered = answer(login);
+        self.hand_keys(self.focus.clone(), cx);
+        if let Err(why) = answered {
             self.said = Some(why);
         }
         cx.notify();
@@ -1210,7 +1381,7 @@ impl FirstRun {
     /// on to starting.
     fn skip_login(&mut self, cx: &mut Context<Self>) {
         self.leave_login(cx);
-        self.step = Step::Start;
+        self.stand(Step::Start, cx);
         self.said = None;
         cx.notify();
     }
@@ -1223,7 +1394,7 @@ impl FirstRun {
         };
         let existing = self.existing;
         self.work(
-            "starting the yard…",
+            "Starting the yard…",
             move || {
                 let up = yardr.up();
                 // A yard that was there has its own yardmaster, whose name
@@ -1242,7 +1413,7 @@ impl FirstRun {
                     this.form.yardmaster = named.unwrap_or_else(|| "yardmaster".to_string());
                     this.talk(cx);
                 }
-                Ok(up) if up.up => this.step = Step::Depot,
+                Ok(up) if up.up => this.stand(Step::Depot, cx),
                 Ok(up) => {
                     this.said = Some(match up.troubles() {
                         troubles if troubles.is_empty() => {
@@ -1310,7 +1481,7 @@ impl FirstRun {
         }
         let (harness, operator) = (self.form.harness.clone(), self.form.operator.clone());
         self.work(
-            "setting the folder up…",
+            "Setting up the folder…",
             move || {
                 let name = match name.is_empty() {
                     true => setup::depot_name(&dir),
@@ -1328,10 +1499,10 @@ impl FirstRun {
                     .depot(&name, &dir, base.as_deref(), &harness, &operator)
                     .map(|()| name)
             },
-            |this, made, _| match made {
+            |this, made, cx| match made {
                 Ok(name) => {
                     this.made = name;
-                    this.step = Step::Bead;
+                    this.stand(Step::Bead, cx);
                 }
                 Err(why) => this.said = Some(why),
             },
@@ -1355,7 +1526,7 @@ impl FirstRun {
         }
         let (depot, operator, tell) = (self.made.clone(), self.form.operator.clone(), self.tell);
         self.work(
-            "handing the work to the yard…",
+            "Handing the work to the yard…",
             move || {
                 yardr.bead(&depot, &title, &goal)?;
                 match tell {
@@ -1371,29 +1542,65 @@ impl FirstRun {
         );
     }
 
-    /// The end: the yardmaster's conversation.
+    /// The end: the yardmaster's conversation. One that was left meanwhile
+    /// ends quietly: the person is somewhere else.
     fn talk(&mut self, cx: &mut Context<Self>) {
+        if self.left {
+            return;
+        }
         cx.emit(Ended::Talking {
             yardmaster: self.form.yardmaster.clone(),
         });
     }
 
-    /// The person leaves the first run where it stands.
+    /// The person leaves the first run where it stands: a login that is
+    /// underway ends, and its code is kept nowhere. The rest that was typed
+    /// and done stays for as long as the window runs ([`FirstRun::resume`]).
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.leave_login(cx);
+        self.stop_looking();
+        self.said = None;
+        self.left = true;
         cx.emit(Ended::Left);
+    }
+
+    /// Whether what stands here can be gone on with, for the yard at
+    /// `socket`: one that ran already has its own way in.
+    pub fn resumes(&self, socket: &Path) -> bool {
+        socket.parent().is_some_and(|home| home == self.home)
+            && !matches!(self.step, Step::Depot | Step::Bead)
+    }
+
+    /// The person is back. A yard that was created is gone on with where it
+    /// was left. Before that the machine is looked at again, since what it
+    /// has may have changed, and the fields are as they were typed.
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        self.left = false;
+        match self.step {
+            _ if self.busy.is_some() => {}
+            Step::Login | Step::Start | Step::Depot | Step::Bead => {}
+            _ if self.yardr.is_none() => self.find(cx),
+            _ => self.check_again(cx),
+        }
+        cx.notify();
     }
 
     /// A row of what the yard needs: the program, whether it is there,
     /// and where it is missing how it comes: installed from here where
     /// yardr names a way, and else from its maker's page, with the words
-    /// yardr has for it and, where it names the command to paste, a button
-    /// that copies that command alone. A harness that another program
-    /// answers for says so, with what that printed; where the one fetched
-    /// stands behind it, the row offers nothing and says what keeps it from
-    /// running. A harness whose version flag failed or hung is installed,
-    /// with a warning.
-    fn row(&self, item: &Item, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// yardr has for it and, where it names the command to paste, that
+    /// command on its own with a button that copies it alone. A harness that
+    /// another program answers for says so, with what that printed; where the
+    /// one fetched stands behind it, the row offers nothing and says what
+    /// keeps it from running. A harness whose version flag failed or hung is
+    /// installed, with a warning.
+    fn row(
+        &self,
+        item: &Item,
+        first: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let program = item.program.clone();
         // Where doctor gives a file to fetch, on any system: yardr pins one
         // for the machine it runs on, and a machine it pins none for gets
@@ -1406,54 +1613,76 @@ impl FirstRun {
         // not standing behind another program.
         let to_get = !item.found && !shadowed;
         let installs = to_get && (can_fetch || (program == "git" && self.means.apple));
-        let state = item.another_state().unwrap_or_else(|| {
+        let another = item.another_state();
+        let mark = match (item.found, &another) {
+            (_, Some(_)) => ui::status_mark(ui::MarkShape::Triangle, palette.warn, palette),
+            (true, _) => ui::status_mark(ui::MarkShape::Dot, palette.ok, palette),
+            (false, _) => ui::status_mark(ui::MarkShape::Ring, palette.disabled, palette),
+        };
+        let state = another.unwrap_or_else(|| {
             match (item.found, item.harness.is_some()) {
-                (true, _) => "installed",
-                (false, true) => "not installed (one harness is enough)",
-                (false, false) => "not installed",
+                (true, _) => "Installed",
+                (false, true) => "Not installed (one harness is enough)",
+                (false, false) => "Not installed",
             }
             .to_string()
         });
-        let mut row = div()
+        let install = installs.then(|| {
+            let busy_blocks = !(program == "git" && self.means.apple);
+            let to_install = program.clone();
+            ui::in_row(kept(ui::button_bezel(
+                format!("setup install {program}"),
+                "Install",
+            )))
+            .disabled(self.busy.is_some() && busy_blocks)
+            .on_click(cx.listener(move |this, _, _, cx| this.install(&to_install, cx)))
+        });
+        let website = item.page().filter(|_| to_get).map(|page| {
+            let page = page.to_string();
+            ui::in_row(kept(ui::button_bezel(
+                format!("setup page {program}"),
+                "Open Website",
+            )))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
+        });
+        let line = rems(CONTROL_ROW_H / 16.);
+        let head = div()
+            .min_h(line)
             .flex()
-            .flex_col()
-            .gap_1()
-            .debug_selector({
-                let program = program.clone();
-                move || format!("setup row {program}")
-            })
+            .items_center()
+            .gap_2()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_wrap()
-                    .items_center()
-                    .gap_2()
+                    .gap_x_2()
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(program.clone()),
                     )
-                    .child(div().text_color(palette.faint).child(state))
-                    .when(installs, |el| {
-                        let program = program.clone();
-                        let busy_blocks = !(program == "git" && self.means.apple);
-                        el.child(
-                            self.button(format!("setup install {program}"), "install", palette)
-                                .disabled(self.busy.is_some() && busy_blocks)
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.install(&program, cx)),
-                                ),
-                        )
-                    })
-                    .children(item.page().filter(|_| to_get).map(|page| {
-                        let page = page.to_string();
-                        self.button(format!("setup page {program}"), "open its page", palette)
-                            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
-                    })),
+                    .child(div().text_color(palette.faint).child(state)),
             )
             .child(
                 div()
-                    .text_sm()
+                    .flex_none()
+                    .flex()
+                    .gap_2()
+                    .children(install)
+                    .children(website),
+            );
+        let mut words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(head)
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(item.what_for.clone()),
             );
@@ -1465,127 +1694,211 @@ impl FirstRun {
             ("shadow", item.shadow_said().filter(|_| shadowed)),
             ("warns", item.version_warning()),
         ];
-        for (kind, words) in notes {
+        for (kind, said) in notes {
             let program = program.clone();
-            row = row.children(words.map(|words| {
+            words = words.children(said.map(|said| {
                 div()
                     .debug_selector(move || format!("setup {kind} {program}"))
-                    .text_sm()
                     .text_color(palette.warn)
-                    .child(words)
+                    .child(said)
             }));
         }
-        // Installed by hand: how, as yardr says it, and where it names the
-        // command to paste, a button that copies that command alone. The
-        // line is not squeezed for the button, which would break herdr's
-        // address in two: it stands beside the line where there is room,
-        // and under it where there is none.
+        // Installed by hand: how, as yardr says it, with the command it
+        // names to paste on a ground of its own and a button that copies
+        // that command alone.
         if let Some(get) = item.get.as_ref().filter(|_| to_get && !installs) {
-            let copy = item
+            let command = item
                 .command
                 .clone()
-                .filter(|command| !command.trim().is_empty())
-                .map(|command| {
-                    self.button(format!("setup copy {program}"), "copy", palette)
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&command, cx)))
-                });
+                .filter(|command| !command.trim().is_empty());
+            let (before, after) = around(get, command.as_deref());
             let selector = format!("setup get {program}");
-            row = row.child(
+            let quiet = |words: String| div().text_color(palette.faint).child(words);
+            let block = command.map(|command| {
+                let code = ui::code_block(
+                    &format!("setup command {program}"),
+                    command.clone(),
+                    false,
+                    palette,
+                );
+                let copy = ui::in_row(kept(ui::button_bezel(
+                    format!("setup copy {program}"),
+                    "Copy",
+                )))
+                .on_click(cx.listener(move |this, _, _, cx| this.copy(&command, cx)));
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(move || selector.clone())
-                            .text_sm()
-                            .child(format!("To install it: {get}")),
-                    )
-                    .children(copy),
-            );
+                    .child(div().flex_1().min_w_0().child(code))
+                    .child(div().flex_none().child(copy))
+            });
+            words = words
+                .child(
+                    quiet(format!("To install it: {before}").trim_end().to_string())
+                        .debug_selector(move || selector.clone()),
+                )
+                .children(block)
+                .children((!after.is_empty()).then(|| quiet(after)));
         }
-        row.into_any_element()
+        ui::group_row(format!("setup row {program}"), first, palette)
+            .items_start()
+            .gap_2()
+            .text_size(rems(TYPE_BODY))
+            // The mark stands on the middle of the name's line, which is as
+            // high with buttons on it as without.
+            .child(div().flex_none().h(line).flex().items_center().child(mark))
+            .child(words)
+            .into_any_element()
     }
 
-    /// "copy": puts the command alone on the clipboard, for a person to
+    /// "Copy": puts the command alone on the clipboard, for a person to
     /// paste in a terminal, and says so.
     fn copy(&mut self, command: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
-        self.said = Some("Copied.".to_string());
+        self.said = Some(COPIED.to_string());
         cx.notify();
     }
 
-    /// A button of the first run. Callers whose click does nothing while
-    /// `self.busy.is_some()` add `.disabled(self.busy.is_some())`.
-    fn button(&self, id: String, text: &str, _palette: Palette) -> Button {
-        Button::new(SharedString::from(id.clone()))
-            .outline()
-            .label(text.to_string())
-            .debug_selector(move || id)
-            // A click on a button leaves the keys where they are: in the
-            // field the person was typing in, or is about to.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-    }
-
     /// The step's onward button: the one filled button, standing as the one
-    /// to take, with the keys kept where they are as `button` keeps them.
-    /// Disabled, taking no click, while the step is busy or where the step
-    /// passes none: a click then would be refused anyway.
+    /// to take. Disabled, taking no click, while the step is busy or where
+    /// the step passes none: a click then would be refused anyway.
     fn onward(
         &self,
-        id: String,
-        text: &str,
-        _palette: Palette,
+        id: &str,
+        text: impl Into<SharedString>,
         click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     ) -> Button {
         let click = match self.busy.is_some() {
             true => None,
             false => click,
         };
-        Button::new(SharedString::from(id.clone()))
-            .primary()
-            .label(text.to_string())
-            .debug_selector(move || id)
+        kept(ui::button_filled(id.to_string(), text))
             .disabled(click.is_none())
             .when_some(click, |el, click| el.on_click(click))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 
-    /// A field with its name before it.
-    fn typed(
-        &self,
-        name: &'static str,
-        input: &Entity<InputState>,
-        _palette: Palette,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().w(rems(6.)).flex_none().child(name))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .debug_selector(move || format!("setup {name}"))
-                    .child(kit_input(input)),
-            )
+    /// The way past a step that the yard is whole without: the yardmaster
+    /// sets a depot up in conversation.
+    fn skip(&self, cx: &mut Context<Self>) -> AnyElement {
+        kept(ui::button_bezel("setup later", "Skip"))
+            .disabled(self.busy.is_some())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.busy.is_none() {
+                    this.talk(cx)
+                }
+            }))
             .into_any_element()
     }
 
-    /// What the step shows.
-    fn body(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let faint = |text: &str| {
-            div()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(text.to_string())
-                .into_any_element()
+    /// A field under its label. `name` is what the field is called here and
+    /// in its selector.
+    fn typed(&self, name: &'static str, label: &'static str, input: &Entity<InputState>) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(label)
+            .child(
+                div()
+                    .debug_selector(move || format!("setup {name}"))
+                    .child(kit_input(input)),
+            )
+    }
+
+    /// The providers this machine has, one of them chosen.
+    fn providers(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let installed = self.doctor.iter().flat_map(|doctor| doctor.installed());
+        let rows = installed.enumerate().map(|(at, item)| {
+            let kind = item.harness.clone().unwrap_or_default();
+            let chosen = self.harness.as_deref() == Some(kind.as_str());
+            let text = Self::provider_text(item);
+            choice_row(
+                format!("setup provider {kind}"),
+                text,
+                chosen,
+                at == 0,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // Choosing a provider resets the pick to its
+                // recommended entry.
+                this.model_pick = this.recommended(&kind);
+                this.harness = Some(kind.clone());
+                cx.notify();
+            }))
+        });
+        ui::group("setup providers", palette).children(rows)
+    }
+
+    /// The models yardr suggests for the provider, and the harness's own
+    /// choice, one of them chosen.
+    fn models(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let offers = self
+            .harness
+            .as_deref()
+            .and_then(|kind| self.installed_item(kind))
+            .map(|item| item.offers.clone())
+            .unwrap_or_default();
+        let own = choice_row(
+            "setup model own".to_string(),
+            OWN_CHOICE.to_string(),
+            self.model_pick.is_none(),
+            offers.is_empty(),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.model_pick = None;
+            cx.notify();
+        }));
+        let picks = offers.iter().enumerate().map(|(at, offer)| {
+            let id = offer.model.clone();
+            let chosen = self.model_pick.as_deref() == Some(id.as_str());
+            choice_row(
+                format!("setup model {id}"),
+                Self::offer_text(offer),
+                chosen,
+                at == 0,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.model_pick = Some(id.clone());
+                cx.notify();
+            }))
+        });
+        ui::group("setup models", palette)
+            .children(picks)
+            .child(own)
+    }
+
+    /// What stands under "Advanced" while it is shut: who the yardmaster is
+    /// and what it runs on, so that a default is taken knowingly.
+    fn defaults(&self, cx: &App) -> String {
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let model = match (typed(&self.model), self.model_pick.clone()) {
+            (typed, _) if !typed.is_empty() => typed,
+            (_, Some(pick)) => (self.harness.as_deref())
+                .and_then(|kind| self.installed_item(kind))
+                .and_then(|item| item.offers.iter().find(|offer| offer.model == pick))
+                .map_or(pick, Self::offer_text),
+            (_, None) => OWN_CHOICE.to_string(),
         };
+        let name = typed(&self.yardmaster);
+        [name, model]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// What the step shows.
+    fn shown(&self, palette: Palette, cx: &mut Context<Self>) -> Shown {
+        let faint = |text: &str| said_quietly(text, palette).into_any_element();
         let plain = |text: &str| div().child(text.to_string()).into_any_element();
-        let mut body: Vec<AnyElement> = Vec::new();
+        let mut shown = Shown::default();
+        let Shown { body, acts } = &mut shown;
         match self.step {
             Step::Yardr => {
                 body.push(faint(
@@ -1593,82 +1906,65 @@ impl FirstRun {
                 ));
                 if self.busy.is_none() {
                     let label = match self.said.as_deref() {
-                        Some(fetch::NOT_THERE) => "install yardr",
-                        _ => "try again",
+                        Some(fetch::NOT_THERE) => "Install yardr",
+                        _ => "Try Again",
                     };
-                    body.push(
-                        self.onward(
-                            "setup again".to_string(),
-                            label,
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.install_yardr(cx))),
-                        )
-                        .into_any_element(),
+                    let click = cx.listener(|this, _, _, cx| this.install_yardr(cx));
+                    acts.push(
+                        self.onward("setup again", label, Some(click))
+                            .into_any_element(),
                     );
                 }
             }
             Step::Needs => {
+                let check = kept(ui::button_bezel("setup check", "Check Again"))
+                    .disabled(self.busy.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
+                    .into_any_element();
                 let Some(doctor) = &self.doctor else {
                     if self.busy.is_none() {
-                        body.push(
-                            self.button("setup check".to_string(), "check again", palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
-                                .into_any_element(),
-                        );
+                        acts.push(check);
                     }
-                    return body;
+                    return shown;
                 };
                 body.push(faint(
                     "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
                 ));
-                for item in doctor.rows() {
-                    body.push(self.row(item, palette, cx));
+                let mut rows = ui::group("setup needs", palette);
+                for (at, item) in doctor.rows().into_iter().enumerate() {
+                    rows = rows.child(self.row(item, at == 0, palette, cx));
                 }
+                body.push(rows.into_any_element());
                 if doctor.server_waits() {
                     body.push(
-                        div()
-                            .debug_selector(|| "setup server waits".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child("herdr's server is not running yet. That keeps nothing back: starting the yard starts it.")
-                            .into_any_element(),
+                        said_quietly(
+                            "herdr's server is not running yet. That keeps nothing back: starting the yard starts it.",
+                            palette,
+                        )
+                        .debug_selector(|| "setup server waits".to_string())
+                        .into_any_element(),
                     );
                 }
                 let ready = doctor.ready();
                 // Once all is found there is nothing to look at again: the
-                // foot is "go on" alone. (The button of a check that got no
-                // answer, above, stays.)
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children((!ready).then(|| {
-                            self.button("setup check".to_string(), "check again", palette)
-                                .disabled(self.busy.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
-                        }))
-                        .child(
-                            self.onward(
-                                "setup go on".to_string(),
-                                "go on",
-                                palette,
-                                ready.then(|| {
-                                    cx.listener(|this, _, window, cx| this.go_on(window, cx))
-                                }),
-                            ),
-                        )
-                        .into_any_element(),
-                );
+                // foot is "Continue" alone. (The button of a check that got
+                // no answer, above, stays.)
                 if !ready {
                     body.push(faint(
                         "Going on needs git, herdr and one harness installed. The page looks again by itself.",
                     ));
+                    acts.push(check);
                 }
+                let click =
+                    ready.then(|| cx.listener(|this, _, window, cx| this.go_on(window, cx)));
+                acts.push(
+                    self.onward("setup go on", "Continue", click)
+                        .into_any_element(),
+                );
             }
             Step::Terminal => {
                 let Some(reach) = &self.reach else {
-                    return body;
+                    return shown;
                 };
                 let (are, them) = match reach.programs.len() {
                     1 => ("is", "it"),
@@ -1689,8 +1985,8 @@ impl FirstRun {
                         reach.named()
                     ),
                 ));
-                let shown = reach.shown();
-                body.push(para("setup path where", match (&shown, reach.shell.as_deref()) {
+                let file = reach.shown();
+                body.push(para("setup path where", match (&file, reach.shell.as_deref()) {
                     (Some(file), Some(shell)) => format!(
                         "To have a terminal find {them} too, this line goes in {file}, which {shell} reads when a terminal opens:"
                     ),
@@ -1701,262 +1997,186 @@ impl FirstRun {
                         "footplate does not know which shell a terminal runs here, so it writes nothing. To have a terminal find {them}, add this line to that shell's startup file yourself:"
                     ),
                 }));
-                let mut line = div()
-                    .debug_selector(|| "setup path line".to_string())
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(palette.code)
-                    .text_sm()
-                    .child(reach.line);
-                if let Some(mono) = select::mono(cx) {
-                    line = line.font_family(mono);
-                }
-                body.push(line.into_any_element());
-                match shown {
+                body.push(
+                    ui::code_block("setup path line", reach.line, true, palette).into_any_element(),
+                );
+                match file {
                     Some(file) => {
                         body.push(
-                            div()
-                                .debug_selector(|| "setup path note".to_string())
-                                .text_sm()
-                                .text_color(palette.faint)
-                                .child(format!(
+                            said_quietly(
+                                &format!(
                                     "footplate adds it only if you say so, as one line at the end of the file, and changes nothing else in it. A terminal opened after that finds {them}."
-                                ))
-                                .into_any_element(),
+                                ),
+                                palette,
+                            )
+                            .debug_selector(|| "setup path note".to_string())
+                            .into_any_element(),
                         );
-                        body.push(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(self.onward(
-                                    "setup path add".to_string(),
-                                    &format!("add it to {file}"),
-                                    palette,
-                                    Some(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.add_line(window, cx)
-                                        }),
-                                    ),
-                                ))
-                                .child(
-                                    self.button("setup path later".to_string(), "not now", palette)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.past_terminal(window, cx)
-                                        })),
+                        acts.push(
+                            kept(ui::button_bezel("setup path later", "Skip"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.past_programs(window, cx)
+                                    }),
                                 )
                                 .into_any_element(),
                         );
+                        let click = cx.listener(|this, _, window, cx| this.add_line(window, cx));
+                        acts.push(
+                            self.onward("setup path add", format!("Add to {file}"), Some(click))
+                                .into_any_element(),
+                        );
                     }
-                    None => body.push(
-                        div()
-                            .flex()
-                            .child(self.onward(
-                                "setup path go on".to_string(),
-                                "go on",
-                                palette,
-                                Some(cx.listener(|this, _, window, cx| {
-                                    this.past_terminal(window, cx)
-                                })),
-                            ))
-                            .into_any_element(),
-                    ),
+                    None => {
+                        let click =
+                            cx.listener(|this, _, window, cx| this.past_programs(window, cx));
+                        acts.push(
+                            self.onward("setup path go on", "Continue", Some(click))
+                                .into_any_element(),
+                        );
+                    }
                 }
             }
             Step::Yard => {
-                body.push(self.typed("your name", &self.operator, palette, cx));
-                let installed = self.doctor.iter().flat_map(|doctor| doctor.installed());
-                let kinds = installed.map(|item| {
-                    let kind = item.harness.clone().unwrap_or_default();
-                    let text = Self::provider_text(item);
-                    let chosen = self.harness.as_deref() == Some(kind.as_str());
-                    self.button(format!("setup provider {kind}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // Choosing a provider resets the pick to its
-                            // recommended entry.
-                            this.model_pick = this.recommended(&kind);
-                            this.harness = Some(kind.clone());
-                            cx.notify();
-                        }))
-                });
                 body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("provider"))
-                        .children(kinds)
+                    self.typed("your name", "Your Name", &self.operator)
                         .into_any_element(),
                 );
-                body.push(self.typed("yardmaster", &self.yardmaster, palette, cx));
-                let offers = self
-                    .harness
-                    .as_deref()
-                    .and_then(|kind| self.installed_item(kind))
-                    .map(|item| item.offers.clone())
-                    .unwrap_or_default();
-                let picks = offers.iter().map(|offer| {
-                    let id = offer.model.clone();
-                    let text = Self::offer_text(offer);
-                    let chosen = self.model_pick.as_deref() == Some(id.as_str());
-                    self.button(format!("setup model {id}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model_pick = Some(id.clone());
-                            cx.notify();
-                        }))
-                });
+                body.push(
+                    labelled("Provider")
+                        .child(self.providers(palette, cx))
+                        .into_any_element(),
+                );
+                let codes = setup::STYLES.map(|(key, _, _)| format!("setup style {key}"));
+                let segments: Vec<(&str, &str, Option<ui::Tip>)> = (codes.iter())
+                    .zip(setup::STYLES)
+                    .map(|(code, (_, name, _))| (code.as_str(), name, None))
+                    .collect();
+                let handle = cx.entity().downgrade();
                 body.push(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("model"))
-                        .children(picks)
+                        .flex_col()
+                        .gap_1()
                         .child(
-                            self.button(
-                                "setup model own".to_string(),
-                                "the harness's own choice",
-                                palette,
-                            )
-                            .when(self.model_pick.is_none(), |el| {
-                                el.bg(palette.open).text_color(palette.text)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model_pick = None;
-                                cx.notify();
-                            })),
+                            div()
+                                .debug_selector(|| "setup savvy".to_string())
+                                .child("How savvy are you with code and a terminal?"),
+                        )
+                        .child(div().flex().child(ui::segmented(
+                            "setup styles",
+                            &segments,
+                            self.style,
+                            move |at, _, cx| {
+                                let at = *at;
+                                let _ = handle.update(cx, |this, cx| {
+                                    this.style = at;
+                                    cx.notify();
+                                });
+                            },
+                        )))
+                        .child(
+                            said_quietly(setup::STYLES[self.style].2, palette)
+                                .debug_selector(|| "setup style note".to_string()),
+                        )
+                        .child(
+                            said_quietly(&change_later(), palette)
+                                .debug_selector(|| "setup change later".to_string()),
                         )
                         .into_any_element(),
                 );
-                body.push(self.typed("another model id", &self.model, palette, cx));
                 body.push(
-                    div()
-                        .debug_selector(|| "setup savvy".to_string())
-                        .child("How savvy are you with code and a terminal?")
-                        .into_any_element(),
-                );
-                let styles = setup::STYLES.iter().enumerate().map(|(at, (key, _, _))| {
-                    let name = setup::style_name(at);
-                    self.button(format!("setup style {key}"), &name, palette)
-                        .when(at == self.style, |el| {
-                            el.bg(palette.open).text_color(palette.text)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.style = at;
+                    fold("setup advanced", palette)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.advanced = !this.advanced;
                             cx.notify();
                         }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(styles)
+                        .child(ui::fold_chevron(self.advanced, palette.faint))
+                        .child(div().flex_none().child("Advanced"))
+                        .when(!self.advanced, |el| {
+                            el.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(palette.faint)
+                                    .child(self.defaults(cx)),
+                            )
+                        })
                         .into_any_element(),
                 );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup style note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child(setup::STYLES[self.style].2.to_string())
-                        .into_any_element(),
-                );
-                body.push(self.typed("about you", &self.about, palette, cx));
-                body.push(
-                    div()
-                        .debug_selector(|| "setup change later".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("You can change this and the line about you later, in Yard, under Agents & you.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup yardmaster note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("The yardmaster is the agent you talk with: it should run on the strongest model you have. The override and the line about you may stay empty.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup create".to_string(),
-                            &key_tip("create", &spell("enter", MAC)),
+                if self.advanced {
+                    body.push(
+                        self.typed("yardmaster", "Yardmaster", &self.yardmaster)
+                            .into_any_element(),
+                    );
+                    body.push(
+                        labelled("Model")
+                            .child(self.models(palette, cx))
+                            .into_any_element(),
+                    );
+                    body.push(
+                        self.typed("another model id", "Other Model ID", &self.model)
+                            .into_any_element(),
+                    );
+                    body.push(
+                        self.typed("about you", "About You", &self.about)
+                            .into_any_element(),
+                    );
+                    body.push(
+                        said_quietly(
+                            "The yardmaster is the agent you talk with: it should run on the strongest model you have. The override and the line about you may stay empty.",
                             palette,
-                            Some(cx.listener(|this, _, _, cx| this.create(cx))),
-                        ))
+                        )
+                        .debug_selector(|| "setup yardmaster note".to_string())
                         .into_any_element(),
-                );
+                    );
+                }
+                acts.push(self.returned("setup create", "Create Yard", Self::create, cx));
             }
             Step::Login => {
                 let kind = self.form.harness.clone();
-                match (&self.login, self.login_led()) {
-                    (None, true) => {
+                let logged_in = cx.listener(|this, _, _, cx| this.skip_login(cx));
+                // A login that wants something is underway.
+                match (
+                    self.login.is_some() || self.need.is_some(),
+                    self.login_led(),
+                ) {
+                    (false, true) => {
                         body.push(plain(&format!(
                             "The yard is created. Its agents run on {kind}, which wants to be logged in to its maker with your account. footplate keeps nothing of that login."
                         )));
-                        body.push(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(self.onward(
-                                    "setup log in".to_string(),
-                                    "log in",
-                                    palette,
-                                    Some(cx.listener(|this, _, _, cx| this.log_in(cx))),
-                                ))
-                                .child(
-                                    self.button(
-                                        "setup logged in".to_string(),
-                                        "it is logged in already",
-                                        palette,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.skip_login(cx))),
-                                )
+                        acts.push(
+                            kept(ui::button_bezel("setup logged in", "Already Logged In"))
+                                .disabled(self.busy.is_some())
+                                .on_click(logged_in)
+                                .into_any_element(),
+                        );
+                        let click = cx.listener(|this, _, _, cx| this.log_in(cx));
+                        acts.push(
+                            self.onward("setup log in", "Log In", Some(click))
                                 .into_any_element(),
                         );
                     }
-                    (None, false) => {
+                    (false, false) => {
                         body.push(plain(&format!(
                             "The yard is created. Its agents run on {kind}, which needs a terminal once to log in: start {kind} in a terminal and log in on its own screen. That is needed once, and nothing else here needs a terminal."
                         )));
-                        body.push(
-                            div()
-                                .flex()
-                                .child(self.onward(
-                                    "setup logged in".to_string(),
-                                    "it is logged in",
-                                    palette,
-                                    Some(cx.listener(|this, _, _, cx| this.skip_login(cx))),
-                                ))
+                        acts.push(
+                            self.onward("setup logged in", "I've Logged In", Some(logged_in))
                                 .into_any_element(),
                         );
                     }
-                    (Some(_), _) => body.extend(self.login_asks(palette, cx)),
+                    (true, _) => self.login_asks(&mut shown, palette, cx),
                 }
             }
             Step::Start => {
                 body.push(plain(
                     "Starting the yard starts herdr's server, the yard's own, and the yardmaster.",
                 ));
-                body.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup start".to_string(),
-                            "start the yard",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.start(cx))),
-                        ))
+                let click = cx.listener(|this, _, _, cx| this.start(cx));
+                acts.push(
+                    self.onward("setup start", "Start Yard", Some(click))
                         .into_any_element(),
                 );
             }
@@ -1964,211 +2184,341 @@ impl FirstRun {
                 body.push(plain(
                     "The yard runs. Which folder is the work in? A git repository is worked on branches; any other folder is worked in as it is.",
                 ));
-                body.push(self.typed("folder", &self.folder, palette, cx));
                 body.push(
                     div()
                         .flex()
+                        .items_end()
+                        .gap_2()
+                        .child(self.typed("folder", "Folder", &self.folder))
                         .child(
-                            self.button("setup choose".to_string(), "choose a folder…", palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                            // On the middle of the field, which is higher.
+                            div()
+                                .flex_none()
+                                .h(rems(FIELD_H))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    kept(ui::button_bezel("setup choose", "Choose Folder…"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.choose_folder(cx)),
+                                        ),
+                                ),
                         )
                         .into_any_element(),
                 );
-                body.push(self.typed("name", &self.depot, palette, cx));
-                body.push(self.typed("base branch", &self.base, palette, cx));
+                body.push(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(self.typed("name", "Name", &self.depot))
+                        .child(self.typed("base branch", "Base Branch", &self.base))
+                        .into_any_element(),
+                );
                 body.push(faint(
                     "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
                 ));
-                body.push(self.foot(
-                    "setup set up",
-                    &key_tip("set up", &spell("enter", MAC)),
-                    Self::set_up,
-                    palette,
-                    cx,
-                ));
+                acts.push(self.skip(cx));
+                acts.push(self.returned("setup set up", "Set Up Folder", Self::set_up, cx));
             }
             Step::Bead => {
                 body.push(plain(&format!(
                     "{} is set up. What is the first thing to do there? The builders take it from here, and the yardmaster tells you how it goes.",
                     self.made
                 )));
-                body.push(self.typed("title", &self.title, palette, cx));
-                body.push(self.typed("done when", &self.goal, palette, cx));
+                body.push(self.typed("title", "Title", &self.title).into_any_element());
+                body.push(
+                    self.typed("done when", "Done When", &self.goal)
+                        .into_any_element(),
+                );
+                let handle = cx.entity().downgrade();
                 body.push(
                     div()
                         .flex()
-                        .child(
-                            self.button(
-                                "setup tell".to_string(),
-                                match self.tell {
-                                    true => "☑ tell me when work lands",
-                                    false => "☐ tell me when work lands",
-                                },
-                                palette,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tell = !this.tell;
-                                cx.notify();
-                            })),
-                        )
+                        .items_center()
+                        .gap_2()
+                        .child(ui::switch(
+                            "setup tell",
+                            self.tell,
+                            None,
+                            move |on, _, cx| {
+                                let on = *on;
+                                let _ = handle.update(cx, |this, cx| {
+                                    this.tell = on;
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child("Tell me when work lands")
                         .into_any_element(),
                 );
-                body.push(self.foot(
-                    "setup hand on",
-                    &key_tip("hand it on", &spell("enter", MAC)),
-                    Self::first_bead,
-                    palette,
-                    cx,
-                ));
+                acts.push(self.skip(cx));
+                acts.push(self.returned("setup hand on", "Hand to the Yard", Self::first_bead, cx));
             }
         }
-        body
+        shown
     }
 
-    /// The step's own button, with the way past the step beside it: the
-    /// yard is whole without a depot, and the yardmaster sets one up in
-    /// conversation.
-    fn foot(
+    /// The onward button of a step that is a form: Return in one of its
+    /// fields is the same press.
+    fn returned(
         &self,
         id: &str,
-        text: &str,
+        text: &'static str,
         does: fn(&mut Self, &mut Context<Self>),
-        palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(self.onward(
-                id.to_string(),
-                text,
-                palette,
-                Some(cx.listener(move |this, _, _, cx| does(this, cx))),
-            ))
-            .child(
-                self.button("setup later".to_string(), "not now", palette)
-                    .disabled(self.busy.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.busy.is_none() {
-                            this.talk(cx)
-                        }
-                    })),
-            )
-            .into_any_element()
+        let click = cx.listener(move |this, _, _, cx| does(this, cx));
+        let tip = ui::tip_of(text, Some(spell("enter", MAC)));
+        ui::tipped(self.onward(id, text, Some(click)), id, tip).into_any_element()
     }
 
-    /// What the login that is underway needs: the ways to log in as
-    /// buttons, the page as a button, the code as a field, and the
-    /// question before the one real call.
-    fn login_asks(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut asks: Vec<AnyElement> = Vec::new();
+    /// What the login that is underway needs: the ways to log in, the page
+    /// as a button, the code as a field, and the question before the one real
+    /// call.
+    fn login_asks(&self, shown: &mut Shown, palette: Palette, cx: &mut Context<Self>) {
+        let Shown { body, acts } = shown;
         if let Some(page) = &self.page {
             let page = page.clone();
-            asks.push(
+            body.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .child("Sign in on the harness's page. It may have opened by itself.")
+                    .items_start()
+                    .gap_2()
                     .child(
-                        div().flex().child(
-                            self.button("setup page".to_string(), "open the page", palette)
-                                .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx))),
-                        ),
+                        div()
+                            .w_full()
+                            .child("Sign in on the harness's page. It may have opened by itself."),
+                    )
+                    .child(
+                        kept(ui::button_bezel("setup page", "Open Page"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx))),
                     )
                     .into_any_element(),
             );
         }
+        acts.push(
+            kept(ui::button_bezel("setup stop login", "Stop Login"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.leave_login(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
         match &self.need {
-            None => asks.push(
-                div()
-                    .text_color(palette.faint)
-                    .child("waiting for the login…")
-                    .into_any_element(),
-            ),
+            None => body.push(waiting(WAITING, palette).into_any_element()),
             Some(Need::Choose { text, options }) => {
-                asks.push(div().child(text.clone()).into_any_element());
+                body.push(div().child(text.clone()).into_any_element());
                 let options = options.iter().enumerate().map(|(at, option)| {
                     let chosen = option.clone();
-                    self.button(format!("setup method {at}"), option, palette)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let chosen = chosen.clone();
-                            this.answer(move |login| login.choose(&chosen), cx)
-                        }))
+                    act_row(
+                        format!("setup method {at}"),
+                        option.clone(),
+                        at == 0,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let chosen = chosen.clone();
+                        this.answer(move |login| login.choose(&chosen), cx)
+                    }))
                 });
-                asks.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
+                body.push(
+                    ui::group("setup methods", palette)
                         .children(options)
                         .into_any_element(),
                 );
             }
             Some(Need::Input { .. }) => {
-                asks.push(
+                body.push(
                     div()
                         .child("If the page gives you a code, put it in here. It is passed on to the harness and kept nowhere.")
                         .into_any_element(),
                 );
-                asks.push(self.typed("code", &self.code, palette, cx));
-                asks.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup code".to_string(),
-                            &key_tip("send", &spell("enter", MAC)),
-                            palette,
-                            Some(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
-                        ))
-                        .into_any_element(),
+                body.push(self.typed("code", "Code", &self.code).into_any_element());
+                let click = cx.listener(|this, _, window, cx| this.give_code(window, cx));
+                acts.push(
+                    ui::tipped(
+                        self.onward("setup code", "Send Code", Some(click)),
+                        "setup code",
+                        ui::tip_of("Send Code", Some(spell("enter", MAC))),
+                    )
+                    .into_any_element(),
                 );
             }
             Some(Need::Confirm { text }) => {
-                asks.push(div().child(text.clone()).into_any_element());
-                asks.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(self.onward(
-                            "setup prove".to_string(),
-                            "check it",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| {
-                                this.answer(|login| login.confirm(true), cx)
-                            })),
-                        ))
-                        .child(
-                            self.button("setup no proof".to_string(), "go on without", palette)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.answer(|login| login.confirm(false), cx)
-                                })),
-                        )
+                body.push(div().child(text.clone()).into_any_element());
+                acts.push(
+                    kept(ui::button_bezel("setup no proof", "Continue Without"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.answer(|login| login.confirm(false), cx)
+                        }))
+                        .into_any_element(),
+                );
+                let click =
+                    cx.listener(|this, _, _, cx| this.answer(|login| login.confirm(true), cx));
+                acts.push(
+                    self.onward("setup prove", "Check", Some(click))
                         .into_any_element(),
                 );
             }
             // These end a login, and are not kept as a need.
             Some(Need::Page(_)) | Some(Need::Done { .. }) | Some(Need::Failed(_)) => {}
         }
-        asks.push(
-            div()
-                .flex()
-                .child(
-                    Button::new("setup stop login")
-                        .outline()
-                        .label("stop this login")
-                        .debug_selector(|| "setup stop login".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.leave_login(cx);
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        );
-        asks
     }
+
+    /// The step's foot: the way out at its start, and at its end the way
+    /// back, where there is one, and the step's own acts.
+    fn foot(&self, acts: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
+        // Nothing is written yet on these two: after them the yard is made,
+        // and there is no way back.
+        let back = matches!(self.step, Step::Terminal | Step::Yard).then(|| {
+            kept(ui::button_bezel("setup back", "Back"))
+                .disabled(self.busy.is_some())
+                .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+        });
+        let leave = ui::tipped(
+            kept(ui::button_plain("setup leave", "Not Now")),
+            "setup leave",
+            ui::tip_of("Not Now", Some(spell("escape", MAC))),
+        );
+        div()
+            .debug_selector(|| "setup foot".to_string())
+            .flex_none()
+            .pt_4()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    // Its words stand on the column's edge.
+                    .ml(rems(-0.75))
+                    .child(leave.on_click(cx.listener(|this, _, _, cx| this.leave(cx)))),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children(back)
+                    .children(acts),
+            )
+    }
+}
+
+/// How high the kit's field is, in rems.
+const FIELD_H: f32 = 2.;
+
+/// What leaves the model to the harness is called.
+const OWN_CHOICE: &str = "Harness Default";
+
+/// What stands while a login wants nothing of the person.
+const WAITING: &str = "Waiting for the login…";
+
+/// A click on a button leaves the keys where they are: in the field the
+/// person was typing in, or is about to.
+fn kept(button: Button) -> Button {
+    button.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// A sentence that explains, whole and quiet, at the size of what is read.
+fn said_quietly(text: &str, palette: Palette) -> Div {
+    div()
+        .w_full()
+        .text_color(palette.faint)
+        .child(text.to_string())
+}
+
+/// What goes on, with the mark that turns while it does.
+fn waiting(words: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_color(palette.faint)
+        .child(Spinner::new().small())
+        .child(div().flex_1().min_w_0().child(words.into()))
+}
+
+/// A hairline at the foot of a body that `scroll` moves, while there is more
+/// of it below: words cut by nothing look like words that end.
+fn more_below(scroll: ScrollHandle, palette: Palette) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Asked as it is painted: the body is laid out by then.
+            if scroll.max_offset().y + scroll.offset().y > px(1.) {
+                window.paint_quad(gpui::fill(bounds, palette.line));
+            }
+        },
+    )
+    .absolute()
+    .bottom_0()
+    .left_0()
+    .right_0()
+    .h(px(1.))
+}
+
+/// A label over what follows it.
+fn labelled(label: &'static str) -> Div {
+    div().flex().flex_col().gap_1().child(label)
+}
+
+/// A row that takes a press: the pointer's and the keys', which stand on it
+/// as they would on a button.
+fn pressable(row: Stateful<Div>, palette: Palette) -> Stateful<Div> {
+    row.tab_index(0)
+        .focus_visible(move |el| el.bg(palette.open))
+        .hover(move |el| el.bg(palette.hover))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// The head that opens and shuts what stands under it.
+fn fold(id: &'static str, palette: Palette) -> Stateful<Div> {
+    let head = div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .min_h(px(CONTROL_ROW_H))
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(super::metrics::RADIUS_CONTROL));
+    pressable(head, palette)
+}
+
+/// One of several that exclude each other, in a group: its words whole, and
+/// a check at the end of the one that is chosen.
+fn choice_row(
+    id: String,
+    text: String,
+    chosen: bool,
+    first: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let check = Icon::new(IconName::Check)
+        .xsmall()
+        .flex_none()
+        .text_color(palette.text_accent)
+        .when(!chosen, |el| el.invisible());
+    pressable(ui::group_row(id, first, palette), palette)
+        .min_h(px(ROW_ONE))
+        .py_1()
+        .child(div().flex_1().min_w_0().child(text))
+        .child(check)
+}
+
+/// One of several acts in a group: a press takes it.
+fn act_row(id: String, text: String, first: bool, palette: Palette) -> Stateful<Div> {
+    pressable(ui::group_row(id, first, palette), palette)
+        .min_h(px(ROW_ONE))
+        .py_1()
+        .child(div().flex_1().min_w_0().child(text))
+        .child(ui::fold_chevron(false, palette.faint))
 }
 
 /// What the new check found that the last one did not, in words: git,
@@ -2198,17 +2548,94 @@ fn arrival_words(before: Option<&Doctor>, after: &Doctor) -> Option<String> {
 impl Render for FirstRun {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::now(window, cx);
-        div()
+        // Another step starts at its top.
+        if self.scrolled != Some(self.step) {
+            self.scrolled = Some(self.step);
+            self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        }
+        let (least, most) = column_heights(window.viewport_size().height, window.rem_size());
+        let steps = steps(self.doctor.as_ref(), self.terminal);
+        let Shown { body, acts } = self.shown(palette, cx);
+        let head = div()
+            .flex_none()
+            .pb_3()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .debug_selector(|| "setup step".to_string())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(place_of(self.step, steps.as_deref())),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "setup step title".to_string())
+                    .text_size(rems(TYPE_QUESTION))
+                    .line_height(rems(TYPE_QUESTION * LINE_QUESTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.step.title()),
+            );
+        let body = div()
+            .id("setup body")
+            .debug_selector(|| "setup body".to_string())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(
+                // A row keeps its height: the body scrolls and squeezes
+                // none.
+                body.into_iter().map(|row| div().flex_none().child(row)),
+            );
+        // What the step is doing and what it said stand under the body and
+        // over the buttons, in view however far the body is scrolled.
+        let news = self.busy.is_some() || self.said.is_some() || self.again_in.is_some();
+        let news = news.then(|| {
+            div()
+                .id("setup news")
+                .flex_none()
+                .max_h(most * 0.35)
+                .overflow_y_scroll()
+                .pt_3()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(self.said.as_ref().map(|said| {
+                    div()
+                        .debug_selector(|| "setup said".to_string())
+                        .flex_none()
+                        .child(said.clone())
+                }))
+                .children(self.busy.as_ref().map(|busy| {
+                    waiting(busy.clone(), palette)
+                        .flex_none()
+                        .debug_selector(|| "setup busy".to_string())
+                }))
+                .children(self.again_in.map(|left| {
+                    div()
+                        .debug_selector(|| "setup again".to_string())
+                        .flex_none()
+                        .text_color(palette.faint)
+                        .child(format!("Looking again in {left}s"))
+                }))
+        });
+        let foot = self.foot(acts, cx);
+        form(div())
             .id("first run")
             .track_focus(&self.focus)
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
+            .size_full()
+            .px(px(PANE_SIDE))
+            .pt(px(COLUMN_OVER))
+            .pb(px(COLUMN_UNDER))
             .flex()
             .flex_col()
             .items_center()
-            .p_8()
+            .justify_center()
+            .text_size(rems(TYPE_BODY))
             .child(
                 // Two divs, not one (reading_column in window.rs stands
                 // the same shape): `w_full` with `max_w` keeps the height
@@ -2221,66 +2648,20 @@ impl Render for FirstRun {
                 div().w_full().child(
                     div()
                         .debug_selector(|| "setup column".to_string())
-                        .w(rems(36.))
+                        .w(rems(ALONE_WIDTH / 16.))
                         .max_w_full()
+                        .min_h(least)
+                        .max_h(most)
                         .mx_auto()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .child(head)
                         .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(palette.faint)
-                                                .child("Set up a yard on this machine"),
-                                        )
-                                        .child(
-                                            div()
-                                                .debug_selector(|| "setup step".to_string())
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(format!(
-                                                    "{} of 5 · {}",
-                                                    self.step.number(),
-                                                    self.step.title()
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("setup leave")
-                                        .outline()
-                                        .label(key_tip("leave", &spell("escape", MAC)))
-                                        .debug_selector(|| "setup leave".to_string())
-                                        .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
-                                ),
+                            ui::scrolls(body, &self.scroll)
+                                .child(more_below(self.scroll.clone(), palette)),
                         )
-                        .children(self.body(palette, cx))
-                        .children(self.busy.as_ref().map(|busy| {
-                            div()
-                                .debug_selector(|| "setup busy".to_string())
-                                .text_color(palette.faint)
-                                .child(busy.clone())
-                        }))
-                        .children(self.said.as_ref().map(|said| {
-                            div()
-                                .debug_selector(|| "setup said".to_string())
-                                .child(said.clone())
-                        }))
-                        .children(self.again_in.map(|left| {
-                            div()
-                                .debug_selector(|| "setup again".to_string())
-                                .text_color(palette.faint)
-                                .child(format!("Looking again in {left}s"))
-                        })),
+                        .children(news)
+                        .child(foot),
                 ),
             )
     }
@@ -2315,7 +2696,7 @@ impl FirstRun {
             .iter()
             .map(|offer| (Some(offer.model.clone()), Self::offer_text(offer)))
             .collect();
-        buttons.push((None, "the harness's own choice".to_string()));
+        buttons.push((None, OWN_CHOICE.to_string()));
         buttons
     }
 
@@ -2389,6 +2770,72 @@ mod tests {
             })
             .collect();
         serde_json::from_value(serde_json::json!({"machine": machine})).unwrap()
+    }
+
+    /// The count is the machine's own: none before the check, the
+    /// terminal's step where it stands, and two or three where the yard is
+    /// there already.
+    #[test]
+    fn the_steps_are_the_ones_this_machine_takes() {
+        use Step::*;
+        let mut bare = doctor(&[("git", true, None)]);
+        assert_eq!(steps(None, false), None);
+        assert_eq!(steps(None, true), None);
+        assert_eq!(
+            steps(Some(&bare), false),
+            Some(vec![Yardr, Needs, Yard, Login, Start, Depot, Bead])
+        );
+        assert_eq!(
+            steps(Some(&bare), true),
+            Some(vec![
+                Yardr, Needs, Terminal, Yard, Login, Start, Depot, Bead
+            ])
+        );
+        bare.yard = true;
+        let there = bare;
+        assert_eq!(steps(Some(&there), false), Some(vec![Yardr, Needs, Start]));
+        assert_eq!(
+            steps(Some(&there), true),
+            Some(vec![Yardr, Needs, Terminal, Start])
+        );
+
+        assert_eq!(place_of(Yardr, None), "Step 1");
+        let all = steps(Some(&there), true).unwrap();
+        assert_eq!(place_of(Start, Some(&all)), "Step 4 of 4");
+        // A step the count has not got is not counted wrong.
+        assert_eq!(place_of(Bead, Some(&all)), "Step 1");
+    }
+
+    /// Every word yardr has for an install by hand is shown, and the command
+    /// is the one it named.
+    #[test]
+    fn a_command_is_taken_out_of_the_line_that_names_it() {
+        let get = "curl -fsSL https://herdr.dev/install.sh | sh (more: https://herdr.dev)";
+        let command = "curl -fsSL https://herdr.dev/install.sh | sh";
+        assert_eq!(
+            around(get, Some(command)),
+            (String::new(), "(more: https://herdr.dev)".to_string())
+        );
+        assert_eq!(
+            around("run it with sh -c x, then", Some("sh -c x")),
+            ("run it with".to_string(), ", then".to_string())
+        );
+        for command in [None, Some("another")] {
+            assert_eq!(around(get, command), (get.to_string(), String::new()));
+        }
+    }
+
+    /// The column leaves the window's top line and its margins free, at the
+    /// window's floor and at the largest text too.
+    #[test]
+    fn the_column_fits_every_window() {
+        for (high, rem) in [(418., 16.), (418., 22.), (640., 16.), (1400., 16.)] {
+            let (least, most) = column_heights(px(high), px(rem));
+            assert!(least <= most, "{high} {rem}");
+            assert!(most <= px(high - PANE_HEAD), "{high} {rem}");
+        }
+        assert_eq!(column_heights(px(1400.), px(16.)).0, px(COLUMN_LEAST * 16.));
+        assert_eq!(column_heights(px(10.), px(16.)), (px(0.), px(0.)));
     }
 
     #[test]

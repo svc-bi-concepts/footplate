@@ -771,6 +771,11 @@ impl Footplate {
                     cx,
                 )
             });
+            // A second yard is listed, so that the top line names this one.
+            if std::env::var("FOOTPLATE_SHOT_STEP").as_deref() == Ok("yards") {
+                let far = settings::Yard::far("far", "https://127.0.0.1:1", "yard-far.token");
+                this.settings.yards.push(far);
+            }
             this.first_run = Some(first_run);
         }
         // The setup-terminal shot is the step that asks whether the PATH
@@ -6673,6 +6678,15 @@ impl Footplate {
         }
         self.adding = None;
         self.yard_said = None;
+        // What was left is gone on with, as it was left.
+        let left = self.first_run_left.take();
+        if let Some(left) = left.filter(|left| left.read(cx).resumes(&self.env.socket)) {
+            left.update(cx, |first_run, cx| first_run.resume(cx));
+            window.focus(&left.focus_handle(cx), cx);
+            self.first_run = Some(left);
+            cx.notify();
+            return;
+        }
         let (means, socket, name) = (
             self.means.clone(),
             self.env.socket.clone(),
@@ -6681,7 +6695,7 @@ impl Footplate {
         let handle = self.handle;
         let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
-            this.first_run = None;
+            this.first_run_left = (this.first_run.take()).filter(|_| matches!(ended, Ended::Left));
             // The switch stood aside while the first run owned fetching:
             // what it made is read now.
             this.refresh_switch(cx);

@@ -27,6 +27,8 @@
 # FOOTPLATE_SHOT_PRESS=1 to hold the button down there. A selector that is
 # not drawn fails the picture, by its name; one that is drawn but covered, or
 # scrolled out of its pane, does not: the pointer is over what covers it.
+# FOOTPLATE_SHOT_STEP=advanced|login|code|folder|work|yards poses the setup state at
+# another step of the first run, with its defaults open, or with a second yard listed.
 set -eu
 
 caller=$PWD
@@ -109,6 +111,7 @@ if ! env -i \
     FOOTPLATE_SHOT_HINTS="$shot_hints" \
     FOOTPLATE_SHOT_HOVER="${FOOTPLATE_SHOT_HOVER:-}" \
     FOOTPLATE_SHOT_PRESS="${FOOTPLATE_SHOT_PRESS:-}" \
+    FOOTPLATE_SHOT_STEP="${FOOTPLATE_SHOT_STEP:-}" \
     FOOTPLATE_SHOT="$state" \
     "$bin" --ignored --exact shot::picture::a_shot_state_is_drawn_to_a_png --test-threads=1 \
     > "$T/run.log" 2>&1; then

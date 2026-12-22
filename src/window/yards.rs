@@ -168,6 +168,11 @@ impl Footplate {
         if name == self.yard && self.client.is_some() {
             return;
         }
+        // The first run is of the yard that is left: it fills the window, and
+        // would stand over the one that opens.
+        if let Some(first_run) = self.first_run.clone() {
+            first_run.update(cx, |first_run, cx| first_run.leave(cx));
+        }
         self.set(self.settings.clone().opening(name), cx);
         self.reopen(cx);
     }

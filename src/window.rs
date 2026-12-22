@@ -1073,6 +1073,9 @@ pub struct Footplate {
     /// "Set up a yard here", while it is underway: it stands where the
     /// yard that is not there would, and where its conversation will.
     first_run: Option<Entity<FirstRun>>,
+    /// The first run the person left, as it stood: "Set Up a Yard Here" goes
+    /// on with it. It is kept for as long as the window runs.
+    first_run_left: Option<Entity<FirstRun>>,
     /// What the first run reaches outside the window with. The switch
     /// reaches out with the same, and so does the top strip.
     means: Means,
@@ -1728,6 +1731,7 @@ impl Footplate {
             voice_refusal: None,
             voices: 0,
             first_run: None,
+            first_run_left: None,
             means: Means::real(),
             title_press: titlebar::Press::default(),
             switch_program: None,
@@ -2038,14 +2042,14 @@ impl Render for Footplate {
             (Some(_), Some(_)) if self.reconnecting() && self.settings_open => {
                 self.settings_place(palette, top, window, cx)
             }
-            (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => {
-                self.first_run_place(Some(model), palette, top, window, cx)
+            (Some(_), Some(_)) if self.reconnecting() && self.first_run.is_some() => {
+                self.first_run_place(palette, top, cx)
             }
             (Some(_), Some(model)) if self.reconnecting() => {
                 self.main_place(model, palette, top, window, cx)
             }
             (Some(why), _) => match &self.first_run {
-                Some(_) => self.first_run_place(None, palette, top, window, cx),
+                Some(_) => self.first_run_place(palette, top, cx),
                 None => self.away_place(why, palette, top, window, cx),
             },
             (None, Some(model)) if self.switch_question.is_some() => {
@@ -2057,9 +2061,7 @@ impl Render for Footplate {
             }
             (None, Some(_)) if self.pages_shown() => self.pages_place(palette, top, window, cx),
             // The yard answers before its first run is over.
-            (None, Some(model)) if self.first_run.is_some() => {
-                self.first_run_place(Some(model), palette, top, window, cx)
-            }
+            (None, Some(_)) if self.first_run.is_some() => self.first_run_place(palette, top, cx),
             (None, Some(model)) => self.main_place(model, palette, top, window, cx),
             (None, None) => vec![self.rail(palette, top, cx).into_any_element()],
         };
@@ -41609,6 +41611,8 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let (view, cx, _) = at_yard(&dir, &standin::doctor_ready(), cx);
         cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+        // Everything the step has is open.
+        click_on(cx, "setup advanced");
         frames(cx);
         // The max clamps: the column stands well under the window's
         // width, so its prose wraps at the column, not the window.
@@ -42627,8 +42631,10 @@ yardr.dev
                 ),
             ]
         );
-        // The model pick: the recommended offer stands picked and marked,
-        // beside the harness's own choice.
+        // The model pick, under "Advanced": the recommended offer stands
+        // picked and marked, beside the harness's own choice.
+        assert!(!drawn(cx, "setup model opus"));
+        click_on(cx, "setup advanced");
         assert!(
             drawn(cx, "setup model opus")
                 && drawn(cx, "setup model fable")
@@ -42644,7 +42650,7 @@ yardr.dev
                 ),
                 (Some("fable".to_string()), "Fable 5.1".to_string()),
                 (Some("sonnet".to_string()), "Sonnet 5".to_string()),
-                (None, "the harness's own choice".to_string()),
+                (None, "Harness Default".to_string()),
             ]
         );
         assert_eq!(setup_picked(&view, cx), Some("opus".to_string()));
@@ -42714,6 +42720,7 @@ yardr.dev
         let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
 
         // A picked offer stands until another provider is chosen.
+        click_on(cx, "setup advanced");
         click_on(cx, "setup model fable");
         assert_eq!(setup_picked(&view, cx), Some("fable".to_string()));
         click_on(cx, "setup provider codex");
@@ -42727,7 +42734,7 @@ yardr.dev
                     "GPT-6 Luna (recommended)".to_string()
                 ),
                 (Some("gpt-6-astra".to_string()), "GPT-6 Astra".to_string()),
-                (None, "the harness's own choice".to_string()),
+                (None, "Harness Default".to_string()),
             ]
         );
 
@@ -42777,6 +42784,7 @@ yardr.dev
 
         let dir = tempfile::tempdir().unwrap();
         let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
+        click_on(cx, "setup advanced");
         click_on(cx, "setup model own");
         assert_eq!(setup_picked(&view, cx), None);
 

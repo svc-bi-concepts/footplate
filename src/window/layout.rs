@@ -9,11 +9,12 @@
 //! by `Footplate`'s `Render` (`src/window.rs`), which asks here too for the
 //! context the window's keys answer in and for the layers over the place.
 
-use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rems};
 
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
-use super::keys::{PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT};
-use super::metrics::AGENTS_LIST;
+use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
+use super::metrics::{AGENTS_LIST, CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
+use super::ui::{button_plain, tip_of, tipped};
 use super::yard::YardEntry;
 use super::{Footplate, line_view, pages};
 use crate::model::{Model, Selected};
@@ -283,31 +284,60 @@ impl Footplate {
         [rail, screen].into_iter().chain(held).collect()
     }
 
-    /// The first run stands where a conversation will be: beside the rows
-    /// of a yard that answered before it was over (`model`), or alone.
+    /// The first run fills the window: there is no yard yet whose rows a
+    /// rail or a list would show, and one that answers before it is over
+    /// waits under it. On the window's top line stand the two ways to
+    /// somewhere else: another yard, where the settings list one, and the
+    /// settings.
     pub(crate) fn first_run_place(
         &self,
-        model: Option<&Model>,
         palette: Palette,
         top: f32,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let rail = self.rail(palette, top, cx).into_any_element();
-        let list = model
-            .filter(|_| self.list_stands())
-            .map(|model| self.list(model, palette, top, window, cx));
-        let first_run = self
-            .first_run
-            .clone()
-            .map(|first_run| match list.is_some() {
-                true => first_run.into_any_element(),
-                false => {
-                    let body = div().flex_1().min_h_0().flex().child(first_run);
-                    self.under_yard_head("list band", body, top, palette, cx)
-                }
-            });
-        [rail].into_iter().chain(list).chain(first_run).collect()
+        let several = self.env.yard.is_none() && self.settings.yards.len() > 1;
+        let settings = button_plain("settings", "Settings")
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
+        let head = div()
+            .debug_selector(|| "setup top".to_string())
+            .h(px(top))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    // The chip's own room makes up the rest, so that its name
+                    // stands where a list's head has it.
+                    .w(px(RAIL + HEAD_INSET - 8.))
+                    .flex_none()
+                    .child(div().w(px(RAIL)).child(self.rail_top_part(palette, cx))),
+            )
+            .children(several.then(|| {
+                self.yard_button(palette, cx)
+                    .px_2()
+                    .h(rems(CONTROL_H / 16.))
+                    .rounded(px(RADIUS_CONTROL))
+            }))
+            .child(div().flex_1())
+            .child(div().flex_none().pr(px(HEAD_TRAIL)).child(tipped(
+                settings,
+                "settings",
+                tip_of("Settings", Some(spell("secondary-,", MAC))),
+            )));
+        let place = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(head)
+            .children(
+                self.first_run
+                    .clone()
+                    .map(|first_run| div().flex_1().min_h_0().flex().child(first_run)),
+            );
+        vec![place.into_any_element()]
     }
 
     /// The question before stopping stands where the conversation is, and
