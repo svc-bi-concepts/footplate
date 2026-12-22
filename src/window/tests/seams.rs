@@ -229,17 +229,19 @@ fn a_move_picked_on_a_bead_s_page_stands_after_another_yard(cx: &mut TestAppCont
     offers_moves(&near, &["backlog", "shape"]);
     a_second_yard_of_jo(&second);
     let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    let decides = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        state_of(view, cx, "this machine").contains("decision")
+    };
     pick_on_the_page(&view, cx);
     to_second(&view, cx);
-    let queue = |near: &Yard| near.asked("UserAsks").len() + near.asked("UserOpenAsks").len();
-    let (asks, moves) = (queue(&near), near.asked("BeadMoves").len());
+    assert!(!decides(&view, cx));
+    let moves = near.asked("BeadMoves").len();
     offers_moves(&near, &["shape", "backlog"]);
+    near.answer("UserAsks", &asks_three());
     near.emit(
-        r#"{"seq": 41, "kind": "asked", "actor": "yardmaster", "bead": "bead-z",
-            "data": {"to": "jo"}, "at": "2026-10-08T09:40:00Z"}"#,
+        r#"{"seq": 41, "kind": "noted", "actor": "yardmaster", "bead": "bead-a", "data": {"note": 3}, "at": "2026-10-08T09:40:00Z"}"#,
     );
-    wait(cx, "the queue read again", |_| queue(&near) > asks);
-    cx.run_until_parked();
+    wait(cx, "the queue read again", |cx| decides(&view, cx));
 
     cx.simulate_keystrokes("secondary-1");
     wait(cx, "the moves again", |cx| {
