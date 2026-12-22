@@ -1575,9 +1575,12 @@ impl Footplate {
         // Before any binding answers it: a key that answers a card may still
         // be down as the next one opens. The root hears it let go.
         let this = cx.weak_entity();
-        cx.intercept_keystrokes(move |event, _, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             let key = event.keystroke.clone();
-            let _ = this.update(cx, |this, _| this.key_down = Some(key));
+            let _ = this.update(cx, |this, cx| {
+                this.typing_on(&key, window, cx);
+                this.key_down = Some(key);
+            });
         })
         .detach();
         // The frame the window is moved or resized to is kept for the next

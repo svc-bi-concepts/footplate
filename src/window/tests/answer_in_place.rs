@@ -2,6 +2,8 @@
 
 use super::*;
 
+use super::decide_cards::{hold_cards, later, let_go};
+
 use crate::model::{CardNote, CrewNote};
 use crate::window::asks::reveal_by;
 use crate::window::bead::crew_note_leads;
@@ -468,4 +470,48 @@ fn the_crew_s_note_leads_where_it_is_not_met_at_once(cx: &mut TestAppContext) {
     detail.body = "One line.".into();
     detail.notes.push(note("jo", "2026-10-10T12:30:00Z"));
     assert!(crew_note_leads(&detail, &crew));
+}
+
+/// The Return that answers a card in a conversation, made twice or held, does
+/// not send what the person had begun to write beside it.
+#[gpui::test]
+fn a_second_return_on_a_card_sends_no_draft(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(4)]));
+    yard.answer("Bead", &bead_three());
+    yard.answer("AnswerAsk", "{}");
+    yard.answer("Mail", "{}");
+    let mail = "ask 4 waits for you";
+    mails(&yard, &[mail]);
+    let (view, cx) = opened(&yard, &[mail], cx);
+    wait(cx, "the card", |cx| {
+        has_bead(&view, cx, "bead-a") && drawn(cx, "inline card bead-a 4")
+    });
+    cx.simulate_input("keep this draft");
+    let clock = hold_cards(&view, cx);
+    let mut done = queued(4);
+    done["state"] = json!("answered");
+    done["option"] = json!(1);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [done]}}).to_string(),
+    );
+    cx.simulate_keystrokes("f6 1 enter");
+    let_go(cx, "enter");
+    wait(cx, "the answer", |cx| {
+        !yard.asked("AnswerAsk").is_empty() && !drawn(cx, "inline card bead-a 4")
+    });
+    assert!(view.update_in(cx, |v, window, cx| {
+        v.line.focus_handle(cx).is_focused(window)
+    }));
+    later(&clock, 300);
+    cx.simulate_keystrokes("enter");
+    let_go(cx, "enter");
+    cx.run_until_parked();
+    assert!(yard.asked("Mail").is_empty());
+    assert_eq!(typed(&view, cx), "keep this draft");
+    later(&clock, 600);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the mail", |_| !yard.asked("Mail").is_empty());
 }

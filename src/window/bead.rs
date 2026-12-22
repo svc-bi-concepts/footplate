@@ -461,6 +461,11 @@ impl Footplate {
         let Some((to, target)) = self.open() else {
             return;
         };
+        // The Return that answered a card, still on its way: the keys went
+        // from the card to this line.
+        if self.card_held() {
+            return;
+        }
         let text = self.line.read(cx).value().trim().to_string();
         match draft::unsendable(&text, self.drafts.attachments(&to)) {
             Some(why) if why.is_empty() => return,

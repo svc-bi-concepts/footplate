@@ -1657,8 +1657,12 @@ impl Footplate {
             self.pictures(cx);
             self.run(effects, cx);
         }
-        // The key or the press that picked the yard answers nothing in it.
+        // The key or the press that picked the yard answers nothing in it,
+        // and on a card a digit picks and a letter acts: neither is typed.
         self.card_turns(None, cx);
+        if (self.model.as_ref()).is_some_and(|m| m.selected_conversation().is_none()) {
+            self.keys_from_line(cx);
+        }
         cx.notify();
     }
 
@@ -4175,6 +4179,8 @@ impl Footplate {
         }
         if let Some((bead, ask)) = model.provider_card_ready() {
             self.open_card(bead, ask, cx);
+            // It opens as the yard files it, whatever is pressed then.
+            self.card_shows(cx);
             self.filed_from = Some(model::Show::Providers);
         }
     }
@@ -5559,7 +5565,7 @@ impl Footplate {
         self.answer_wanted = None;
         self.row_to.set(!matches!(sel, Selected::Bead(_)));
         self.change_in_window(Some(window), cx, |m| m.select(sel));
-        self.card_turned = None;
+        self.card_opened();
         self.focus_row(window, cx);
     }
 
@@ -5793,7 +5799,7 @@ impl Footplate {
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
         self.shut_sheets();
         self.change_in_window(Some(window), cx, |m| m.show(mode, row));
-        self.card_turned = None;
+        self.card_opened();
         let mut at = self.rows.offset();
         at.y = px(0.)
             - self

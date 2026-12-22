@@ -339,12 +339,17 @@ impl Footplate {
                 false => previous.insert(at, card),
             };
         }
+        drop(seen);
         // A live read can replace the focused card with its outcome.
         if previous
             .values()
             .any(|card| card.focus.contains_focused(window, cx))
         {
             window.focus(&home, cx);
+            // Beside the card stands what the person had begun to write: the
+            // press that answered the card, made twice or held, sends none of
+            // it.
+            self.card_shows(cx);
         }
     }
 
@@ -821,9 +826,25 @@ impl Footplate {
     /// opened by itself, so that the press that asked for it, held or made
     /// twice, does not approve it.
     pub(crate) fn card_shows(&mut self, cx: &mut Context<Self>) {
+        self.card_waits();
+        if self.card_turned.is_some() {
+            self.hold_key(cx);
+        }
+    }
+
+    /// The person opened the card that is open: it takes their answer at once,
+    /// and the key that opened it goes on, so that an arrow kept down walks
+    /// the cards. Not Return, which would answer the card it opened.
+    pub(crate) fn card_opened(&mut self) {
+        self.card_turned = None;
+        self.key_held.take_if(|(held, _)| held.key != "enter");
+    }
+
+    /// The open card takes no answer for a moment from now
+    /// ([`Footplate::card_held`]).
+    pub(crate) fn card_waits(&mut self) {
         if !self.means.card_hold.is_zero() {
             self.card_turned = Some((self.means.now)());
-            self.hold_key(cx);
         }
     }
 
@@ -839,6 +860,24 @@ impl Footplate {
             .filter(|turned| now.saturating_duration_since(*turned) < hold)
             .map(|_| now);
         self.card_turned.is_some()
+    }
+
+    /// `key` is pressed, before anything answers it. A sentence that was being
+    /// typed for the card before goes on over the one that opened by itself:
+    /// the hold lasts as long as the typing does, or its Return would answer
+    /// this card, and a letter of it put this one aside where the card has no
+    /// line for it. A digit alone is no sentence: it picks.
+    pub(crate) fn typing_on(&mut self, key: &gpui::Keystroke, window: &Window, cx: &gpui::App) {
+        let letter = !key.modifiers.platform
+            && !key.modifiers.control
+            && (key.key == "space" || key.key.chars().count() == 1)
+            && !key.key.starts_with(|c: char| c.is_ascii_digit());
+        if self.card_turned.is_some()
+            && self.answering().is_some()
+            && (letter || self.line.focus_handle(cx).is_focused(window))
+        {
+            self.card_held();
+        }
     }
 
     /// Gives the keys to the window where the line has them: what was typed
@@ -2782,7 +2821,7 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead, ask)));
             effects
         });
-        self.card_turned = None;
+        self.card_opened();
     }
 
     /// Whether the history holds the ask.
@@ -2815,7 +2854,9 @@ impl Footplate {
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 view.update(cx, |this, cx| {
-                    this.open_answer(wanted.bead, wanted.ask, window, cx)
+                    this.open_answer(wanted.bead, wanted.ask, window, cx);
+                    // It opens as the read comes in, whatever is pressed then.
+                    this.card_shows(cx);
                 })
             });
         });
@@ -3150,7 +3191,7 @@ impl Footplate {
             m.select_ask(&bead, ask);
             Vec::new()
         });
-        self.card_turned = None;
+        self.card_opened();
     }
 
     /// Clicks an option of any card of the open bead: it becomes current,

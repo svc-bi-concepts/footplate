@@ -319,6 +319,8 @@ impl Footplate {
         }
         if let Some((bead, ask)) = model.invite_card_ready() {
             self.open_card(bead, ask, cx);
+            // It opens as the yard files it, whatever is pressed then.
+            self.card_shows(cx);
             self.filed_from = Some(crate::model::Show::Teammates);
         }
     }

@@ -584,7 +584,7 @@ fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestA
 
 /// The clock the window keeps, held by the test, and the hold a card that
 /// opened by itself has in a release.
-fn hold_cards(
+pub(super) fn hold_cards(
     view: &Entity<Footplate>,
     cx: &mut VisualTestContext,
 ) -> std::rc::Rc<std::cell::Cell<std::time::Instant>> {
@@ -597,11 +597,11 @@ fn hold_cards(
     clock
 }
 
-fn later(clock: &std::rc::Rc<std::cell::Cell<std::time::Instant>>, millis: u64) {
+pub(super) fn later(clock: &std::rc::Rc<std::cell::Cell<std::time::Instant>>, millis: u64) {
     clock.set(clock.get() + std::time::Duration::from_millis(millis));
 }
 
-fn let_go(cx: &mut VisualTestContext, key: &'static str) {
+pub(super) fn let_go(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = gpui::Keystroke::parse(key).unwrap();
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
 }
@@ -908,6 +908,66 @@ fn put_aside_from_a_row_leaves_the_open_card_its_words(cx: &mut TestAppContext) 
     });
 }
 
+/// The yard takes away the question a sentence is being typed on, and the
+/// bead's next one stands in its place: the words stay with their own, and
+/// the rest of the sentence, its Return with it, answers nothing until the
+/// typing has stopped for a moment.
+#[gpui::test]
+fn a_sentence_typed_over_a_new_card_does_not_answer_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let clock = hold_cards(&view, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("not before");
+    waiting_without(&yard, &[3]);
+    yard.emit(&noted_on_the_links(21));
+    wait(cx, "the next card", |cx| current_ask_of(&view, cx) == 4);
+    assert_eq!(typed(&view, cx), "");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ask_words[&("bead-a".to_string(), 3)], "not before")
+    });
+    for letter in [" ", "F", "r", "i"] {
+        later(&clock, 300);
+        cx.simulate_input(letter);
+    }
+    later(&clock, 300);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(yard.asked("AnswerAsk").is_empty());
+    assert_eq!(typed(&view, cx), " Fri");
+    later(&clock, 600);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+}
+
+/// A command's card has no line, so the sentence goes on over the window: no
+/// letter of it puts the command aside or asks for a decline.
+#[cfg(unix)]
+#[gpui::test]
+fn no_letter_of_a_sentence_acts_on_a_command_that_opened_under_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+    yard.answer("DeferAsk", "{}");
+    let clock = hold_cards(&view, cx);
+    view.update(cx, |v, cx| v.card_turns(None, cx));
+    for letter in [
+        "n", "o", "w", "space", "t", "h", "e", "space", "b", "o", "x",
+    ] {
+        later(&clock, 300);
+        cx.simulate_keystrokes(letter);
+    }
+    later(&clock, 300);
+    cx.simulate_keystrokes("d");
+    cx.run_until_parked();
+    assert!(yard.asked("DeferAsk").is_empty());
+    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    later(&clock, 600);
+    cx.simulate_keystrokes("x");
+    wait(cx, "put aside", |_| !yard.asked("DeferAsk").is_empty());
+}
+
 /// The words of an answer the yard refuses are back with their own question,
 /// in its line where it is open and never in the line of the card the person
 /// went on to, over which the window says what was refused.
@@ -937,4 +997,115 @@ fn refused_words_come_back_to_their_own_card(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up");
     assert_eq!(current_ask_of(&view, cx), 3);
     assert_eq!(typed(&view, cx), "after lunch");
+}
+
+/// A card that a pane filed, or an answer's Show, opens once the yard's read
+/// has it: what is pressed as it comes is not for it.
+#[gpui::test]
+fn a_card_that_opens_with_a_read_is_held(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Providers", &steps_answer(json!({"installed": false})));
+    yard.answer(
+        "ProviderStatus",
+        &status_answer(json!([]), json!([]), json!([]), json!([])),
+    );
+    yard.answer("Groups", &groups_answer());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the providers read", |cx| {
+        providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+    });
+    click_on(cx, "agents tile");
+    wait(cx, "the row", |cx| drawn(cx, "providers step codex"));
+    let clock = hold_cards(&view, cx);
+    yard.file_step("codex", "yard-providers", 100);
+    // Beside one it asked before, which is the bead's current one.
+    yard.answer("UserAsks", &journal_asks(&[99, 100]));
+    click_on(cx, "providers step codex");
+    wait(cx, "the card open in Decide", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 100))
+        })
+    });
+    assert!(view.update(cx, |v, _| v.card_held()));
+    later(&clock, 600);
+    assert!(!view.update(cx, |v, _| v.card_held()));
+}
+
+/// So is an answered ask that a notice's Show waited for the history to hold.
+#[gpui::test]
+fn an_answer_that_opens_with_the_history_is_held(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let clock = hold_cards(&view, cx);
+    view.update_in(cx, |v, window, cx| {
+        v.open_answer("bead-d".into(), 13, window, cx)
+    });
+    assert!(view.read_with(cx, |v, _| v.answer_wanted.is_some()));
+    let queue = queue_of(&asks_three(), &asks_decided(1, "Switch to attention"));
+    yard.answer("UserAsks", &queue);
+    yard.answer("Bead", &bead_decided());
+    let whole = vec![Effect::Asks(crate::model::Width::Whole)];
+    view.update(cx, |v, cx| v.run(whole, cx));
+    wait(cx, "the answer open", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-d".into(), 13))
+            && has_bead(&view, cx, "bead-d")
+    });
+    later(&clock, 300);
+    cx.simulate_keystrokes("enter");
+    let_go(cx, "enter");
+    cx.run_until_parked();
+    assert!(yard.asked("AnswerAsk").is_empty());
+    later(&clock, 600);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the early answer", |_| {
+        !yard.asked("AnswerAsk").is_empty()
+    });
+}
+
+/// Another yard opens on a question: the keys are on its card, as where the
+/// window starts on one, so that the first digit picks.
+#[gpui::test]
+fn a_yard_that_opens_on_a_question_picks_with_the_first_digit(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_yard_of_jo(&second);
+    second.answer("UserAsks", &asks_three());
+    second.answer("Bead", &bead_three());
+    let file = two_yards(dir.path(), &second);
+    let kept = Settings::read(&file).with_mode("second home", Mode::Decisions);
+    kept.write(&file).unwrap();
+    let (view, cx) = watched(&near, &file, session::WATCH, cx);
+    wait(cx, "the first yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    wait(cx, "the second yard's questions", |cx| {
+        view.read_with(cx, |v, _| {
+            let held = v.held.get("second home").and_then(|h| h.model.as_ref());
+            held.is_some_and(|m| m.decide_cards().len() == 3)
+        })
+    });
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the card", |cx| {
+        open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
+            && has_bead(&view, cx, "bead-a")
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("2");
+    assert_eq!(typed(&view, cx), "");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}
+
+/// An arrow that is kept down walks the cards on as the system repeats it:
+/// the person opens each of them, and holds no key of theirs.
+#[gpui::test]
+fn a_held_arrow_walks_the_cards(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    hold_cards(&view, cx);
+    cx.simulate_keystrokes("down down");
+    assert_eq!(current_ask_of(&view, cx), 5);
+    cx.simulate_keystrokes("up up");
+    assert_eq!(current_ask_of(&view, cx), 3);
 }
