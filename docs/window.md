@@ -225,13 +225,13 @@ bead is closed from the bead's `status`, which a yard that does not send it
 leaves open. A pick the yard refuses on a question with a default reads the
 question and the bead again, so the card is drawn as the yard has it.
 
-Under the card stand the newest note a member of the yard's crew wrote on the
-bead, in one quiet line, where a later note stands before it or the text shown
-is long; **About** the bead, its text folded to the first paragraph until
-**Show Whole Bead** (`e`) opens the rest with its design document, named by
-path and branch, and the beads it is about; and **Activity**, its notes newest
-first, three of them until **Show All 9**, by day in a column at the left, or
-in a narrow pane with the day before the time.
+Under the card stand **About** the bead, its text folded to the first
+paragraph until **Show Whole Bead** (`e`) opens the rest with its design
+document, named by path and branch, and the beads it is about; and
+**Activity**, its notes newest first, three of them until **Show All 9**, by
+day in a column at the left, or in a narrow pane with the day before the time.
+Where a later note or a long text would keep it out of sight, the newest note
+a member of the yard's crew wrote stands over both too, in one quiet line.
 
 An ask that takes several (`yardr bead ask --several`) wants one or more of
 its options, never all of them. "Pick one or more" stands over its options,
@@ -1145,12 +1145,12 @@ opened in it, after each write, and whenever the yard says that a flow
 changed, so that the track is what the yard holds now. The pane says "Reading
 the line…" until the first read is in. The line stays in view while it is read
 again, and nothing is written from it until then. A form you have open keeps
-what you typed, and goes only where its stage or its flow is gone. A read that
-fails says `The line could not be read.`, the yard's words and **Try Again**,
-over the track where one stands. A yard from before the call says its yardr is
-older than reading a depot's line, in no red. In Build the head's names give
-way to two pickers, the depots that have a flow and the open depot's flows,
-and a pick opens that flow in Build.
+what you typed meanwhile, and the read shuts it only where its stage or its
+flow is gone. A read that fails says `The line could not be read.`, the yard's
+words and **Try Again**, over the track where one stands. A yard from before
+the call says its yardr is older than reading a depot's line, in no red. In
+Build the head's names give way to two pickers, the depots that have a flow
+and the open depot's flows, and a pick opens that flow in Build.
 
 Under the head one quiet line says what the flow is made of (`5 stages · 5
 groups`), and, where the flow is not a plain one of the yard's own store,
@@ -1222,17 +1222,18 @@ never creates a yard default.
 
 Build writes the flow last. It reads the flow once more before it makes
 anything, and again right before it writes it: a flow someone changed since is
-never written over, and the form says `default changed since.` Deleting,
-renaming and an Undo ask the same first. Build then reads the line again and
-shows what the yard has. The form stays until the yard has answered, and takes
-no change meanwhile. A refusal stops the remaining steps, and stands in the
-form with what you typed: it gives the reason and names any new group and
-routes that remain, and a group that was made is then the one picked. Where
-the form is out of view the notice says it. **Undo** in the notice of an added
-stage restores the previous flow, then removes only the routes Add created.
-The group stays available. If a bead has already entered the stage, the yard
-can refuse to restore the flow and the route stays in place. The last change
-made in Build can be undone once with `cmd+z` after its notice has gone too.
+never written over, and the form says `Not added: default changed since.`
+Deleting, renaming and an Undo ask the same first. Build then reads the line
+again and shows what the yard has. The form stays until the yard has answered,
+and takes no change meanwhile. A refusal stops the remaining steps, and stands
+in the form with what you typed: it gives the reason and names any new group
+and routes that remain, and a group that was made is then the one picked.
+Where the form is out of view the notice says it. **Undo** in the notice of an
+added stage restores the previous flow, then removes only the routes Add
+created. The group stays available. If a bead has already entered the stage,
+the yard can refuse to restore the flow and the route stays in place. The last
+change made in Build can be undone once with `cmd+z` after its notice has gone
+too.
 
 At the window's floor, where the pane is at its narrowest (the 560 pixels the
 window's 624 leaves it), the track is one row of 100 pixel steps, which holds
@@ -1806,8 +1807,9 @@ A save says what it did in a notice, on whatever page you are by then, and the
 sheet and the conversation give way to the page and its list. `esc` shuts a
 sheet with nothing typed in it and keeps one with text, which **Cancel**
 drops. With text typed you can leave the page or the view: the sheet stands
-again, with the text, when you are back. Opened from the group's Edit panel,
-it gives the panel back as it shuts, with what was changed there.
+again, with the text, when you are back. After another yard **Edit Prompt…**
+on the group brings it back. Opened from the group's Edit panel, it gives the
+panel back as it shuts, with what was changed there.
 
 ### Routing
 
