@@ -266,6 +266,31 @@ fn a_note_s_words_keep_their_measure_beside_its_picture(cx: &mut TestAppContext)
     assert!(head.contains(&day.origin), "{day:?} {head:?}");
 }
 
+/// The crew's newest note opens Activity, so no line says it over a folded
+/// About, however long the bead. With the bead shown whole Activity is far
+/// below, and the line says it at the top.
+#[gpui::test]
+fn the_crew_s_note_is_said_over_a_long_bead_shown_whole(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let mut bead: Value =
+        serde_json::from_str(&bead_note_pictures(&"ab".repeat(32), &"cd".repeat(32))).unwrap();
+    bead["result"]["body"] = json!("The links move tonight.\n\n".repeat(30));
+    let bead = serde_json::from_value::<crate::api::Bead>(bead["result"].take()).unwrap();
+    view.update(cx, |v, cx| {
+        v.model.as_mut().unwrap().bead_loaded(bead);
+        cx.notify();
+    });
+    wait(cx, "the feed", |cx| drawn(cx, "thread note bead-a 1"));
+    assert!(!drawn(cx, "crew note bead-a"));
+    click_on(cx, "decide about all");
+    wait(cx, "the line", |cx| drawn(cx, "crew note bead-a"));
+    let about = bounds_of(cx, "decide about");
+    assert!(bounds_of(cx, "crew note bead-a").bottom() <= about.top());
+    cx.simulate_keystrokes("e");
+    wait(cx, "the bead folded", |cx| !drawn(cx, "crew note bead-a"));
+}
+
 /// An option's name keeps a readable measure: its mark stands at the row's
 /// end beside it, and under it in a pane that has no room for both.
 #[gpui::test]
