@@ -1461,7 +1461,7 @@ impl Footplate {
             // What stands in the line is the draft of the row it is typed
             // in, which beside Build is not the open row.
             let typed_in = self.model.as_ref().and_then(Self::line_row).unwrap_or(from);
-            self.keep_typed(&typed_in, cx);
+            self.keep_typed(&typed_in, None, cx);
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -2630,7 +2630,7 @@ impl Footplate {
                 // stays as it is. The same row's card is another ask's where
                 // its own was dealt with while the yard was away.
                 let same = open == self.model.as_ref().and_then(Self::line_row);
-                self.turned(open, None, cx);
+                self.turned(open, before_ask.clone(), None, cx);
                 if same {
                     self.ask_turned(before_ask, None, cx);
                 }
@@ -2973,7 +2973,7 @@ impl Footplate {
             });
         }
         self.card_turns(before_card, cx);
-        self.turned(before_row, window.as_deref_mut(), cx);
+        self.turned(before_row, before_ask.clone(), window.as_deref_mut(), cx);
         if before_sel == after_sel {
             self.ask_turned(before_ask, window.as_deref_mut(), cx);
         }
@@ -3847,15 +3847,16 @@ impl Footplate {
         run_address_of(&self.run_set(), &self.view_base().unwrap_or_default())
     }
 
-    /// What `from` was open. When another is now, what is typed stays
-    /// with the conversation or the ask it was typed in, and the line has
-    /// what was typed in the one that is open, if one is. Where none was
-    /// open (decisions with nothing to decide), nothing is left to keep,
-    /// and the line has what was kept for the one that is open now before
-    /// whatever it holds.
+    /// What `from` was open, a decision's on its ask `at`. When another is
+    /// now, what is typed stays with the conversation or the ask it was typed
+    /// in, and the line has what was typed in the one that is open, if one is.
+    /// Where none was open (decisions with nothing to decide), nothing is left
+    /// to keep, and the line has what was kept for the one that is open now
+    /// before whatever it holds.
     pub(crate) fn turned(
         &mut self,
         from: Option<Selected>,
+        at: Option<(String, u64)>,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -3881,7 +3882,7 @@ impl Footplate {
             .update(cx, |selection, cx| selection.clear(cx));
         self.declining = None;
         self.keep_inline_words(cx);
-        self.keep_typed(&from, cx);
+        self.keep_typed(&from, at, cx);
         let text = self.typed_for(to.as_ref());
         self.set_line_in_window(text, window, cx);
     }
@@ -3918,13 +3919,22 @@ impl Footplate {
     }
 
     /// What is typed in the line stays with `from`, the row it was typed
-    /// in: the conversation's draft, or the ask's words.
-    pub(crate) fn keep_typed(&mut self, from: &Selected, cx: &mut Context<Self>) {
+    /// in: the conversation's draft, or the ask's words. `at` is the ask that
+    /// was open, where the model has changed since: a bead whose question was
+    /// dealt with elsewhere has it open no more, and its card keeps the words.
+    pub(crate) fn keep_typed(
+        &mut self,
+        from: &Selected,
+        at: Option<(String, u64)>,
+        cx: &mut Context<Self>,
+    ) {
         let typed = self.line.read(cx).value().to_string();
         match from {
             Selected::Conversation(name) => self.drafts.put_text(name, typed),
             Selected::Decision(bead) => {
-                if let Some(ask) = self.model.as_ref().and_then(|m| m.current_for(bead)) {
+                let open = at.filter(|(of, _)| of == bead).map(|(_, ask)| ask);
+                let current = || self.model.as_ref()?.current_for(bead);
+                if let Some(ask) = open.or_else(current) {
                     self.ask_words.insert((bead.clone(), ask), typed);
                 }
             }

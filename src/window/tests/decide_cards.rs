@@ -1135,6 +1135,88 @@ fn a_held_arrow_walks_the_cards(cx: &mut TestAppContext) {
     assert_eq!(current_ask_of(&view, cx), 3);
 }
 
+/// Two beads with one question each, asks 3 and 9, and the bead of ask 9 as
+/// the yard reads it: `dealt`, it was answered on the phone.
+fn one_question_each(yard: &Yard, dealt: bool) {
+    a_yard_of_jo(yard);
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    let mut asked = json!({"bead": "bead-b", "bead_title": "Name the train", "topic": "",
+        "ask": 9, "question": "Move the links now?", "asker": "yardmaster",
+        "since": "2026-10-10T12:00:00Z"});
+    let open = queue["result"]["open"].as_array_mut().unwrap();
+    open.truncate(1);
+    let answered = json!({"state": "answered", "option": 2, "option_label": "After Friday"});
+    match dealt {
+        true => {
+            for (name, value) in answered.as_object().unwrap() {
+                asked[name] = value.clone();
+            }
+            queue["result"]["decided"] = json!([asked]);
+        }
+        false => open.push(asked),
+    }
+    yard.answer("UserAsks", &queue.to_string());
+    yard.answer("Bead", &bead_three());
+    let ask = default_ask(9, if dealt { answered } else { json!({}) });
+    let bead = json!({"result": {"id": "bead-b", "title": "Name the train", "body": "",
+        "stage": "decide", "labels": [], "notes": [], "asks": [ask]}});
+    yard.answer_for("Bead", "bead", "bead-b", &bead.to_string());
+    yard.answer("AnswerAsk", "{}");
+}
+
+/// The window on the one question of bead-b, the keys in the window.
+fn on_the_only_question<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    one_question_each(yard, false);
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the rows", |cx| drawn(cx, "decide row bead-b 9"));
+    click_on(cx, "decide row bead-b 9");
+    wait(cx, "the card", |cx| {
+        has_bead(&view, cx, "bead-a") && has_bead(&view, cx, "bead-b")
+    });
+    assert_eq!(current_ask_of(&view, cx), 9);
+    (view, cx)
+}
+
+/// The one question of a bead is answered on the phone while an answer is
+/// being typed on it here, or while the yard is away: another bead's opens in
+/// its place with an empty line, and the words stay with their own, whose card
+/// has them again for another pick.
+#[gpui::test]
+fn words_typed_on_a_question_answered_elsewhere_stay_with_it(cx: &mut TestAppContext) {
+    for away in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = on_the_only_question(&yard, cx);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("not before");
+        one_question_each(&yard, true);
+        match away {
+            false => yard.emit(&noted_on_the_links(21)),
+            true => {
+                let state = session::load(&yard.client(), "jo").unwrap();
+                view.update(cx, |v, cx| {
+                    v.down = Some("away".into());
+                    v.told(Update::Up(Box::new(state)), cx);
+                });
+            }
+        }
+        wait(cx, "the next card", |cx| {
+            open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
+        });
+        assert_eq!(typed(&view, cx), "");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-b".to_string(), 9)], "not before")
+        });
+        open_decided(&view, cx, "bead-b", 9);
+        wait(cx, "its card's line", |cx| drawn(cx, "words bead-b 9"));
+        assert_eq!(typed(&view, cx), "not before");
+    }
+}
+
 /// Put Aside went out as the yard went away, and the yard took it: found
 /// again, the words that were typed are with the question that was put aside,
 /// and not on the one in its place.
