@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use super::commands::{self, Id};
 use super::keys::{MAC, name, spell};
 use super::metrics::{CONTROL_H, HEAD_INSET, ROW_ONE};
-use super::ui::{Tip, button_bezel, button_filled, button_plain, in_row, tipped};
+use super::ui::{Tip, button_bezel, button_filled, button_plain, in_row, tip_of, tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
 use crate::model::{self, CardKind, DecidedDetail, DecisionAsk, NoticeAct, Show};
@@ -805,11 +805,14 @@ pub(crate) fn card_act(
 /// The act that approves a run, filled, with its key beside its words
 /// whatever the window says of keys elsewhere: Return alone approves
 /// nothing, so the card says what does. Where the system's unlock stands in
-/// front, the words say that it comes first.
+/// front, the words say that it comes first. `keyed` is whether the key
+/// approves now: a conversation's card has it only with the keys in it, and
+/// names none that would do nothing.
 pub(crate) fn approve_act(
     id: String,
     yard: &str,
     unlock: bool,
+    keyed: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let label = match unlock {
@@ -834,13 +837,21 @@ pub(crate) fn approve_act(
                 .text_size(rems(TYPE_LABEL))
                 .child(label),
         );
-    tipped(button, &id, commands::tip(Id::CardApprove)).child(
-        div()
-            .flex_none()
-            .text_size(rems(TYPE_BODY))
-            .opacity(0.8)
-            .child(spell(APPROVE_KEY, MAC)),
-    )
+    let tip = match keyed {
+        true => commands::tip(Id::CardApprove),
+        false => tip_of(commands::command(Id::CardApprove).title, None),
+    };
+    let key = format!("{id} key");
+    tipped(button, &id, tip).when(keyed, |el| {
+        el.child(
+            div()
+                .debug_selector(move || key)
+                .flex_none()
+                .text_size(rems(TYPE_BODY))
+                .opacity(0.8)
+                .child(spell(APPROVE_KEY, MAC)),
+        )
+    })
 }
 
 /// An act on a card's words, which shows more of them, less, or goes to the

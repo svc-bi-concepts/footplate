@@ -849,3 +849,37 @@ fn a_move_says_which_bead_it_moved(cx: &mut TestAppContext) {
         open_row(&view, cx) == Some(Selected::Bead("bead-p".into()))
     });
 }
+
+/// A weighty card's button waits for the number it asks for: a press before
+/// it is no fault, the key says what is missing, and the button lights with
+/// the number.
+#[gpui::test]
+fn a_weighty_card_s_button_waits_for_its_number(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    unlock_as(&view, cx, false, false);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    wait(cx, "the card", |cx| drawn(cx, "approve bead-s 7"));
+    cx.simulate_keystrokes("i");
+    for typed in ["", "8"] {
+        cx.simulate_input(typed);
+        click_on(cx, "approve bead-s 7");
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "", "{typed}");
+        assert!(yard.asked("ApproveAsk").is_empty(), "{typed}");
+    }
+    cx.simulate_keystrokes("secondary-enter");
+    cx.run_until_parked();
+    assert_eq!(
+        notice(&view, cx),
+        "ask 7's number was not typed back, so nothing was done"
+    );
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("7");
+    click_on(cx, "approve bead-s 7");
+    wait(cx, "the approval", |_| {
+        yard.asked("ApproveAsk") == [weighed_approval(&yard)]
+    });
+}

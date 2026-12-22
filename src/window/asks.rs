@@ -244,6 +244,8 @@ impl Footplate {
     }
 
     pub(crate) fn sync_inline_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The cards are drawn with no window at hand.
+        self.inline_keys = self.inline_focused_at(window, cx);
         // The conversation that shows, or the bead whose page does.
         let place = self
             .model
@@ -293,6 +295,7 @@ impl Footplate {
                                 secondary: false,
                                 shift: false,
                             } if pick => this.answer_inline(bead.clone(), ask, cx),
+                            InputEvent::Change => cx.notify(),
                             _ => {}
                         }
                     })
@@ -5069,6 +5072,11 @@ impl Footplate {
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
+        // A weighty card with no unlock takes its number back first, and its
+        // act waits for the field as another waits for its words. The keys
+        // say what is missing.
+        let numbered =
+            self.card_gate(&bead_id, ask).is_none() || self.typeback_ok(&bead_id, ask_seq, cx);
         // Under it the button that answers, exactly as Enter does,
         // with ask-about-this, Later and Decline beside it, each key on
         // its control's chip. An asker with no conversation has the
@@ -5084,7 +5092,7 @@ impl Footplate {
                     Approval::Unlock => give_unlock_label(&secret, self.secret_typed.len()),
                     _ => give_label(&secret, self.secret_typed.len()),
                 },
-                !self.secret.read(cx).value().is_empty(),
+                numbered && !self.secret.read(cx).value().is_empty(),
             )),
             _ => None,
         };
@@ -5099,7 +5107,7 @@ impl Footplate {
             false if ask.several && (!ask.ticked.is_empty() || line_empty) => Some((
                 format!("{prefix}send {bead_id} {ask_seq}"),
                 several_label(&ask.ticked),
-                !ask.ticked.is_empty(),
+                numbered && !ask.ticked.is_empty(),
             )),
             false => ask
                 .options
@@ -5109,10 +5117,11 @@ impl Footplate {
                     (
                         format!("{prefix}send {bead_id} {ask_seq}"),
                         answer_label(o.number, &o.label),
-                        true,
+                        numbered,
                     )
                 })
                 .or_else(|| {
+                    // Words alone write nothing, and take no number.
                     words_send(ask, foreign).then(|| {
                         let words_answer = ask.options.is_empty();
                         (
@@ -5134,7 +5143,7 @@ impl Footplate {
                 (
                     format!("approve {bead_id} {ask_seq}"),
                     String::new(),
-                    self.approving.is_none(),
+                    numbered && self.approving.is_none(),
                 )
             } else {
                 answer.unwrap_or_else(|| {
@@ -5157,7 +5166,12 @@ impl Footplate {
                 })
             });
             let act = match run {
-                true => approve_act(id, &self.yard, approval == Approval::Unlock, click),
+                true => {
+                    let keyed = (self.inline_keys.as_ref())
+                        .is_some_and(|(bead, ask)| *bead == bead_id && *ask == ask_seq);
+                    let unlock = approval == Approval::Unlock;
+                    approve_act(id, &self.yard, unlock, keyed, click)
+                }
                 false => card_act(id, label, true, commands::tip(Id::CardAnswer), click),
             };
             let hint = |key: &'static str, word: &'static str| {
@@ -5245,12 +5259,13 @@ impl Footplate {
                 Some(cx.listener(|this, _, _, cx| this.show_command(cx))),
             ))
         } else if run {
-            let click = (sends && self.approving.is_none() && !held && !waiting)
+            let click = (sends && numbered && self.approving.is_none() && !held && !waiting)
                 .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
             Some(approve_act(
                 format!("{prefix}approve {at}"),
                 &self.yard,
                 approval == Approval::Unlock,
+                true,
                 click,
             ))
         } else {
@@ -6452,6 +6467,9 @@ impl Footplate {
             );
             let sends = !matches!(approval, Approval::Nowhere);
             let giving = model.giving(bead, ask);
+            // As on an open card, the act waits for the number.
+            let numbered =
+                !matches!(approval, Approval::TypeBack) || self.typeback_ok(bead, ask, cx);
             // An ask with no options shows none: the answer's words are in
             // the state line, and nothing is wanted. Nor does one taken
             // back: there is nothing to pick.
@@ -6660,7 +6678,7 @@ impl Footplate {
                         Approval::Unlock => give_unlock_label(secret, self.secret_typed.len()),
                         _ => give_label(secret, self.secret_typed.len()),
                     },
-                    !self.secret.read(cx).value().is_empty(),
+                    numbered && !self.secret.read(cx).value().is_empty(),
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() => None,
@@ -6671,7 +6689,7 @@ impl Footplate {
                     (
                         format!("send {bead} {ask}"),
                         change(several_label(&detail.ticked)),
-                        true,
+                        numbered || !gated,
                     )
                 }),
                 (None, _) => detail
@@ -6682,7 +6700,7 @@ impl Footplate {
                         (
                             format!("send {bead} {ask}"),
                             change(answer_label(o.number, &o.label)),
-                            true,
+                            numbered || !gated,
                         )
                     })
                     .or_else(|| {
@@ -6721,12 +6739,13 @@ impl Footplate {
                     ))
                 }
                 false if detail.run.is_some() => (approving && sends).then(|| {
-                    let click = (self.approving.is_none() && !held && !waiting)
+                    let click = (numbered && self.approving.is_none() && !held && !waiting)
                         .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
                     approve_act(
                         format!("approve {bead} {ask}"),
                         &self.yard,
                         approval == Approval::Unlock,
+                        true,
                         click,
                     )
                 }),

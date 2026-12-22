@@ -245,6 +245,39 @@ fn a_run_on_the_page_needs_its_number_and_its_own_key(cx: &mut TestAppContext) {
     });
 }
 
+/// A run's button names its key only while the key approves: with the keys in
+/// its card, and not from beside it. A weighty one waits for its number: a
+/// press before it does nothing and says no fault, and with the number the
+/// press approves.
+#[gpui::test]
+fn a_run_s_button_says_when_it_and_its_key_approve(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut run = queued_run("", false);
+    run["weight"] = weighed("outside", WEIGHTY_RUN_LINE);
+    yard.answer("UserAsks", &queue(&[run]));
+    yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_page(&view, "bead-s", cx);
+    assert!(!drawn(cx, "approve bead-s 7 key"));
+    cx.simulate_keystrokes("f6");
+    assert!(drawn(cx, "approve bead-s 7 key"));
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "approve bead-s 7 key"));
+
+    click_on(cx, "approve bead-s 7");
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), "");
+    assert!(yard.asked("ApproveAsk").is_empty());
+    cx.simulate_keystrokes("f6 t");
+    cx.simulate_input("7");
+    click_on(cx, "approve bead-s 7");
+    wait(cx, "the approval", |_| {
+        yard.asked("ApproveAsk") == [weighed_approval(&yard)]
+    });
+}
+
 /// A secret and a sign-in code are answered in Decide alone, and so is
 /// every ask in the drawer: each has a card that opens it there.
 #[gpui::test]

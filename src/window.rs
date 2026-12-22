@@ -864,6 +864,8 @@ pub struct Footplate {
     /// and the mail draft. Drop them when leaving this conversation.
     inline_cards: HashMap<(String, u64), asks::InlineCard>,
     inline_thread: Option<(u64, Selected)>,
+    /// The conversation's card that has the keys, as the frame began.
+    inline_keys: Option<(String, u64)>,
     /// The run ask whose approval is with the yard and not answered yet:
     /// no second one goes after it.
     approving: Option<(String, u64)>,
@@ -1342,14 +1344,13 @@ impl Footplate {
         // approves nothing still; cmd/ctrl+Enter approves.
         let typeback = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(
-                event,
+            match event {
                 InputEvent::PressEnter {
-                    secondary: true,
-                    ..
-                }
-            ) {
-                this.approve(cx);
+                    secondary: true, ..
+                } => this.approve(cx),
+                // The card's act lights as the number stands whole.
+                InputEvent::Change => cx.notify(),
+                _ => {}
             }
         })
         .detach();
@@ -1772,6 +1773,7 @@ impl Footplate {
             typeback,
             typeback_for: None,
             inline_cards: HashMap::new(),
+            inline_keys: None,
             inline_thread: None,
             approving: None,
             approval_pairing: None,
@@ -49640,7 +49642,11 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         click_on(cx, "secret bead-s 7");
         cx.simulate_input(VALUE);
+        // The button waits for the number, and the key says it is missing.
         click_on(cx, "give bead-s 7");
+        cx.run_until_parked();
+        assert!(!notice(&view, cx).contains("typed back"));
+        cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("GiveSecret").len(), 1);
         assert_eq!(
