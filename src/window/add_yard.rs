@@ -106,7 +106,7 @@ impl Footplate {
     /// yard of this machine starts at this run's socket: the path to change
     /// for another home's yard.
     pub(crate) fn add_yard(&mut self, adding: Adding, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() || self.asking_again(window, cx) {
             return;
         }
         let again = in_dialog(self.adding.as_ref());
@@ -141,6 +141,27 @@ impl Footplate {
         self.yard_said = None;
         window.focus(&field.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Whether a pairing or a sign-in is on its way, which one more is held
+    /// for, as are a yard's other name, its removal and, while a yard is
+    /// paired, another yard. Its dialog stands again where it was closed, so
+    /// that the press says what it waits for, and what comes of it.
+    pub(crate) fn asking_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.pairing && !self.signing_in {
+            return false;
+        }
+        if !in_dialog(self.adding.as_ref())
+            && let Some(asked) = self.yard_asking.clone()
+        {
+            let field = match asked {
+                Adding::Again(_) => self.code.clone(),
+                Adding::SignInAgain(_) => self.email.clone(),
+                _ => self.yard_name.clone(),
+            };
+            self.ask_yard(asked, &field, window, cx);
+        }
+        true
     }
 
     /// What was asked for a yard is asked for no longer, and what was typed

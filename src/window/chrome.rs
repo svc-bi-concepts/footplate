@@ -6919,7 +6919,11 @@ impl Footplate {
     /// followed as soon as it answers, under the first run.
     pub(crate) fn set_up_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let begins = self.sets_up_here();
-        if self.pairing || self.first_run.is_some() || !(begins || self.continues_setup(cx)) {
+        if self.first_run.is_some() || !(begins || self.continues_setup(cx)) {
+            return;
+        }
+        if self.pairing {
+            self.asking_again(window, cx);
             return;
         }
         self.adding = None;
@@ -7346,7 +7350,7 @@ impl Footplate {
     /// and its new name is typed in its card, where the menu stood,
     /// with the old one standing.
     pub(crate) fn rename_start(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() || self.asking_again(window, cx) {
             return;
         }
         self.shut_menu();

@@ -1118,6 +1118,9 @@ pub struct Footplate {
     adding: Option<Adding>,
     pairing: bool,
     signing_in: bool,
+    /// What the pairing or the sign-in that is on its way was asked for as,
+    /// so that its dialog can stand again once it was closed.
+    yard_asking: Option<Adding>,
     yard_said: Option<String>,
     /// The web view's base address as it is typed: what opens a note's
     /// pages in the browser, and what a typed one that is none says.
@@ -1882,6 +1885,7 @@ impl Footplate {
             adding: None,
             pairing: false,
             signing_in: false,
+            yard_asking: None,
             yard_said: None,
             view,
             view_said: None,

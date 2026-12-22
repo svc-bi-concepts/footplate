@@ -386,3 +386,118 @@ fn the_away_screen_says_what_a_pairing_came_to(cx: &mut TestAppContext) {
     assert!(said.bottom() <= acts.top(), "{said:?} {acts:?}");
     assert!(view.read_with(cx, |v, _| v.late.is_none()));
 }
+
+/// A pairing that is on its way holds one more, another yard's name, its
+/// going and another yard. Its dialog was closed: each press that waits for
+/// it brings that back, with what was typed.
+#[gpui::test]
+fn what_waits_for_a_pairing_brings_its_dialog_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_near, view, cx) = at_a_yard(dir.path(), cx);
+    cx.simulate_keystrokes("secondary-n");
+    click_on(cx, "add far");
+    type_in(&view, cx, "far", "https://far.example", "K7QM-2XPD");
+    view.update(cx, |v, cx| {
+        v.pairing = true;
+        v.yard_asking = v.adding.clone();
+        cx.notify();
+    });
+    click_on(cx, "yard cancel");
+    assert!(!drawn(cx, "yard form"));
+
+    let back = |door: &str, cx: &mut VisualTestContext| {
+        assert_eq!(asked(&view, cx), Some(Adding::Far), "{door}");
+        assert!(drawn(cx, "yard form") && drawn(cx, "yard pair"), "{door}");
+        assert_eq!(value(&view, cx, |v| v.yard_name.clone()), "far", "{door}");
+        let address = value(&view, cx, |v| v.address.clone());
+        assert_eq!(address, "https://far.example", "{door}");
+        // Esc shuts it as Cancel does, over whatever asked.
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "yard form"), "{door}");
+        assert!(view.read_with(cx, |v, _| v.pairing), "{door}");
+    };
+    cx.simulate_keystrokes("secondary-n");
+    back("the key", cx);
+    click_on(cx, "yard chip");
+    click_on(cx, "switch add");
+    back("the switcher's foot", cx);
+    cx.simulate_keystrokes("secondary-1");
+    back("another yard", cx);
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    click_on(cx, "yard add");
+    back("the settings", cx);
+    for act in ["rename", "remove"] {
+        click_on(cx, "yard menu this machine");
+        click_on(cx, &format!("yard {act} this machine"));
+        back(act, cx);
+        assert!(!drawn(cx, "yard rename for"));
+        assert!(!drawn(cx, "yard removal this machine"));
+    }
+    assert!(settings_open(&view, cx));
+}
+
+/// What a pairing comes to is said in the dialog that was brought back, and
+/// then one more can be asked for, with nothing of it typed.
+#[gpui::test]
+fn a_pairing_s_answer_is_said_in_the_dialog_brought_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_near, view, cx) = at_a_yard(dir.path(), cx);
+    cx.simulate_keystrokes("secondary-n");
+    click_on(cx, "add far");
+    // It lets each connection go with no answer.
+    type_in(&view, cx, "far", &view_down(), "K7QM-2XPD");
+    // In one go: a test's executor runs what was sent to its end before
+    // anything else is pressed.
+    view.update_in(cx, |v, window, cx| {
+        v.pair(cx);
+        assert!(v.pairing, "{:?}", v.yard_said);
+        v.leave_adding(window, cx);
+        v.open_add_yard(window, cx);
+        assert_eq!(v.adding, Some(Adding::Far));
+    });
+    wait(cx, "what the pairing came to", |cx| {
+        view.read_with(cx, |v, _| !v.pairing)
+    });
+    assert!(drawn(cx, "yard form") && drawn(cx, "yard said"));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("secondary-n");
+    assert!(drawn(cx, "yard form") && !drawn(cx, "yard said"));
+    assert_eq!(value(&view, cx, |v| v.yard_name.clone()), "");
+}
+
+/// A sign-in's dialog comes back the same way, and goes on in its place to
+/// the pairing that is next.
+#[cfg(unix)]
+#[gpui::test]
+fn a_sign_in_s_dialog_comes_back_and_goes_on_to_pairing(cx: &mut TestAppContext) {
+    use crate::fake::{KRATOS_EMAIL, KRATOS_PASSWORD, Router};
+
+    let dir = tempfile::tempdir().unwrap();
+    let far = Yard::start_tcp();
+    a_far_yard_of_jo(&far);
+    let edge = Router::start(&far, "kratos-dev-other");
+    let (view, cx) = no_yard(dir.path(), cx);
+    add_way(cx, "hosted");
+    type_sign_in(
+        &view,
+        cx,
+        "south",
+        edge.address(),
+        "airy",
+        KRATOS_EMAIL,
+        KRATOS_PASSWORD,
+    );
+    view.update_in(cx, |v, window, cx| {
+        v.sign_in(window, cx);
+        assert!(v.signing_in, "{:?}", v.yard_said);
+        v.leave_adding(window, cx);
+        v.pair_again(None, window, cx);
+        assert_eq!(v.adding, Some(Adding::Hosted));
+    });
+    wait(cx, "the sign-in", |cx| {
+        view.read_with(cx, |v, _| !v.signing_in)
+    });
+    assert_eq!(asked(&view, cx), Some(Adding::Again("south".to_string())));
+    assert!(drawn(cx, "yard code") && drawn(cx, "yard said"));
+}

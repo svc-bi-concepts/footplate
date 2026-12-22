@@ -169,7 +169,12 @@ impl Footplate {
         self.switching = None;
         self.shut_menu();
         cx.notify();
-        if self.pairing || self.env.yard.is_some() || self.settings.yard(name).is_none() {
+        if self.env.yard.is_some() || self.settings.yard(name).is_none() {
+            return;
+        }
+        // The yard a pairing comes to is opened: none is while one is away.
+        if self.pairing {
+            self.asking_again(window, cx);
             return;
         }
         window.focus(&self.line.focus_handle(cx), cx);
@@ -728,7 +733,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in {
+        if self.asking_again(window, cx) {
             return;
         }
         self.code
@@ -745,7 +750,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() {
             return;
         }
         self.pair_again(Some(name.to_string()), window, cx);
@@ -761,7 +766,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
+        if self.env.yard.is_some() || self.asking_again(window, cx) {
             return;
         }
         let account = self
@@ -955,6 +960,7 @@ impl Footplate {
         // would be pinned for nothing.
         let pake = session.is_some() && channel.is_none();
         self.pairing = true;
+        self.yard_asking = Some(adding.clone());
         self.yard_said = None;
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -1067,6 +1073,7 @@ impl Footplate {
                 .await;
             this.update(cx, |this, cx| {
                 this.pairing = false;
+                this.yard_asking = None;
                 cx.notify();
                 match answer {
                     Ok(said) => {
@@ -1240,6 +1247,7 @@ impl Footplate {
             return;
         }
         self.signing_in = true;
+        self.yard_asking = Some(adding.clone());
         self.yard_said = None;
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -1264,6 +1272,7 @@ impl Footplate {
                 .await;
             this.update(cx, |this, cx| {
                 this.signing_in = false;
+                this.yard_asking = None;
                 cx.notify();
                 // The password is sent: it stands in no field any longer,
                 // whatever the sign-in came to.
@@ -3197,7 +3206,11 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard, pair: &str) -> Vec<Menu
     entries.push(entry(
         "remove",
         "Remove\u{2026}",
-        Box::new(move |this, _, cx| this.ask_remove_yard(&removed, cx)),
+        Box::new(move |this, window, cx| {
+            if !this.asking_again(window, cx) {
+                this.ask_remove_yard(&removed, cx);
+            }
+        }),
     ));
     entries
 }
