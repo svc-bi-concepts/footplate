@@ -2039,15 +2039,14 @@ impl Footplate {
     ) -> Option<gpui::Stateful<Div>> {
         let why = self.refused.get(&(bead.to_string(), ask))?;
         let id = format!("pinned refused {bead} {ask}");
+        let words = format!("pinned refused words {bead} {ask}");
         Some(
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id)
                 .max_h(rems(REFUSED_HIGH))
                 .overflow_y_scroll()
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.warn)
-                .child(format!("! {why}")),
+                .child(fault_line(&words, begun(why), palette)),
         )
     }
 

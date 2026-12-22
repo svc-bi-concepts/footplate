@@ -521,6 +521,18 @@ fn a_refusal_is_said_at_the_pinned_row(cx: &mut TestAppContext) {
     let foot = bounds_of(cx, "decide pinned");
     assert!(foot.contains(&said.origin) && foot.contains(&said.bottom_right()));
     assert!(said.bottom() <= bounds_of(cx, "pinned send yd-p1js 31590").top());
+    // As the card itself says it: behind the fault's mark, as a sentence.
+    let key = "pinned refused words yd-p1js 31590";
+    let words = bounds_of(cx, key);
+    assert!(
+        words.left() >= said.left() + px(8.)
+            && words.right() <= said.right() + px(1.)
+            && words.top() >= said.top()
+            && words.bottom() <= said.bottom() + px(1.),
+        "{words:?} in {said:?}"
+    );
+    let (text, _) = measured_text(key);
+    assert_eq!(text, "Not answered: the bead was closed");
     // A long one is given a few lines and scrolls in them.
     let long = "the yard says why, at length. ".repeat(80);
     view.update(cx, |v, cx| {

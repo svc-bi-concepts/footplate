@@ -74,8 +74,8 @@ use super::ui::{
     self, Choice, GROUP_SIDE, MarkShape, Picker, SEARCH_AT, Tip, band, button_bezel, button_plain,
     gear_glyph, group, group_row, input as kit_input, keys_hint, lamp_glyph, measure, pane_head,
     scrolls, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
-    set_input_value, setting_note, setting_row, status_mark, switch, tip_of, tip_words, tipped,
-    tipped_row, track_glyph,
+    set_input_value, setting_note, setting_row, status_mark, switch, text_measured, tip_of,
+    tip_words, tipped, tipped_row, track_glyph,
 };
 use super::views::{Stop, View};
 use super::words::{
@@ -386,6 +386,7 @@ pub(crate) fn under_row(el: impl IntoElement) -> Div {
 /// A fault at the thing it is of: its mark and `words`, whole, in the error
 /// red. `selector` is the words'.
 pub(crate) fn fault_line(selector: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
+    let said = text_measured(selector, words);
     let selector = selector.to_string();
     div()
         .w_full()
@@ -407,7 +408,7 @@ pub(crate) fn fault_line(selector: &str, words: impl Into<SharedString>, palette
                 .debug_selector(move || selector)
                 .flex_1()
                 .min_w_0()
-                .child(words.into()),
+                .child(said),
         )
 }
 
