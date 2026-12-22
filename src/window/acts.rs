@@ -675,7 +675,7 @@ impl Footplate {
                 .is_some_and(|d| !d.taken_line.is_empty() && !d.changing)
         };
         self.giving().is_some()
-            || self.declining.as_ref() == Some(&(bead.clone(), ask))
+            || self.declines(&bead, ask)
             || model
                 .answer_action(&bead, ask, &self.line.read(cx).value())
                 .is_some()
@@ -714,7 +714,7 @@ impl Footplate {
         if (self.model.as_ref()).is_some_and(|m| m.taken_back(&bead, ask)) {
             return false;
         }
-        self.declining.is_some()
+        self.declines(&bead, ask)
             || match self.card_approval(&bead, ask) {
                 Approval::TypeBack => true,
                 Approval::Nowhere => false,

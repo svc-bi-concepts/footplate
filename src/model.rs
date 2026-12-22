@@ -3096,6 +3096,12 @@ pub struct Model {
     /// card order, where the person ticked or unticked one: an ask with
     /// none here stands at its default ([`Model::ticks`]).
     ticked: HashMap<(String, u64), Vec<u64>>,
+    /// The asks the person began to decline, by bead and ask, until that is
+    /// left or the queue says that the ask was dealt with. It is the one mark
+    /// of it, kept with the yard and by no view: opening another card or
+    /// another yard, or losing this one, leaves no decline, and no unlock
+    /// passed late runs what is being declined, or was.
+    declines: HashSet<(String, u64)>,
     /// The asks whose card stands expanded, by bead and ask.
     expanded: HashSet<(String, u64)>,
     /// The cards taken by default whose Change stands open, by bead and
@@ -3626,6 +3632,8 @@ impl Model {
             .filter(|key| self.pick_stands(before, key))
             .cloned()
             .collect();
+        self.declines = before.declines.clone();
+        self.drop_dealt_declines();
         // A long list of moves shows its pick, and makes it, only while it
         // stands unfolded.
         self.moves_expanded = (before.moves_expanded.iter())
@@ -7812,6 +7820,7 @@ impl Model {
         } else {
             self.chosen.insert((bead.to_string(), ask), option);
         }
+        self.leave_decline_to_pick(bead, ask);
     }
 
     /// Whether the person picked on the ask themselves, or ticked: what its
@@ -7885,6 +7894,56 @@ impl Model {
             (at - 1 + by).rem_euclid(last as isize) + 1
         };
         self.chosen.insert(key, next as u64);
+        self.leave_decline_to_pick(bead, ask);
+    }
+
+    /// The person begins to decline the ask, or sends its decline.
+    pub fn begin_decline(&mut self, bead: &str, ask: u64) {
+        self.declines.insert((bead.to_string(), ask));
+    }
+
+    /// The decline of the ask is left: it is answered or approved again.
+    pub fn leave_decline(&mut self, bead: &str, ask: u64) {
+        self.declines.remove(&(bead.to_string(), ask));
+    }
+
+    /// A pick leaves a decline that waits for its words, and none that is with
+    /// the yard: refused, its words come back as a decline's. A run has none to
+    /// make: nothing but leaving the decline is a way back to what approves
+    /// it.
+    fn leave_decline_to_pick(&mut self, bead: &str, ask: u64) {
+        if self.run(bead, ask).is_none() && self.sending(bead, ask) != Some(Sending::Out) {
+            self.leave_decline(bead, ask);
+        }
+    }
+
+    /// Whether the ask is being declined: what an unlock passed late goes by.
+    /// It says so of a decline that is out, too, and of a secret's.
+    pub fn decline_begun(&self, bead: &str, ask: u64) -> bool {
+        self.declines.contains(&(bead.to_string(), ask))
+    }
+
+    /// Whether the ask's card waits for the words of its decline: that is what
+    /// it offers then, and nothing else. Not while the decline is out, when
+    /// the card says so; not on a secret, which is declined with no words; and
+    /// not where its card only reads, since the ask was dealt with.
+    pub fn declines(&self, bead: &str, ask: u64) -> bool {
+        self.decline_begun(bead, ask)
+            && self.sending(bead, ask) != Some(Sending::Out)
+            && self.secret(bead, ask).is_none()
+            && self.listed_open(bead, ask)
+    }
+
+    /// The declines of asks that the history says were dealt with are over. One
+    /// that is gone from the open rows alone may have been put aside, which
+    /// ends no decline.
+    fn drop_dealt_declines(&mut self) {
+        let mut declines = std::mem::take(&mut self.declines);
+        declines.retain(|(bead, ask)| {
+            self.listed_open(bead, *ask)
+                || !(self.decided.iter()).any(|a| a.bead == *bead && a.ask == *ask)
+        });
+        self.declines = declines;
     }
 
     /// Expands the card in place to the bead's body, notes and about-beads,
@@ -12554,6 +12613,7 @@ impl Model {
             self.mail_gen = next_mail_gen();
         }
         self.seeded |= decided_before.is_some();
+        self.drop_dealt_declines();
         let news = self.news.len();
         if let Some(open_before) = open_before.as_deref() {
             match decided_before.as_deref() {
@@ -32879,6 +32939,65 @@ mod tests {
         aside.asks[0].state = "answered".into();
         m.bead_loaded(aside);
         assert_eq!(m.answer_action("yardr-n8ta", 3, ""), None);
+    }
+
+    /// A decline that was begun is one until it is left, a pick is made, or the
+    /// ask is dealt with: through other reads of the queue, a yard lost and
+    /// found, and being put aside. While it is with the yard, and where the ask
+    /// is no longer the person's to answer, its card offers none, and an
+    /// unlock that is passed late is told of it all the same.
+    #[test]
+    fn a_decline_begun_stands_until_it_is_left_or_the_ask_is_dealt_with() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let stands = |m: &Model| (m.decline_begun(bead, ask), m.declines(bead, ask));
+        let mut m = evening_with_links();
+        assert_eq!(stands(&m), (false, false));
+        m.begin_decline(bead, ask);
+        assert_eq!(stands(&m), (true, true));
+        assert!(!m.declines(bead, 9) && !m.decline_begun(bead, 9));
+        // Another card opened, and the queue read again.
+        m.select(Selected::Decision("yd-hook".into()));
+        m.open_asks(evening());
+        assert_eq!(stands(&m), (true, true));
+        // With the yard, its card says so and asks for nothing.
+        // A digit pressed meanwhile leaves nothing: it may come back.
+        m.write_out(bead, ask, Write::Decline);
+        m.choose(bead, ask, 2);
+        assert_eq!(stands(&m), (true, false));
+        m.write_ended(bead, ask);
+        assert_eq!(stands(&m), (true, true));
+        // A yard lost and found, with the ask open still.
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        assert_eq!(stands(&found), (true, true));
+        // Gone from the open rows, it may have been put aside: it was.
+        found.open_asks(evening()[1..].to_vec());
+        assert_eq!(stands(&found), (true, false));
+        let row = |state: &str| decided_ask(bead, ask, "Move the links?", state, "", "", "");
+        found.decided_asks(vec![row("put aside")]);
+        assert_eq!(stands(&found), (true, true));
+        // Once the history says that it was answered the decline is over.
+        found.decided_asks(vec![row("answered")]);
+        assert_eq!(stands(&found), (false, false));
+        // So it is where it was answered while the yard was away.
+        state.asks.open.remove(0);
+        state.asks.decided = Some(vec![row("answered")]);
+        let (away, _) = m.resumed(state, Mode::Decisions);
+        assert_eq!(stands(&away), (false, false));
+        // A pick leaves it, and so does leaving it.
+        let mut picked = m.clone();
+        picked.choose(bead, ask, 9);
+        assert_eq!(stands(&picked), (true, true), "no option 9");
+        picked.choose(bead, ask, 2);
+        assert_eq!(stands(&picked), (false, false));
+        // Once the yard has it the card asks for nothing, and an unlock that
+        // stands still is told so until the queue says it.
+        let mut taken = m.clone();
+        taken.declined(bead, ask, "not mine to take");
+        assert_eq!(stands(&taken), (true, false));
+        m.leave_decline(bead, ask);
+        assert_eq!(stands(&m), (false, false));
     }
 
     /// An ask answered elsewhere while the yard was away keeps nothing that

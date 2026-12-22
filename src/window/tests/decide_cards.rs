@@ -382,7 +382,7 @@ fn a_decline_that_waits_for_its_words_is_what_the_card_offers(cx: &mut TestAppCo
     let yard = Yard::start();
     let (view, cx) = on_a_card(&yard, cx);
     click_on(cx, "decline bead-a 3");
-    assert!(view.read_with(cx, |v, _| v.declining.is_some()));
+    assert!(view.read_with(cx, |v, _| v.declining().is_some()));
     assert!(drawn(cx, "send decline bead-a 3") && drawn(cx, "keep bead-a 3"));
     assert!(!drawn(cx, "send bead-a 3") && !drawn(cx, "decline bead-a 3"));
     // With no words yet the act does nothing.
@@ -390,7 +390,7 @@ fn a_decline_that_waits_for_its_words_is_what_the_card_offers(cx: &mut TestAppCo
     assert!(yard.asked("DeclineAsk").is_empty());
 
     click_on(cx, "keep bead-a 3");
-    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    assert!(view.read_with(cx, |v, _| v.declining().is_none()));
     assert!(drawn(cx, "send bead-a 3") && drawn(cx, "decline bead-a 3"));
 
     click_on(cx, "decline bead-a 3");
@@ -1271,7 +1271,7 @@ fn no_letter_of_a_sentence_acts_on_a_command_that_opened_under_it(cx: &mut TestA
     cx.simulate_keystrokes("d");
     cx.run_until_parked();
     assert!(yard.asked("DeferAsk").is_empty());
-    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    assert!(view.read_with(cx, |v, _| v.declining().is_none()));
     later(&clock, 600);
     cx.simulate_keystrokes("x");
     wait(cx, "put aside", |_| !yard.asked("DeferAsk").is_empty());
@@ -1943,7 +1943,7 @@ fn an_unlock_passed_late_runs_nothing_that_is_being_declined(cx: &mut TestAppCon
     assert!(yard.asked("ApproveAsk").is_empty());
     view.read_with(cx, |v, _| {
         assert!(v.approving.is_none());
-        assert_eq!(v.declining, Some(at.clone()));
+        assert_eq!(v.declining(), Some(at.clone()));
     });
     assert_eq!(typed(&view, cx), "not this week");
     // Left, the unlock approves as it always did.
@@ -2099,18 +2099,35 @@ fn a_decline_that_comes_back_takes_no_other_card_s_away(cx: &mut TestAppContext)
     view.update_in(cx, |v, _, cx| {
         v.send_decline("bead-a".into(), 3, "not mine to take".into(), cx);
         v.select_ask("bead-a".into(), 4, cx);
-        v.declining = Some(("bead-a".into(), 4));
+        v.model.as_mut().unwrap().begin_decline("bead-a", 4);
     });
     wait(cx, "why it did not go", |cx| {
         notice(&view, cx).starts_with("not declined")
     });
     view.read_with(cx, |v, _| {
-        assert_eq!(v.declining, Some(("bead-a".to_string(), 4)));
+        assert_eq!(v.declining(), Some(("bead-a".to_string(), 4)));
     });
     assert_eq!(typed(&view, cx), "");
     view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
     cx.run_until_parked();
     assert_eq!(typed(&view, cx), "not mine to take");
+    // It is a decline there still: Return sends it as one again, and no
+    // answer with its words.
+    assert!(placeholder(&view, cx).starts_with("Why decline?"));
+    yard.answer("DeclineAsk", "{}");
+    view.update_in(cx, |v, window, cx| {
+        window.focus(&v.line.focus_handle(cx), cx)
+    });
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline again", |_| {
+        yard.asked("DeclineAsk").len() == 2
+    });
+    let again = &yard.asked("DeclineAsk")[1];
+    assert_eq!(
+        (&again["ask"], &again["words"]),
+        (&json!(3), &json!("not mine to take"))
+    );
+    assert!(yard.asked("AnswerAsk").is_empty());
 }
 
 /// The answer to the decline of a card that was put aside is lost, and the
@@ -2141,7 +2158,7 @@ fn a_decline_the_yard_took_after_all_is_asked_no_more(cx: &mut TestAppContext) {
     });
     assert_eq!(yard.asked("DeclineAsk").len(), 1);
     assert_eq!(typed(&view, cx), "");
-    view.read_with(cx, |v, _| assert_eq!(v.declining, None));
+    view.read_with(cx, |v, _| assert_eq!(v.declining(), None));
     assert!(!drawn(cx, "words bead-s 7") && !drawn(cx, "send decline bead-s 7"));
 }
 

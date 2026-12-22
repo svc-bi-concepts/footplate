@@ -1359,11 +1359,6 @@ impl Footplate {
     /// ask it was typed for.
     pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
         self.providers_menu = None;
-        // At the list's end an arrow opens the card that is open: a decline
-        // of it that waits for its words is not left by that.
-        if !(card.ask).is_some_and(|ask| self.declines(&card.bead, ask)) {
-            self.declining = None;
-        }
         self.decide_note = None;
         // An answer still waited for does not take the person from here.
         self.answer_wanted = None;

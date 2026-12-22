@@ -1588,7 +1588,6 @@ impl Footplate {
         self.line_served_marks.clear();
         self.line_served_sending = None;
         self.line_filed = None;
-        self.declining = None;
         self.back_position = None;
         // The row kept in place for older mail, and the view that moves back
         // to it, were of the conversation of the yard just left.
@@ -2458,7 +2457,7 @@ impl Footplate {
                         }
                         Ok("decide-aside-decline") => {
                             self.decide_section = super::decide::DecideSection::Aside;
-                            self.declining = Some(("bead-p".to_string(), 22));
+                            model.begin_decline("bead-p", 22);
                         }
                         // The Yard view's Agents & you, of the operator and
                         // a member, with its Shell cards row off, its confirm
@@ -3925,7 +3924,6 @@ impl Footplate {
         // What was selected is of the conversation that is no longer shown.
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
-        self.declining = None;
         self.keep_inline_words(cx);
         self.keep_typed(&from, at, cx);
         let text = self.typed_for(to.as_ref());
@@ -3948,7 +3946,6 @@ impl Footplate {
         if before == now {
             return;
         }
-        self.declining = None;
         let typed = self.line.read(cx).value().to_string();
         self.words_left(&before, &typed, cx);
         self.ask_words.insert(before, typed);
@@ -6284,7 +6281,7 @@ impl Footplate {
             yard: self.agents_shown(),
             pages: self.pages_shown(),
             first_run: self.first_run.is_some(),
-            declining: self.declining.is_some(),
+            declining: self.declining().is_some(),
             in_filter: self.filter.focus_handle(cx).is_focused(window),
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),

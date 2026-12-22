@@ -45,6 +45,45 @@ fn return_sends_the_option_picked_before_the_yard_went_away(cx: &mut TestAppCont
     );
 }
 
+/// The yard goes away while a decline waits for its words, and is found
+/// again: it is a decline still, and Return sends the words as one, never with
+/// the answer the card recommends.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn a_decline_begun_before_the_yard_went_away_is_one_after(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer("Bead", &bead_three());
+        yard.answer("DeclineAsk", "{}");
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    wait(cx, "the card", |cx| {
+        to_decisions(&view, cx);
+        has_bead(&view, cx, "bead-a")
+    });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not mine to take");
+    let yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the bead read again", |cx| {
+        has_bead(&view, cx, "bead-a")
+    });
+    assert!(placeholder(&view, cx).starts_with("Why decline?"));
+    assert_eq!(typed(&view, cx), "not mine to take");
+    view.update_in(cx, |v, window, cx| {
+        window.focus(&v.line.focus_handle(cx), cx)
+    });
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline", |_| !yard.asked("DeclineAsk").is_empty());
+    assert!(yard.asked("AnswerAsk").is_empty());
+}
+
 /// The yard goes away while words are typed on Decide's card: found again,
 /// the line has the keys as soon as the card is read, and the rest of the
 /// words goes on in it. No letter of theirs is one of the card's keys.

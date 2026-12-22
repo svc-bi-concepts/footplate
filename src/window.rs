@@ -847,9 +847,6 @@ pub struct Footplate {
     /// The mail the pointer stands on, by seq, and the piece of it, if
     /// any: its bar of reactions to tap floats over it.
     react_hover: Option<(u64, Piece)>,
-    /// The ask decline was pressed on with an empty line: the next Enter
-    /// sends the typed words as the decline, and esc leaves it.
-    declining: Option<(String, u64)>,
     /// The field of a secret ask's card, which shows marks unless its
     /// toggle is pressed. It is another than the line: what is typed here
     /// is in no draft and with no ask's words, and it is gone when the
@@ -1813,7 +1810,6 @@ impl Footplate {
             installed: crate::plugins::installed(),
             plugins: Default::default(),
             react_hover: None,
-            declining: None,
             secret,
             filter,
             secret_typed: Vec::new(),
@@ -2387,6 +2383,7 @@ mod tests {
     mod crew_talk;
     mod decide_cards;
     mod decide_list;
+    mod declines;
     mod doors;
     mod editors;
     mod first_run;
@@ -14150,7 +14147,7 @@ yardr.dev
         cx.simulate_keystrokes("d");
         cx.run_until_parked();
         assert_eq!(
-            view.read_with(cx, |v, _| v.declining.clone()),
+            view.read_with(cx, |v, _| v.declining()),
             Some(("bead-d".to_string(), 13))
         );
         cx.simulate_keystrokes("escape");
@@ -47559,7 +47556,7 @@ yardr.dev
         cx.run_until_parked();
         let (declining, in_line) = view.update_in(cx, |v, window, cx| {
             (
-                v.declining.is_some(),
+                v.declining().is_some(),
                 v.line.focus_handle(cx).is_focused(window),
             )
         });

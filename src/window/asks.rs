@@ -410,14 +410,6 @@ impl Footplate {
     /// `window` is at hand so callers see it without waiting for a deferred
     /// pass.
     pub(crate) fn shown_in_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
-        // An ask dealt with meanwhile, here or on the phone, is declined no
-        // more: its card offers what a dealt-with one does.
-        if let (Some((bead, ask)), Some(model)) = (&self.declining, &self.model)
-            && (model.decided_detail(bead, *ask, &chrono::Utc))
-                .is_some_and(|detail| detail.state != "put aside")
-        {
-            self.declining = None;
-        }
         let to = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // In the row of a user a name of a linked yard is trusted as,
             // that is the name when it wrote last.
@@ -438,20 +430,11 @@ impl Footplate {
             Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::beside) => {
                 composer_words(Thread::Column, model::YARDMASTER, None, false, false)
             }
-            Some(Selected::Decided(ref bead, ask))
-                if self.declining.as_ref() == Some(&(bead.clone(), ask)) =>
-            {
+            Some(Selected::Decision(_) | Selected::Decided(_, _)) if self.declining().is_some() => {
                 why_decline(MAC)
             }
             Some(Selected::Decision(_)) => {
-                let asking = self
-                    .model
-                    .as_ref()
-                    .and_then(|m| m.current_ask())
-                    .is_some_and(|current| Some(&current) == self.declining.as_ref());
-                if asking {
-                    why_decline(MAC)
-                } else if self.current_options_empty() {
+                if self.current_options_empty() {
                     let sends = keys::name("enter", MAC);
                     format!("Words wanted: {sends} sends the answer")
                 } else if self.current_foreign() || self.current_recommends() {
@@ -562,14 +545,13 @@ impl Footplate {
         // typed for a conversation must not go on as a secret.
         // Nor does a run ask's, but for the words of a decline, or an
         // answered one's before another pick stands.
-        let no_line = ask.as_ref().is_some_and(|open| {
-            let (bead, ask) = open;
+        let no_line = ask.as_ref().is_some_and(|(bead, ask)| {
             let model = self.model.as_ref();
             model.is_some_and(|m| {
                 m.secret(bead, *ask).is_some()
                     || m.taken_back(bead, *ask)
                     || self.words_want_pick(bead, *ask, cx)
-                    || (m.run(bead, *ask).is_some() && self.declining.as_ref() != Some(open))
+                    || (m.run(bead, *ask).is_some() && !m.declines(bead, *ask))
             })
         });
         if no_line && !self.sheet_open() {
@@ -1407,11 +1389,17 @@ impl Footplate {
             .is_some_and(|detail| detail.no_longer_aside)
     }
 
-    /// Whether a decline of the ask waits for its words. The card then offers
-    /// that and the way back out of it, and nothing else of it goes: neither
-    /// its approval by a key or a menu nor what a system unlock lets by.
+    /// Whether a decline of the ask waits for its words ([`Model::declines`]),
+    /// whichever card is open. The card then offers that and the way back out
+    /// of it, and nothing else of it goes: neither its approval by a key or a
+    /// menu nor what a system unlock lets by.
     pub(crate) fn declines(&self, bead: &str, ask: u64) -> bool {
-        (self.declining.as_ref()).is_some_and(|(of, n)| of == bead && *n == ask)
+        (self.model.as_ref()).is_some_and(|m| m.declines(bead, ask))
+    }
+
+    /// The open card's ask, while a decline of it waits for its words.
+    pub(crate) fn declining(&self) -> Option<(String, u64)> {
+        (self.open_ask()).filter(|(bead, ask)| self.declines(bead, *ask))
     }
 
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
@@ -1448,7 +1436,6 @@ impl Footplate {
                 Approval::Unlock => {
                     let reason = unlock::approve_reason(&approval_words(&run, shown), &self.yard);
                     let session = self.session;
-                    self.declining = None;
                     self.approving = Some(at.clone());
                     self.shown(cx);
                     self.notice(String::new(), cx);
@@ -1547,7 +1534,6 @@ impl Footplate {
     ) {
         let at = (bead.clone(), ask);
         if session == self.session {
-            self.declining = None;
             self.approving = Some(at.clone());
             self.shown(cx);
             self.notice(String::new(), cx);
@@ -2404,7 +2390,7 @@ impl Footplate {
             return self.give(window, cx);
         }
         // A decline asked for words: they go now.
-        if self.declining.as_ref() == Some(&(bead.clone(), ask)) {
+        if self.declines(&bead, ask) {
             let words = self.line.read(cx).value().trim().to_string();
             if words.is_empty() {
                 return self.notice("decline needs words: why you will not decide it".into(), cx);
@@ -2800,7 +2786,8 @@ impl Footplate {
     /// put aside or says the yard still lists it open
     /// ([`Footplate::write_lost_in`]). The words typed on the card do not go
     /// with it: they stay with the ask, for the day it comes back, and are
-    /// back in the line where it was not put aside. A row's menu puts aside
+    /// back in the line where it was not put aside. A decline that was begun
+    /// stays one: its words answer nothing then either. A row's menu puts aside
     /// what is not open: the line has the open card's words then, and keeps
     /// them.
     pub(crate) fn send_later(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
@@ -2815,7 +2802,6 @@ impl Footplate {
             self.set_line(String::new(), cx);
             self.keys_from_line(cx);
             self.ask_words.remove(&at);
-            self.declining = None;
         }
         self.refused.remove(&at);
         self.notice(String::new(), cx);
@@ -2877,7 +2863,13 @@ impl Footplate {
         self.keys_from_line(cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
-        self.declining = None;
+        // It is a decline until the queue says that it went, wherever the
+        // window is by then: with it forgotten the words that come back would
+        // go with the recommended answer, and a command would offer its
+        // approval again.
+        if let Some(model) = self.model.as_mut() {
+            model.begin_decline(&bead, ask);
+        }
         self.notice(String::new(), cx);
         let (call_bead, call_words) = (bead.clone(), words.clone());
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
@@ -2904,14 +2896,6 @@ impl Footplate {
                         );
                     }
                     let in_line = this.words_back((&yard, opening), at.clone(), words.clone(), cx);
-                    // The words are a decline's still: they stand in its
-                    // field, and Return sends them as one. With the decline
-                    // left they would go with the recommended answer, and a
-                    // command would offer its approval again. Another card
-                    // open meanwhile keeps the decline begun on it.
-                    if in_line && !words.is_empty() && this.open_ask().as_ref() == Some(&at) {
-                        this.declining = Some(at.clone());
-                    }
                     if model::answer_lost(&err) {
                         return this.write_lost_in(session, at, Write::Decline, words, cx);
                     }
@@ -3131,15 +3115,6 @@ impl Footplate {
         cx.notify();
     }
 
-    /// A pick leaves a decline that waits for its words. A run has no option
-    /// to pick: a digit typed there once the keys had left the field, or an
-    /// arrow, is no way back to what approves it.
-    fn leave_decline_to_pick(&mut self) {
-        if !self.run_card() {
-            self.declining = None;
-        }
-    }
-
     /// A number key chooses an option of the open card.
     pub(crate) fn pick(&mut self, option: u64, cx: &mut Context<Self>) {
         // On a parked bead's card the number is a move's place.
@@ -3153,7 +3128,6 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        self.leave_decline_to_pick();
         self.change(cx, |m| {
             m.choose(&bead, ask, option);
             Vec::new()
@@ -3196,7 +3170,6 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        self.leave_decline_to_pick();
         self.change(cx, |m| {
             m.move_choice(&bead, ask, by);
             Vec::new()
@@ -3250,7 +3223,9 @@ impl Footplate {
         if !words.is_empty() && seen {
             return self.send_decline(bead, ask, words, cx);
         }
-        self.declining = Some((bead, ask));
+        if let Some(model) = self.model.as_mut() {
+            model.begin_decline(&bead, ask);
+        }
         self.shown_in_window(Some(window), cx);
         self.show_words_field(window, cx);
         window.focus(&self.line.focus_handle(cx), cx);
@@ -3260,7 +3235,9 @@ impl Footplate {
     /// Leaves a decline that waits for its words, as Esc does: the card is
     /// answered with its pick again, and what was typed stays.
     pub(crate) fn leave_decline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.declining = None;
+        if let (Some((bead, ask)), Some(model)) = (self.open_ask(), self.model.as_mut()) {
+            model.leave_decline(&bead, ask);
+        }
         self.shown(cx);
         window.focus(&self.focus.clone(), cx);
         cx.notify();
@@ -3367,7 +3344,8 @@ impl Footplate {
         // A weighty card with no gate takes its number first: `i` types
         // it until the field holds the ask's number, then what the card
         // otherwise takes. A decline's words take the line as ever.
-        if self.declining.is_none()
+        let declining = self.declines(&bead, ask);
+        if !declining
             && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
             && !self.typeback_ok(&bead, ask, cx)
         {
@@ -3378,13 +3356,13 @@ impl Footplate {
         }
         // A run ask's card has a line only for the words of a decline, and
         // an answered one's once another pick stands.
-        if self.declining.is_none() && (self.run_card() || self.words_want_pick(&bead, ask, cx)) {
+        if !declining && (self.run_card() || self.words_want_pick(&bead, ask, cx)) {
             return;
         }
         // A card that approves nowhere draws no field to type in: its
         // approval goes in a terminal, and a decline's words take the
         // line.
-        if self.declining.is_none() && matches!(self.card_approval(&bead, ask), Approval::Nowhere) {
+        if !declining && matches!(self.card_approval(&bead, ask), Approval::Nowhere) {
             return;
         }
         // A secret ask's card has the secret field for its value.
@@ -4553,7 +4531,7 @@ impl Footplate {
         if current || inline {
             // A run ask takes words only with a decline: its card has the
             // line while one is asked for.
-            let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
+            let declining = self.declines(&bead_id, ask_seq);
             // A line for words, or the field of a secret in its place. A
             // card that sends nowhere draws no field: its approval goes in
             // a terminal, and a decline's words take the line.
@@ -5664,7 +5642,7 @@ impl Footplate {
         let at = format!("{bead_id} {ask_seq}");
         // A decline that waits for its words is what Return sends now, so it
         // is the one filled act, and beside it the way back out of it.
-        let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
+        let declining = self.declines(&bead_id, ask_seq);
         let filled = if declining {
             let click = (!line_empty && !held && !waiting)
                 .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
@@ -7069,7 +7047,7 @@ impl Footplate {
             let words = detail.secret.is_none()
                 && detail.run.is_none()
                 && !self.words_want_pick(bead, ask, cx);
-            let declining = self.declining.as_ref() == Some(&(bead.to_string(), ask));
+            let declining = self.declines(bead, ask);
             let fielded = !taken_back
                 && !held_taken
                 && !gone_aside

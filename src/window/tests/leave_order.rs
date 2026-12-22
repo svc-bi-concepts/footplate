@@ -839,7 +839,7 @@ fn esc_leaves_a_decline_that_waits_for_its_words(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    assert!(view.read_with(cx, |v, _| v.declining().is_none()));
     assert!(!line_focused(&view, cx));
     assert_eq!(placeholder(&view, cx), asks);
     assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);

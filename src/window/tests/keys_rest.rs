@@ -238,7 +238,7 @@ fn stood(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
             format!("words on the page {:?}", page_words(v, cx)),
             format!("secret {:?}", v.secret.read(cx).value()),
             format!("number {:?}", v.typeback.read(cx).value()),
-            format!("declining {:?}", v.declining),
+            format!("declining {:?}", v.declining()),
             format!("approving {:?}", v.approving),
             format!("said {:?}", m.notice.text),
         ]
@@ -739,9 +739,9 @@ fn keys_again(card: Card, view: &Entity<Footplate>, cx: &mut VisualTestContext) 
         // With its number whole `i` has nothing more to type.
         Card::Run | Card::Number => {
             cx.simulate_keystrokes("d");
-            let declining = view.read_with(cx, |v, _| v.declining.is_some());
+            let declining = view.read_with(cx, |v, _| v.declining().is_some());
             cx.simulate_keystrokes("escape");
-            declining && view.read_with(cx, |v, _| v.declining.is_none())
+            declining && view.read_with(cx, |v, _| v.declining().is_none())
         }
         Card::Secret => false,
         // The words are there to go on with, one F6 on where a sheet took the
