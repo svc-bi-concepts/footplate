@@ -93,7 +93,8 @@ and the frame stay in pixels.
 - A list row's lamp is 8 (`ROW_LAMP`) with 8 after it
   (`ROW_LAMP_GAP`); the lines under a row's head are indented by the two,
   so they stand under its first letter. A decided row's mark is 12
-  (`ROW_MARK`) in the same room.
+  (`ROW_MARK`) in the same room; an answered card's in a conversation is
+  16 (`LINE_MARK`), on the middle of its answer's line.
 - A long single-line string ends in gpui's `truncate()` ellipsis at the
   width its element actually gets (in a shrinking flex item with
   `min_w_0` and `overflow_hidden`); there is no char budget.

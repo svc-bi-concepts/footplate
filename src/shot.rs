@@ -3810,7 +3810,19 @@ fn populate(yard: &Yard, state: &str) {
                     if put {
                         mail.push(json!({"seq": 13, "at": at(-4), "from": "yardmaster",
                             "to": "jo", "read": true, "text": "I also checked the redirects on staging."}));
+                        mail.push(json!({"seq": 14, "at": at(-3), "from": "jo",
+                            "to": "yardmaster", "read": true, "text": "Good. Keep the old links until Friday."}));
+                        mail.push(json!({"seq": 15, "at": at(-1), "from": "jo",
+                            "to": "yardmaster", "read": true, "text": "And tell me when the staging run ends."}));
                     }
+                    // Between jo's two letters, which do not name it.
+                    let decided = match put {
+                        true => json!([{"bead": "yardr-rel", "bead_title": "Release timing",
+                            "ask": 45, "question": "When should the release branch cut?",
+                            "asker": "yardmaster", "since": at(-2),
+                            "state": "answered", "option": 1, "option_label": "After Friday"}]),
+                        false => json!([]),
+                    };
                     if state == "inline-ask-run" {
                         ask["run"] = frame_run();
                     } else if !put {
@@ -3823,7 +3835,7 @@ fn populate(yard: &Yard, state: &str) {
                     yard.answer("Conversation", &json!({"result": mail}).to_string());
                     yard.answer(
                         "UserAsks",
-                        &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+                        &json!({"result": {"open": [ask], "decided": decided}}).to_string(),
                     );
                     ask["state"] = json!("open");
                     ask["to"] = json!("jo");
@@ -7349,6 +7361,7 @@ mod tests {
                 | "toast-done"
                 | "toast-fault"
                 | "delivered-message"
+                | "inline-ask-put"
                 | "decide-several-decided"
                 | "decide-default"
                 | "decide-default-taken"

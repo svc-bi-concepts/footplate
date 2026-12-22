@@ -101,6 +101,10 @@ pub(crate) const LAMP_LINE_OFFSET: f32 = 5.;
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;
 
+/// An outcome's mark beside a line of body text, in pixels: an answered
+/// card's in a conversation, and the done toast's.
+pub(crate) const LINE_MARK: f32 = 16.;
+
 /// A lever's measures, in pixels where the frame stands fixed and rems
 /// where its words do: the key plate's least height is the control's
 /// (32, the tokens' `--control-h`), its radius the control's (6), the

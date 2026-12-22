@@ -550,7 +550,8 @@ pub enum MailPart {
     Ask,
     Day,
     /// The room a turn stands apart by, where neither a day's separator nor
-    /// a head stands over it: a row of its own, so that a mail that comes to
+    /// a head stands over it, and the room any letter stands apart by from
+    /// a card put directly above it: a row of its own, so that a mail that comes to
     /// join the turn above it loses the row, as it loses a head, and no body
     /// changes its height under the list's measure.
     Gap,
@@ -574,7 +575,8 @@ struct MailAt {
     /// day begins with it. A turn stands apart from the one before it.
     turn: bool,
     /// Whether a gap's row stands above it: it begins a turn with neither
-    /// a day's separator nor a head over it, and is not the first mail.
+    /// a day's separator nor a head over it, and is not the first mail; or
+    /// a card is put directly before it and nothing else stands over it.
     gap: bool,
     /// The day it begins, where a separator stands above it.
     day: Option<NaiveDate>,
@@ -8975,13 +8977,24 @@ impl Model {
                 .collect();
             put.sort_by_key(|(when, _)| *when);
             let mut put = put.into_iter().peekable();
-            for (k, m) in mails.iter().enumerate() {
+            // The gaps' rows the cards bring, each before the letter's body
+            // and so after the letter's own start.
+            let mut gaps = 0;
+            for (k, m) in mails.iter_mut().enumerate() {
                 let at = moment(&self.convo[&names[m.source]][m.index].at);
+                let above = cards.len();
                 while let Some((_, (bead, ask))) = put.next_if(|(when, _)| *when < at) {
-                    cards.push((starts[k] + cards.len(), bead, ask));
+                    cards.push((starts[k] + gaps + cards.len(), bead, ask));
                 }
-                starts[k] += cards.len();
+                starts[k] += gaps + cards.len();
+                // A card has no room under it: a letter that would touch it
+                // brings its own.
+                if cards.len() > above && m.day.is_none() && !m.head && !m.gap {
+                    m.gap = true;
+                    gaps += 1;
+                }
             }
+            rows += gaps;
             for (_, (bead, ask)) in put {
                 cards.push((rows + cards.len(), bead, ask));
             }
@@ -18977,6 +18990,86 @@ mod tests {
                 .unwrap()
                 .ask,
             7
+        );
+        // A card stands apart from the letter under it: the letter has a
+        // gap's row where nothing else of its own stands over its body.
+        // Each mail is its sender and minute, each card its minute.
+        let layout = |mails: &[(&str, u32)], cards: &[u32]| {
+            let open = cards
+                .iter()
+                .map(|minute| {
+                    let mut put = refs_open("yardr-n8ta", u64::from(*minute));
+                    put.since = format!("2026-10-08T09:{minute:02}:00Z");
+                    put
+                })
+                .collect();
+            let mut m = refs_model(&[], open, vec![]);
+            let letters = mails
+                .iter()
+                .zip(20..)
+                .map(|((from, minute), seq)| {
+                    let at = format!("2026-10-08T09:{minute:02}:00Z");
+                    letter_at(seq, from, "jo", &at, "Noted.")
+                })
+                .collect();
+            m.conversation("yardmaster", letters);
+            let rows = m.mail_rows().unwrap();
+            for row in 0..rows.rows() {
+                assert_eq!(rows.row_of_key(rows.key(row).unwrap()), Some(row));
+            }
+            (0..rows.rows())
+                .map(|row| rows.at(row).unwrap())
+                .collect::<Vec<_>>()
+        };
+        use MailPart::{Ask, Body, Day, Gap, Head};
+        for from in ["jo", "yardmaster"] {
+            assert_eq!(
+                layout(&[(from, 10), (from, 20)], &[15]),
+                [(0, Day), (0, Body), (0, Ask), (1, Gap), (1, Body)],
+                "{from}"
+            );
+            // With no card between them the two read as one turn.
+            assert_eq!(
+                layout(&[(from, 10), (from, 20)], &[25]),
+                [(0, Day), (0, Body), (1, Body), (0, Ask)],
+                "{from}"
+            );
+        }
+        // A letter with a day, a gap or a head of its own gets no second.
+        assert_eq!(
+            layout(&[("jo", 10), ("yardmaster", 20)], &[5, 15]),
+            [(0, Ask), (0, Day), (0, Body), (1, Ask), (1, Gap), (1, Body)]
+        );
+        assert_eq!(
+            layout(&[("assembly", 10), ("yardmaster", 20)], &[15]),
+            [
+                (0, Day),
+                (0, Head),
+                (0, Body),
+                (0, Ask),
+                (1, Head),
+                (1, Body)
+            ]
+        );
+        // What a gap adds moves every later card and letter; two cards
+        // before one letter are followed by one gap.
+        assert_eq!(
+            layout(
+                &[("jo", 10), ("jo", 20), ("jo", 30), ("jo", 40)],
+                &[15, 24, 25]
+            ),
+            [
+                (0, Day),
+                (0, Body),
+                (0, Ask),
+                (1, Gap),
+                (1, Body),
+                (1, Ask),
+                (2, Ask),
+                (2, Gap),
+                (2, Body),
+                (3, Body),
+            ]
         );
         // An ask with a default carries the card's line, in numbers alone
         // (an open ask has no options), for the preview to say in the

@@ -52,8 +52,8 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
-    ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL,
+    RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
     pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -3842,7 +3842,7 @@ impl Footplate {
             } else {
                 div()
                     .debug_selector(|| "toast done".into())
-                    .child(outcome_glyph(model::Outcome::Approved, 16., ink))
+                    .child(outcome_glyph(model::Outcome::Approved, LINE_MARK, ink))
             })
             .child(
                 words

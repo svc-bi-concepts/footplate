@@ -5569,6 +5569,51 @@ mod tests {
         });
     }
 
+    /// A card that no letter names, between two letters of one sender: it
+    /// stands clear of the letter under it, and its mark on the middle of
+    /// its answer's line.
+    #[gpui::test]
+    fn an_answered_card_stands_clear_of_the_next_letter_with_its_mark_on_its_line(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [], "decided": [
+                {"bead": "bead-a", "ask": 2, "question": "Move them?",
+                 "asker": "yardmaster", "since": "2026-10-08T09:33:00Z",
+                 "state": "answered", "option": 1, "option_label": "Move them now"},
+            ]}})
+            .to_string(),
+        );
+        let mail = |seq: u64, text: &str| {
+            json!({"seq": seq, "at": mailed(seq - 12), "from": "jo", "to": "yardmaster",
+                "text": text, "read": true})
+        };
+        yard.answer(
+            "Conversation",
+            &json!({"result": [mail(12, "Go on."), mail(13, "And then?")]}).to_string(),
+        );
+        let (_view, cx) = opened(&yard, &["Go on.", "And then?"], cx);
+        wait(cx, "the answered card", |cx| {
+            drawn(cx, "inline decided bead-a 2")
+        });
+        let card = bounds_of(cx, "inline decided bead-a 2");
+        let bubble = bounds_of(cx, "bubble 13");
+        assert!(
+            bubble.top() - card.bottom() >= px(8.),
+            "{card:?} {bubble:?}"
+        );
+        let state = bounds_of(cx, "inline state bead-a 2");
+        let mark = bounds_of(cx, "inline mark bead-a 2");
+        assert!(state.size.height < px(26.), "the state wraps: {state:?}");
+        assert!(
+            (mark.center().y - state.center().y).abs() <= px(1.),
+            "{mark:?} {state:?}"
+        );
+    }
+
     #[gpui::test]
     fn inline_ask_reuses_decide_several_tiles_texts_default_and_fold(cx: &mut TestAppContext) {
         let yard = Yard::start();

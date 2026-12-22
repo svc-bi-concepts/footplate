@@ -42,8 +42,8 @@ use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD,
-    RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, LINE_MARK,
+    RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -4760,10 +4760,15 @@ impl Footplate {
                     .items_start()
                     .gap_2()
                     .child(
+                        // The mark stands on the middle of the state's first
+                        // line: 1.618 is gpui's line height, which it keeps.
                         div()
+                            .debug_selector(|| format!("inline mark {bead_id} {ask_seq}"))
                             .flex_none()
-                            .pt(px(2.))
-                            .child(outcome_glyph(outcome, ROW_MARK, icon_color)),
+                            .h(rems(TYPE_BODY * 1.618))
+                            .flex()
+                            .items_center()
+                            .child(outcome_glyph(outcome, LINE_MARK, icon_color)),
                     )
                     .child(
                         div()
@@ -4782,7 +4787,7 @@ impl Footplate {
             .when_some(pick_words, |el, words| {
                 el.child(
                     div()
-                        .pl(px(ROW_MARK + 8.))
+                        .pl(px(LINE_MARK + 8.))
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(select::text(
