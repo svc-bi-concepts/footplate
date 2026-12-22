@@ -884,6 +884,20 @@ impl Footplate {
         }
     }
 
+    /// The options of the open card, where it is a question with some, and
+    /// whether it takes its number back.
+    fn pinnable(&self, model: &Model) -> Option<(usize, bool)> {
+        let cards = model.decide_cards();
+        let card = &cards[model.open_card(&cards)?];
+        let ask = card.ask?;
+        let full = model.bead_ask(&card.bead, ask)?;
+        let code = model.shows_code(&card.bead, ask);
+        (full.secret.is_none() && full.run.is_none() && !code).then(|| {
+            let gate = self.card_approval(&card.bead, ask);
+            (full.options.len(), gate == Approval::TypeBack)
+        })
+    }
+
     /// How many options the open question has, where its answer row stands
     /// pinned with none of them in view over it and the pane is too low for
     /// the foot to repeat them: the row then leads to them. `rem` is the
@@ -899,20 +913,6 @@ impl Footplate {
         let under = self.decide_options_top.get()? - f32::from(pane.top());
         let rest = foot_rest(rem, wide, high >= NEXT_LEAST, gated);
         links_options(options, under, rest, high).then_some(options)
-    }
-
-    /// The options of the open card, where it is a question with some, and
-    /// whether it takes its number back.
-    fn pinnable(&self, model: &Model) -> Option<(usize, bool)> {
-        let cards = model.decide_cards();
-        let card = &cards[model.open_card(&cards)?];
-        let ask = card.ask?;
-        let full = model.bead_ask(&card.bead, ask)?;
-        let code = model.shows_code(&card.bead, ask);
-        (full.secret.is_none() && full.run.is_none() && !code).then(|| {
-            let gate = self.card_approval(&card.bead, ask);
-            (full.options.len(), gate == Approval::TypeBack)
-        })
     }
 
     /// Brings the open card's foot into view, once the line for a move's note

@@ -2657,7 +2657,6 @@ impl Footplate {
                 let filled = shown == entry && !(staged && entry == YardEntry::Routing);
                 let words = count(entry).map(|words| capital(&words));
                 let two = words.is_some() || entry.keeps_line(operator);
-                let in_view = to_row(filled, rows.len() == 1);
                 // The line under the name is cut where the column is too
                 // narrow for it, so the row says it whole under the pointer.
                 let row = row_shell(id.clone(), filled, palette);
@@ -2665,6 +2664,7 @@ impl Footplate {
                     Some(words) => tipped_row(row, &id, tip_words(words.clone())),
                     None => row,
                 };
+                let in_view = to_row(filled, rows.len() == 1);
                 rows.push(
                     row.when(two, |el| el.min_h(px(ROW_TWO)))
                         .on_click(cx.listener(move |this, _, _, cx| {

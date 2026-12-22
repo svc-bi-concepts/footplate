@@ -75,8 +75,8 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
             let new = value == NEW;
             if let Some(p) = this.worker_fields_mut() {
                 p.worker = value;
-                this.build_foot_to = new;
                 cx.notify();
+                this.build_foot_to = new;
             }
         },
         w,

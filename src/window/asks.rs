@@ -103,6 +103,16 @@ pub(super) fn reveal_by(
     }
 }
 
+/// The order the activity feed stands `notes` in, as their indices: newest
+/// first by when each was written, a note whose time does not read last,
+/// and notes of one time in the order they came.
+pub(crate) fn feed_order(notes: &[model::CardNote]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    let at = |ix: usize| chrono::DateTime::parse_from_rfc3339(&notes[ix].at).ok();
+    order.sort_by_key(|ix| std::cmp::Reverse(at(*ix)));
+    order
+}
+
 /// The least pane, in pixels, whose activity feed has its day column. In a
 /// narrower one each note's head says its day before its time, and the words
 /// have the column's room.
@@ -112,16 +122,6 @@ const FEED_DAY_LEAST: f32 = 480.;
 /// measured yet has it.
 pub(crate) fn feed_has_days(pane: f32) -> bool {
     pane == 0. || pane >= FEED_DAY_LEAST
-}
-
-/// The order the activity feed stands `notes` in, as their indices: newest
-/// first by when each was written, a note whose time does not read last,
-/// and notes of one time in the order they came.
-pub(crate) fn feed_order(notes: &[model::CardNote]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..notes.len()).collect();
-    let at = |ix: usize| chrono::DateTime::parse_from_rfc3339(&notes[ix].at).ok();
-    order.sort_by_key(|ix| std::cmp::Reverse(at(*ix)));
-    order
 }
 
 /// Where an open ask's card stands: in Decide's pane or inline under a
@@ -2907,7 +2907,7 @@ impl Footplate {
         if let Some(bead) = self.waiting_card() {
             if self.waiting_moves() > 0 {
                 match self.mode() == model::Mode::Decisions {
-                    true => self.show_words_field(window, cx),
+                    true => self.show_card_foot(window, cx),
                     // A bead's page ends with its moves and their line.
                     false => self.decision.scroll_to_bottom(),
                 }
@@ -5063,6 +5063,19 @@ impl Footplate {
                     |el, words| el.child(words),
                 );
         }
+        // The pinned row stands over a card whose field is below the fold:
+        // while it is empty the row leads there, and is what answers once
+        // something is typed.
+        let write = match (&give, ask.secret.is_some()) {
+            _ if prefix.is_empty() || !sends || held || waiting => None,
+            (Some(_), _) if self.secret.read(cx).value().is_empty() => {
+                (self.giving()).map(|secret| enter_label(&secret, self.secret_typed.len()))
+            }
+            (None, false) if ask.options.is_empty() && answer.is_some() && line_empty => {
+                Some(WRITE_ANSWER.to_string())
+            }
+            _ => None,
+        };
         let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
         // While the yard is reconnecting the card's answers are held
         // as the conversation's sends are: the buttons stand
@@ -5077,66 +5090,32 @@ impl Footplate {
         // A decline that waits for its words is what Return sends now, so it
         // is the one filled act, and beside it the way back out of it.
         let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
-        let filled =
-            if declining {
-                let click = (!line_empty && !held && !waiting)
+        let filled = if declining {
+            let click = (!line_empty && !held && !waiting)
+                .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+            Some(card_act(
+                format!("{prefix}send decline {at}"),
+                SEND_DECLINE.to_string(),
+                true,
+                tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
+                click,
+            ))
+        } else if run {
+            let click = (sends && self.approving.is_none() && !held && !waiting)
+                .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+            Some(approve_act(
+                format!("{prefix}approve {at}"),
+                &self.yard,
+                approval == Approval::Unlock,
+                click,
+            ))
+        } else {
+            answer.or(give).map(|(id, label, enabled)| {
+                let click = (enabled && !held && !waiting)
                     .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                Some(card_act(
-                    format!("{prefix}send decline {at}"),
-                    SEND_DECLINE.to_string(),
-                    true,
-                    tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
-                    click,
-                ))
-            } else if run {
-                let click = (sends && self.approving.is_none() && !held && !waiting)
-                    .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
-                Some(approve_act(
-                    format!("{prefix}approve {at}"),
-                    &self.yard,
-                    approval == Approval::Unlock,
-                    click,
-                ))
-            } else {
-                // The pinned row stands over a card whose field is below the
-                // fold: while it is empty the row leads there, and is what
-                // answers once something is typed.
-                let write = match (&give, ask.secret.is_some()) {
-                    _ if prefix.is_empty() || !sends || held || waiting => None,
-                    (Some(_), _) if self.secret.read(cx).value().is_empty() => {
-                        (self.giving()).map(|secret| enter_label(&secret, self.secret_typed.len()))
-                    }
-                    (None, false) if ask.options.is_empty() && answer.is_some() && line_empty => {
-                        Some(WRITE_ANSWER.to_string())
-                    }
-                    _ => None,
-                };
-                match write {
-                    Some(label) => Some(card_act(
-                        format!("{prefix}write {at}"),
-                        label.clone(),
-                        false,
-                        tip_of(label, Some(spell("i", MAC))),
-                        Some(cx.listener(|this, _, window, cx| {
-                            this.focus_words(&FocusWords, window, cx)
-                        })),
-                    )),
-                    None => answer.or(give).map(|(id, label, enabled)| {
-                        let click = (enabled && !held && !waiting)
-                            .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                        card_act(id, label, true, commands::tip(Id::CardAnswer), click)
-                    }),
-                }
-            };
-        // None of a question's options shows over the pinned row, and the
-        // pane is too low for the row to repeat them: it leads to them.
-        let options = (!prefix.is_empty())
-            .then(|| self.options_link(f32::from(self.settings.rem())))
-            .flatten()
-            .map(|all| {
-                card_plain("decide show all", options_label(all))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_options(cx)))
-            });
+                card_act(id, label, true, commands::tip(Id::CardAnswer), click)
+            })
+        };
         // An asker with no conversation has no way to be asked: the card
         // says so under the row.
         let ask_about = unwritable.is_none().then(|| {
@@ -5176,6 +5155,25 @@ impl Footplate {
                 (!waiting).then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx))),
             ),
         };
+        let filled = match write.filter(|_| !declining && !run) {
+            Some(label) => Some(card_act(
+                format!("{prefix}write {at}"),
+                label.clone(),
+                false,
+                tip_of(label, Some(spell("i", MAC))),
+                Some(cx.listener(|this, _, window, cx| this.focus_words(&FocusWords, window, cx))),
+            )),
+            None => filled,
+        };
+        // None of a question's options shows over the pinned row, and the
+        // pane is too low for the row to repeat them: it leads to them.
+        let options = (!prefix.is_empty())
+            .then(|| self.options_link(f32::from(self.settings.rem())))
+            .flatten()
+            .map(|all| {
+                card_plain("decide show all", options_label(all))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_options(cx)))
+            });
         self.clear_of_toast(div())
             .flex()
             .flex_wrap()
