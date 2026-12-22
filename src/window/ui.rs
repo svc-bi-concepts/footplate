@@ -12,7 +12,7 @@ use gpui_kit::base::actions::SelectDown;
 #[cfg(debug_assertions)]
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, IndexPath, Sizable, Size,
+    ActiveTheme, Icon, IconName, IndexPath, Sizable, Size, Theme,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
@@ -1123,19 +1123,41 @@ fn segment_size(rem: f32) -> Size {
     }
 }
 
+/// What a segment lays over the ground the kit gave it, in the look of
+/// `theme`. The kit marks the chosen one with the window's own ground, which
+/// in the dark look is darker than the track: there the chosen one has the
+/// theme's fill for it, which is lighter, and the rest the track's, so that
+/// the kit's mark is seen at none of them while it moves to the chosen one.
+pub(super) fn segment_fill(chosen: bool, theme: &Theme) -> Option<Hsla> {
+    theme.is_dark().then_some(match chosen {
+        true => theme.tab_active,
+        false => theme.tab_bar_segmented,
+    })
+}
+
 impl RenderOnce for Segmented {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = segment_size(window.rem_size().into());
+        let theme = cx.theme();
+        // The kit's own radius of what stands in the track.
+        let inner = match size {
+            Size::Small => theme.radius - px(2.),
+            _ => theme.radius_lg - px(2.),
+        };
         let mut bar = TabBar::new(self.id)
             .segmented()
-            .with_size(segment_size(window.rem_size().into()))
+            .with_size(size)
             .flex_none()
             .selected_index(self.chosen)
             .on_click(self.on);
-        for (code, label, tip) in self.segments {
+        for (at, (code, label, tip)) in self.segments.into_iter().enumerate() {
+            let fill = segment_fill(at == self.chosen, theme)
+                .map(|fill| div().absolute().inset_0().rounded(inner).bg(fill));
             // The words are a child with a size of their own: a tab sets its
             // label at the kit's, over what it is given.
             let mut tab = Tab::new()
                 .aria_label(label.clone())
+                .children(fill)
                 .child(div().text_size(rems(TYPE_LABEL)).child(label));
             if let Some(tip) = tip {
                 key_tip_kept(&code, &tip_said(&tip));

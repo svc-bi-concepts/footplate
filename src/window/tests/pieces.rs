@@ -359,6 +359,22 @@ fn a_choice_s_words_are_whole_at_every_text_size(cx: &mut TestAppContext) {
     }
 }
 
+/// The chosen segment is lighter than the track it stands in, in either look:
+/// the kit's own mark, the window's ground, is darker than it in the dark one.
+#[test]
+fn a_chosen_segment_is_lighter_than_its_track() {
+    use gpui::WindowAppearance;
+    for look in [theme::Look::Light, theme::Look::Dark] {
+        let palette = Palette::of(look, WindowAppearance::Light);
+        let mut kit = gpui_kit::component::Theme::default();
+        kit.apply_config(&Rc::new(theme::kit_theme(palette, px(18.), None)));
+        let chosen = ui::segment_fill(true, &kit).unwrap_or(kit.background);
+        let track = ui::segment_fill(false, &kit).unwrap_or(kit.tab_bar_segmented);
+        assert_eq!(track, kit.tab_bar_segmented, "{look:?}");
+        assert!(chosen.l > track.l, "{look:?}: {chosen:?} in {track:?}");
+    }
+}
+
 /// A press on a segment leaves the keys where they were: what is typed next
 /// still goes to the field, and is no key of the window's.
 #[gpui::test]

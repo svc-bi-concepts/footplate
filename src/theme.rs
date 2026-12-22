@@ -525,7 +525,12 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
         false => HOVER_LIGHT,
     }));
     colours.tab_bar_segmented = hex(palette.open);
-    colours.tab_active = hex(palette.raised);
+    // A chosen segment's fill (`ui::segmented`), lighter than its track in
+    // either look: `raised` is that in the light one alone.
+    colours.tab_active = hex(match palette.dark {
+        true => palette.strong,
+        false => palette.raised,
+    });
     colours.foreground = hex(palette.text);
     colours.popover_foreground = hex(palette.text);
     colours.secondary_foreground = hex(palette.text);
@@ -1483,10 +1488,13 @@ mod tests {
                     kit(palette.hover),
                     kit(palette.open),
                     kit(palette.open),
-                    kit(palette.raised),
+                    kit(match palette.dark {
+                        true => palette.strong,
+                        false => palette.raised,
+                    }),
                     kit(palette.text)
                 ),
-                "{look:?}: scrim, hover, open, raised, text"
+                "{look:?}: scrim, hover, open, the chosen segment, text"
             );
             // The kit holds a chosen row's fill to a fifth of its strength
             // and a selection to three tenths, whatever it is given: ours
@@ -1597,7 +1605,10 @@ mod tests {
                 (
                     "the picked segment",
                     theme.tab_active_foreground,
-                    theme.background.into(),
+                    match palette.dark {
+                        true => theme.tab_active.into(),
+                        false => theme.background.into(),
+                    },
                 ),
                 (
                     "quiet words in a segmented control",
