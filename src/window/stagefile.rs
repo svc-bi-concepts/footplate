@@ -1,6 +1,7 @@
 //! A stage file or a prompt edited in place, in the context drawer's tabs
 //! and in Build's sheet: where a stage file's text comes from, what the
-//! yard found wrong with its `## Ask`, and the one editor both draw. A stage file of a store flow or a pack's is the
+//! yard found wrong with its `## Ask`, and the one editor both draw. A stage
+//! file of a store flow or a pack's is the
 //! yard's own copy, so the operator's edit saves straight to it
 //! (`PutStageFile`), with no mail and no card: the editor's Review… shows the
 //! change line by line, Save passes the weighty gate (the system's
@@ -1910,10 +1911,10 @@ impl Footplate {
     /// What a stage's file section says and offers, whole: the yard's warning
     /// of its `## Ask`, where it has one, in warn; where the yard says the
     /// store flow differs from the repository's, a line saying so; the
-    /// controls — Edit, or Add stage file where none stands, on every flow
+    /// controls — Edit…, or Add Stage File… where none stands, on every flow
     /// whose source the window knows (a repository's too: its first save
-    /// copies the depot's flows, which the review says), and Restore prior
-    /// text… where the yard kept the text before the last save; and what the
+    /// copies the depot's flows, which the review says), and Restore Prior
+    /// Text… where the yard kept the text before the last save; and what the
     /// last save left. Where the flow's stage files come from is not said
     /// here: it is said once, on the flow's top line (`flow_source_line`).
     /// `selector` is where the section's parts are found. The context drawer and Build
@@ -2061,8 +2062,8 @@ impl Footplate {
 
     /// The top line of a flow: where its stage files come from, in a few
     /// words, said once for the flow (`model::line_source`), drawn in
-    /// Build's head with the flow's name. A repository's flow has Copy Flows into Yard… beside
-    /// it, which opens the copy's confirmation under the line; a store flow
+    /// Build's head with the flow's name. A repository's flow has Copy Flows
+    /// into Yard… beside it, which opens the copy's confirmation under the line; a store flow
     /// that the read says stands in front of a repository file says it is a
     /// copy of it, with the source and the command the yard names for going
     /// back, whichever window made the copy. A yard that sends no `shadows`
@@ -2665,7 +2666,7 @@ impl Footplate {
     }
 
     /// What a save of a prompt reaches, which the editor shows over its field
-    /// and the review under its weight line: whose the prompt is, and every
+    /// and the review over what the save weighs: whose the prompt is, and every
     /// stage and crew member that reads the same file, in every depot
     /// (`model::prompt_uses`, over the open depot's line as the model holds
     /// it now and the other depots' as they were read). The first rows stand

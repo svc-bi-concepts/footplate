@@ -1,18 +1,18 @@
-//! The rail's Agents item and the view it opens: the yard's providers, its
-//! agent groups and its default routes, each read as full-width bands, one
-//! under another, in a list column of the entries the window can use and
-//! the chosen entry's pane beside it, as Decide's panes stand beside its
-//! list. The item is a word at the rail's foot with one mark, a dot where
-//! something needs the person. The view is configuration, not a mode of
-//! work: a group switch changes its limit, and Connection edits this
-//! machine's web view and run base settings for the open yard.
+//! The rail's Yard item and the view it opens, which the code calls the
+//! Agents view: a list column of the pages the window can use, and the
+//! chosen page beside it, as Decide's card stands beside its list. The item
+//! stands at the rail's foot with one mark, a dot where something needs the
+//! person. The view is configuration, not a mode of work: a group's switch
+//! changes its limit, and Connection edits this machine's web view and run
+//! base settings for the open yard.
 //!
-//! "Providers" is the page of [`super::providers`]; "Agent groups" and
-//! "Routing" are this module's. A band is [`piece_band`]: the piece's name,
-//! its fields each read as a small caption over its value, and at its right
-//! end, empty here, the room a later bead puts its ⋯ and Edit in. "Agent
-//! groups" has one band for each group the yard's `Groups` call answers that
-//! an agent runs in (runner `herdr`), in the store's order, then a short
+//! "Providers" is the page of [`super::providers`]; "Agent Groups" and
+//! "Routing" are this module's. Their rows stand in one container, a line
+//! between two of them ([`page_group`], [`page_row`]), under the heads of
+//! their columns; the code calls such a row a band, as in `agents_band`, the
+//! one the keys act on. "Agent Groups" has a row for each group the yard's
+//! `Groups` call answers that an agent runs in (runner `herdr`), in the
+//! store's order, with its ⋯ and its switch at the end, then a short
 //! "Crew" section from `Providers`. "Routing" has the yard defaults of
 //! `Routes` (the routes with no depot) that name an agent group, by stage in
 //! the order `Flows` serves its stages: the stages are rows under the entry
@@ -91,7 +91,7 @@ const NO_ROUTES: &str = "This yard has no default routes yet.";
 const CREW: &str = "Crew";
 
 /// The runner of a group whose sessions an agent runs in: the groups the
-/// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
+/// Agent Groups entry lists. A script's (`exec`), a person's (`manual`) and
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
 
@@ -2579,16 +2579,13 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The rail's Yard, directly above the gear and under Feedback where that
-    /// is offered (Feedback opens a form and is no place, so it stands over
-    /// the two places), for every window with a yard open: its word alone, in the size of the
-    /// labels under the other tiles, as Feedback's is, and for the same
-    /// reason: a tile with a glyph would not leave the foot room at the
-    /// window's least height. Its one mark is a small dot in the accent at
-    /// the tile's top right, where a kind needs the person; else the word is
-    /// as quiet as the gear's. It stays live while the yard is away, since
-    /// the view lists what needs no answer then, but with no dot: what it
-    /// last read says nothing of a yard that cannot be asked.
+    /// The rail's Yard, at its foot over Settings, for every window with a
+    /// yard open: its glyph over its word, as every tile of the rail. Its one
+    /// mark is a small dot in the accent at the tile's top right, where a
+    /// kind needs the person or a phone is being paired. It stays live while
+    /// the yard is away, since the view lists what needs no answer then, but
+    /// with no dot: what it last read says nothing of a yard that cannot be
+    /// asked.
     pub(crate) fn agents_tile(
         &self,
         needing: usize,
@@ -3329,13 +3326,12 @@ pub(crate) fn popped(
     div().child(motion::enter(el, id, motion::Kind::Pop, hang.side, cx))
 }
 
-/// The "Agent groups" entry: a band for each group an agent runs in, in the
-/// store's order, each with its ⋯ and its switch at its right end, then the
-/// crew members under a heading of their own, each with its harness and its
-/// model. The names stand in one column as wide as the longest needs, and
-/// no narrower than the frame's, where the pane, `pane` rems wide, has the
-/// room. Where the yard has neither, one quiet line says so.
 impl Footplate {
+    /// The "Agent Groups" page: a row for each group an agent runs in, in the
+    /// store's order, each with its ⋯ and its switch at its right end, then
+    /// the crew members under a heading of their own, each with its harness
+    /// and its model, in the columns `layout` has the room for. Where the
+    /// yard has neither, the page says so.
     fn groups_page(
         &self,
         body: Stateful<Div>,

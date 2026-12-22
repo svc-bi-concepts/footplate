@@ -1,7 +1,8 @@
-//! A group's prompt edited from the Yard view's Agent Groups entry: the ⋯
-//! menu's Edit Prompt…, or the one in the group's Edit panel, opens the editor of `stagefile.rs` in a sheet over
-//! the pane, with the yardmaster's conversation in the list's place, as it
-//! stands beside Build, to ask about the text. The prompt is read through a
+//! A group's prompt edited from the Yard view's Agent Groups page: the ⋯
+//! menu's Edit Prompt…, or the one in the group's Edit panel, opens the
+//! editor of `stagefile.rs` in a sheet over the pane, with the yardmaster's
+//! conversation in the list's place, as it stands beside Build, to ask about
+//! the text. The prompt is read through a
 //! depot's `Line`, as Build reads it, so the window first finds a depot
 //! whose line names the group (`prompt_depots`, one read after another)
 //! and the model keeps that line while the editor stands

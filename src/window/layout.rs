@@ -3,11 +3,12 @@
 //! run, the question before stopping, and the list with what is open beside
 //! it. A place gives the elements it adds to the window, from the left to
 //! the right, and each of them is drawn by the file its view is in. The first
-//! is the rail, which stands on the window's far left whatever shows: the
-//! modes answer where a yard's rows are there, and the foot's switcher and
-//! settings stay alive while the yard is away. Which place shows is picked
-//! by `Footplate`'s `Render` (`src/window.rs`), which asks here too for the
-//! context the window's keys answer in and for the layers over the place.
+//! is the rail, on the window's far left in every place but the first run,
+//! which has no yard yet: the modes answer where a yard's rows are there,
+//! and Yard and Settings at its foot while the yard is away too. Which place
+//! shows is picked by `Footplate`'s `Render` (`src/window.rs`), which asks
+//! here too for the context the window's keys answer in and for the layers
+//! over the place.
 
 use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rems};
 

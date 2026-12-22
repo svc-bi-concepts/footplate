@@ -1,15 +1,17 @@
 //! The Yard view's own: the entries its list column holds and which of
 //! them a window lists, the head of the open yard over them, and the pages
 //! that came from the settings, where a row changes with the open yard.
-//! The view itself, its tile and the operator's three pages (Providers,
-//! Agent groups and Routing) are [`super::agents`]'s.
+//! The view itself, its tile and two of the operator's pages (Agent Groups
+//! and Routing) are [`super::agents`]'s, Providers is
+//! [`super::providers`]'s, and Teammates, Grants and Pair a Phone are
+//! [`super::access`]'s.
 //!
 //! An entry is listed where at least one of its rows is drawn for the
-//! window, by each row's own condition ([`listed`]): Connection for every
-//! window, the yard away or not, the operator's three where the yard
-//! answers and serves Providers to the window, Telemetry where it answers
-//! and serves the telemetry calls to it, and Start at login for a yard of
-//! this machine whose system has a service manager, the yard away or not.
+//! window, by each row's own condition ([`listed`]): Agents & You and
+//! Connection for every window, the yard away or not; what is drawn from the
+//! yard's answers where it answers, or did in this run and is asked again;
+//! and Start at Login for a yard of this machine whose system has a service
+//! manager, the yard away or not.
 //! The entry shown is the one picked while it is listed, else the first
 //! listed ([`shown`]).
 

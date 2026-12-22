@@ -1089,7 +1089,7 @@ impl Footplate {
     /// section, over a head that names the depot and where the flow is
     /// read from — and the stage file editor in place of the
     /// rendered text while one stands open over the stage. A stage with no
-    /// file says so and offers Add stage file, on a repository's flow too,
+    /// file says so and offers Add Stage File…, on a repository's flow too,
     /// whose first save copies the depot's flows.
     fn context_stage_tab(
         &self,

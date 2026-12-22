@@ -2028,7 +2028,7 @@ impl Footplate {
     }
 
     /// The stage file read in place: its name, its first eight lines and
-    /// the fold, with an Edit (an Add stage file where the stage has none),
+    /// the fold, with Edit… (Add Stage File… where the stage has none),
     /// which opens the sheet, on every flow whose source the window knows: a
     /// repository's too, whose first save copies the depot's flows, which the
     /// review says. What a save of the file left stands under the read. On a

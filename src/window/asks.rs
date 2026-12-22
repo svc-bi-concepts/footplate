@@ -3341,12 +3341,9 @@ impl Footplate {
         });
     }
 
-    /// Decisions' list: the open questions, each with what it wants,
-    /// grouped by topic where a topic has two asks or more, with the
-    /// "Beads to move" section under them (the rows of the beads parked
-    /// for the person's move), which folds to its head, or on a yard too
-    /// old for the call one quiet line in its place, and the
-    /// Decided toggle at the list's end: decided asks are unbounded
+    /// Decide's list: the asks, the beads parked for the person's move and
+    /// what is done, each under its head ([`Footplate::decide_column`]), and
+    /// the Decided toggle at the list's end: decided asks are unbounded
     /// history, and without the toggle they would push open decisions
     /// off a short list. Open, the history has its filter with its chips,
     /// and its days with their rows, look-alikes folded, a page of them

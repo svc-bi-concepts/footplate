@@ -174,12 +174,13 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
 /// Where the Yard view's operator pages stand: no field takes text there,
-/// so space, `.` and Copy are the Agent groups and Providers pages' (space
-/// pulls the band walked to, `.` opens its menu, Copy copies a group's command),
+/// so space, `.` and Copy are the Agent Groups and Providers pages' (space
+/// turns the switch of the row the keys are on, `.` opens its menu, Copy
+/// copies a group's command),
 /// Enter and ⌘Z an agent group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
 /// undo of the last change), `n` Routing's New Route…, and `g`, ⌘R and ⌘⌫ a
-/// Providers band's (its groups, its limits asked again, its sign-in's
+/// Providers row's (its groups, its limits asked again, its sign-in's
 /// Remove…; ⌘⌫ on Routing a route's Delete Route…), with the keys every
 /// sheet has besides. The Edit panel's fields (a group's Effort, a route's
 /// conditions and New Route…'s filters) take text: with the focus in one
@@ -873,7 +874,7 @@ mod tests {
             "↑↓".to_string(),
             "pick, even while a note is typed".to_string()
         )));
-        // The Yard view: Providers', Agent groups' and Routing's bars.
+        // The Yard view: Providers', Agent Groups' and Routing's bars.
         for key in [
             "tab · shift+tab",
             "space",

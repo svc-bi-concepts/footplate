@@ -884,7 +884,7 @@ pub struct LineStageFile {
     /// empty where the yard kept none, as for a file never replaced.
     #[serde(default)]
     pub prior_digest: String,
-    /// That text whole: what Restore prior text puts back.
+    /// That text whole: what Restore Prior Text… puts back.
     #[serde(default)]
     pub prior_text: String,
     /// `<path>: <why>` where the file's `## Ask` is broken. The yard saves

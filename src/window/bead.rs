@@ -3453,23 +3453,16 @@ impl Footplate {
             )
     }
 
-    /// One travelling bead whole: the title, id, platform and line, who
-    /// works it where a session does, the expected arrival and remark of
-    /// the row it came from, the labels, the body, then the notes newest
-    /// last. Its asks are the Decisions
-    /// rows' job: one line counts them and links nothing. A quiet back
-    /// link naming where it came from leads there, and Open takes the
-    /// bead's page to the browser where the web view answers. Full width
-    /// in the reading pane and in the drawer beside it alike; `scroll`
-    /// is whose scroll it moves. In the reading pane (`moves`) a bead the
-    /// yard parks for the person ends with the moves its card in Decide
-    /// offers, and one a yard from before the call cannot tell ends with
-    /// the one line that says who moves its stage; the drawer stands beside
-    /// another row, whose line the note would need, and has neither.
-    /// One bead whole. As a page (`page`) it stands under the pane's head,
-    /// with the way back to where it was opened from, answers its open asks
-    /// where it stands and ends with its moves; in the drawer, which has a
-    /// head and a width of its own, an ask opens in Decide.
+    /// One bead whole: its title, its depot and labels, who works it where a
+    /// session does, the stages of its route, when it arrives, its asks, its
+    /// body and its notes. As a page (`page`) it stands under the pane's
+    /// head, with the way back to where it was opened from and Open in
+    /// Browser where the web view answers, answers its open asks where it
+    /// stands and ends with the moves the yard offers, or on a yard from
+    /// before them with the line that says who moves its stage. In the
+    /// drawer, which has a head of its own, an ask opens in Decide, and it has
+    /// no moves: the note of one would need the line of the row beside it.
+    /// `scroll` is whose scroll it moves.
     pub(crate) fn talk_bead(
         &self,
         model: &Model,

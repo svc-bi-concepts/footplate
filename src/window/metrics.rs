@@ -498,7 +498,7 @@ pub(crate) const BUILD_TILE_LEAST: f32 = 64.;
 pub(crate) const BUILD_TILE_HIGH: f32 = 64.;
 
 /// How many lines of a text the panel reads in place before it folds the
-/// rest behind "Show the whole file". The drawer folds at 30.
+/// rest behind Show All. The drawer folds at 30.
 pub(crate) const BUILD_FOLD_LINES: usize = 8;
 
 /// The notch under which the panel points at its stage: 16 across at its
@@ -757,9 +757,6 @@ pub(crate) const PANE_SIDE: f32 = 24.;
 /// `TABLE_MAX`, past which the eye loses the row between two cells.
 /// `ALONE_WIDTH` is what stands alone in the middle of a window or a pane:
 /// the first run, the away screen, an empty state.
-// The three widths and the heights below are the calm build's (the design's
-// 8.3): each area draws with them as it is redrawn, and the first use of one
-// drops its allowance.
 pub(crate) const FORM_WIDTH: f32 = 560.;
 pub(crate) const TABLE_MAX: f32 = 1040.;
 pub(crate) const ALONE_WIDTH: f32 = 440.;

@@ -1,7 +1,8 @@
-//! The yards' views: the switcher with its rows, each yard's card
-//! with its login switch and agents settings, pairing and signing in,
-//! the row under the open yard's name that says how it stands, and the away
-//! screen.
+//! The yards' views: the switcher with its rows, the settings' row of each
+//! yard, pairing and signing in, the row under the open yard's name that says
+//! how it stands, and the away screen; and what the yardr of the open yard's
+//! home is asked for on the Yard view's pages, its operator settings and
+//! whether it starts at login.
 
 use std::path::Path;
 
@@ -100,7 +101,7 @@ impl Footplate {
             None => self.settings.yard(name).cloned().map(YardIdentity::Listed),
         }
     }
-    /// The switcher's list at the rail's head, or no longer: the yards
+    /// The switcher's list under the yard's name, or no longer: the yards
     /// the settings list, to open one of. While it shows, the window
     /// holds the keys, on the row of the open yard first. With one yard
     /// named by the environment there is nothing to switch between. A
@@ -1993,8 +1994,8 @@ impl Footplate {
     /// second what kind of yard it is and how it is reached, dimmer. A yard
     /// that is not reached carries no count: the second line says why, with
     /// its mark and the button that rights it. A click opens a yard, as Enter
-    /// does on the row the arrows are on; the foot's row opens the settings'
-    /// yards. A press outside it shuts it, as esc does.
+    /// does on the row the arrows are on; the foot's row opens Add Yard….
+    /// A press outside it shuts it, as esc does.
     pub(crate) fn switcher(
         &self,
         at: usize,

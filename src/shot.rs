@@ -16,176 +16,43 @@ use serde_json::{Value, json};
 use crate::fake::{Live, Posthog, Router, Yard};
 use crate::yard::Env;
 
-/// The states the window can be shot in, as `FOOTPLATE_SHOT` names them:
-/// the conversation with the yardmaster, chat with the sidebar's groups
-/// full: crew working and stopped, a linked yard's people, this yard's
-/// people, and unread notices, a long wrapped thread with an
-/// image under its newest mail, which holds the whole-text Markdown
-/// sample, a long conversation over three days, grouped by sender, with
-/// short links, a correction and a code block of one line, that
-/// conversation with the pointer posed on the code block, a letter under
-/// its head, that conversation with the pointer posed on the block
-/// itself too, so its copy control shows, that conversation with a
-/// letter's head scrolled to the list's top and the pointer posed on
-/// it, so its bar of reactions stops at the list's top, clear of the
-/// Screen control in the header, the yardmaster's conversation of 120
-/// mails, ninety of them unread and forty of those older than its newest
-/// fifty, with three of the assembly's unread after them, opened as the
-/// window reads back to the oldest unread mail, so that its row shows no
-/// count where the assembly's shows three, an open decision card of a plain
-/// ask, that card with a selection posed over its context, that card
-/// with one of jo's beads changed, so Lines carries its badge, an open
-/// card of a run ask, the frame's card (a short-command run ask with
-/// its moves row, its bead's thread and its image under it), that card
-/// with the bead's flow served for its head's stage dots, an open card of a teammate invite, the
-/// teammates view open on its row with a paired and a waiting
-/// teammate, a weighty run ask's card beside a routine one's,
-/// a weighty mapping ask's card beside a routine one's, a weighty run
-/// ask's card whose weight line carries a pack file's Trojan name, a yard that is
-/// stopped, a yard at an
-/// address, the settings on each of their sections, the voice section
-/// with a voice chosen and its list open, and with a microphone chosen
-/// among those a stand-in lists and its list open, the Yard view's
-/// Telemetry on with the install id and the next payload and off with
-/// the consent words, its Start at login off and on (the switch's state is
-/// the shot's yardr's, `scripts/shot-linux.sh` and `scripts/shot-mac.sh`), the yardmaster's conversation with a voice session
-/// standing in it, as a tap on the composer's Voice button makes one, so that
-/// the button is Stop, against a stand-in for OpenAI's socket with the
-/// caption of what the person has said (two asks, a pause between), and the
-/// same conversation with
-/// voice on and no session, the button saying Voice, and with a line typed
-/// in the composer, the button saying Send, the yards with a
-/// far yard's rename form open in its card, a running
-/// yard whose server is then stopped, shot reconnecting with a draft in
-/// the composer, its Send held, the same conversation with a screenshot of
-/// about 3 MB on its draft, posed as a send leaves it that a hosted yard from
-/// before the parts could not take through the edge: the attachment marked,
-/// and the reason in plain words over the line and in the notice, an open card whose note carries a page, an image and a file, that
-/// card on a yard with no web view set, its note carrying one page, with the sentence on its
-/// row, and several pages, with the sentence once under them, a
-/// mail with a page and an image, that mail's image open full size over
-/// the window, that mail with its page alone on a yard whose web view
-/// answers the edge's login, which no browser opening it carries the token
-/// for, so its row says it is behind a login and offers no Open, that mail
-/// with its page alone on a far yard whose web view is the browser's address
-/// at the edge, so its row carries Open, with the edge's query, and the
-/// settings' Connection of that far yard, the first
-/// screen's way to a yard at an address, with a
-/// pairing's http address refused under its fields, the
-/// conversation with one of a
-/// linked yard whose mail was refused over the hour, the first screen
-/// with a way's fields open after the yard answered, with the line that
-/// esc opens it, step 2 of setting up a yard here, posed with a
-/// canned doctor of two providers and their model offers, the first
-/// screen with the hosted way's fields open and filled, and the away
-/// screen of a hosted yard that is signed out, the away screen of a
-/// yard at an address that no longer lets the device in, with a way's
-/// fields open, the arrivals panel open
-/// on the arrivals row with its tracks, chips and the quiet depots
-/// folded, the departures board open under the toggle, one
-/// arrival's bead open from the panel, its body holding the whole-text
-/// Markdown sample, one
-/// depot's board open on its row with what landed under its landed
-/// station, the Lines pane against a yard too old to serve it, saying so in plain words, the grants view open on its
-/// row with a read, an update and an `--as` grant, and a source's named
-/// read call and update call, the Pair a phone pane open on its row
-/// with a pairing's QR, code and minutes left, a pairing run ask's card
-/// with the door its approval crosses, that approval's QR screen with
-/// its QR, code, minutes and End, and its ended state, an open card of a
-/// secret ask posed
-/// with a value typed, hidden and shown, that card with the yard's
-/// refusal of its answer, the card of a harness key's ask, which says where
-/// the value goes in the harness's words, an open card of a code card, a
-/// harness's device sign-in, with the code the yard holds drawn large under
-/// its question and the page to sign in on above it, the switcher's list open over four yards, one
-/// of them away, that list shut a second after it drew, as a click
-/// outside it shuts it, that list over an own and a member hosted yard,
-/// the member marked, the settings' yards with a member yard's pair this
-/// device pressed, while the operator holds a pairing open at the yard
-/// and the edge names its yard user, and with none open, the device
-/// paired as the member's yard user, the yardmaster's conversation naming an ask and
-/// two bead ids, the cheatsheet open over an open card, the About card open
-/// over the yardmaster's conversation, with the yardr the shot script
-/// keeps and with none kept, the Feedback form open over it, with a message
-/// typed, against a capture of this machine's that stands in for PostHog,
-/// and the
-/// yardmaster's conversation with the parties' reactions under three
-/// mails, with the bar of reactions to tap floating over one of them, the
-/// yardmaster's conversation with replies among its mails, each head saying
-/// which mail it answers, the
-/// yardmaster's conversation with the notice a flows view that did not
-/// answer leaves under the mail, the yardmaster's conversation with
-/// the bead its chip names open in the drawer beside it, the yard row
-/// open on a hook delivery whose photo the yard holds, with a document it
-/// did not take under the photo, the yardmaster's screen open over
-/// the window, as its Screen control opens it, that card on a
-/// hosted yard from before the yard served the screen down the link from
-/// its edge, which refuses the read as such, saying the screen is read on
-/// the yard's machine, with no Screen offered, that card on a yard that
-/// refuses the read in many words, which wrap inside it, and that card on a
-/// pane wider than the window, scrolled to the end of its lines.
-/// a mapping card ("Who is this?") that holds the mail of a sender no user maps,
-/// shown on the card above its options as an outside message the operator
-/// reads before a pick, the same card dealt with by "Let in, once" with the
-/// mail it released read whole under it, and the yard row open on a hook
-/// delivery read whole under its notice,
-/// the Decide list with three beads parked for jo's move under the open ask
-/// and the history folded, one of the parked beads open on its card with the
-/// moves the yard offers, and that card stood at its end, where the moves and
-/// the line for their note are, the Lines details of the first of those beads
-/// with the same moves under its body, those details stood at their end with
-/// the move back picked and its note typed, and the same details on a yard
-/// from before the call, which say in one line who moves the stage, the
-/// arrivals pane over the rich yard with the depot tree, the head's stats
-/// and the tracks, and yardr's default flow open from that tree as its
-/// list, a stage's context drawer open on its Group tab with a serving
-/// group marked, yardr's default flow open in Build, its line of five
-/// stages drawn as a track with the way back from review to new, and the
-/// same with a line of twelve whose runs the pane has no room for, folded,
-/// and one
-/// bead served ten plain moves, open on its card stood at its end, folded
-/// behind the one control and unfolded, and the Decide list on a yard whose
-/// yardr refuses the call that names its arguments, with the words that the
-/// yard is too old where the section would stand,
-/// The stopped yard answers nothing, as the refused one answers nowhere:
-/// both open on a yard that is down, as the posed setup does. The yard at
-/// an address is opened from the settings the shot script writes; the
-/// rename shot opens that same far yard, with its rename form open in
-/// its card; the
-/// signed-out yard from settings the state writes itself, against a
-/// throwaway config, with a session the edge no longer knows, and the
-/// hosted screen's yard from the same settings, with a session the
-/// edge still knows; the away
-/// yard from settings the state writes itself, against a throwaway
-/// config, with a device the yard no longer knows; the
-/// switcher's four yards, in both its states, from settings the state
-/// writes itself, with adventuretime open, this machine second, plantime
-/// live at its listener, and droplet away; the member switcher's own and
-/// member hosted yards, from settings the state writes itself, with this
-/// machine open; the
-/// settings open over a running yard, each state on its section;
-/// the page's card stands expanded at
-/// its end, with the web view taken as answering, so the row carries Open
-/// and run. The mail's conversation opens on the mail, with the web view
-/// taken as answering, so the row carries Open; a click on its image
-/// opens it over the window, and the image state serves the same mail
-/// with it open. The mail-refused state serves that mail with the web view
-/// taken as behind a login; the mail-edge state serves it from a far yard,
-/// whose settings the state writes itself with the edge's browser address as
-/// its web view, taken as answering, with no sandbox origin to ask (the
-/// edge serves none, and the shot calls no host); the
-/// yard-connection-edge state opens the Yard view of that far yard on its
-/// Connection. The
-/// undelivered conversation opens on the row the shot names,
-/// with the hour's line under the mail. The answered yard serves the
-/// yardmaster's conversation, as the running ones do; the window opens
-/// with the way's fields standing, so the yard answers under them. The
-/// script answers the switch's yardr for every state, so the status row
-/// draws the same on every shot. Every state stands the window's key hints
-/// as a Mac's default has them (`settings::key_hints_default`, in
-/// `Footplate::watching`), whatever system draws it; the key-hints state
-/// is the decide-ask one with them on. The other-menu state is that one too,
-/// as a system with no menu bar has it, with the window's own menu open.
+/// The states the window can be shot in, as `FOOTPLATE_SHOT` names them.
+/// docs/building.md says what each shows; here is how the yard behind some of
+/// them is made.
+///
+/// The stopped yard answers nothing, as the refused one answers nowhere: both
+/// open on a yard that is down, as the posed setup does. The yard at an
+/// address is opened from the settings the shot script writes; the rename shot
+/// opens that same far yard, with its name's field open in its row; the
+/// signed-out yard from settings the state writes itself, against a throwaway
+/// config, with a session the edge no longer knows, and the hosted screen's
+/// yard from the same settings, with a session the edge still knows; the away
+/// yard from settings the state writes itself, against a throwaway config,
+/// with a device the yard no longer knows; the switcher's four yards, in both
+/// its states, from settings the state writes itself, with adventuretime open,
+/// this machine second, plantime live at its listener, and droplet away; the
+/// member switcher's own and member hosted yards, from settings the state
+/// writes itself, with this machine open; the settings open over a running
+/// yard, each state on its section; the page's card stands expanded at its
+/// end, with the web view taken as answering, so the row carries Open and run.
+/// The mail's conversation opens on the mail, with the web view taken as
+/// answering, so the row carries Open; a click on its image opens it over the
+/// window, and the image state serves the same mail with it open. The
+/// mail-refused state serves that mail with the web view taken as behind a
+/// login; the mail-edge state serves it from a far yard, whose settings the
+/// state writes itself with the edge's browser address as its web view, taken
+/// as answering, with no sandbox origin to ask (the edge serves none, and the
+/// shot calls no host); the yard-connection-edge state opens the Yard view of
+/// that far yard on its Connection. The undelivered conversation opens on the
+/// row the shot names, with the hour's line under the mail. The answered yard
+/// serves the yardmaster's conversation, as the running ones do; the window
+/// opens with the way's fields standing, so the yard answers under them. The
+/// script answers the switch's yardr for every state, so the status row draws
+/// the same on every shot. Every state stands the window's key hints as a
+/// Mac's default has them (`settings::key_hints_default`, in
+/// `Footplate::watching`), whatever system draws it; the key-hints state is
+/// the decide-ask one with them on. The other-menu state is that one too, as a
+/// system with no menu bar has it, with the window's own menu open.
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",

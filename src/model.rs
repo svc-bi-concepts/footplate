@@ -13543,9 +13543,11 @@ pub const PUT_PROMPT_TOO_OLD: &str =
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
-/// A step of a harness kind that a band of the Agents view's Providers entry offers: its
-/// button or its item in the row's menu, and the step it asks the yard's
-/// `ProviderStep` for. There is no `use`: a group is made in Build, not here.
+/// A step of a harness kind that a row of the Yard view's Providers page
+/// offers: its button, its switch or its item in the row's menu, and the step
+/// it asks the yard's `ProviderStep` for. Installing and signing in are filed
+/// as a card, which opens in Decide. There is no `use`: a group is made in
+/// Build, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderStep {
     /// The harness is not on the yard's machine, and the yard has a file
@@ -13555,13 +13557,13 @@ pub enum ProviderStep {
     SignIn,
     /// Its sign-in was lost: a session of it stopped at its login screen.
     SignInAgain,
-    /// A group of the kind works: the card pauses every group of it.
+    /// A group of the kind works: the yard pauses every group of it at once.
     Off,
-    /// Every group of the kind is paused: the card gives each its limit
-    /// back, or 1 where nothing is remembered.
+    /// Every group of the kind is paused: the yard gives each its limit back
+    /// at once, or 1 where nothing is remembered.
     On,
-    /// The kind is signed in and off: the card drops the yard's key of it
-    /// and signs the harness out.
+    /// The kind is signed in and off: the yard drops its key of it and signs
+    /// the harness out at once, after the window has asked.
     Remove,
 }
 
@@ -15673,7 +15675,7 @@ pub fn line_stage_source(flow: &LineFlow) -> StageSource {
 }
 
 impl StageSource {
-    /// Whether a stage file has an Edit (an Add stage file where it has
+    /// Whether a stage file has an Edit (an Add Stage File… where it has
     /// none): every source this window knows. A repository's is saved over a
     /// copy (`copies_first`), the others over the file the yard holds.
     pub fn editable(&self) -> bool {

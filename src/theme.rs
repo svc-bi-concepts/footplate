@@ -155,14 +155,12 @@ pub const TYPE_CODE: f32 = 12. / 16.;
 /// Prose: a message, a bead's text, an ask's context, a stage file. It is
 /// the size the window's own text stands at, so what sets no size of its own
 /// is this already ([`crate::select::ROOT_TEXT_REM`]).
-// No view names it yet; the first that does drops the allowance.
 pub const TYPE_READ: f32 = crate::select::ROOT_TEXT_REM;
 
 /// The two roles whose line is not the window's own
 /// ([`crate::select::LEADING`]), as shares of their size: a question's 28 at
 /// 22, tighter, since it is large and seldom more than two lines, and a
 /// second line's 16 at 11, looser, since it is small.
-// No view sets them yet; the first that does drops the allowance.
 pub const LINE_QUESTION: f32 = 28. / 22.;
 pub const LINE_META: f32 = 16. / 11.;
 
