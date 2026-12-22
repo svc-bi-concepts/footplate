@@ -9782,6 +9782,11 @@ mod tests {
                 ..Default::default()
             };
             let program = standin::make(&dir.path().join(".local/bin"));
+            // A system looks a new program over the first time it is run,
+            // and on a busy machine that alone outlasts the wait for what a
+            // yardr's version is.
+            std::process::Command::new(&program).output().unwrap();
+            fs::remove_file(program.with_file_name("calls")).unwrap();
             let mut cli = Yardr {
                 program: machine.yardr().unwrap().0,
                 path: std::env::var_os("PATH").unwrap(),
