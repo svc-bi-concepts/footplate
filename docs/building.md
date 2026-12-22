@@ -506,7 +506,9 @@ For the rail's Crew under the pointer:
         scripts/shot-png.sh decide-ask dark "$shot/decide-ask.png"
 
 The states are `yardmaster` (the conversation with the yardmaster, with a
-few mails), `pieces` (every shared piece of `src/window/ui.rs` in each of
+few mails), `demo` (the yard to try the window by hand with: Build's flow and
+groups, Decide's cards and parked beads, the pages, a conversation and the
+providers' usage, all in one), `pieces` (every shared piece of `src/window/ui.rs` in each of
 its states, beside that list), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread
 notices), `rail-usage` (that chat with the usage panel open from the three

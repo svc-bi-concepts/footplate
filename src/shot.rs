@@ -210,6 +210,7 @@ pub const STATES: &[&str] = &[
     "decide-ask",
     "key-hints",
     "other-menu",
+    "demo",
     "pieces",
     "toast-done",
     "toast-fault",
@@ -2505,6 +2506,15 @@ fn switcher_adventuretime(yard: &Yard) {
              "ask": 3, "question": "Move them now?", "asker": "yardmaster",
              "since": "2026-10-10T10:00:00Z"}], "decided": []}}"#,
     );
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "bead-a",
+        r#"{"result": {"id": "bead-a", "title": "Move the links", "body": "", "stage": "decide",
+            "labels": [], "notes": [],
+            "asks": [{"ask": 3, "to": "jo", "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
+                      "question": "Move them now?", "context": [], "options": [], "state": "open"}]}}"#,
+    );
 }
 
 /// The plantime yard of the `switcher` shot: jo's, with twelve mails, so
@@ -2658,9 +2668,60 @@ pub(crate) fn view_open() -> bool {
     view_refused() || std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-view-failed")
 }
 
+/// The yard to try the window by hand with: Build's flow and groups, Decide's
+/// cards and parked beads, the pages, a conversation and the providers' usage,
+/// all in one.
+fn populate_demo(yard: &Yard) {
+    populate(yard, "build-agent");
+    let waiting = decide_triage_shot(true);
+    parked_beads(yard, &waiting);
+    yard.answer("Waiting", &waiting);
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": decide_asks_shot(), "decided": []}}).to_string(),
+    );
+    decide_beads(yard, false);
+    serve_pages(yard, "pages");
+    yard.answer("Providers", &providers_ledger_shot());
+    yard.answer("ProviderStatus", &usage_status_shot(true));
+}
+
+/// A bead for each parked row of `waiting`, so that every one of them opens.
+fn parked_beads(yard: &Yard, waiting: &str) {
+    let waiting: serde_json::Value = serde_json::from_str(waiting).expect("the rows are JSON");
+    for row in waiting["result"].as_array().into_iter().flatten() {
+        let bead = json!({"result": {"id": row["bead"], "title": row["title"], "body": "",
+            "stage": row["stage"], "labels": [], "notes": [], "asks": []}});
+        let id = row["bead"].as_str().unwrap_or_default();
+        yard.answer_for("Bead", "bead", id, &bead.to_string());
+    }
+}
+
+/// The beads under Decide's cards and its first parked rows, the core
+/// question's with its context told `long`.
+fn decide_beads(yard: &Yard, long: bool) {
+    yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
+    yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
+    yard.answer_for("Bead", "bead", "yd-p1js", &decide_core_bead(long));
+    yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
+    yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+}
+
+/// The pages of `state`, the newest with its image and its file.
+fn serve_pages(yard: &Yard, state: &str) {
+    let html = shot_page_html(state);
+    yard.blob(IMAGE_HASH, IMAGE);
+    yard.blob(&crate::fetch::sha256(html), html);
+    yard.answer("Pages", &shot_page_rows(state));
+    yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+}
+
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
+    if state == "demo" {
+        return populate_demo(yard);
+    }
     let named = state;
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
@@ -3020,11 +3081,7 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-checking"
             | "pages-check-failed"
     ) {
-        let html = shot_page_html(state);
-        yard.blob(IMAGE_HASH, IMAGE);
-        yard.blob(&crate::fetch::sha256(html), html);
-        yard.answer("Pages", &shot_page_rows(state));
-        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+        serve_pages(yard, state);
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -5564,18 +5621,7 @@ fn populate(yard: &Yard, state: &str) {
                 &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": decided}})
                     .to_string(),
             );
-            if state != "decide-none" {
-                yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
-                yard.answer_for("Bead", "bead", "yardr-26fw", &decide_first_parked_bead());
-            }
-            yard.answer_for(
-                "Bead",
-                "bead",
-                "yd-p1js",
-                &decide_core_bead(state == "decide-ask-long"),
-            );
-            yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
-            yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
+            decide_beads(yard, state == "decide-ask-long");
         }
         "frame" | "decide" => {
             // The frame at 960x640: the open card's bead with two asks,
@@ -9807,6 +9853,14 @@ mod tests {
                         64,
                         "{state}"
                     );
+                }
+                "demo" => {
+                    // One yard with something in every place of the rail.
+                    assert_eq!(loaded.asks.open.len(), 3, "{state}");
+                    assert!(!loaded.parked.is_empty(), "{state}");
+                    assert!(!loaded.flows.depots.is_empty(), "{state}");
+                    assert!(yard.client().pages("jo").is_ok_and(|rows| !rows.is_empty()));
+                    assert!(yard.client().provider_status().is_ok(), "{state}");
                 }
                 _ => unreachable!("a state with no coverage: {state}"),
             }
