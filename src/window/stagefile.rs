@@ -156,6 +156,9 @@ const COPY_WORDS: &str = concat!(
     " Every stage then edits in place."
 );
 
+/// What a save says whose copy went and made no flow to save over.
+const COPIED_WITHOUT_IT: &str = "the flows are copied into the yard; the save did not go: the copy has no flow of this stage's bead type";
+
 /// What the copy changes, in the weighty class's words.
 const COPY_WEIGHT: &str = "copies the depot's repository flows into the yard, which then holds them instead of the repository";
 
@@ -690,6 +693,32 @@ impl Footplate {
             .filter(|edit| edit.at.prompt_of() == Some((depot, owner)))
     }
 
+    /// The editor whose field is `editor`, where it is: open, or kept with
+    /// the yard it was left in ([`Footplate::leave_yard`]).
+    fn edit_of(&mut self, editor: gpui::EntityId) -> Option<&mut StageEdit> {
+        (self.stage_edit.iter_mut())
+            .chain(self.kept_edits.values_mut())
+            .find(|edit| edit.field.entity_id() == editor)
+    }
+
+    /// What became of a save whose yard was left before it was answered. One
+    /// the yard took leaves no editor to come back to, since what is typed in
+    /// it is saved; one that did not go leaves the text, with `refused`.
+    fn save_answered_away(&mut self, editor: gpui::EntityId, refused: Option<String>) {
+        match (refused, self.edit_of(editor)) {
+            (Some(said), Some(edit)) => {
+                edit.sending = false;
+                edit.said = Some(said);
+            }
+            (None, Some(_)) => {
+                self.stage_edit
+                    .take_if(|edit| edit.field.entity_id() == editor);
+                (self.kept_edits).retain(|_, edit| edit.field.entity_id() != editor);
+            }
+            (_, None) => {}
+        }
+    }
+
     /// Whether the focus is in a field of the stage file's editor or of the
     /// copy's confirmation: their keys are text, as the prompt editor's are.
     pub(crate) fn stage_field_focused(&self, window: &Window, cx: &App) -> bool {
@@ -991,8 +1020,8 @@ impl Footplate {
     /// depot the prompt was read in, whose line the model holds, so that the
     /// editor `editor` can say where the prompt is used. One `Line` call for
     /// each depot, at once and off the window's thread; an answer lands in
-    /// the editor that asked, and nowhere if that one is gone or the yard is
-    /// another by then. Made as an editor opens and at no other time: there
+    /// the editor that asked, kept with its yard or open, and nowhere if that
+    /// one is gone. Made as an editor opens and at no other time: there
     /// is no polling.
     fn read_reach(&self, own: &str, editor: gpui::EntityId, cx: &mut Context<Self>) -> PromptReach {
         let depots: Vec<String> = self
@@ -1018,14 +1047,7 @@ impl Footplate {
                     move |client, _| client.line(&depot)
                 },
                 move |this, answered, cx| {
-                    if this.session != session {
-                        return;
-                    }
-                    let Some(reach) = this
-                        .stage_edit
-                        .as_mut()
-                        .filter(|edit| edit.field.entity_id() == editor)
-                        .and_then(|edit| edit.reach.as_mut())
+                    let Some(reach) = this.edit_of(editor).and_then(|edit| edit.reach.as_mut())
                     else {
                         return;
                     };
@@ -1302,8 +1324,36 @@ impl Footplate {
             cx,
             move |client, me| client.copy_repo_flows(&depot, me, true),
             move |this, copied, cx| {
+                // The yard was left meanwhile: the save goes on over the copy
+                // all the same, and the editor kept there stands on it.
                 if this.session != session {
-                    return;
+                    let made = copied.as_ref().map(|copied| {
+                        (copied.flows.iter())
+                            .find(|made| made.flow_type == at.flow_type)
+                            .map(|made| made.flow.clone())
+                    });
+                    let refused = match made {
+                        Ok(Some(flow)) => {
+                            if let Some(edit) = this.edit_of(editor)
+                                && let EditAt::StageFile(at) = &mut edit.at
+                            {
+                                at.flow = flow.clone();
+                            }
+                            let now = StageAt { flow, ..at };
+                            return this.put_stage_file_in(
+                                session,
+                                now,
+                                over_digest,
+                                proposed,
+                                editor,
+                                true,
+                                cx,
+                            );
+                        }
+                        Ok(None) => COPIED_WITHOUT_IT.to_string(),
+                        Err(err) => copy_failed_words(err),
+                    };
+                    return this.save_answered_away(editor, Some(refused));
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1334,11 +1384,7 @@ impl Footplate {
                         // The yard copied what it holds of the repository's,
                         // and none of it governs this bead type: the editor
                         // has nowhere to save over.
-                        None => stopped(
-                            this,
-                            "the flows are copied into the yard; the save did not go: the copy has no flow of this stage's bead type".to_string(),
-                            cx,
-                        ),
+                        None => stopped(this, COPIED_WITHOUT_IT.to_string(), cx),
                     },
                 }
             },
@@ -1372,7 +1418,11 @@ impl Footplate {
             move |this, saved, cx| {
                 // A yard that is not open any more shows nothing of this.
                 if this.session != session {
-                    return;
+                    let refused = saved.err().map(|err| match copied {
+                        true => save_after_copy_failed_words(&err),
+                        false => failed_words("saved", &err),
+                    });
+                    return this.save_answered_away(editor, refused);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1460,7 +1510,8 @@ impl Footplate {
             move |this, saved, cx| {
                 // A yard that is not open any more shows nothing of this.
                 if this.session != session {
-                    return;
+                    let refused = saved.err().map(|err| prompt_failed_words(&err));
+                    return this.save_answered_away(editor, refused);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1539,7 +1590,8 @@ impl Footplate {
             move |this, filed, cx| {
                 // A yard that is not open any more shows nothing of this.
                 if this.session != session {
-                    return;
+                    let refused = filed.err().map(|err| failed_words("filed", &err));
+                    return this.save_answered_away(editor, refused);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit

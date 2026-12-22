@@ -1009,6 +1009,19 @@ impl Footplate {
         field.update(cx, |field, cx| field.set_value(words, window, cx));
     }
 
+    /// The comments typed on the open yard's pages and not sent, by page: the
+    /// one in the note box and those put away for other pages.
+    pub(crate) fn page_drafts(&self, cx: &App) -> HashMap<String, String> {
+        let mut drafts = self.pages.drafts.clone();
+        if let (Some(id), Some(field)) = (&self.pages.drafted, &self.pages.comment) {
+            let typed = field.read(cx).value().to_string();
+            if !typed.trim().is_empty() {
+                drafts.insert(id.clone(), typed);
+            }
+        }
+        drafts
+    }
+
     /// Reads the list again, and the page shown with it.
     pub(crate) fn read_pages(&mut self, cx: &mut Context<Self>) {
         if matches!(self.pages.list, Listed::Failed(_)) {
@@ -1376,8 +1389,8 @@ impl Footplate {
             cx,
             move |client, me| client.add_note(&bead, &text, me, &[]),
             move |this, answer, cx| {
-                // Another yard is open: this one's pages were let go of with
-                // it, and what it refused is the one thing left to say.
+                // Another yard was opened since: this one's pages were let go
+                // of with it, and what it refused is told of in the toast.
                 let here = this.opening == opening;
                 let unseen =
                     !here || !this.pages.open || this.page_shown().as_deref() != Some(id.as_str());
@@ -1385,10 +1398,24 @@ impl Footplate {
                     let said = format!("Your comment on {title} was not sent: {err}");
                     this.notice_in(session, said, cx);
                 }
-                if !here {
+                if here {
+                    this.pages.sending = false;
+                }
+                // Another yard is open: the comment that went does not come
+                // back as one not sent, and one refused is kept.
+                if this.session != session {
+                    let yard = (this.held.iter()).find(|(_, held)| held.session == session);
+                    if answer.is_ok()
+                        && let Some(yard) = yard.map(|(yard, _)| yard.clone())
+                        && let Some(kept) = this.kept_page_drafts.get_mut(&yard)
+                    {
+                        kept.retain(|at, text| at != &id || text.trim() != words);
+                        if kept.is_empty() {
+                            this.kept_page_drafts.remove(&yard);
+                        }
+                    }
                     return;
                 }
-                this.pages.sending = false;
                 match answer {
                     Ok(()) => {
                         match (this.pages.drafted == Some(id.clone()), &this.pages.comment) {

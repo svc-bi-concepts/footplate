@@ -773,6 +773,13 @@ pub struct Footplate {
     note_files: HashMap<(String, u64), Vec<Attachment>>,
     /// The same of the yards that are not open, by yard.
     kept_note_files: HashMap<String, HashMap<(String, u64), Vec<Attachment>>>,
+    /// The comments typed on pages of the yards that are not open, by yard
+    /// and page: the note box has them again as the page shows.
+    kept_page_drafts: HashMap<String, HashMap<String, String>>,
+    /// The editor of a stage file or a prompt each yard that is not open was
+    /// left with, where something was typed in it, by yard. It is held to
+    /// what its text was read over, as it was before.
+    kept_edits: HashMap<String, stagefile::StageEdit>,
     /// Why each yard that is not reached is not, in a word or two, by
     /// yard: what its row in the switcher says, of the open one and of
     /// every other. A yard that answers is in it no longer.
@@ -1766,6 +1773,8 @@ impl Footplate {
             kept_words: HashMap::new(),
             note_files: HashMap::new(),
             kept_note_files: HashMap::new(),
+            kept_page_drafts: HashMap::new(),
+            kept_edits: HashMap::new(),
             unreached: HashMap::new(),
             places: HashMap::new(),
             returning: None,

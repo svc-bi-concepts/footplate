@@ -1440,8 +1440,13 @@ impl Footplate {
         // The Pages list, its view identity and its comment field belong to
         // the yard that is left. A pending call's answer is dropped when the
         // opening changes, so leave no page or in-flight state on the next
-        // yard's screen.
+        // yard's screen. The comments typed and not sent are kept.
+        let drafts = self.page_drafts(cx);
+        if !drafts.is_empty() {
+            self.kept_page_drafts.insert(self.yard.clone(), drafts);
+        }
         self.pages = super::pages::Pages::default();
+        self.pages.drafts = self.kept_page_drafts.remove(to).unwrap_or_default();
         self.panel.leave();
         // A voice session is of the conversation it was started in, in the
         // yard that is left: it ends, and is held with nothing.
@@ -1496,6 +1501,15 @@ impl Footplate {
             self.kept_note_files.insert(self.yard.clone(), files);
         }
         self.note_files = self.kept_note_files.remove(to).unwrap_or_default();
+        // An open editor names a stage file or a prompt of the yard that is
+        // left: it goes with it, and with what is typed in it. A save on its
+        // way is answered there (`save_answered_away`).
+        let edit = self.stage_edit.take().filter(|edit| edit.changed(cx));
+        if let Some(mut edit) = edit {
+            edit.sending = false;
+            self.kept_edits.insert(self.yard.clone(), edit);
+        }
+        self.stage_edit = self.kept_edits.remove(to);
         self.drafts.turn_to(to);
         // The approval's code and QR are for the screen the person is
         // leaving, not a yard to hold for later. A selected code is part
@@ -1542,8 +1556,7 @@ impl Footplate {
         self.away_details = false;
         self.images.clear();
         self.ask_texts.clear();
-        // An open editor names a stage file or a prompt of the yard that is
-        // left.
+        // Build's forms are of a line of the yard that is left.
         self.build_cmd = None;
         self.build_plus = None;
         self.build_pick_to = None;
@@ -1553,7 +1566,6 @@ impl Footplate {
         self.usage_open = false;
         self.build_delete = None;
         self.build_cards = None;
-        self.stage_edit = None;
         self.agents_prompt = None;
         self.stage_copy = None;
         self.stage_saved = None;
@@ -7585,6 +7597,12 @@ impl Footplate {
                 if let Some(files) = self.kept_note_files.remove(&from) {
                     self.kept_note_files.insert(name.clone(), files);
                 }
+                if let Some(drafts) = self.kept_page_drafts.remove(&from) {
+                    self.kept_page_drafts.insert(name.clone(), drafts);
+                }
+                if let Some(edit) = self.kept_edits.remove(&from) {
+                    self.kept_edits.insert(name.clone(), edit);
+                }
                 if let Some(short) = self.unreached.remove(&from) {
                     self.unreached.insert(name.clone(), short);
                 }
@@ -7652,7 +7670,19 @@ impl Footplate {
             true => (Some(&self.ask_words), Some(&self.note_files)),
             false => (self.kept_words.get(name), self.kept_note_files.get(name)),
         };
+        let (comments, edit) = match open {
+            true => (
+                !self.page_drafts(cx).is_empty(),
+                (self.stage_edit.as_ref()).is_some_and(|edit| edit.changed(cx)),
+            ),
+            false => (
+                self.kept_page_drafts.contains_key(name),
+                self.kept_edits.contains_key(name),
+            ),
+        };
         self.drafts.holds(name)
+            || comments
+            || edit
             || words.is_some_and(|words| words.values().any(|words| !words.trim().is_empty()))
             || files.is_some_and(|files| files.values().any(|files| !files.is_empty()))
             || (open && !self.line.read(cx).value().trim().is_empty())
@@ -7746,6 +7776,8 @@ impl Footplate {
             }
             self.kept_words.remove(name);
             self.kept_note_files.remove(name);
+            self.kept_page_drafts.remove(name);
+            self.kept_edits.remove(name);
             self.burst.forget(name);
             self.unreached.remove(name);
             self.places.remove(name);
