@@ -49,8 +49,8 @@ use super::state::{Piece, Talk};
 use super::ui::{
     self, Level, MarkShape, button_bezel, button_plain, button_symbol, code_block, empty_state,
     floating, in_row, kit_link, measure, pane_head, section_label, send_held,
-    set_textarea_value_at_end, status_mark, textarea as kit_textarea, tip_of, tip_words,
-    tipped_row,
+    set_textarea_value_at_end, status_mark, text_measured, textarea as kit_textarea, tip_of,
+    tip_words, tipped_row,
 };
 use super::words::{
     arrives, ask_words, bead_back_name, bead_sub, begun, remark_color, worker_words,
@@ -3672,11 +3672,10 @@ impl Footplate {
                         .gap_x_1()
                         .text_size(rems(TYPE_BODY))
                         .when(remarked, |el| {
-                            el.child(
-                                named("remark")
-                                    .text_color(tone)
-                                    .child(detail.remark.clone()),
-                            )
+                            el.child(named("remark").text_color(tone).child(text_measured(
+                                &format!("bead remark {}", detail.bead),
+                                model::you_first(&detail.remark, model.me()),
+                            )))
                         })
                         .children(expected.map(|words| {
                             div().text_color(palette.faint).child(dot(remarked, words))

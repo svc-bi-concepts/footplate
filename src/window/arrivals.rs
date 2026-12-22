@@ -3567,12 +3567,12 @@ impl Footplate {
                                     .child(bead.clone()),
                             )
                             .when(!row.remark.is_empty(), |el| {
-                                el.child(
-                                    at("remark")
-                                        .flex_none()
-                                        .text_color(color)
-                                        .child(format!("· {}", row.remark)),
-                                )
+                                el.child(at("remark").flex_none().text_color(color).child(
+                                    text_measured(
+                                        &format!("no line bead remark {}", row.bead),
+                                        format!("· {}", you_first(&row.remark, me)),
+                                    ),
+                                ))
                             }),
                     ),
             )

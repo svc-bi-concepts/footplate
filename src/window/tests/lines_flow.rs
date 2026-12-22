@@ -633,3 +633,43 @@ fn the_drawer_keeps_its_stage_over_a_read_that_failed(cx: &mut TestAppContext) {
     click_on(cx, "context edit");
     view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
 }
+
+/// What waits for the reader or is held by them says "you" on the bead's page
+/// and in the row of one with no flow, as it does in a flow's rows; a name
+/// that is not theirs stands as the yard printed it.
+#[gpui::test]
+fn a_bead_s_page_calls_the_reader_you(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let bead = |id: &str, remark: &str| {
+        json!({"bead": id, "title": format!("What {id} is"), "expected": "—",
+               "remark": remark, "tone": "amber", "working": false})
+    };
+    let mut flows: Value = serde_json::from_str(&flows_that_wait()).unwrap();
+    flows["result"]["unassigned"] = json!([
+        bead("yd-both", "waits for jo, ada"),
+        bead("yd-ada", "held by ada"),
+        bead("yd-mine", "held by jo"),
+    ]);
+    yard.answer("Flows", &flows.to_string());
+    let (_view, cx) = on_lines(&yard, 1280., cx);
+    wait(cx, "No Flow", |cx| drawn(cx, "row No flow"));
+    for (id, says) in [
+        ("yd-both", "waits for you, ada"),
+        ("yd-ada", "held by ada"),
+        ("yd-mine", "held by you"),
+    ] {
+        click_on(cx, "row No flow");
+        let row = format!("no line bead {id}");
+        wait(cx, "the row", |cx| drawn(cx, &row));
+        let at = format!("no line bead remark {id}");
+        assert_eq!(measured_text(&at).0, format!("· {says}"));
+        let whole = json!({"id": id, "title": "Paint the shed", "body": "One line.",
+                           "stage": "backlog", "labels": [], "notes": [], "asks": []});
+        yard.answer("Bead", &json!({ "result": whole }).to_string());
+        click_on(cx, &row);
+        let at = format!("bead remark {id}");
+        wait(cx, "the page", |cx| drawn(cx, &at));
+        assert_eq!(measured_text(&at).0, says);
+    }
+}
