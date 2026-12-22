@@ -10121,7 +10121,8 @@ mod picture {
     /// names, as a hand does, and lets it rest until a tooltip shows; then
     /// holds the left button down there, where it says so. An element that
     /// is not in the window is refused by its name: the picture would be one
-    /// with no pointer in it.
+    /// with no pointer in it. One that is covered, or scrolled out of its
+    /// pane, is not: gpui tells a test its bounds and not what is over them.
     fn point(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pointer: Pointer) {
         let Pointer { over, press } = pointer;
         let selector: &'static str = over.leak();

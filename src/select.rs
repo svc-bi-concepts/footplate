@@ -1075,7 +1075,8 @@ fn line(base: &TextStyle, rem: Pixels) -> DefiniteLength {
 /// root's line nor the kit root's reaches and gpui's own 1.618 would stand,
 /// so each is given [`LEADING`] as it is made. Every tooltip of the window
 /// is built through this one type: a test walks the sources for the kit's
-/// own, since no test and no picture of the shot states shows a tooltip.
+/// own, since no test measures a tooltip's line, and a picture of a shot
+/// state shows one only where it is asked to (`FOOTPLATE_SHOT_HOVER`).
 pub(crate) struct Tooltip(KitTooltip);
 
 impl Tooltip {
@@ -2784,8 +2785,8 @@ mod tests {
 
     /// gpui lays a tooltip out apart from the window's root and the kit's,
     /// so one built from the kit's own type stands on gpui's line of 1.618,
-    /// and no test and no picture of the shot states shows a tooltip to
-    /// tell. So the kit's type is named in this file alone, found by walking
+    /// and no test measures it there, nor does a picture show it unasked.
+    /// So the kit's type is named in this file alone, found by walking
     /// `src/`: a new tooltip needs nothing listed by hand.
     #[test]
     fn every_tooltip_the_sources_build_is_the_window_s() {

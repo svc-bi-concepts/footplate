@@ -25,7 +25,8 @@
 # FOOTPLATE_SHOT_HOVER=<debug selector>, which puts the window's pointer over
 # the middle of that element and lets it rest until a tooltip shows, with
 # FOOTPLATE_SHOT_PRESS=1 to hold the button down there. A selector that is
-# not drawn fails the picture, by its name.
+# not drawn fails the picture, by its name; one that is drawn but covered, or
+# scrolled out of its pane, does not: the pointer is over what covers it.
 set -eu
 
 caller=$PWD

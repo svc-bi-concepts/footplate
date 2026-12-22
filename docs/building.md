@@ -498,7 +498,9 @@ takes `FOOTPLATE_SHOT_HOVER=<debug selector>`, which puts the window's
 pointer over the middle of that element and lets it rest until a tooltip
 shows, and beside it `FOOTPLATE_SHOT_PRESS=1`, which holds the button down
 there; a selector the state does not draw is an error that names it, and no
-picture:
+picture. One that is drawn but covered (under a sheet, or scrolled out of its
+pane) is not told from one in view: the pointer is then over what covers it.
+For the rail's Crew under the pointer:
 
     FOOTPLATE_SHOT_HOVER='rail chat' \
         scripts/shot-png.sh decide-ask dark "$shot/decide-ask.png"
