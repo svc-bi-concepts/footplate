@@ -29,9 +29,14 @@ fn a_letter_s_acts_stand_beside_it_or_in_the_row_under_it(cx: &mut TestAppContex
     let yard = Yard::start();
     two_letters(&yard);
     let (_, cx) = opened(&yard, &["Shall I land it now?", "Land it."], cx);
-    for (size, beside) in [(1280., true), (700., false)] {
+    // One's own bubble leaves room beside it where another's words do not.
+    for (size, acts) in [
+        (1280., [(12, true), (14, true)]),
+        (960., [(12, false), (14, true)]),
+        (700., [(12, false), (14, false)]),
+    ] {
         wide(cx, size);
-        for seq in [12, 14] {
+        for (seq, beside) in acts {
             let [text, copy] = [format!("text {seq}"), format!("copy {seq}")];
             hover_on(cx, "conversation top");
             assert!(!drawn(cx, &copy), "{copy} with the pointer away");
@@ -166,5 +171,110 @@ fn the_head_s_controls_are_whole_at_the_floor(cx: &mut TestAppContext) {
         let at = bounds_of(cx, at);
         assert!(at.right() <= px(WINDOW_MIN), "{at:?}");
         assert!(at.size.width >= px(metrics::CONTROL_H - 1.), "{at:?}");
+    }
+}
+
+/// Mail a link does not carry is said over the conversation as the fault it
+/// is, with the command that allows it to copy.
+#[gpui::test]
+fn a_link_that_carries_no_mail_is_said_with_its_command(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer(
+        "Peers",
+        r#"{"result": [{"name": "north", "send": [], "receive": ["mail"],
+            "said": {"roster": [{"name": "clerk", "kind": "crew", "role": "Keeps the books", "mail": true}], "at": "2026-10-08T09:30:00Z"}}]}"#,
+    );
+    let (_, cx) = opened(&yard, &["Shall I land it?"], cx);
+    assert!(!drawn(cx, "talk held"));
+    click_on(cx, "row clerk@north");
+    wait(cx, "what holds the mail", |cx| drawn(cx, "talk held"));
+    click_on(cx, "talk held command copy");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("yardr peer allow north --send mail")
+    );
+}
+
+/// What a page's row says of a web view behind a login stands whole in the
+/// least window, with the way to mend it under it.
+#[gpui::test]
+fn a_web_view_s_login_is_said_whole_at_the_floor(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let page = "ab".repeat(32);
+    yard.answer(
+        "Conversation",
+        &json!({"result": [
+            {"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+             "text": "Like this?", "read": false,
+             "files": [{"hash": page, "type": "text/html", "bytes": 42000}]}
+        ]})
+        .to_string(),
+    );
+    let (view, cx) = opened(&yard, &["Like this?"], cx);
+    set_view(&view, cx, &view_refused());
+    wait(cx, "the web view refused", |cx| {
+        view_answered(&view, cx) == Some(Reach::Refused)
+    });
+    wide(cx, WINDOW_MIN);
+    let column = bounds_of(cx, "composer");
+    for at in ["refused", "address"] {
+        let at = bounds_of(cx, &format!("page {at} {page}"));
+        assert!(at.right() <= column.right() + px(1.), "{at:?} {column:?}");
+    }
+}
+
+/// A refused attachment is said by the composer alone while the composer is
+/// seen, and by a notice while a sheet stands over it.
+#[gpui::test]
+fn a_refused_attachment_is_told_under_a_sheet_as_well(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let refuse = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            let yard = v.yard.clone();
+            let unsent = super::rail::Unsent {
+                text: "And this.".to_string(),
+                files: Vec::new(),
+                at: Some(1),
+                why: "too large".to_string(),
+            };
+            v.unsent(&yard, "yardmaster", "yardmaster", unsent, cx)
+        })
+    };
+    refuse(cx);
+    assert_eq!(notice(&view, cx), "");
+    view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+    refuse(cx);
+    assert_eq!(notice(&view, cx), "not sent to yardmaster: too large");
+}
+
+/// A session's state stands on the composer's line where there is room, and
+/// over it in a narrow column, where it would take the line's words.
+#[gpui::test]
+fn a_voice_session_s_state_leaves_a_narrow_line_its_words(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    Settings {
+        voice: true,
+        ..Settings::default()
+    }
+    .write(&file)
+    .unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    cx.update(bind_keys);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    let voicing = Voicing::new();
+    voicing.stand_in(&view, cx);
+    let _live = talk_to(&view, &voicing, cx);
+    wait_voice(&view, cx, "listening");
+    for (size, over) in [(1280., false), (WINDOW_MIN, true)] {
+        wide(cx, size);
+        let (words, stop) = (bounds_of(cx, "voice words"), bounds_of(cx, "stop button"));
+        assert_eq!(words.bottom() <= stop.top(), over, "{words:?} {stop:?}");
+        assert!(words.right() <= stop.left() || over);
     }
 }

@@ -5384,8 +5384,8 @@ impl Footplate {
         self.drafts.turn_to(&open);
         // Where the attachment that kept it stands marked in the composer,
         // with the reason beside it, a notice over the mail would say it a
-        // second time.
-        if here && shown && unsent.at.is_some() {
+        // second time. A sheet over the conversation hides both.
+        if here && shown && unsent.at.is_some() && !self.sheet_open() {
             cx.notify();
             return;
         }

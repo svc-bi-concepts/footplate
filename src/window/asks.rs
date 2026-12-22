@@ -263,12 +263,13 @@ impl Footplate {
                     &name,
                     model.and_then(|m| m.target()).as_ref(),
                     model.is_some_and(Model::reading),
+                    model.is_some_and(|m| m.me() == name),
                 )
             }
             // The yardmaster's conversation beside Build's line asks what to
             // change.
             Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::beside) => {
-                composer_words(Thread::Column, model::YARDMASTER, None, false)
+                composer_words(Thread::Column, model::YARDMASTER, None, false, false)
             }
             Some(Selected::Decision(_)) => {
                 let asking = self

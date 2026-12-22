@@ -37,7 +37,7 @@ use super::keys::{self, MAC, spell};
 use super::metrics::{
     ATTACHMENT, BUILD_COLUMN, CONTROL_H, CONTROL_ROW_H, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_WIDTH,
     LETTER_ACTIONS, LETTER_GUTTER, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
-    RADIUS_FLOAT, READING_WIDTH, drawer_fits, letter_trail_fits, picture_size,
+    RADIUS_FLOAT, READING_WIDTH, drawer_fits, letter_beside_fits, letter_trail_fits, picture_size,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
@@ -73,12 +73,16 @@ const COLUMN_SIDE: f32 = 12.;
 /// The room round what the composer holds, in pixels.
 const COMPOSER_PAD: f32 = 5.;
 
-/// What a dragged file is over while the composer lights for it: the whole
-/// conversation, since the window takes a drop anywhere.
 /// The height of a line of text, in its size: gpui's own.
 const LINE: f32 = 1.618;
 
+/// What a dragged file is over while the composer lights for it: the whole
+/// conversation, since the window takes a drop anywhere.
 const DROP: &str = "talk drop";
+
+/// The least of a column, in rems, where a voice session's words stand on the
+/// line of the composer: in a narrower one they stand over it.
+const VOICE_BESIDE: f32 = 24.;
 
 /// The share of the column a bubble of the person's own takes at the most.
 const BUBBLE: f32 = 0.75;
@@ -192,6 +196,30 @@ fn standing_line(seq: u64, standing: &model::Standing, palette: Palette) -> AnyE
         .into_any_element()
 }
 
+/// Words of what is wrong, whole and wrapped, by the mark of a fault on the
+/// first of their lines.
+fn fault_words(words: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .child(
+            div()
+                .h(rems(TYPE_BODY * LINE))
+                .flex()
+                .items_center()
+                .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.warn)
+                .child(words.into()),
+        )
+}
+
 impl RenderOnce for Thumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = self.palette;
@@ -263,17 +291,20 @@ pub(crate) enum Thread {
 /// What the composer's line says while it is empty. In Build's column it asks
 /// what to change, the words the drawing gives the field; elsewhere it names
 /// who the mail is written to, or says the conversation is being read where
-/// that is not known yet.
+/// that is not known yet; and in the person's own notes (`mine`) it asks for
+/// a note.
 pub(crate) fn composer_words(
     thread: Thread,
     with: &str,
     target: Option<&Target>,
     reading: bool,
+    mine: bool,
 ) -> String {
     match (thread, target) {
         (Thread::Column, _) => "Say what to change…".to_string(),
         _ if reading => format!("Reading {with}"),
         (Thread::Pane, Some(Target::Peer { name, peer })) => format!("Write to {name}@{peer}"),
+        (Thread::Pane, _) if mine => "Write a note".to_string(),
         (Thread::Pane, _) => format!("Write to {with}"),
     }
 }
@@ -1826,12 +1857,14 @@ impl Footplate {
     /// would mend, and the way to set it. `said` and `act` name the two.
     fn view_mended(said: String, act: String, words: &'static str, palette: Palette) -> Div {
         div()
+            .max_w_full()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
             .child(
                 div()
+                    .max_w_full()
                     .text_color(palette.faint)
                     .debug_selector(move || said)
                     .child(words),
@@ -2601,12 +2634,15 @@ impl Footplate {
         let mine = entry.mine;
         let hovered = self.hovering(seq);
         let at = model::clock_time(&entry.at, &chrono::Local);
-        let wide = letter_trail_fits(self.letters_room.get(), f32::from(self.settings.rem()));
-        let acts = match (wide, mine) {
-            (false, _) => Acts::Under,
-            (true, true) => Acts::Beside,
-            (true, false) => Acts::Trail,
+        let (room, rem) = (self.letters_room.get(), f32::from(self.settings.rem()));
+        let acts = match mine {
+            true if letter_beside_fits(room, BUBBLE, rem) => Acts::Beside,
+            false if letter_trail_fits(room, rem) => Acts::Trail,
+            _ => Acts::Under,
         };
+        // Beside Build's line or a prompt's editor the letters stand on the
+        // column's own ground.
+        let column = (self.model.as_ref()).is_some_and(|m| m.building() || m.assisting());
         let open = cx.entity();
         let on_ref: select::RefClick = Rc::new(move |target, window, cx| {
             open.update(cx, |this, cx| this.open_reference(target, window, cx));
@@ -2678,11 +2714,11 @@ impl Footplate {
                         .px_4()
                         .py_2()
                         .rounded(px(RADIUS_FLOAT))
-                        .bg(match self.letters_room.get() > 0. {
-                            true => palette.bubble(),
+                        .bg(match column {
                             // A column's own ground is the bubble's, near
                             // enough: there it is raised.
-                            false => palette.raised,
+                            true => palette.raised,
+                            false => palette.bubble(),
                         })
                         .child(words),
                 ),
@@ -3102,7 +3138,7 @@ impl Footplate {
                 COLUMN_SIDE
             }
         };
-        let (who, about) = model.about_parts();
+        let model::About { who, goes, held } = model.about_parts();
         let state = model.crew_state(with).map(str::to_string);
         let mine = with == model.me();
         let title = match mine {
@@ -3131,10 +3167,6 @@ impl Footplate {
         // Where no list stands beside it the pane names the yard itself, and
         // how the yard is stands under its head.
         let alone = thread == Thread::Pane && !self.list_stands();
-        // A column has no room for a gutter beside the letters.
-        if thread == Thread::Column {
-            self.letters_room.set(0.);
-        }
         let lead = match thread {
             Thread::Pane => self.yard_lead(palette, cx),
             Thread::Column => None,
@@ -3170,20 +3202,32 @@ impl Footplate {
         // not plain, and what keeps mail from arriving: in view, under the
         // head.
         let refused = self.voice_refusal_line("voice refusal", palette);
-        let notes = (refused.is_some() || !about.is_empty()).then(|| {
-            div()
-                .flex_none()
-                .px(px(side))
-                .py_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .border_b_1()
-                .border_color(palette.line)
-                .text_size(rems(TYPE_BODY))
-                .children(refused)
-                .children(about.into_iter().map(|line| div().child(line)))
-        });
+        let notes =
+            (refused.is_some() || goes.is_some() || held.is_some()).then(|| {
+                div()
+                    .flex_none()
+                    .px(px(side))
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .text_size(rems(TYPE_BODY))
+                    .children(refused)
+                    .children(goes.map(|goes| div().child(goes)))
+                    .children(held.map(|(why, command)| {
+                        div()
+                            .debug_selector(|| "talk held".to_string())
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(fault_words(why, palette))
+                            .children(command.map(|command| {
+                                code_block("talk held command", command, true, palette)
+                            }))
+                    }))
+            });
 
         // The mail reads as a column: each row stands full width up to the
         // reading width, centred in the pane. The list draws the rows in view
@@ -3286,6 +3330,11 @@ impl Footplate {
             )
             .px(px(side))
         });
+        let rem = f32::from(self.settings.rem());
+        let (voice_beside, voice_over) = match self.letters_room.get() >= VOICE_BESIDE * rem {
+            true => (self.voice_words(palette), None),
+            false => (None, self.voice_words(palette)),
+        };
         pane.group(DROP)
             .key_context(super::keys::THREAD_CONTEXT)
             .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
@@ -3338,33 +3387,14 @@ impl Footplate {
                             .children(attached)
                             // Why a marked attachment cannot go, by the line it
                             // keeps from being sent.
-                            .children(reasons.into_iter().map(|why| {
-                                div()
-                                    .px_2()
-                                    .flex()
-                                    .items_start()
-                                    .gap_2()
-                                    // By the first of its lines.
-                                    .child(
-                                        div()
-                                            .h(rems(TYPE_BODY * LINE))
-                                            .flex()
-                                            .items_center()
-                                            .child(status_mark(
-                                                MarkShape::Triangle,
-                                                palette.warn,
-                                                palette,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(rems(TYPE_BODY))
-                                            .text_color(palette.warn)
-                                            .child(why.to_string()),
-                                    )
-                            }))
+                            .children(
+                                reasons
+                                    .into_iter()
+                                    .map(|why| fault_words(why.to_string(), palette).px_2()),
+                            )
+                            // In a narrow column the session's state is over
+                            // the line, which keeps its words whole.
+                            .children(voice_over.map(|words| div().px_2().pt_1().child(words)))
                             // One row: Attach at its leading edge, the line,
                             // the session's state in quiet words while one
                             // stands, and the one button, which is voice, send
@@ -3386,8 +3416,9 @@ impl Footplate {
                                             .top(px(3.))
                                             .child(self.composer_box_with(false, cx)),
                                     )
-                                    .children(self.voice_words(palette).map(|words| {
+                                    .children(voice_beside.map(|words| {
                                         div()
+                                            .flex_none()
                                             .h(rems(CONTROL_H / 16.))
                                             .max_w(relative(0.4))
                                             .px_2()

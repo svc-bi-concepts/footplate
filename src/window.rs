@@ -915,8 +915,8 @@ pub struct Footplate {
     /// opened: that menu's first entry copies them.
     menu_words: Option<String>,
     /// How wide the column the open conversation is read in stands, in
-    /// pixels, or 0 where it is a column beside something else: what is drawn
-    /// of a letter goes by it, and the frame that draws the pane sets it.
+    /// pixels: what is drawn of a letter goes by it, and the frame that draws
+    /// the pane, or the column beside Build's line, sets it.
     letters_room: std::cell::Cell<f32>,
     /// Which of Decide's column sections the pane shows.
     decide_section: decide::DecideSection,
@@ -2250,20 +2250,30 @@ mod tests {
         };
         let crew = Target::Crew("jo".into());
         assert_eq!(
-            composer_words(Thread::Pane, "jo", Some(&crew), false),
+            composer_words(Thread::Pane, "jo", Some(&crew), false, false),
             "Write to jo"
         );
+        // One's own notes are written to nobody, unless a name trusted as
+        // oneself wrote last.
         assert_eq!(
-            composer_words(Thread::Pane, "mckean", Some(&peer), false),
+            composer_words(Thread::Pane, "jo", Some(&crew), false, true),
+            "Write a note"
+        );
+        assert_eq!(
+            composer_words(Thread::Pane, "mckean", Some(&peer), false, true),
             "Write to mckean@north"
         );
         assert_eq!(
-            composer_words(Thread::Pane, "mckean", Some(&peer), true),
+            composer_words(Thread::Pane, "mckean", Some(&peer), false, false),
+            "Write to mckean@north"
+        );
+        assert_eq!(
+            composer_words(Thread::Pane, "mckean", Some(&peer), true, false),
             "Reading mckean"
         );
         for target in [None, Some(&crew), Some(&peer)] {
             assert_eq!(
-                composer_words(Thread::Column, "yardmaster", target, false),
+                composer_words(Thread::Column, "yardmaster", target, false, false),
                 "Say what to change…"
             );
         }
@@ -3657,7 +3667,7 @@ mod tests {
             yard.asked("AckUserInbox") == [json!({"name": "jo", "through": 27})]
         });
         assert_eq!(counts(cx), (vec![], 0));
-        assert_eq!(placeholder(&view, cx), "Write to jo");
+        assert_eq!(placeholder(&view, cx), "Write a note");
 
         // What is typed there is mail to oneself, shown and read as it
         // comes from the stream.

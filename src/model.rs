@@ -435,6 +435,16 @@ impl Row {
     }
 }
 
+/// What is said of whom the open conversation is with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    pub who: Option<String>,
+    /// Who that is and whom the next mail goes to, where that is not plain.
+    pub goes: Option<String>,
+    /// What keeps mail from arriving, and the command that allows it.
+    pub held: Option<(String, Option<String>)>,
+}
+
 /// How the state of the person's last mail reads: whether it only stands
 /// there, or needs something of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8715,34 +8725,55 @@ impl Model {
             first = format!("{first}: {}", plain(&p.role));
         }
         let mut out = vec![first];
-        if !p.sends {
-            out.push(format!("This yard's link sends no mail to {0}. The operator allows it: yardr peer allow {0} --send mail", p.peer));
-        } else if !p.mail {
-            out.push(format!(
-                "{} takes no mail from this yard yet, so what you write is refused there.",
-                p.peer
-            ));
-        }
+        out.extend(match self.link_held(p) {
+            Some((why, Some(command))) => Some(format!("{why} {command}")),
+            Some((why, None)) => Some(why),
+            None => None,
+        });
         out
     }
 
-    /// [`Model::about`] in two: who that is, which the pane's head says
-    /// quietly, and what stands in view under it, which is whom the next mail
-    /// goes to where that is not plain and whatever keeps mail from arriving.
-    pub fn about_parts(&self) -> (Option<String>, Vec<String>) {
-        let mut lines = self.about();
-        let elsewhere = self.party_of_thread().is_none()
+    /// What keeps mail from arriving at one of a linked yard, and the command
+    /// that allows it where one does.
+    fn link_held(&self, p: &Party) -> Option<(String, Option<String>)> {
+        if !p.sends {
+            return Some((
+                format!(
+                    "This yard's link sends no mail to {}. The operator allows it:",
+                    p.peer
+                ),
+                Some(format!("yardr peer allow {} --send mail", p.peer)),
+            ));
+        }
+        (!p.mail).then(|| {
+            (
+                format!(
+                    "{} takes no mail from this yard yet, so what you write is refused there.",
+                    p.peer
+                ),
+                None,
+            )
+        })
+    }
+
+    /// [`Model::about`] in its parts: who that is, which the pane's head says
+    /// quietly, and what stands in view under it.
+    pub fn about_parts(&self) -> About {
+        let first = self.about().into_iter().next();
+        let party = self.thread_name().and_then(|name| self.party(name));
+        let elsewhere = party.is_none()
             && self
                 .thread()
                 .is_some_and(|sel| self.sources(&sel).len() > 1);
-        match lines.is_empty() || elsewhere {
-            true => (None, lines),
-            false => (Some(lines.remove(0)), lines),
+        let (who, goes) = match elsewhere {
+            true => (None, first),
+            false => (first, None),
+        };
+        About {
+            who,
+            goes,
+            held: party.and_then(|p| self.link_held(p)),
         }
-    }
-
-    fn party_of_thread(&self) -> Option<&Party> {
-        self.thread_name().and_then(|name| self.party(name))
     }
 
     /// The line above the conversation with a user of this yard, the
@@ -20632,6 +20663,12 @@ mod tests {
             "{:?}",
             m.about()
         );
+        let parts = m.about_parts();
+        assert_eq!(
+            parts.who.as_deref(),
+            Some("a crew member of the linked yard north: Keeps the books")
+        );
+        assert_eq!(parts.held, Some((m.about()[1].clone(), None)));
         state.peers[0].send.clear();
         let (m, _) = Model::new(
             state,
@@ -20642,6 +20679,12 @@ mod tests {
             m.about()[1].ends_with("yardr peer allow north --send mail"),
             "{:?}",
             m.about()
+        );
+        let (why, command) = m.about_parts().held.unwrap();
+        assert!(why.contains("sends no mail to north"), "{why}");
+        assert_eq!(
+            command.as_deref(),
+            Some("yardr peer allow north --send mail")
         );
     }
 

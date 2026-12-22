@@ -797,6 +797,17 @@ pub(crate) fn letter_trail_fits(column: f32, rem: f32) -> bool {
     column >= (LETTER_WORDS + LETTER_TRAIL) * rem
 }
 
+/// The least at the leading side of the person's own bubble for its time and
+/// Copy, in rems.
+const LETTER_BESIDE: f32 = 6.;
+
+/// Whether a column `column` pixels wide, at a rem of `rem` pixels, holds
+/// what is done with the person's own letter beside its bubble, which takes
+/// `share` of the column at the most.
+pub(crate) fn letter_beside_fits(column: f32, share: f32, rem: f32) -> bool {
+    column * (1. - share) >= LETTER_BESIDE * rem
+}
+
 /// The width of the column a conversation is read in, in pixels: the
 /// reading width, or what a pane `pane` pixels wide has between its sides.
 pub(crate) fn letters_column(pane: f32, rem: f32) -> f32 {
@@ -856,6 +867,11 @@ mod tests {
             assert!(!letter_trail_fits(38. * rem - 1., rem));
             assert!(letter_trail_fits(letters_column(2000., rem), rem));
         }
+        // Beside one's own bubble there is room far sooner, but not in a
+        // column of the width of a list's.
+        assert!(letter_beside_fits(384., 0.75, 16.));
+        assert!(!letter_beside_fits(383., 0.75, 16.));
+        assert!(!letter_beside_fits(BUILD_COLUMN, 0.75, 16.));
         assert_eq!(letters_column(2000., 16.), READING_WIDTH);
         assert_eq!(letters_column(500., 16.), 500. - 2. * PANE_SIDE);
         assert_eq!(letters_column(10., 16.), 0.);
