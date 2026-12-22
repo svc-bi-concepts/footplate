@@ -5076,262 +5076,499 @@ impl Footplate {
     pub(crate) fn dismiss_all(&mut self, cx: &mut Context<Self>) {
         self.change(cx, |m| m.dismiss_all());
     }
+}
 
-    /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, a decline asked
-    /// for words, the field of a stage file's or a prompt's editor (with
-    /// the text kept), the words for the card's keys, the pick, then the
-    /// words.
-    pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_keys {
-            self.show_keys = false;
-            cx.notify();
-            return;
-        }
-        if self.about.is_some() {
-            return self.shut_about(cx);
-        }
-        if self.settings_open && self.plugins.removing.is_some() {
-            return self.cancel_remove(cx);
-        }
-        if self.feedback.is_some() {
-            return self.shut_feedback(window, cx);
-        }
-        if self.screen_open.is_some() {
-            return self.shut_screen(window, cx);
-        }
-        if self.picture_menu.is_some() {
-            return self.shut_picture_menu(cx);
-        }
-        if self.image_open.is_some() {
-            return self.shut_image(window, cx);
-        }
-        if self.switch_question.is_some() {
-            return self.stop_left(cx);
-        }
-        if self.switching.is_some() {
-            return self.toggle_switcher(window, cx);
-        }
-        if self.build_plus.is_some() && !self.sheet_open() {
-            return self.build_cancel_plus(window, cx);
-        }
-        if self.build_delete.is_some() {
-            return self.cancel_build_delete(cx);
-        }
-        if self.build_rename.is_some() && !self.sheet_open() {
-            return self.build_cancel_rename(window, cx);
-        }
-        if self.usage_open {
-            self.usage_open = false;
-            return cx.notify();
-        }
+/// What Esc finds in the window, read once as it is pressed
+/// ([`Footplate::leave_state`]): a field for each thing [`leave_step`] asks
+/// after, in the order of its steps. One that begins `in_` says that the
+/// keys are there; the rest say that a thing is open, not that it is in
+/// view: what a sheet covers, or a view that was left keeps, is open still,
+/// and the table says where it is Esc's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LeaveState {
+    /// The cheatsheet.
+    pub keys: bool,
+    /// The About card.
+    pub about: bool,
+    /// The question before a plugin is removed, in the settings.
+    pub plugin_removal: bool,
+    /// The Feedback form.
+    pub feedback: bool,
+    /// A session's screen, over the window.
+    pub screen: bool,
+    /// The menu of a picture.
+    pub picture_menu: bool,
+    /// An image, over the window.
+    pub image: bool,
+    /// The question before the yard is stopped.
+    pub stop_question: bool,
+    /// The switcher's list.
+    pub switcher: bool,
+    /// The form of Build's "+".
+    pub build_plus: bool,
+    /// The question before a stage of Build's is deleted.
+    pub build_delete: bool,
+    /// The field a stage of Build's is renamed in.
+    pub build_rename: bool,
+    /// The usage panel at the flow head's chip.
+    pub usage: bool,
+    /// The Teammates pane's Invite form.
+    pub invite: bool,
+    /// The editor of a group's prompt, in the Yard view.
+    pub group_prompt: bool,
+    /// The editor holds text that was typed, or its save is on its way.
+    pub prompt_typed: bool,
+    /// A group's Edit panel.
+    pub group_edit: bool,
+    /// A route's panel.
+    pub route_edit: bool,
+    /// The question before a route is deleted.
+    pub route_delete: bool,
+    /// The question before Shell cards are switched on.
+    pub shell_cards: bool,
+    /// The Yard view's Agents & you, where that switch is.
+    pub agents_you: bool,
+    /// A popover at a band of the Yard view: why a pull, a step or an undo
+    /// did not go, or the question before a sign-in is removed.
+    pub band_popover: bool,
+    /// A ⋯ menu of the Yard view, or of a yard's card in the settings.
+    pub menu: bool,
+    /// The ⋯ menu of Decide's open card.
+    pub card_menu: bool,
+    /// A fault, in the window's toast.
+    pub fault: bool,
+    /// The settings.
+    pub settings: bool,
+    /// The Yard view.
+    pub yard: bool,
+    /// The Pages sheet.
+    pub pages: bool,
+    /// The first run.
+    pub first_run: bool,
+    /// The fields of a way to a yard.
+    pub adding: bool,
+    /// The yard is not there.
+    pub away: bool,
+    /// A decline that waits for its words.
+    pub declining: bool,
+    /// The history's filter.
+    pub in_filter: bool,
+    /// The editor of a stage file or a prompt, or the name its review takes
+    /// back.
+    pub in_editor: bool,
+    /// One of Build's fields.
+    pub in_build_field: bool,
+    /// Build's view of the cards a Save laid out.
+    pub build_cards: bool,
+    /// The bead drawer.
+    pub drawer: bool,
+    /// The context drawer.
+    pub context: bool,
+    /// A card of the open conversation, or a field of it.
+    pub in_inline_card: bool,
+    /// One of Decide's history lists.
+    pub history: bool,
+    /// The parked bead whose moves are in view.
+    pub parked: Option<String>,
+    /// The bead and the ask of the open card.
+    pub card: Option<(String, u64)>,
+    /// The field of a secret.
+    pub in_secret: bool,
+    /// The field of a weighty card's number.
+    pub in_number: bool,
+    /// The line.
+    pub in_line: bool,
+    /// An option of the open card is picked.
+    pub picked: bool,
+    /// Words are typed in the line.
+    pub words: bool,
+}
+
+/// What one press of Esc does: a step for each line of [`leave_step`], by
+/// the name of what it leaves, which [`Footplate::perform_leave`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LeaveStep {
+    Keys,
+    About,
+    PluginRemoval,
+    Feedback,
+    Screen,
+    PictureMenu,
+    Image,
+    StopQuestion,
+    Switcher,
+    BuildPlus,
+    BuildDelete,
+    BuildRename,
+    Usage,
+    Invite,
+    GroupPrompt,
+    GroupEdit,
+    RouteEdit,
+    RouteDelete,
+    ShellCards,
+    BandPopover,
+    Menu,
+    /// A fault's toast, and with it what `then` leaves.
+    Toast {
+        then: Box<LeaveStep>,
+    },
+    Settings,
+    Yard,
+    Pages,
+    FirstRun,
+    Adding,
+    Declining,
+    Filter,
+    /// The field of an editor, or one of Build's.
+    Field,
+    BuildCards,
+    Drawer,
+    Context,
+    InlineCard,
+    History,
+    Parked {
+        bead: String,
+    },
+    Secret,
+    Number,
+    Line,
+    Pick {
+        bead: String,
+        ask: u64,
+    },
+    Words {
+        bead: String,
+        ask: u64,
+    },
+    /// There is nothing to leave, or what there is is not Esc's to drop.
+    Nothing,
+}
+
+/// What Esc leaves, by what stands in the window: the first of these lines
+/// that holds, and that alone. What floats comes first, the nearest to the
+/// person before what it stands on, then the sheet that stands in the
+/// view's place, then what the view itself has open, and last the open
+/// card's pick and its words.
+pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
+    // Build is not in view under a sheet, and neither are its forms.
+    let sheet = state.settings || state.yard || state.pages;
+    match state {
+        _ if state.keys => LeaveStep::Keys,
+        _ if state.about => LeaveStep::About,
+        _ if state.plugin_removal && state.settings => LeaveStep::PluginRemoval,
+        _ if state.feedback => LeaveStep::Feedback,
+        _ if state.screen => LeaveStep::Screen,
+        _ if state.picture_menu => LeaveStep::PictureMenu,
+        _ if state.image => LeaveStep::Image,
+        _ if state.stop_question => LeaveStep::StopQuestion,
+        _ if state.switcher => LeaveStep::Switcher,
+        _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
+        _ if state.build_delete => LeaveStep::BuildDelete,
+        _ if state.build_rename && !sheet => LeaveStep::BuildRename,
+        _ if state.usage => LeaveStep::Usage,
         // The Teammates pane's Invite form shuts first, filing nothing.
-        if self.invite.is_some() {
-            return self.shut_invite(Some(window), cx);
-        }
+        _ if state.invite => LeaveStep::Invite,
         // A group's prompt editor shuts where nothing is typed in it, and
         // the view stays; text typed there is Cancel's to drop.
-        if self.group_prompt_shown() {
-            let typed =
-                (self.stage_edit.as_ref()).is_some_and(|edit| edit.sending || edit.changed(cx));
-            if !typed {
-                self.shut_group_prompt(cx);
-            }
-            return;
-        }
+        _ if state.group_prompt && state.prompt_typed => LeaveStep::Nothing,
+        _ if state.group_prompt => LeaveStep::GroupPrompt,
         // A group's Edit panel shuts first, with nothing saved, and the view
         // stays.
-        if self.agents_editing.is_some() && self.agents_shown() {
-            return self.shut_group_edit(Some(window), cx);
-        }
+        _ if state.group_edit && state.yard => LeaveStep::GroupEdit,
         // So does a route's, and its Delete popover, sending nothing.
-        if self.agents_route_editing.is_some() && self.agents_shown() {
-            return self.shut_route_edit(Some(window), cx);
-        }
-        if self.agents_route_confirm.is_some() && self.agents_shown() {
-            return self.cancel_delete_route(cx);
-        }
+        _ if state.route_edit && state.yard => LeaveStep::RouteEdit,
+        _ if state.route_delete && state.yard => LeaveStep::RouteDelete,
         // The Shell cards confirm shuts first, sending nothing, and the
         // view stays.
-        if self.shell_cards_confirm && self.agents_you_shown() {
-            return self.shell_cards_cancel(cx);
-        }
+        _ if state.shell_cards && state.agents_you => LeaveStep::ShellCards,
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.
-        if (self.agents_failed.is_some()
-            || self.agents_undo_failed.is_some()
-            || self.agents_route_failed.is_some()
-            || self.providers_failed.is_some()
-            || self.providers_confirm.is_some())
-            && self.agents_shown()
-        {
-            self.agents_failed = None;
-            self.agents_undo_failed = None;
-            self.agents_route_failed = None;
-            self.providers_failed = None;
-            self.providers_confirm = None;
-            cx.notify();
-            return;
-        }
+        _ if state.band_popover && state.yard => LeaveStep::BandPopover,
         // A Providers row's menu counts while the view stands, and a yard
         // card's while the settings do: a mode that shut the view leaves
         // its state behind, and an esc is not its.
-        if (self.providers_menu.is_some() && (self.agents_shown() || self.settings_open))
-            || self.decide_menu_card().is_some()
-        {
-            self.shut_menu();
-            cx.notify();
-            return;
-        }
+        _ if (state.menu && (state.yard || state.settings)) || state.card_menu => LeaveStep::Menu,
         // A menu or confirmation owns Esc first. Dismissing a toast
         // must still let Esc leave a field and forget any secret, but
         // must not also discard a card's pick or draft.
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty())
-        {
-            self.notice(String::new(), cx);
-            if !self.secret.focus_handle(cx).is_focused(window)
-                && !self.line.focus_handle(cx).is_focused(window)
-            {
-                return;
-            }
-        }
-        if self.settings_open {
-            return self.toggle_settings(window, cx);
-        }
-        if self.agents_shown() {
-            return self.toggle_agents(window, cx);
-        }
-        if self.pages_shown() {
-            return self.toggle_pages(window, cx);
-        }
-        if let Some(first_run) = self.first_run.clone() {
-            return first_run.update(cx, |first_run, cx| first_run.leave(cx));
-        }
-        // The fields of a way to a yard, where there is none. Where
-        // the yard answers under them, it opens, and the line has the
-        // keys, as when a yard is switched to.
-        if self.down.is_some() && self.adding.is_some() {
-            self.yard_said = None;
-            self.adding = None;
-            let answers = self.answers_under_adding();
-            self.answered_while_adding = false;
-            if answers {
-                self.down = None;
-                self.refresh_switch(cx);
-                window.focus(&self.line.focus_handle(cx), cx);
-            } else {
-                window.focus(&self.focus.clone(), cx);
-            }
-            cx.notify();
-            return;
-        }
-        if self.declining.take().is_some() {
-            self.shown(cx);
-            window.focus(&self.focus.clone(), cx);
-            cx.notify();
-            return;
-        }
+        _ if state.fault => LeaveStep::Toast {
+            then: Box::new(match state.in_secret || state.in_line {
+                true => leave_step(&LeaveState {
+                    fault: false,
+                    ..state.clone()
+                }),
+                false => LeaveStep::Nothing,
+            }),
+        },
+        _ if state.settings => LeaveStep::Settings,
+        _ if state.yard => LeaveStep::Yard,
+        _ if state.pages => LeaveStep::Pages,
+        _ if state.first_run => LeaveStep::FirstRun,
+        // The fields of a way to a yard, where there is none.
+        _ if state.adding && state.away => LeaveStep::Adding,
+        _ if state.declining => LeaveStep::Declining,
         // Esc in the history's filter leaves it, and what is typed stays.
-        if self.filter.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
+        _ if state.in_filter => LeaveStep::Filter,
         // Esc in the editor of a stage file or a prompt leaves its field, and
         // what is typed stays: Cancel is what drops it. So it does in the
         // name its review takes back and in Build's command field.
-        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
+        _ if state.in_editor || state.in_build_field => LeaveStep::Field,
         // Esc shuts Build's view of the cards a Save laid out: it holds no
         // text, and nothing in it was mailed.
-        if self.build_cards.take().is_some() {
-            cx.notify();
-            return;
-        }
+        _ if state.build_cards => LeaveStep::BuildCards,
         // Esc shuts the bead drawer: the focus is in it or the reading
         // pane from here on, past the overlays, the away fields, the
         // decline and the filter above, and ahead of the card's own
         // leavings below.
-        if self.drawer.take().is_some() {
-            cx.notify();
-            return;
-        }
+        _ if state.drawer => LeaveStep::Drawer,
         // Esc shuts the context drawer, as it shuts the bead drawer
         // above it: one right-side panel stands at a time.
-        if self.context.is_some() {
-            self.shut_context(cx);
-            return;
-        }
-        if let Some(card) = self.inline_focused(window, cx) {
-            if card.focus.is_focused(window) {
-                window.focus(&self.line.focus_handle(cx), cx);
-            } else {
-                window.focus(&card.focus, cx);
-            }
-            return cx.notify();
-        }
+        _ if state.context => LeaveStep::Context,
+        _ if state.in_inline_card => LeaveStep::InlineCard,
         // A history list has no waiting card under the pointer. Escape
         // returns to the waiting cards; it must not act on the hidden row.
-        if self.decide_history_list() {
-            return self.show_decide(super::decide::DecideSection::Waiting, cx);
-        }
+        _ if state.history => LeaveStep::History,
         // A parked bead's card leaves its line, then the pick, then the
         // words.
-        if let Some(bead) = self.waiting_card() {
-            return self.leave_waiting(bead, window, cx);
-        }
-        let Some((bead, ask)) = self.card() else {
-            return;
-        };
+        LeaveState {
+            parked: Some(bead), ..
+        } => LeaveStep::Parked { bead: bead.clone() },
+        // The rest is the open card's. Where none is open what is typed
+        // stays: a conversation's draft is not Esc's to clear.
+        LeaveState { card: None, .. } => LeaveStep::Nothing,
         // Esc in a secret's field leaves it, and nothing of it stays.
-        if self.secret.focus_handle(cx).is_focused(window) {
-            self.secret_typed.clear();
-            self.secret
-                .update(cx, |field, cx| field.set_value("", window, cx));
-            self.shown(cx);
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
+        _ if state.in_secret => LeaveStep::Secret,
         // Esc in a weighty card's number field leaves it, and what is
         // typed stays: the number is no secret.
-        if self.typeback.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
-        if self.line.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
+        _ if state.in_number => LeaveStep::Number,
+        _ if state.in_line => LeaveStep::Line,
         // The window holds the keys: first the pick, then the words.
-        let chosen = self
-            .model
-            .as_ref()
-            .and_then(|m| {
-                let now = chrono::Utc::now();
-                match m.selected() {
-                    Some(Selected::Decision(b)) => m
-                        .decision_detail(b, &now)
-                        .and_then(|d| d.asks.into_iter().find(|a| a.ask == ask))
-                        .map(|a| a.chosen),
-                    Some(Selected::Decided(b, a)) => {
-                        m.decided_detail(b, *a, &chrono::Local).map(|d| d.chosen)
-                    }
-                    _ => None,
+        LeaveState {
+            card: Some((bead, ask)),
+            picked: true,
+            ..
+        } => LeaveStep::Pick {
+            bead: bead.clone(),
+            ask: *ask,
+        },
+        LeaveState {
+            card: Some((bead, ask)),
+            words: true,
+            ..
+        } => LeaveStep::Words {
+            bead: bead.clone(),
+            ask: *ask,
+        },
+        _ => LeaveStep::Nothing,
+    }
+}
+
+impl Footplate {
+    /// Esc leaves one thing a press, wherever the keys are: the first that
+    /// stands, in the order of [`leave_step`].
+    pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
+        let step = leave_step(&self.leave_state(window, cx));
+        self.perform_leave(step, window, cx);
+    }
+
+    /// What stands in the window for Esc to leave, as it is now.
+    pub(crate) fn leave_state(&self, window: &Window, cx: &App) -> LeaveState {
+        let card = self.card();
+        let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
+        LeaveState {
+            keys: self.show_keys,
+            about: self.about.is_some(),
+            plugin_removal: self.plugins.removing.is_some(),
+            feedback: self.feedback.is_some(),
+            screen: self.screen_open.is_some(),
+            picture_menu: self.picture_menu.is_some(),
+            image: self.image_open.is_some(),
+            stop_question: self.switch_question.is_some(),
+            switcher: self.switching.is_some(),
+            build_plus: self.build_plus.is_some(),
+            build_delete: self.build_delete.is_some(),
+            build_rename: self.build_rename.is_some(),
+            usage: self.usage_open,
+            invite: self.invite.is_some(),
+            group_prompt: self.group_prompt_shown(),
+            prompt_typed: (self.stage_edit.as_ref())
+                .is_some_and(|edit| edit.sending || edit.changed(cx)),
+            group_edit: self.agents_editing.is_some(),
+            route_edit: self.agents_route_editing.is_some(),
+            route_delete: self.agents_route_confirm.is_some(),
+            shell_cards: self.shell_cards_confirm,
+            agents_you: self.agents_you_shown(),
+            band_popover: self.agents_failed.is_some()
+                || self.agents_undo_failed.is_some()
+                || self.agents_route_failed.is_some()
+                || self.providers_failed.is_some()
+                || self.providers_confirm.is_some(),
+            menu: self.providers_menu.is_some(),
+            card_menu: self.decide_menu_card().is_some(),
+            fault: (self.model.as_ref())
+                .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty()),
+            settings: self.settings_open,
+            yard: self.agents_shown(),
+            pages: self.pages_shown(),
+            first_run: self.first_run.is_some(),
+            adding: self.adding.is_some(),
+            away: self.down.is_some(),
+            declining: self.declining.is_some(),
+            in_filter: self.filter.focus_handle(cx).is_focused(window),
+            in_editor: self.stage_field_focused(window, cx),
+            in_build_field: self.build_field_focused(window, cx),
+            build_cards: self.build_cards.is_some(),
+            drawer: self.drawer.is_some(),
+            context: self.context.is_some(),
+            in_inline_card: self.inline_focused(window, cx).is_some(),
+            history: self.decide_history_list(),
+            parked: self.waiting_card(),
+            card,
+            in_secret: self.secret.focus_handle(cx).is_focused(window),
+            in_number: self.typeback.focus_handle(cx).is_focused(window),
+            in_line: self.line.focus_handle(cx).is_focused(window),
+            picked,
+            words: !self.line.read(cx).value().is_empty(),
+        }
+    }
+
+    /// Whether an option is picked on the open card, of its ask `ask`.
+    fn ask_picked(&self, ask: u64) -> bool {
+        let Some(model) = self.model.as_ref() else {
+            return false;
+        };
+        match model.selected() {
+            Some(Selected::Decision(bead)) => model
+                .decision_detail(bead, &chrono::Utc::now())
+                .and_then(|d| d.asks.into_iter().find(|a| a.ask == ask))
+                .is_some_and(|a| a.chosen != 0),
+            Some(Selected::Decided(bead, ask)) => model
+                .decided_detail(bead, *ask, &chrono::Local)
+                .is_some_and(|d| d.chosen != 0),
+            _ => false,
+        }
+    }
+
+    /// Does what [`leave_step`] said of a press.
+    fn perform_leave(&mut self, step: LeaveStep, window: &mut Window, cx: &mut Context<Self>) {
+        match step {
+            LeaveStep::Keys => {
+                self.show_keys = false;
+                cx.notify();
+            }
+            LeaveStep::About => self.shut_about(cx),
+            LeaveStep::PluginRemoval => self.cancel_remove(cx),
+            LeaveStep::Feedback => self.shut_feedback(window, cx),
+            LeaveStep::Screen => self.shut_screen(window, cx),
+            LeaveStep::PictureMenu => self.shut_picture_menu(cx),
+            LeaveStep::Image => self.shut_image(window, cx),
+            LeaveStep::StopQuestion => self.stop_left(cx),
+            LeaveStep::Switcher => self.toggle_switcher(window, cx),
+            LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
+            LeaveStep::BuildDelete => self.cancel_build_delete(cx),
+            LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
+            LeaveStep::Usage => {
+                self.usage_open = false;
+                cx.notify();
+            }
+            LeaveStep::Invite => self.shut_invite(Some(window), cx),
+            LeaveStep::GroupPrompt => self.shut_group_prompt(cx),
+            LeaveStep::GroupEdit => self.shut_group_edit(Some(window), cx),
+            LeaveStep::RouteEdit => self.shut_route_edit(Some(window), cx),
+            LeaveStep::RouteDelete => self.cancel_delete_route(cx),
+            LeaveStep::ShellCards => self.shell_cards_cancel(cx),
+            LeaveStep::BandPopover => {
+                self.agents_failed = None;
+                self.agents_undo_failed = None;
+                self.agents_route_failed = None;
+                self.providers_failed = None;
+                self.providers_confirm = None;
+                cx.notify();
+            }
+            LeaveStep::Menu => {
+                self.shut_menu();
+                cx.notify();
+            }
+            LeaveStep::Toast { then } => {
+                self.notice(String::new(), cx);
+                self.perform_leave(*then, window, cx);
+            }
+            LeaveStep::Settings => self.toggle_settings(window, cx),
+            LeaveStep::Yard => self.toggle_agents(window, cx),
+            LeaveStep::Pages => self.toggle_pages(window, cx),
+            LeaveStep::FirstRun => {
+                if let Some(first_run) = self.first_run.clone() {
+                    first_run.update(cx, |first_run, cx| first_run.leave(cx));
                 }
-            })
-            .unwrap_or(0);
-        if chosen != 0 {
-            self.change(cx, |m| {
+            }
+            // Where the yard answers under the fields, it opens, and the
+            // line has the keys, as when a yard is switched to.
+            LeaveStep::Adding => {
+                self.yard_said = None;
+                self.adding = None;
+                let answers = self.answers_under_adding();
+                self.answered_while_adding = false;
+                if answers {
+                    self.down = None;
+                    self.refresh_switch(cx);
+                    window.focus(&self.line.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.focus.clone(), cx);
+                }
+                cx.notify();
+            }
+            LeaveStep::Declining => {
+                self.declining = None;
+                self.shown(cx);
+                window.focus(&self.focus.clone(), cx);
+                cx.notify();
+            }
+            // What is typed stays, and the window has the keys.
+            LeaveStep::Filter | LeaveStep::Field | LeaveStep::Number | LeaveStep::Line => {
+                window.focus(&self.focus.clone(), cx)
+            }
+            LeaveStep::BuildCards => {
+                self.build_cards = None;
+                cx.notify();
+            }
+            LeaveStep::Drawer => {
+                self.drawer = None;
+                cx.notify();
+            }
+            LeaveStep::Context => self.shut_context(cx),
+            // From a field of the card to the card, and from the card to
+            // the line.
+            LeaveStep::InlineCard => {
+                if let Some(card) = self.inline_focused(window, cx) {
+                    if card.focus.is_focused(window) {
+                        window.focus(&self.line.focus_handle(cx), cx);
+                    } else {
+                        window.focus(&card.focus, cx);
+                    }
+                    cx.notify();
+                }
+            }
+            LeaveStep::History => self.show_decide(super::decide::DecideSection::Waiting, cx),
+            LeaveStep::Parked { bead } => self.leave_waiting(bead, window, cx),
+            LeaveStep::Secret => {
+                self.secret_typed.clear();
+                self.secret
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                self.shown(cx);
+                window.focus(&self.focus.clone(), cx);
+            }
+            LeaveStep::Pick { bead, ask } => self.change(cx, |m| {
                 m.clear_choice(&bead, ask);
                 Vec::new()
-            });
-        } else if !self.line.read(cx).value().is_empty() {
-            self.set_line_in_window(String::new(), Some(window), cx);
-            self.ask_words.remove(&(bead, ask));
+            }),
+            // The one place Esc clears the words typed on an ask's card: a
+            // parked bead's are `leave_waiting`'s.
+            LeaveStep::Words { bead, ask } => {
+                self.set_line_in_window(String::new(), Some(window), cx);
+                self.ask_words.remove(&(bead, ask));
+            }
+            LeaveStep::Nothing => {}
         }
     }
 
