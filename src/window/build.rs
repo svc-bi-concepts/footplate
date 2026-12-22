@@ -2058,8 +2058,8 @@ impl Footplate {
         let edit = source.editable().then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
             let words = match file {
-                Some(_) => "Edit",
-                None => "Add Stage File",
+                Some(_) => "Edit…",
+                None => "Add Stage File…",
             };
             ui::button_bezel("build read stagefile edit", words)
                 .disabled(self.line_stale())
@@ -2153,7 +2153,7 @@ impl Footplate {
             (true, _) => {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
-                    ui::button_bezel("build read prompt edit", "Edit")
+                    ui::button_bezel("build read prompt edit", "Edit…")
                         .disabled(self.line_stale())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
@@ -2440,7 +2440,7 @@ impl Footplate {
                 let edit = group.map(|group| {
                     let (depot, name, text) =
                         (depot.to_string(), group.name.clone(), shown.to_string());
-                    ui::button_bezel("build cmd edit", "Edit").on_click(cx.listener(
+                    ui::button_bezel("build cmd edit", "Edit…").on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
                         },

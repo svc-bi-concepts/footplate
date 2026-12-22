@@ -366,3 +366,16 @@ fn the_notices_are_a_row(cx: &mut TestAppContext) {
         Some(Selected::Yard)
     );
 }
+
+/// The person's own conversation is found by the name the list gives it.
+#[gpui::test]
+fn your_notes_are_found_by_the_name_the_list_gives_them(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_bands(&yard, cx);
+    go(cx, "your notes");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+        Some(Selected::Conversation("jo".into()))
+    );
+}

@@ -19,7 +19,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 
 use super::Footplate;
-use super::chrome::YARD_LOG;
+use super::chrome::{YARD_LOG, YOUR_NOTES};
 use super::commands::{self, Bar, Id};
 use super::decide::DecideSection;
 use super::metrics::{FORM_WIDTH, LIST_INSET, PANE_HEAD, RAIL_GLYPH};
@@ -516,7 +516,7 @@ impl Footplate {
             }
             for person in model.rows() {
                 let quiet = match person.name == model.me() {
-                    true => "Notes to Self",
+                    true => YOUR_NOTES,
                     false => "",
                 };
                 let to = To::Select(Selected::Conversation(person.name.clone()));

@@ -1987,7 +1987,7 @@ impl Footplate {
                     controls = controls.child(
                         Self::stage_control(
                             format!("{selector} edit"),
-                            "Edit",
+                            "Edit…",
                             cx.listener(move |this, _, window, cx| {
                                 this.edit_stage_file(
                                     opens.clone(),
@@ -2005,7 +2005,7 @@ impl Footplate {
                     controls = controls.child(
                         Self::stage_control(
                             format!("{selector} add"),
-                            "Add Stage File",
+                            "Add Stage File…",
                             cx.listener(move |this, _, window, cx| {
                                 this.edit_stage_file(opens.clone(), None, false, window, cx)
                             }),
