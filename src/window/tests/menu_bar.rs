@@ -85,8 +85,8 @@ fn has(rows: &[(String, bool)], name: &str) -> bool {
 }
 
 /// The key a row has is one its action is bound to, in every context the row
-/// names and no other; and the first bound is that key, since it is the one
-/// a menu's item shows.
+/// names and no other; and on a Mac the first bound is that key, since it is
+/// the one a menu's item shows.
 #[gpui::test]
 fn a_row_s_key_is_the_one_its_action_is_bound_to(cx: &mut TestAppContext) {
     on_each_system(cx, |mac, cx| {
@@ -98,12 +98,22 @@ fn a_row_s_key_is_the_one_its_action_is_bound_to(cx: &mut TestAppContext) {
         for (command, keys) in bound_rows(mac) {
             let keys = here(keys, cx);
             let bound = bindings_of(&*commands::action(command.id), cx);
-            assert_eq!(
-                bound.first().map(|row| &row.0),
-                Some(&keys),
-                "{:?}",
-                command.id
-            );
+            // A Mac's menu shows the first one bound. Elsewhere the window's
+            // own menu shows the row's, and the kit may have bound another
+            // before it, as it has Ctrl+Y for Redo.
+            match mac {
+                true => assert_eq!(
+                    bound.first().map(|row| &row.0),
+                    Some(&keys),
+                    "{:?}",
+                    command.id
+                ),
+                false => assert!(
+                    bound.iter().any(|row| row.0 == keys),
+                    "{:?}: {keys} is not among {bound:?}",
+                    command.id
+                ),
+            }
             let mut at: Vec<_> = (bound.iter())
                 .filter(|row| row.0 == keys)
                 .map(|row| row.2.clone().unwrap_or_default())

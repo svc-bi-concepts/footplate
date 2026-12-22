@@ -737,6 +737,7 @@ mod linux {
 
     #[cfg(target_os = "linux")]
     fn probe() -> Probe {
+        use std::time::{Duration, Instant};
         let mut child = match Command::new(BWRAP)
             .env_clear()
             .args([

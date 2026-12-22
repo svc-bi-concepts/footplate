@@ -443,6 +443,14 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
             all.retain(|row| named(row, cx).iter().all(stands));
         }
         sheets.push(("everywhere".to_string(), all, Vec::new()));
+        // A view's rows of the other system may name a key that only that
+        // system binds; the test asks after those there.
+        if mac != keys::MAC {
+            let anywhere = |keys: &String| bound.iter().any(|(other, ..)| other == keys);
+            for (_, rows, _) in &mut sheets {
+                rows.retain(|row| named(row, cx).iter().all(anywhere));
+            }
+        }
         // `+` and `=` are one key, which a sheet names once.
         let one = |keys: &str| keys.replace('+', "=");
         let mut listed = std::collections::HashSet::new();
