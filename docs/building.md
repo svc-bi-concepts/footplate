@@ -730,6 +730,8 @@ preview's head waits on no one and the default's line stands under it),
 `inline-ask-put` (a card at its asking time between two letters that do not
 name it), `inline-ask-plain` (the yardmaster's conversation naming a plain
 open option ask drawn inline with its recommendation and default line),
+`inline-ask-declining` (that card while a decline of it, begun in Decide,
+waits there: Decline… in its answer's place),
 `inline-ask-pictures` (an inline picture-tile ask under a letter),
 `inline-ask-several` (an inline several-pick ask with checkboxes),
 `inline-ask-answered` (three letters naming an answered, a taken-by-default

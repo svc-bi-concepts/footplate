@@ -438,12 +438,14 @@ on it, naming what it does (`Answer: 1 · Cut in place`). Beside it stand Ask
 About This, Put Aside and Decline… as bezels, and none of them is in red.
 Decline… asks for words first: it opens the field, with Send Decline the
 filled one and Cancel beside it. On a secret's card it is Decline and asks for
-none, since words there could be the secret. The row wraps where the pane is
-narrow. Where the card is taller than the pane the row stands at the pane's
-foot instead, over its whole width under a hairline, with the first options of
-a question over it (`pinned_foot`), or a link to them where the pane is too
-low. A refusal stands on the card behind the red triangle, as a sentence, and
-over the row at the pane's foot as it does there, four lines of it at the most
+none, since words there could be the secret. Under a letter and on a bead's
+page a card that is being declined has Decline… alone, filled, with `You began
+to decline this` quiet beside it. The row wraps where the pane is narrow.
+Where the card is taller than the pane the row stands at the pane's foot
+instead, over its whole width under a hairline, with the first options of a
+question over it (`pinned_foot`), or a link to them where the pane is too low.
+A refusal stands on the card behind the red triangle, as a sentence, and over
+the row at the pane's foot as it does there, four lines of it at the most
 before it scrolls. While what the filled button needs is out of view a bezel
 stands in its place that leads there: Show Command, Write Answer… or the
 secret's `Enter <name>…`. On a weighty card with no system unlock the filled
@@ -571,10 +573,12 @@ is its count and its first titles, and an empty stage its head alone.
 
 Build, the pane's third view, is the kit's drawing of the line, in pixels
 (`BUILD_DISC` and its neighbours in `metrics.rs`). Its head holds the depot
-and the flow as two pickers, and a second row says what the flow has (`5
-stages · 5 groups`) or what waits to be sent (`1 proposed change`). A stage is
-a disc 44 across, on `raised` with a 1px `strong` edge, its glyph 18 in the
-faint text, and under it the stage's name in the title role, semibold, and
+and the flow as two pickers. At a large text the row grows with them, and
+where the views leave the depot's too little room it is narrower, its name cut
+and its chevrons kept. A second row says what the flow has (`5 stages · 5
+groups`) or what waits to be sent (`1 proposed change`). A stage is a disc 44
+across, on `raised` with a 1px `strong` edge, its glyph 18 in the faint text,
+and under it the stage's name in the title role, semibold, and
 who works it in the body role (a script's command in the code role), each
 truncated by gpui's `truncate()` to the step's width. A "+" is a disc of
 28 (`BUILD_PLUS`) with a 1px `line` edge on the window's ground, its plus
