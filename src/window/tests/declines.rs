@@ -12,7 +12,7 @@ const AWAY: &str = r#"{"error": {"code": "away", "message": "the yard is away"}}
 
 /// Holds the next prompt of the system's unlock, which stands until it is
 /// answered with what this returns.
-fn unlock_stands(
+pub(super) fn unlock_stands(
     view: &Entity<Footplate>,
     cx: &mut VisualTestContext,
 ) -> async_channel::Sender<bool> {
@@ -27,13 +27,13 @@ fn unlock_stands(
 }
 
 /// The person passes the prompt that stands.
-fn passes(prompt: &async_channel::Sender<bool>, cx: &mut VisualTestContext) {
+pub(super) fn passes(prompt: &async_channel::Sender<bool>, cx: &mut VisualTestContext) {
     prompt.try_send(true).unwrap();
     cx.run_until_parked();
 }
 
 /// Declines the open card in the words `said`, without sending them.
-fn begins(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) {
+pub(super) fn begins(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
     cx.simulate_keystrokes("d");
     cx.simulate_input(said);
@@ -43,13 +43,13 @@ fn begins(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) {
 
 /// Whether the open card asks for the words of its decline, with `said` in the
 /// line.
-fn asks_why(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn asks_why(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) -> bool {
     placeholder(view, cx).starts_with("Why decline?") && typed(view, cx) == said
 }
 
 /// The weighty command of bead-s beside the three questions of bead-a, in this
 /// machine's yard and a second one's. One more was answered before.
-fn a_command_and_questions(near: &Yard, second: &Yard) {
+pub(super) fn a_command_and_questions(near: &Yard, second: &Yard) {
     a_second_yard_of_jo(second);
     a_yard_of_jo(near);
     let mut command = queued_run_about("May the builder crew send updates from crm?", "", false);
@@ -71,7 +71,7 @@ fn a_command_and_questions(near: &Yard, second: &Yard) {
 }
 
 /// Opens the card of `bead` in Decide, once it is read.
-fn to_card(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
+pub(super) fn to_card(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
     to_decisions(view, cx);
     view.update_in(cx, |v, window, cx| {
         v.select(Selected::Decision(bead.into()), window, cx)
@@ -173,7 +173,7 @@ fn begins_on(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) {
     assert_eq!(typed(view, cx), said);
 }
 
-fn focus_the_line(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+pub(super) fn focus_the_line(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| {
         window.focus(&v.line.focus_handle(cx), cx)
     });

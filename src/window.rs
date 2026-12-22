@@ -767,6 +767,11 @@ pub struct Footplate {
     /// open yard's again when theirs is opened, and no call of another
     /// yard can name them.
     kept_words: HashMap<String, HashMap<(String, u64), String>>,
+    /// What was chosen on the cards of each yard that is opened anew, by yard,
+    /// until it is read: the declines that were begun and the picks stand
+    /// again with the words kept for them, which would go with another answer
+    /// without them. The newest that was read of the yard stands.
+    kept_picks: HashMap<String, model::Picks>,
     /// The files attached to each ask's note of the open yard, by bead
     /// and ask, in the order they came: what a drop on the open card
     /// leaves for Enter to send with the words.
@@ -1783,6 +1788,7 @@ impl Footplate {
             drafts: Drafts::default(),
             ask_words: HashMap::new(),
             kept_words: HashMap::new(),
+            kept_picks: HashMap::new(),
             note_files: HashMap::new(),
             kept_note_files: HashMap::new(),
             kept_page_drafts: HashMap::new(),
@@ -2407,6 +2413,7 @@ mod tests {
     mod menus_at;
     mod motions;
     mod notices;
+    mod opened_anew;
     mod other_menu;
     mod pages_pane;
     mod people;

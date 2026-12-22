@@ -1267,8 +1267,11 @@ impl Footplate {
             }) && anew != Some(name)
                 && !(name == show && client.is_none())
         };
-        self.held
-            .retain(|name, held| goes_on(name, &held.entry, &held.client));
+        let gone = |name: &String, held: &mut Held| !goes_on(name, &held.entry, &held.client);
+        let gone: Vec<_> = self.held.extract_if(gone).collect();
+        for (name, held) in gone {
+            self.keep_picks(&name, held.model.as_ref());
+        }
         let open_goes_on = goes_on(&self.yard, &self.entry, &self.client);
         for yard in &listed {
             let followed =
@@ -1285,6 +1288,16 @@ impl Footplate {
         }
     }
 
+    /// The yard called `name` is followed no longer as it was, and `model` is
+    /// what was read of it: what was chosen on its cards is kept beside the
+    /// words that were typed there, for when it is read anew. Of one that was
+    /// not read since it was last opened anew, what was kept then stands.
+    fn keep_picks(&mut self, name: &str, model: Option<&Model>) {
+        if let Some(model) = model {
+            self.kept_picks.insert(name.to_string(), model.picks());
+        }
+    }
+
     /// Follows `yard` behind the client from here on, as the open one, in
     /// place of what was followed under that name. The yard that was open
     /// is held aside, and goes on. Without a client the window says why
@@ -1295,7 +1308,9 @@ impl Footplate {
         opening: Result<Client, String>,
         cx: &mut Context<Self>,
     ) {
-        self.held.remove(&yard);
+        if let Some(held) = self.held.remove(&yard) {
+            self.keep_picks(&yard, held.model.as_ref());
+        }
         let keep = self.yard != yard;
         self.leave_yard(&yard, keep, cx);
         let held = self.begin(&yard, None, opening, cx);
@@ -1562,6 +1577,8 @@ impl Footplate {
                 model.leave();
             }
             self.held.insert(from, was);
+        } else {
+            self.keep_picks(&from, was.model.as_ref());
         }
         self.opening += 1;
         self.answer_wanted = None;
@@ -1751,7 +1768,13 @@ impl Footplate {
                 let pairing_notice = state.pairing_notice.take();
                 let (mut model, mut effects) = match held.model.as_ref() {
                     Some(before) => before.resumed(state, self.settings.mode_of(&yard)),
-                    None => (Model::new_aside(state), Vec::new()),
+                    None => {
+                        let mut model = Model::new_aside(state);
+                        if let Some(picks) = self.kept_picks.remove(&yard) {
+                            model.carry_picks(picks);
+                        }
+                        (model, Vec::new())
+                    }
                 };
                 // The state was read open alone: the history is read whole,
                 // in the background, where it was not yet, and arms the
@@ -1898,19 +1921,25 @@ impl Footplate {
                         }
                         (model, effects)
                     }
-                    None => Model::new_returning(
-                        state,
-                        mode,
-                        if forced_shot_mode.is_some() {
-                            None
-                        } else {
-                            kept.row(mode).or(shot)
-                        },
-                        kept.decided_expanded,
-                        kept.quiet_expanded,
-                        kept.departures,
-                        kept.flow_view,
-                    ),
+                    None => {
+                        let (mut model, effects) = Model::new_returning(
+                            state,
+                            mode,
+                            if forced_shot_mode.is_some() {
+                                None
+                            } else {
+                                kept.row(mode).or(shot)
+                            },
+                            kept.decided_expanded,
+                            kept.quiet_expanded,
+                            kept.departures,
+                            kept.flow_view,
+                        );
+                        if let Some(picks) = self.kept_picks.remove(&self.yard) {
+                            model.carry_picks(picks);
+                        }
+                        (model, effects)
+                    }
                 };
                 // As of a held yard: the history is read whole, in the
                 // background, where it was not yet. A fold that stands open
@@ -7625,6 +7654,9 @@ impl Footplate {
                 if let Some(words) = self.kept_words.remove(&from) {
                     self.kept_words.insert(name.clone(), words);
                 }
+                if let Some(picks) = self.kept_picks.remove(&from) {
+                    self.kept_picks.insert(name.clone(), picks);
+                }
                 if let Some(files) = self.kept_note_files.remove(&from) {
                     self.kept_note_files.insert(name.clone(), files);
                 }
@@ -7806,6 +7838,7 @@ impl Footplate {
                 self.thumbs.remove(&id);
             }
             self.kept_words.remove(name);
+            self.kept_picks.remove(name);
             self.kept_note_files.remove(name);
             self.kept_page_drafts.remove(name);
             self.kept_edits.remove(name);

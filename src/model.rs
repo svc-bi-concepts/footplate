@@ -2658,6 +2658,56 @@ struct PickedMove {
     on_page: bool,
 }
 
+/// What the person has chosen on a yard's cards and not sent, apart from the
+/// model it was chosen in: the picks, the asks they are declining, and which
+/// of a bead's asks is the open one. A yard that was lost and found has it in
+/// its next model, and so has one that is opened anew with another token or
+/// session ([`Model::carry_picks`]). It has nothing the yard said but the rows
+/// and the moves a pick is held to: no sign-in code, and nothing a call is made
+/// from.
+#[derive(Debug, Clone, Default)]
+pub struct Picks {
+    chosen: HashMap<(String, u64), u64>,
+    ticked: HashMap<(String, u64), Vec<u64>>,
+    changing: HashSet<(String, u64)>,
+    declines: HashSet<(String, u64)>,
+    current: HashMap<String, u64>,
+    moves_picked: HashMap<String, PickedMove>,
+    moves_stood: HashMap<String, Option<(String, api::Move)>>,
+    moves_expanded: HashSet<String>,
+    /// The history's row of each ask that was picked on while it stood there:
+    /// a pick changes that answer, and no other.
+    dealt: HashMap<(String, u64), DecidedAsk>,
+}
+
+impl Picks {
+    /// What was picked on the asks that `which` says, and nothing else.
+    fn on(&self, which: impl Fn(&(String, u64)) -> bool) -> Picks {
+        fn kept<V: Clone>(
+            all: &HashMap<(String, u64), V>,
+            which: &impl Fn(&(String, u64)) -> bool,
+        ) -> HashMap<(String, u64), V> {
+            (all.iter().filter(|(at, _)| which(at)))
+                .map(|(at, value)| (at.clone(), value.clone()))
+                .collect()
+        }
+        Picks {
+            chosen: kept(&self.chosen, &which),
+            ticked: kept(&self.ticked, &which),
+            changing: (self.changing.iter().filter(|at| which(at)))
+                .cloned()
+                .collect(),
+            dealt: kept(&self.dealt, &which),
+            ..Picks::default()
+        }
+    }
+
+    /// Whether anything is picked.
+    fn any(&self) -> bool {
+        !(self.chosen.is_empty() && self.ticked.is_empty() && self.changing.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     me: String,
@@ -3116,6 +3166,10 @@ pub struct Model {
     texts: HashSet<(String, u64)>,
     /// Which ask of a bead with several the keys act on, by bead.
     current: HashMap<String, u64>,
+    /// The picks a model before this one had on asks that are gone from the
+    /// open rows: the history says whether they were put aside or answered,
+    /// and is not read yet ([`Model::seat_picks`]).
+    picks_unread: Option<Box<Picks>>,
     /// The seq of the last `crew_status` applied to each crew member: a
     /// read of the yard that is older does not put an older status back.
     status_at: HashMap<String, u64>,
@@ -3459,7 +3513,7 @@ impl Model {
         m.decided_chip = self.decided_chip;
         m.overview_filter = self.overview_filter;
         m.carry_moves(self);
-        m.carry_picks(self);
+        m.carry_picks(self.picks());
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
         m.reads.restarted();
@@ -3606,66 +3660,94 @@ impl Model {
         }
     }
 
-    /// What the person had chosen on the cards before the yard was lost
-    /// stands chosen: Enter sends what they picked, and never the
-    /// recommendation in its place.
-    fn carry_picks(&mut self, before: &Model) {
-        self.moves_picked = before.moves_picked.clone();
-        self.moves_stood = before.moves_stood.clone();
-        if let Some(bead) = before.moves_open()
-            && let Some(stood) = before.move_standing(bead)
+    /// What the person has chosen on the cards, for the model that takes this
+    /// one's place.
+    pub fn picks(&self) -> Picks {
+        // What a model before this one had picked waits with it.
+        let mut picks = self.picks_unread.as_deref().cloned().unwrap_or_default();
+        picks.chosen.extend(self.chosen.clone());
+        picks.ticked.extend(self.ticked.clone());
+        picks.changing.extend(self.changing.iter().cloned());
+        for at in (self.chosen.keys().chain(self.ticked.keys())).chain(&self.changing) {
+            match self.dealt_row(at) {
+                Some(row) => picks.dealt.insert(at.clone(), row.clone()),
+                None => picks.dealt.remove(at),
+            };
+        }
+        picks.declines = self.declines.clone();
+        picks.current = self.current.clone();
+        picks.moves_picked = self.moves_picked.clone();
+        picks.moves_stood = self.moves_stood.clone();
+        if let Some(bead) = self.moves_open()
+            && let Some(stood) = self.move_standing(bead)
         {
-            self.moves_stood.entry(bead.to_string()).or_insert(stood);
+            picks.moves_stood.entry(bead.to_string()).or_insert(stood);
         }
-        self.chosen = (before.chosen.iter())
-            .filter(|(key, _)| self.pick_stands(before, key))
-            .map(|(key, pick)| (key.clone(), *pick))
-            .collect();
-        for (bead, _) in before.chosen.keys().filter(|(_, ask)| *ask == 0) {
-            self.seat_move(bead);
-        }
-        self.ticked = (before.ticked.iter())
-            .filter(|(key, _)| self.pick_stands(before, key))
-            .map(|(key, ticks)| (key.clone(), ticks.clone()))
-            .collect();
-        self.changing = (before.changing.iter())
-            .filter(|key| self.pick_stands(before, key))
-            .cloned()
-            .collect();
-        self.declines = before.declines.clone();
+        picks.moves_expanded = self.moves_expanded.clone();
+        picks
+    }
+
+    /// What the person had chosen on the cards before the yard was lost, or
+    /// before it was opened anew, stands chosen: Enter sends what they picked,
+    /// and never the recommendation in its place.
+    pub fn carry_picks(&mut self, mut picks: Picks) {
+        self.moves_picked = std::mem::take(&mut picks.moves_picked);
+        self.moves_stood = std::mem::take(&mut picks.moves_stood);
+        self.declines = std::mem::take(&mut picks.declines);
         self.drop_dealt_declines();
+        let expanded = std::mem::take(&mut picks.moves_expanded);
+        let current = std::mem::take(&mut picks.current);
+        self.seat_picks(picks);
         // A long list of moves shows its pick, and makes it, only while it
         // stands unfolded.
-        self.moves_expanded = (before.moves_expanded.iter())
+        self.moves_expanded = (expanded.into_iter())
             .filter(|bead| self.is_parked(bead) || self.moves_unread(bead))
-            .cloned()
             .collect();
         // Which of a bead's asks the keys act on, and with it where Decide
         // stands among the cards.
-        self.current = (before.current.iter())
-            .filter(|(bead, ask)| self.asks_still(bead, **ask))
-            .map(|(bead, ask)| (bead.clone(), *ask))
+        self.current = (current.into_iter())
+            .filter(|(bead, ask)| self.asks_still(bead, *ask))
             .collect();
         self.note_decide_place();
     }
 
-    /// Whether the card a pick was made on in `before` is the one that
-    /// stands now. An ask answered or taken back meanwhile is not, so that
-    /// Enter changes no answer the person was never shown. A move's pick
-    /// stands with the move ([`Model::seat_move`]), once the bead's moves are
-    /// read: a parked bead's with the state, and those of a bead's own page
-    /// by a call of their own.
-    fn pick_stands(&self, before: &Model, (bead, ask): &(String, u64)) -> bool {
+    /// Each pick of `picks` stands where the card it was made on does, but for
+    /// one made there since. An ask that is gone from the open rows may have
+    /// been put aside, which takes no pick off it, or answered, and only the
+    /// history says which: a pick on it waits for the next read of that.
+    fn seat_picks(&mut self, picks: Picks) {
+        let stand =
+            picks.on(|at| self.pick_stands(&picks.dealt, at) && !self.choice_made(&at.0, at.1));
+        let wait = picks
+            .on(|at| at.1 != 0 && !self.asks_still(&at.0, at.1) && self.dealt_row(at).is_none());
+        self.chosen.extend(stand.chosen);
+        self.ticked.extend(stand.ticked);
+        self.changing.extend(stand.changing);
+        for (bead, _) in picks.chosen.keys().filter(|(_, ask)| *ask == 0) {
+            self.seat_move(bead);
+        }
+        self.picks_unread = wait.any().then(|| Box::new(wait));
+    }
+
+    /// Whether the card a pick was made on is the one that stands now. An ask
+    /// that is open, or put aside, asks what it asked. One that was answered or
+    /// taken back meanwhile does not, unless it is the `dealt` row the pick was
+    /// made on, so that Enter changes no answer the person was never shown. A
+    /// move's pick stands with the move ([`Model::seat_move`]), once the bead's
+    /// moves are read: a parked bead's with the state, and those of a bead's
+    /// own page by a call of their own.
+    fn pick_stands(&self, dealt: &HashMap<(String, u64), DecidedAsk>, at: &(String, u64)) -> bool {
+        let (bead, ask) = at;
         if *ask == 0 {
             return self.moves_offered(bead).is_some() || self.moves_unread(bead);
         }
-        let dealt = |model: &Model| {
-            (model.decided.iter())
-                .find(|a| a.bead == *bead && a.ask == *ask)
-                .cloned()
-        };
-        let now = dealt(self);
-        self.asks_still(bead, *ask) || (now.is_some() && now == dealt(before))
+        let now = self.dealt_row(at);
+        self.listed_open(bead, *ask) || (now.is_some() && now == dealt.get(at))
+    }
+
+    /// The history's row of an ask.
+    fn dealt_row(&self, (bead, ask): &(String, u64)) -> Option<&DecidedAsk> {
+        (self.decided.iter()).find(|a| a.bead == *bead && a.ask == *ask)
     }
 
     /// Whether the ask is one of the open ones.
@@ -12617,6 +12699,13 @@ impl Model {
         }
         self.seeded |= decided_before.is_some();
         self.drop_dealt_declines();
+        if let Some(picks) = self.picks_unread.take() {
+            self.seat_picks(*picks);
+            // An ask that the history does not have either is asked no more.
+            if decided_before.is_some() {
+                self.picks_unread = None;
+            }
+        }
         let news = self.news.len();
         if let Some(open_before) = open_before.as_deref() {
             match decided_before.as_deref() {
@@ -33059,6 +33148,137 @@ mod tests {
         let (mut again, _) = found.resumed(state, Mode::Decisions);
         again.bead_loaded(bead);
         assert_eq!(again.answer_action("yardr-n8ta", 3, ""), None);
+    }
+
+    /// The model of `state`, made anew with what was chosen in `before`: that of
+    /// a yard which was opened with another token or session.
+    fn made_anew(before: &Model, state: State, open: Option<Selected>) -> Model {
+        let (mut m, _) = Model::new(state, Mode::Decisions, open);
+        m.carry_picks(before.picks());
+        m
+    }
+
+    /// The option picked on ask 3 of yardr-n8ta.
+    fn picked_on(m: &Model) -> Option<u64> {
+        m.chosen.get(&("yardr-n8ta".to_string(), 3)).copied()
+    }
+
+    /// A yard that is opened anew has another model, made of its state alone,
+    /// and what the person had chosen stands in it as in one that was lost and
+    /// found: the pick, the boxes, the decline, the ask of the bead the keys
+    /// act on, and the move of a parked bead.
+    #[test]
+    fn what_was_chosen_stands_in_a_model_made_anew() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let mut second = evening().remove(0);
+        second.ask = 7;
+        state.asks.open.push(second);
+        state.parked = vec![Parked {
+            stage: "ready".into(),
+            actions: (["draft", "review"].into_iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    to: to.into(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-many", "Many moves", "2026-11-05T09:00:00Z")
+        }];
+        let links = Some(Selected::Decision("yardr-n8ta".into()));
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, links.clone());
+        let mut bead = several_bead();
+        bead.asks.push(full_ask(7, links_options(), 1));
+        m.bead_loaded(bead.clone());
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 4);
+        m.select_ask("yardr-n8ta", 7);
+        m.choose("yardr-n8ta", 7, 2);
+        m.begin_decline("yardr-3msx", 4);
+        m.choose_move("yd-many", 2);
+
+        let mut anew = made_anew(&m, state, links);
+        assert_eq!(anew.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
+        assert!(anew.declines("yardr-3msx", 4));
+        assert_eq!(anew.move_to_make("yd-many").unwrap().0.to, "review");
+        anew.bead_loaded(bead);
+        let words = String::new();
+        assert_eq!(
+            anew.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: words.clone()
+            })
+        );
+        assert_eq!(
+            anew.answer_action("yardr-n8ta", 7, ""),
+            Some(AnswerAction::Answer { option: 2, words })
+        );
+    }
+
+    /// An ask that the state does not list may have been put aside, or
+    /// answered, and a model made anew reads the history after it: a pick on the
+    /// ask waits for that, through another such model too. It stands where the
+    /// ask was put aside, or is open again, and not where it was answered or the
+    /// history does not have it. One that is made meanwhile is not replaced.
+    #[test]
+    fn a_pick_on_an_ask_the_state_does_not_list_waits_for_the_history() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let mut m = evening_with_links();
+        m.choose(bead, ask, 2);
+        let mut state = yard(&[]);
+        state.asks.open = evening()[1..].to_vec();
+        state.asks.decided = None;
+        let waits = made_anew(&m, state.clone(), None);
+        let waits = made_anew(&waits, state.clone(), None);
+        let row = |state: &str| decided_ask(bead, ask, "Move the links?", state, "", "", "");
+        assert_eq!(picked_on(&waits), None);
+
+        let mut aside = waits.clone();
+        aside.open_asks(evening()[2..].to_vec());
+        aside.decided_asks(vec![row("put aside")]);
+        assert_eq!(picked_on(&aside), Some(2));
+        let mut again = waits.clone();
+        again.open_asks(evening());
+        assert_eq!(picked_on(&again), Some(2));
+        for history in [vec![row("answered")], vec![]] {
+            let mut gone = waits.clone();
+            gone.decided_asks(history);
+            assert_eq!(picked_on(&gone), None);
+            gone.open_asks(evening());
+            assert_eq!(picked_on(&gone), None, "it waits no longer");
+        }
+        let mut since = waits;
+        let mut full = links_bead();
+        full.asks[0].state = "put aside".into();
+        since.bead_loaded(full);
+        since.choose(bead, ask, 3);
+        since.decided_asks(vec![row("put aside")]);
+        assert_eq!(picked_on(&since), Some(3));
+    }
+
+    /// A pick that would change an answer is held to that answer in a model made
+    /// anew as well: the history has it as it was, or the pick is gone.
+    #[test]
+    fn a_pick_that_changes_an_answer_waits_for_the_same_answer() {
+        let (bead, ask) = ("yardr-n8ta", 3);
+        let row = |option: u64| DecidedAsk {
+            option,
+            ..decided_ask(bead, ask, "Move the links?", "answered", "Yes", "", "")
+        };
+        let mut state = yard(&[]);
+        state.asks.decided = Some(vec![row(1)]);
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        let mut full = links_bead();
+        full.asks[0].state = "answered".into();
+        m.bead_loaded(full);
+        m.choose(bead, ask, 2);
+        state.asks.decided = None;
+        for (now, stands) in [(1, Some(2)), (3, None)] {
+            let mut anew = made_anew(&m, state.clone(), None);
+            anew.decided_asks(vec![row(now)]);
+            assert_eq!(picked_on(&anew), stands, "answered {now}");
+        }
     }
 
     /// The move picked on a parked bead's card stands picked through a yard
