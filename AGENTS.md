@@ -147,10 +147,10 @@ The window, its state and the yard:
     before what cannot be undone, `why_panel` says what did not go,
     `edit_shell` frames an edit. Each hangs from its control's bounds of the
     last frame (`PanelSpots`) by `kit_hang` and the ones beside it, inside the
-    window and under a Mac's traffic lights. `sync_dialogs` stands About,
-    Feedback and what is asked for a yard (`add_yard.rs`) as the kit's
-    `Dialog`. What an entry says and counts, and how its rows stand in a
-    width, are plain functions of the reads, tested with no screen.
+    window and, but for the rail's usage panel, under a Mac's traffic lights.
+    `sync_dialogs` stands About, Feedback and what is asked for a yard
+    (`add_yard.rs`) as the kit's `Dialog`. What an entry says and counts, and
+    how its rows stand in a width, are plain functions of the reads.
   - `src/window/app_menu.rs`: the window's own menu, on the systems with no
     menu bar: a button at the rail's top (F10), and under it the rows a Mac
     has in its bar, from the same table. A pick gives the keys back to what
@@ -725,7 +725,7 @@ The window, its state and the yard:
     (`usage_meters`), as many as the rail has room for (`rail_dials`). A press
     floats `usage_panel` (`Footplate::usage_open`) with each provider's plan,
     age and windows, and a link to the Providers page. The rows, meters and
-    notes are plain functions, tested with no screen.
+    notes are plain functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which the Pages stand last.

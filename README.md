@@ -165,8 +165,8 @@ release archive:
   an address (or in WSL2), where it keeps its files, and what is left out for
   now.
 - [Building footplate](docs/building.md): what a build needs, how a release
-  is made and checked, the screenshots, the icon, and what each file of the
-  code holds.
+  is made and checked, the screenshots, the icon, and what the main files of
+  the code hold.
 - [Design notes](docs/design/): dated records of why parts of footplate are as
   they are.
 

@@ -906,12 +906,12 @@ source reads, its fourteen models listed under the pointer on its harness),
 Code installed and not signed in, with Sign In…, and Codex not installed, with
 Install…, under "Not in Use"; the kinds the yard cannot bring in on the line
 under the rows; the yard has no group and no route), `agents-unstaged`
-(Anthropic in use, and Codex installed and signed in with no group a route
-names: `no stage uses it yet`, in quiet words, and Kimi signed in with its one
-group paused, which says nothing of it), `agents-menu` (Anthropic in use, and
-OpenAI's Codex signed in with both its groups paused, its row's menu open over
-the page with Remove Codex's Sign-In…; `SHOT_SIZE=624x800` shoots it in
-lines), `agents-providers-menu`, `agents-providers-refused` and
+(Anthropic in use, and Codex under "Not in Use": `Signed in, no stage uses it
+yet`, in quiet words, and Kimi signed in with its one group paused, which says
+nothing of it), `agents-menu` (Anthropic in use, and OpenAI's Codex signed in
+with both its groups paused, its row's menu open over the page with Remove
+Codex's Sign-In…; `SHOT_SIZE=624x800` shoots it in lines),
+`agents-providers-menu`, `agents-providers-refused` and
 `agents-providers-remove` (six providers, with Claude over its pace and Kimi
 and Muse off: Muse's ⋯ menu open; Codex's off refused, its popover at the
 switch in the yard's words for a kind crew porter runs; and the popover of
@@ -1307,6 +1307,8 @@ options have no icon, so the program sees to it when it starts
 
 ## The code
 
+The files a change starts from. `AGENTS.md` says what every file holds.
+
 | File | Holds |
 |---|---|
 | `src/api.rs` | the client: the calls, the stream, their JSON, by the socket or at an address over TCP and TLS; a pairing code redeemed, a Kratos account signed in at a hosted edge, the legacy member-pairing request kept for API tests; a file read from a site, and a JSON post to one, that is no yard |
@@ -1319,7 +1321,7 @@ options have no icon, so the program sees to it when it starts
 | `src/draft.rs` | what is not sent yet, as plain functions: for each yard each conversation's attachments and text, what is refused and why |
 | `src/save.rs` | where a picture is saved and under what name, as plain functions: the Downloads folder, the file's name held to the yard's rule for names (and, on Windows, to what Windows keeps a file under: no device's name, colon or `< > " \| ? *`), and the write, which never overwrites a file or follows a link and numbers a name that is taken |
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
-| `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
+| `src/window/firstrun.rs` | Set Up a Yard Here: the steps of the first run, drawn where the yard will be |
 | `src/window/commands.rs` | the window's commands in one table: each one's title, its place in the menus, its key and the systems that show it; the menus, the tooltips and Keyboard Shortcuts are read off it |
 | `src/window/acts.rs` | what each command does and when it can |
 | `src/window/keys.rs` | the contexts the keys answer in, how a key is written for a person, and each view's own keys |

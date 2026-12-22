@@ -83,7 +83,7 @@ never otherwise: the microphone is open only while a session stands.
 | `CopyRepoFlows` | **Copy Flows**, under **Copy Flows into Yard…** on a repository flow's top line, or the first **Save** on one of its stage files, which copies and then saves behind one gate: the depot, the operator and `weighed`. The yard copies the depot's repository flows into its store and answers each by the bead type it governs, the store flow it is now and the command that goes back; the window reads the line again, whose `shadows` say what each copy stands in front of for the flow's top line, and stands on the copy, whose stages edit in place (a yard that sends no `shadows` is told by that command, which the window holds for the flow's top line until the yard is left) |
 | `MoveBead` | one move of a bead parked for you, that `Waiting` or `BeadMoves` offered it: the outcome of a `done` move or the stage of an `advance`, with the note it goes with in the same write and the revision of the row it was decided from. A parked bead's card in Decide or a bead's page in Lines makes it, on Enter for the move picked or on a click on a move. The line's words go as the note where it holds any, and a move that needs a note is not made without one. Where `Waiting` offered the bead, it leaves the list at once; an open page reads the bead again after a successful move. A refusal is said on the card or the page in the yard's words. Where the call ends without a reply the bead may have moved, so the card or the page says the yard did not answer, the call is not made again, and the waiting beads and the bead are read again |
 | `TelemetrySet` | the switch on the Yard view's Telemetry page, and nothing else: the switch named, with the operator. Where the yard refuses the change the page says the switch is changed in the yard's web view, and the call is not made again by another path |
-| `SetSwitch` | the Shell cards switch in the Yard view's Agents & you ([Yard](window.md#yard)), on the operator's window, of a yard of this machine or one at an address (the yard serves it on its listener to a device of the operator alone), and nothing else: `shell_cards`, the operator, and `weighed` with **Turn On**, which is sent only from the question the switch asks and never from the switch itself; turning it off goes at once with no `weighed`. The switch stands as the yard answers it (`is`); a refusal stays under the row in the yard's words. A far row is live when its Settings read includes `shell_cards`; without that key it keeps the earlier read-only state. A yard from before the call is said to be so, with the command that turns the switch on on its machine |
+| `SetSwitch` | the Shell cards switch in the Yard view's Agents & You ([Yard](window.md#yard)), on the operator's window, of a yard of this machine or one at an address (the yard serves it on its listener to a device of the operator alone), and nothing else: `shell_cards`, the operator, and `weighed` with **Turn On**, which is sent only from the question the switch asks and never from the switch itself; turning it off goes at once with no `weighed`. The switch stands as the yard answers it (`is`); a refusal stays under the row in the yard's words. A far row is live when its Settings read includes `shell_cards`; without that key it keeps the earlier read-only state. A yard from before the call is said to be so, with the command that turns the switch on on its machine |
 | `ProviderStep` | a provider's row on the [Yard](window.md#yard) view's Providers page, and nothing else: the harness kind, the step (`install`, `sign_in`, `off`, `on` or `remove`; never `use`, since a group is made in Build) and the operator. The switch, or Turn Off and Turn On in the menu of a row of several harnesses, sends `off` or `on`, which the yard does at once. Remove … Sign-In… sends `remove` once its question is answered, with `weighed`, and the yard does that at once too. Install… and Sign In… send `install` and `sign_in`: the yard files the step's card on its providers journal, or answers the one that stands already, and the window opens that card in Decide once the queue holds it, while the view is still shown. A refusal stands at the row in the yard's words until the next act |
 | `PutGroupSettings` | three acts on the [Yard](window.md#yard) view's Agent Groups page. A press on a group's switch, or `space` on its row: the group, its new limit alone (0 pauses it; a resume gives back the limit `provider off` remembered, or 1 where none was) and the limit it was read at as `expect`, with the operator, and no `weighed`, since a limit alone is not weighty. **Save** in a row's **Edit…** panel, at once with no card and no unlock: the group and the changed keys alone (`set` for the `model`, `effort` and `login_for` keys given a value, `unset` for those emptied, `limit` where # Agents changed), each held to the value the panel read it at as `expect` (a key the group named none of has none), with the operator, and `weighed` where more than an effort alone or a limit alone changes, which the panel's foot says. **Undo** in the notice after a save, or `cmd+z`, once: the inverse of that save, sent the same way from the yard's answer to it, the keys it changed set back to what they were (`was` over `is`), each held as `expect` to the value the save left, and `weighed` by the same rule. The switch moves at the press and then stands as the yard answers; a refusal, or a call that got no answer, puts it back, turns the row's mark red and says the yard's words at the switch, with the sign-in or install the group's harness needs where it needs one, until the next act or `esc`. A call whose answer was lost may have run all the same (the edge sent it down the link and heard nothing back, `no_answer`; the wait ran out after it was sent; the connection went; the answer could not be read), so the groups are read again and the words at the switch begin with `May not have changed`; a refusal, the edge's `away` and `busy`, which were answered before the call was sent, and a connect that gave up read nothing again |
 | `PutRoute` | the [Yard](window.md#yard) view's Routing page, and nothing else: **Save** in a route's **Edit Links…** panel (`set`, the route's id, its new chain as `edit` and the chain it was read at as `expect`), **Save** in **New Route…** (`add`, the stage shown with the filters typed and the chain), **Delete** in the question **Delete Route…** asks (`rm`, its id and its chain as read as `expect`), and **Undo** in the notice after any of the three, or `cmd+z`, which makes the one call that puts it back from the yard's answer (a `set` of the `was` chain over the `is` one, an `rm` of what an `add` made, an `add` of what an `rm` removed). Each goes with the operator and `weighed`, the panel or the question being the person's gate, with no card and no unlock. The routes are read again after an answer; a refusal stays at the panel's foot, or at the row for a delete or an undo, in the yard's words; a call with no answer says it may or may not have saved, and reads the routes again |
@@ -543,22 +543,21 @@ the device is removed.
 
 ## A hosted yard
 
-A yard behind the hosted edge, at the edge's one origin, is paired as a
-yard at an address is, with a sign-in first. **Hosted**, in the dialog that
-[Add Yard…](window.md#adding-a-yard) opens, asks for the origin, which of
-the account's yards there, and the Kratos account's email and password, in
-the window: no terminal, and no token pasted anywhere. Empty is the
-account's own yard. Signing in keeps the session in a file of the yard's
-own beside the settings, mode 0600 as the device's token is, with the
-edge's address under it; the settings keep the file and the signed-in
-account, never the session. The road goes on to
-pairing the device from what the yard shows on its own screen, then to
-the yard's conversations, with the signed-in account under the yard's name:
-in the head's line, in the whole telling the settings say, and on the yard's
-row. The edge's pairing page cannot provide a sealed pairing: the edge sees
-the code and could rewrite the QR, so the pairing is of what the operator
-opens on the yard's own screen, a full QR or its code, and a member's is of
-the QR alone.
+A yard behind the hosted edge, at the edge's one origin, is paired as a yard
+at an address is, with a sign-in first. **Hosted**, in the dialog that [Add
+Yard…](window.md#adding-a-yard) opens, asks for the origin, which of the
+account's yards there, and the Kratos account's email and password, in the
+window: no terminal, and no token pasted anywhere. Empty is the account's own
+yard. Signing in keeps the session in a file of the yard's own beside the
+settings, mode 0600 as the device's token is, with the edge's address under
+it; the settings keep the file and the signed-in account, never the session.
+The road goes on to pairing the device from what the yard shows on its own
+screen, then to the yard's conversations, with the signed-in account told
+under the pointer on the yard's name, in what the settings say of the open
+yard, and on the yard's row there. The edge's pairing page cannot provide a
+sealed pairing: the edge sees the code and could rewrite the QR, so the
+pairing is of what the operator opens on the yard's own screen, a full QR or
+its code, and a member's is of the QR alone.
 
 Every sealed call to a hosted yard carries the session token in
 `X-Edge-Token`, which the edge checks before the call reaches the yard,
@@ -680,21 +679,19 @@ forgotten twice is said. The password is in the request's body and in
 nothing else of footplate: no field once it is sent, no file, no setting,
 no error and no log.
 
-**Sealed calls.** A hosted yard this device paired with sealed —
-its pairing's words held the yard's channel key, or a typed code's run
-answered it, and the key file
-beside its token reads for it — is never called in the clear. At the
-yard's opening footplate runs a Noise handshake to the pinned key
-(`POST <origin>/user/e2e`, naming no call); every call from then on
-is sealed whole — method, path, headers and body as one inner call —
-under a call id minted for it, and its answer is opened against that
-call alone: an answer of another call, a gap, a replay and a
-truncation are each refused. The stream is one long-lived sealed
-call, opened record by record as its events cross, past the empty
-beats the edge writes on it. The device's token never crosses on a
-sealed call: the handshake, and what it pins, is the credential.
-The switcher's and the settings' yards say a yard so held is
-"sealed to this yard".
+**Sealed calls.** A hosted yard this device paired with sealed — its pairing's
+words held the yard's channel key, or a typed code's run answered it, and the
+key file beside its token reads for it — is never called in the clear. At the
+yard's opening footplate runs a Noise handshake to the pinned key (`POST
+<origin>/user/e2e`, naming no call); every call from then on is sealed whole —
+method, path, headers and body as one inner call — under a call id minted for
+it, and its answer is opened against that call alone: an answer of another
+call, a gap, a replay and a truncation are each refused. The stream is one
+long-lived sealed call, opened record by record as its events cross, past the
+empty beats the edge writes on it. The device's token never crosses on a
+sealed call: the handshake, and what it pins, is the credential. The
+switcher's and the settings' yards say of a yard so held `Sealed to this
+yard`.
 
 Two ends are said in words, and neither retries in the clear. A
 handshake that does not open — the key pinned is not the yard's, or
@@ -746,11 +743,11 @@ It looks in this order, by whole path, and takes the first that runs:
 
 These four read and nothing else: they fetch nothing and write nothing. A
 yardr that is found is used as it is. Nothing checks it, compares versions or
-asks what the latest is. The first run looks when it starts, and [the switch
-in the head](#starting-and-stopping-the-yard) when the window opens a yard of
-this machine, until it has its yardr for this run of footplate.
+asks what the latest is. The first run looks when it starts, and [the yard's
+row](#starting-and-stopping-the-yard) when the window opens a yard of this
+machine, until it has its yardr for this run of footplate.
 
-**None found.** The first run and the switch say so and offer **Install
+**None found.** The first run and the yard's row say so and offer **Install
 yardr**. On your word alone, footplate reads `https://yardr.dev/install.sh`,
 from that one host and over TLS, not following it anywhere else, and runs it
 as a maker's installer: from a directory of footplate's own that nobody else
@@ -762,16 +759,16 @@ step 2 is looked at again. A failure shows what the installer said and offers
 **Try Again**.
 
 **The yardr an older footplate kept** stood in a `bin` beside the
-[settings](window.md#settings), with a `yardr.version`. Where it is there and the four
-steps find nothing else (a `<home>/binary` that names it counts as nothing
-else), it is moved, once, with no click: copied to `~/.local/bin`, `daemon
-install` run again from there on each yard of this machine with a login
-service, since its unit names the old path, and only then the old `yardr` and
-`yardr.version` removed. A failure leaves the old one running and says so,
-beside the switch and in the first run. If no service was moved, the copy is
-removed and the move is tried again at the next start. If some services were
-moved before a failure, the copy and the old one both stay, as each is what a
-service starts.
+[settings](window.md#settings), with a `yardr.version`. Where it is there and
+the four steps find nothing else (a `<home>/binary` that names it counts as
+nothing else), it is moved, once, with no click: copied to `~/.local/bin`,
+`daemon install` run again from there on each yard of this machine with a
+login service, since its unit names the old path, and only then the old
+`yardr` and `yardr.version` removed. A failure leaves the old one running and
+says so, on the Start at Login page and in the first run. If no service was
+moved, the copy is removed and the move is tried again at the next start. If
+some services were moved before a failure, the copy and the old one both stay,
+as each is what a service starts.
 
 Updating yardr is not here: that is yardr's own. Windows has no yard of its
 own, so it finds and installs none.
@@ -881,7 +878,7 @@ through a shell:
 | It starts | For |
 |---|---|
 | the `yardr` on this machine, by its whole path: `doctor`, `init`, `harness login`, `up`, `depot add`, `depot init --yes`, `bead create`, `bead advance`, `subscribe`, each with `--json` | the steps above |
-| the `yardr` on this machine, by its whole path: `doctor` (once per run of footplate, for the PATH above; its one login shell with it) and `status` when a yard of this machine is opened, with no click; `up`, `down`, `up --login`, `daemon uninstall` on a click; each with `--json` | [the switch in the head](#starting-and-stopping-the-yard) |
+| the `yardr` on this machine, by its whole path: `doctor` (once per run of footplate, for the PATH above; its one login shell with it) and `status` when a yard of this machine is opened, with no click; `up`, `down`, `up --login`, `daemon uninstall` on a click; each with `--json` | [the yard's row](#starting-and-stopping-the-yard) |
 | a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | Install on a harness's row |
 | yardr's installer, `https://yardr.dev/install.sh` | Install yardr, where there is none |
 | your login shell, `$SHELL -l -c 'command -v yardr'`, under a timeout | [looking for yardr](#yardr-a-dependency), where the first three steps found none |
