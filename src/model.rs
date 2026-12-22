@@ -7926,12 +7926,15 @@ impl Model {
     /// Whether the ask's card waits for the words of its decline: that is what
     /// it offers then, and nothing else. Not while the decline is out, when
     /// the card says so; not on a secret, which is declined with no words; and
-    /// not where its card only reads, since the ask was dealt with.
+    /// not where its card only reads, since the ask was dealt with, or is put
+    /// aside no longer ([`NO_LONGER_ASIDE`]). An ask that came back from there
+    /// is being declined still once the queue lists it.
     pub fn declines(&self, bead: &str, ask: u64) -> bool {
         self.decline_begun(bead, ask)
             && self.sending(bead, ask) != Some(Sending::Out)
             && self.secret(bead, ask).is_none()
             && self.listed_open(bead, ask)
+            && !self.aside_gone(bead, ask)
     }
 
     /// The declines of asks that the history says were dealt with are over. One
@@ -32977,7 +32980,12 @@ mod tests {
         let row = |state: &str| decided_ask(bead, ask, "Move the links?", state, "", "", "");
         found.decided_asks(vec![row("put aside")]);
         assert_eq!(stands(&found), (true, true));
-        // Once the history says that it was answered the decline is over.
+        // The bead's read says that it was answered: the card only reads.
+        let mut full = links_bead();
+        full.asks[0].state = "answered".into();
+        found.bead_loaded(full);
+        assert_eq!(stands(&found), (true, false));
+        // And once the history says so the decline is over.
         found.decided_asks(vec![row("answered")]);
         assert_eq!(stands(&found), (false, false));
         // So it is where it was answered while the yard was away.

@@ -2130,6 +2130,79 @@ fn a_decline_that_comes_back_takes_no_other_card_s_away(cx: &mut TestAppContext)
     assert!(yard.asked("AnswerAsk").is_empty());
 }
 
+/// A card under Put Aside is answered elsewhere while it is being declined, a
+/// command's or a question's: it only reads, so the words stand as not sent,
+/// the keys leave the field that is drawn no more, and nothing sends them.
+#[cfg(unix)]
+#[gpui::test]
+fn the_words_of_a_decline_answered_elsewhere_stand_as_not_sent(cx: &mut TestAppContext) {
+    for run in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = match run {
+            true => on_a_run_put_aside(&yard, &file, cx),
+            false => on_a_question_put_aside(&yard, cx),
+        };
+        let (id, ask, bead) = match run {
+            true => ("bead-s", 7, bead_run()),
+            false => ("bead-a", 3, bead_three()),
+        };
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        // A pick that was made before asks for no other: its card had a line.
+        cx.simulate_keystrokes(["2 d", "d"][usize::from(run)]);
+        cx.simulate_input("not this week");
+        let send = format!("send decline {id} {ask}");
+        assert!(drawn(cx, &send) && line_focused(&view, cx), "run: {run}");
+
+        let mut bead: Value = serde_json::from_str(&bead).unwrap();
+        bead["result"]["asks"][0]["state"] = json!("answered");
+        view.update(cx, |v, cx| {
+            let read = serde_json::from_value(bead["result"].clone()).unwrap();
+            v.change(cx, |m| {
+                m.bead_loaded(read);
+                Vec::new()
+            });
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, &format!("unsent {id} {ask}")), "run: {run}");
+        assert!(!drawn(cx, &send) && !drawn(cx, &format!("words {id} {ask}")));
+        assert!(!line_focused(&view, cx), "run: {run}");
+        cx.simulate_keystrokes("enter secondary-enter");
+        cx.run_until_parked();
+        for call in ["DeclineAsk", "ApproveAsk", "AnswerAsk"] {
+            assert!(yard.asked(call).is_empty(), "{call}, run: {run}");
+        }
+    }
+}
+
+/// The window on the first question of bead-a put aside, its card open and
+/// read.
+#[cfg(unix)]
+fn on_a_question_put_aside<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    let mut aside = queue["result"]["open"][0].take();
+    aside["state"] = json!("put aside");
+    queue["result"] = json!({"open": [], "decided": [aside]});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut bead: Value = serde_json::from_str(&bead_three()).unwrap();
+    bead["result"]["asks"][0]["state"] = json!("put aside");
+    yard.answer("Bead", &bead.to_string());
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the history", |cx| {
+        decided_in_queue(&view, cx, "bead-a", 3)
+    });
+    open_decided(&view, cx, "bead-a", 3);
+    wait(cx, "the card", |cx| drawn(cx, "decline bead-a 3"));
+    (view, cx)
+}
+
 /// The answer to the decline of a card that was put aside is lost, and the
 /// queue says that the yard took it: the card stands as declined, with no
 /// decline left to send.
