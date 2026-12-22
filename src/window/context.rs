@@ -32,7 +32,7 @@ use crate::api::{
 };
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, Selectable as _};
 
@@ -1207,8 +1207,8 @@ impl Footplate {
                         .child(
                             div()
                                 .debug_selector(|| "context group name".to_string())
-                                .text_size(rems(TYPE_CODE))
-                                .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                                .text_size(rems(TYPE_LABEL))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .child(group.name.clone()),
                         )
                         .child(
