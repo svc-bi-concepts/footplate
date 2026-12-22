@@ -722,10 +722,12 @@ impl Footplate {
         // Elsewhere it is what a standing toast offers to undo, or the last
         // write of Build's where Build stands.
         if self.takes_back(window, cx) {
-            return self
-                .toast_undo()
-                .or_else(|| self.build_undoes())
-                .map(Undo::name);
+            return match self.model.as_ref()?.notice.act.as_ref() {
+                // While it cannot be made (`can_act`) the row is dim: the key
+                // does as little.
+                Some(act @ NoticeAct::Undo(undo)) => self.can_act(act).then(|| undo.name()),
+                _ => self.build_undoes().map(Undo::name),
+            };
         }
         if !self.agents_shown() || self.key_context(window, cx) != AGENTS_CONTEXT {
             return None;

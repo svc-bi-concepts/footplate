@@ -1147,6 +1147,7 @@ impl Footplate {
                 ty - EXIT_ABOVE,
                 120.,
                 palette.faint,
+                palette.ground,
                 TYPE_META,
                 true,
                 exit.word.clone(),
@@ -1159,8 +1160,9 @@ impl Footplate {
             inner = inner.child(centred(
                 mid,
                 top,
-                wide + 8.,
+                wide + 12.,
                 palette.faint,
+                palette.ground,
                 TYPE_META,
                 false,
                 words.clone(),
@@ -3282,12 +3284,16 @@ fn column(x: f32, ty: f32, room: f32) -> gpui::Div {
 }
 
 /// Words centred on `x` at `top`, in a box `wide` across: the words over an
-/// exit, and under a curve. `bold` is the exit's.
+/// exit, and under a curve. `bold` is the exit's. They stand on the pane's
+/// `ground`, so that a deeper curve that comes down beside them is cut and
+/// not they.
+#[allow(clippy::too_many_arguments)]
 fn centred(
     x: f32,
     top: f32,
     wide: f32,
     color: Rgba,
+    ground: Rgba,
     size: f32,
     bold: bool,
     words: String,
@@ -3304,6 +3310,8 @@ fn centred(
                 .min_w_0()
                 .truncate()
                 .overflow_hidden()
+                .px(px(2.))
+                .bg(ground)
                 .text_size(rems(size))
                 .text_color(color)
                 .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))

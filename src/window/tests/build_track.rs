@@ -243,3 +243,21 @@ fn the_panel_s_quiet_words_are_under_the_pointer(cx: &mut TestAppContext) {
     click_on(cx, "build back");
     view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
 }
+
+/// The flow's name stands whole in the head's picker, which is all that says
+/// it: the picker grows with the name, from the depot's width on.
+#[test]
+fn the_flow_s_picker_holds_its_name() {
+    use crate::window::arrivals::build_flow_wide;
+    use crate::window::metrics::words_wide;
+    assert_eq!(build_flow_wide("default".len()), 7.5);
+    for name in ["design.design", "type/release", "nightly-release-check"] {
+        let wide = build_flow_wide(name.chars().count());
+        // Its field's sides and its chevron take 42 of the pixels.
+        assert!(
+            wide * 16. - 42. >= words_wide(name.len(), 16.),
+            "{name} {wide}"
+        );
+    }
+    assert!(build_flow_wide(400) <= 20.);
+}

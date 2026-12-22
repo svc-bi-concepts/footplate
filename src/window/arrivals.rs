@@ -174,8 +174,15 @@ fn crumb_mark(palette: Palette) -> Div {
         .child("›")
 }
 
-/// The width of each of Build's two pickers, in rems.
+/// The width of each of Build's two pickers, in rems: the flow's at the least.
 const BUILD_PICKER: f32 = 7.5;
+
+/// How wide Build's flow picker is, in rems, for a flow of `chars`
+/// characters: its name whole, since no other words of the pane say it, up to
+/// a name past any use.
+pub(crate) fn build_flow_wide(chars: usize) -> f32 {
+    (words_wide(chars, 16.) / 16. + 3.).clamp(BUILD_PICKER, 2.5 * BUILD_PICKER)
+}
 
 /// A flow's value in Build's flow picker: a depot may have two of one name.
 fn flow_key(name: &str, flow_type: &str) -> String {
@@ -2258,7 +2265,7 @@ impl Footplate {
         let at = format!("{depot} {}", flow.name);
         let mut head = pane_head("flow", "", palette);
         let mut crumbs = match building {
-            true => (2. * BUILD_PICKER + 1.) * rem,
+            true => (BUILD_PICKER + build_flow_wide(flow.name.chars().count()) + 1.) * rem,
             false => {
                 let chars = depot.chars().count() + flow.name.chars().count() + 3;
                 words_wide(chars, rem) + 1.5 * rem
@@ -2534,7 +2541,8 @@ impl Footplate {
     fn build_flow_picker(&self, flow: &str) -> impl IntoElement + use<> {
         div()
             .debug_selector(|| "build name".to_string())
-            .w(rems(BUILD_PICKER))
+            .w(rems(build_flow_wide(flow.chars().count())))
+            .max_w_full()
             .flex_none()
             .child(
                 div()
