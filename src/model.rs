@@ -3615,7 +3615,7 @@ impl Model {
     }
 
     /// Whether the ask is one of the open ones.
-    fn asks_still(&self, bead: &str, ask: u64) -> bool {
+    pub fn asks_still(&self, bead: &str, ask: u64) -> bool {
         self.open.iter().any(|a| a.bead == bead && a.ask == ask)
     }
 
@@ -8211,6 +8211,14 @@ impl Model {
     /// takes back out what it kept of each.
     pub fn take_taken(&mut self) -> Vec<Taken> {
         std::mem::take(&mut self.taken)
+    }
+
+    /// Whether a write of this window's on the ask is with the yard, or is
+    /// known to be taken and what was kept of it not yet taken out
+    /// ([`Model::take_taken`]).
+    pub fn unsettled(&self, bead: &str, ask: u64) -> bool {
+        self.sending(bead, ask).is_some()
+            || (self.taken.iter()).any(|taken| taken.bead == bead && taken.ask == ask)
     }
 
     /// The queue was read whole, the read stamped `stamp`: what it says

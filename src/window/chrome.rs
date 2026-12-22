@@ -1924,7 +1924,8 @@ impl Footplate {
                     model.last_answered = Some(at);
                 }
                 // An answer that another pick can replace, the words Esc
-                // cleared from the open card, and a parked bead's move.
+                // cleared from the open card, a parked bead's move, and words
+                // whose question closed elsewhere, over the card that has them.
                 #[cfg(debug_assertions)]
                 if fresh {
                     let act = match std::env::var("FOOTPLATE_SHOT").as_deref() {
@@ -1954,6 +1955,17 @@ impl Footplate {
                             None,
                             NoticeAct::Show(model::Show::Bead("yardr-blkd".into())),
                         )),
+                        Ok("toast-kept") => {
+                            self.set_line("Tonight, but not before ten.".to_string(), cx);
+                            Some((
+                                super::asks::WORDS_KEPT.to_string(),
+                                None,
+                                NoticeAct::Show(model::Show::Answer {
+                                    bead: "bead-p".into(),
+                                    ask: 21,
+                                }),
+                            ))
+                        }
                         _ => None,
                     };
                     if let Some((said, last, act)) = act {
@@ -2413,7 +2425,7 @@ impl Footplate {
                         // The put-aside shots stand in Put aside, as a
                         // press on its row leaves it; the decline shot with
                         // the run card's Decline pressed, its words asked.
-                        Ok("decide-aside" | "decide-aside-gone") => {
+                        Ok("decide-aside" | "decide-aside-gone" | "toast-kept") => {
                             self.decide_section = super::decide::DecideSection::Aside;
                         }
                         Ok("decide-aside-decline") => {
@@ -3905,6 +3917,7 @@ impl Footplate {
         }
         self.declining = None;
         let typed = self.line.read(cx).value().to_string();
+        self.words_left(&before, &typed, cx);
         self.ask_words.insert(before, typed);
         let text = self.ask_words.remove(&now).unwrap_or_default();
         self.set_line_in_window(text, window, cx);
@@ -3935,7 +3948,9 @@ impl Footplate {
                 let open = at.filter(|(of, _)| of == bead).map(|(_, ask)| ask);
                 let current = || self.model.as_ref()?.current_for(bead);
                 if let Some(ask) = open.or_else(current) {
-                    self.ask_words.insert((bead.clone(), ask), typed);
+                    let at = (bead.clone(), ask);
+                    self.words_left(&at, &typed, cx);
+                    self.ask_words.insert(at, typed);
                 }
             }
             Selected::Decided(bead, ask) => {
@@ -9635,7 +9650,9 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
         Ok("decide-aside") => return Some(Selected::Decided("bead-p".into(), 21)),
         Ok("decide-aside-decline") => return Some(Selected::Decided("bead-p".into(), 22)),
-        Ok("decide-aside-gone") => return Some(Selected::Decided("bead-p".into(), 21)),
+        Ok("decide-aside-gone" | "toast-kept") => {
+            return Some(Selected::Decided("bead-p".into(), 21));
+        }
         Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
         Ok("decide-default-taken") | Ok("decide-default-change") => {
             return Some(Selected::Decided("signalbox-cw5t".into(), 9));

@@ -371,7 +371,16 @@ impl Footplate {
         }
         drop(seen);
         // A card that is no longer here leaves its words with its ask.
+        let left: Vec<_> = (previous.iter())
+            .filter_map(|(at, card)| {
+                let typed = card.words.as_ref()?.read(cx).value().to_string();
+                Some((at.clone(), typed))
+            })
+            .collect();
         keep_words(&mut self.ask_words, &mut previous, cx);
+        for (at, typed) in left {
+            self.words_left(&at, &typed, cx);
+        }
         // A live read can replace the focused card with its outcome.
         if previous
             .values()
@@ -2926,6 +2935,33 @@ impl Footplate {
                 })
             });
         });
+    }
+
+    /// `typed` was being written on the ask `at` when it was dealt with
+    /// elsewhere. It is kept with the ask: the notice says so and leads
+    /// there, for which the history is read where it lacks the ask. A write
+    /// of this window's that is not settled yet says itself what became of
+    /// its words.
+    pub(crate) fn words_left(&mut self, at: &(String, u64), typed: &str, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        if typed.trim().is_empty() || model.asks_still(&at.0, at.1) || model.unsettled(&at.0, at.1)
+        {
+            return;
+        }
+        let show = NoticeAct::Show(model::Show::Answer {
+            bead: at.0.clone(),
+            ask: at.1,
+        });
+        self.say_in(
+            self.session,
+            model::Notice::done(WORDS_KEPT.to_string()).with(show),
+            cx,
+        );
+        if !self.answer_known(&at.0, at.1) {
+            self.run(vec![Effect::Asks(Width::Whole)], cx);
+        }
     }
 
     /// The card the words in the line belong to: the open ask, in view or
@@ -6906,6 +6942,26 @@ impl Footplate {
                     body.child(self.dealt_measured(field))
                 }
             });
+            // Words typed before it was dealt with elsewhere, on a card that
+            // has no line for them now: to be read and copied.
+            let unsent = self.line.read(cx).value();
+            let lined = declining || fielded && !secret_field;
+            body = body.when(!lined && !unsent.trim().is_empty(), |body| {
+                let key = expanded_text_key(card_key, "unsent", 0, &unsent);
+                body.child(
+                    div()
+                        .debug_selector(|| format!("unsent {bead} {ask}"))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child("Not sent"),
+                        )
+                        .child(select::verbatim(key, unsent.clone(), &self.selection)),
+                )
+            });
             // Under it the button that sends the field, exactly as Enter
             // does: the value again on a secret, the words where they are
             // the answer, the new pick where one is chosen.
@@ -7320,6 +7376,10 @@ struct GiveStopped {
     lost: bool,
     values: Vec<(String, String)>,
 }
+
+/// What the notice says where a question closed under what was being typed on
+/// it ([`Footplate::words_left`]).
+pub(crate) const WORDS_KEPT: &str = "That question is no longer open. Your words are kept with it.";
 
 /// Puts what is typed on `cards` with their asks in `kept`, before what is
 /// kept there already. Their fields go with it: one is made again, with the

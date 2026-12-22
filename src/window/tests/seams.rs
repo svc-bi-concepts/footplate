@@ -119,6 +119,7 @@ fn words_typed_before_the_yard_went_away_answer_no_other_question(cx: &mut TestA
     view.read_with(cx, |v, _| {
         assert_eq!(v.ask_words[&("bead-a".to_string(), 3)], "not before")
     });
+    assert!(notice(&view, cx).contains("kept with it"));
     later(&clock, 600);
     cx.simulate_keystrokes("enter");
     wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());

@@ -306,6 +306,33 @@ fn words_the_yard_took_are_kept_with_no_ask(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(kept(&view, cx), None);
+    assert!(!notice(&view, cx).contains("kept with it"));
+}
+
+/// A question answered on the phone while words are typed on its card in the
+/// page goes with them: the notice says where they are, and leads there.
+#[gpui::test]
+fn a_page_s_card_answered_elsewhere_says_where_its_words_are(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    click_on(cx, "words bead-a 4");
+    cx.simulate_input("keep these");
+    let mut answered = queued(4);
+    answered["state"] = json!("answered");
+    answered["option"] = json!(2);
+    let after = json!({"result": {"open": [queued(3)], "decided": [answered]}});
+    serves_open_asks(&yard, &after.to_string());
+    yard.emit(&noted_on_the_links(21));
+    wait(cx, "the notice", |cx| {
+        notice(&view, cx).contains("kept with it")
+    });
+    assert_eq!(open_row(&view, cx), Some(Selected::Bead("bead-a".into())));
+    click_on(cx, "toast show");
+    wait(cx, "its card", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), 4))
+    });
+    assert_eq!(typed(&view, cx), "keep these");
 }
 
 /// A move that needs a note, pressed on a page taller than its window, has

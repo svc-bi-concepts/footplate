@@ -1215,8 +1215,8 @@ fn a_held_arrow_walks_the_cards(cx: &mut TestAppContext) {
 }
 
 /// Two beads with one question each, asks 3 and 9, and the bead of ask 9 as
-/// the yard reads it: `dealt`, it was answered on the phone.
-fn one_question_each(yard: &Yard, dealt: bool) {
+/// the yard reads it: `dealt`, what became of it on the phone.
+fn one_question_each(yard: &Yard, dealt: Option<&str>) {
     a_yard_of_jo(yard);
     let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
     let mut asked = json!({"bead": "bead-b", "bead_title": "Name the train", "topic": "",
@@ -1224,19 +1224,25 @@ fn one_question_each(yard: &Yard, dealt: bool) {
         "since": "2026-10-10T12:00:00Z"});
     let open = queue["result"]["open"].as_array_mut().unwrap();
     open.truncate(1);
-    let answered = json!({"state": "answered", "option": 2, "option_label": "After Friday"});
+    let state = match dealt {
+        Some("answered") => {
+            json!({"state": "answered", "option": 2, "option_label": "After Friday"})
+        }
+        Some(state) => json!({ "state": state }),
+        None => json!({}),
+    };
     match dealt {
-        true => {
-            for (name, value) in answered.as_object().unwrap() {
+        Some(_) => {
+            for (name, value) in state.as_object().unwrap() {
                 asked[name] = value.clone();
             }
             queue["result"]["decided"] = json!([asked]);
         }
-        false => open.push(asked),
+        None => open.push(asked),
     }
-    yard.answer("UserAsks", &queue.to_string());
+    serves_open_asks(yard, &queue.to_string());
     yard.answer("Bead", &bead_three());
-    let ask = default_ask(9, if dealt { answered } else { json!({}) });
+    let ask = default_ask(9, state);
     let bead = json!({"result": {"id": "bead-b", "title": "Name the train", "body": "",
         "stage": "decide", "labels": [], "notes": [], "asks": [ask]}});
     yard.answer_for("Bead", "bead", "bead-b", &bead.to_string());
@@ -1248,7 +1254,7 @@ fn on_the_only_question<'a>(
     yard: &Yard,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
-    one_question_each(yard, false);
+    one_question_each(yard, None);
     let (view, cx) = opened(yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(1280.), px(860.)));
     to_decisions(&view, cx);
@@ -1263,16 +1269,21 @@ fn on_the_only_question<'a>(
 
 /// The one question of a bead is answered on the phone while an answer is
 /// being typed on it here, or while the yard is away: another bead's opens in
-/// its place with an empty line, and the words stay with their own, whose card
-/// has them again for another pick.
+/// its place with an empty line, and the words stay with their own. The notice
+/// says so, and its Show opens that card, which has them again for another
+/// pick. A question that was taken back takes none, and shows them.
 #[gpui::test]
 fn words_typed_on_a_question_answered_elsewhere_stay_with_it(cx: &mut TestAppContext) {
-    for away in [false, true] {
+    for (away, dealt) in [
+        (false, "answered"),
+        (true, "answered"),
+        (false, "taken back"),
+    ] {
         let yard = Yard::start();
         let (view, cx) = on_the_only_question(&yard, cx);
         cx.simulate_keystrokes("i");
         cx.simulate_input("not before");
-        one_question_each(&yard, true);
+        one_question_each(&yard, Some(dealt));
         match away {
             false => yard.emit(&noted_on_the_links(21)),
             true => {
@@ -1290,8 +1301,14 @@ fn words_typed_on_a_question_answered_elsewhere_stay_with_it(cx: &mut TestAppCon
         view.read_with(cx, |v, _| {
             assert_eq!(v.ask_words[&("bead-b".to_string(), 9)], "not before")
         });
-        open_decided(&view, cx, "bead-b", 9);
-        wait(cx, "its card's line", |cx| drawn(cx, "words bead-b 9"));
+        assert!(notice(&view, cx).contains("kept with it"));
+        assert_eq!(offered(&view, cx), show("bead-b", 9));
+        click_on(cx, "toast show");
+        // Its card takes words again, or shows those it has.
+        let (line, words) = ("words bead-b 9", "unsent bead-b 9");
+        let has = if dealt == "answered" { line } else { words };
+        wait(cx, "its card's words", |cx| drawn(cx, has));
+        assert!(!drawn(cx, line) || !drawn(cx, words));
         assert_eq!(typed(&view, cx), "not before");
     }
 }
@@ -1323,6 +1340,8 @@ fn words_put_aside_as_the_yard_went_away_stay_with_their_question(cx: &mut TestA
     view.read_with(cx, |v, _| {
         assert_eq!(v.ask_words[&("bead-a".to_string(), 3)], "half an answer")
     });
+    // The person's own Put Aside is no news to them.
+    assert_eq!(offered(&view, cx), None);
 }
 
 /// A move with more words than a narrow window has room for says all of them:

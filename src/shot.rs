@@ -84,6 +84,7 @@ pub const STATES: &[&str] = &[
     "toast-answered",
     "toast-undo",
     "toast-moved",
+    "toast-kept",
     "decide-unfolded",
     "decide-run",
     "decide-run-refused",
@@ -2610,6 +2611,8 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-view-refused"
         | "lines-view-failed"
         | "settings-view-refused" => "lines-flow",
+        // That yard, with words typed on the question that is gone.
+        "toast-kept" => "decide-aside-gone",
         // The decide-ask yard, drawn with the window's key hints on.
         "key-hints" => "decide-ask",
         // That yard, with the window's own menu open over the card.
@@ -7774,7 +7777,7 @@ mod tests {
                 | "decide-default-change" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
-                "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
+                "decide-aside" | "decide-aside-decline" | "decide-aside-gone" | "toast-kept" => {
                     // Both rows stay put aside in the history; the gone
                     // state omits the question from the bead's read.
                     assert!(
@@ -8763,7 +8766,7 @@ mod tests {
                     let bead = yard.client().bead("signalbox-cw5t").unwrap();
                     assert!(bead.asks[0].by_default, "{state}");
                 }
-                "decide-aside-gone" => {
+                "decide-aside-gone" | "toast-kept" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let bead = yard.client().bead("bead-p").unwrap();
                     assert_eq!(bead.asks.len(), 1, "{state}");
