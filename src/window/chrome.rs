@@ -5519,6 +5519,10 @@ impl Footplate {
     }
 
     pub(crate) fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing moves under an open menu.
+        if self.app_menu.is_open() || self.open_menu.is_some() {
+            return;
+        }
         // The editor's keys are its own, a stage file's or a prompt's: a text
         // is no list to step, and Tab in its field does nothing. Nor is
         // Build's command field's.
@@ -5589,7 +5593,7 @@ impl Footplate {
 
     /// Whether the list column gives the open context drawer its room, as the
     /// window was at the start of this frame.
-    fn list_gives_way(&self) -> bool {
+    pub(crate) fn list_gives_way(&self) -> bool {
         (self.context_room).is_some_and(|room| room != ContextRoom::Beside)
     }
 

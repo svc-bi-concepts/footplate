@@ -477,11 +477,12 @@ impl Footplate {
 
     /// Whether hiding the list column, or showing it again, would be seen: a
     /// yard's list stands or could. The sheets' columns are their way about,
-    /// Build has another in its place, and with nothing open the list stands
-    /// whatever was chosen.
+    /// Build has another in its place, a context drawer may have its room, and
+    /// with nothing open the list stands whatever was chosen.
     pub(crate) fn sidebar_toggles(&self) -> bool {
         self.decides()
             && !self.sheet_open()
+            && !self.list_gives_way()
             && (self.model.as_ref()).is_some_and(|m| !m.building() && m.selected().is_some())
     }
 

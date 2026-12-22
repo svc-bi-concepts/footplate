@@ -406,6 +406,15 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
         let bound: Vec<Bound> = (keymap.borrow().bindings())
             .map(|binding| said(binding, cx))
             .collect();
+        // The fields' keys, which are the kit's, and the ones that differ are
+        // bound for the system the test runs on: a command's row of the other
+        // system's own is asked after there.
+        let stands = |row: &keys::Row| {
+            let field = |at: &Option<String>| at.as_deref().is_none_or(|at| at == "Input");
+            mac == keys::MAC
+                || (named(row, cx).iter())
+                    .all(|keys| (bound.iter()).any(|(other, _, at)| other == keys && field(at)))
+        };
         // Each view's sheet, and the rows that stand ahead of a conversation's
         // with a card in it and of Lines' with a plugin's view.
         let mut sheets = vec![
@@ -428,20 +437,16 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
                     inline: false,
                     plugin: false,
                 };
-                let rows = shortcuts::columns(shown, mac).0;
+                // The view's own rows are asked after on either system.
+                let own = keys::rows(view, drawer, mac);
+                let mut rows = shortcuts::columns(shown, mac).0;
+                rows.retain(|row| own.iter().any(|own| own.code == row.code) || stands(row));
                 sheets.push((format!("{view:?}"), rows, contexts.to_vec()));
             }
         }
-        // The other column of every sheet: what answers everywhere. The
-        // fields' keys, which are the kit's, and the ones that differ are
-        // bound for the system the test runs on, and are asked after there.
+        // The other column of every sheet: what answers everywhere.
         let mut all = commands::everywhere(mac);
-        if mac != keys::MAC {
-            let field = |at: &Option<String>| at.as_deref().is_none_or(|at| at == "Input");
-            let stands =
-                |keys: &String| (bound.iter()).any(|(other, _, at)| other == keys && field(at));
-            all.retain(|row| named(row, cx).iter().all(stands));
-        }
+        all.retain(stands);
         sheets.push(("everywhere".to_string(), all, Vec::new()));
         // A view's rows of the other system may name a key that only that
         // system binds; the test asks after those there.

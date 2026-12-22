@@ -29,6 +29,9 @@ impl Footplate {
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // Go to…'s field has the letters, and its rows the arrows.
             _ if self.going.is_some() => go_to::CONTEXT,
+            // A menu has the keys while it is open, the window's own or a
+            // row's: a letter typed at it is no card's under it.
+            _ if self.app_menu.is_open() || self.open_menu.is_some() => CONTEXT,
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
             // The question before stopping hangs over the Yard view, whose

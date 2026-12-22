@@ -170,3 +170,80 @@ fn the_shortcuts_turn_the_hints_on_and_off(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "keys card"));
     assert!(typing(cx));
 }
+
+/// A letter typed at the open menu is no key of the card under it, which a
+/// person who looks for a row by its letter would find answered: nothing is
+/// put aside, declined, picked or approved, and Tab moves no row behind it.
+#[cfg(unix)]
+#[gpui::test]
+fn the_card_s_keys_rest_while_the_menu_is_open(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_run_ask(&yard, &dir.path().join("settings.json"), cx);
+    no_bar(&view, cx);
+    let selected = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned())
+    };
+    let before = selected(cx);
+    let calls = yard.calls();
+    cx.dispatch_action(OpenAppMenu);
+    cx.simulate_keystrokes("x d 1 a e secondary-enter tab");
+    assert!(stands(&view, cx));
+    assert_eq!(selected(cx), before);
+    assert_eq!(yard.calls(), calls, "nothing was asked of the yard");
+    cx.simulate_keystrokes("escape");
+    assert!(!stands(&view, cx));
+    // The card has its keys again.
+    assert!(view.update_in(cx, |v, window, cx| v.can(Id::CardPutAside, window, cx)));
+    // So with the card's own menu.
+    click_on(cx, "card menu");
+    assert!(drawn(cx, "card menu list"));
+    let calls = yard.calls();
+    cx.simulate_keystrokes("x d 1 a e secondary-enter tab");
+    assert_eq!(selected(cx), before);
+    assert_eq!(yard.calls(), calls, "nothing was asked of the yard");
+}
+
+/// What a row opens keeps the keys it took: the menu does not take them back
+/// as it shuts.
+#[gpui::test]
+fn a_row_that_opens_a_form_leaves_the_keys_in_it(cx: &mut TestAppContext) {
+    let posthog = Posthog::start();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    no_bar(&view, cx);
+    view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+    click_on(cx, "rail menu");
+    // About, Settings, File, Edit, View, Appearance, Go, Yard, Card, Help.
+    into(cx, 10);
+    click_on(cx, "menu row SendFeedback");
+    assert!(!stands(&view, cx));
+    assert_eq!(form_focus(&view, cx), "message");
+}
+
+/// Where a context drawer has the list's room there is no list to hide: the
+/// command rests, and changes nothing that shows only once the drawer shuts.
+#[gpui::test]
+fn the_sidebar_s_command_rests_while_a_drawer_has_its_room(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let key = commands::command(Id::ToggleSidebar).key.unwrap();
+    for (wide, can) in [(1280., true), (1100., false), (960., false)] {
+        cx.simulate_resize(gpui::size(px(wide), px(800.)));
+        wait(cx, "the conversation's head", |cx| {
+            drawn(cx, "talk context yardmaster")
+        });
+        click_on(cx, "talk context yardmaster");
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        cx.simulate_keystrokes(key.on(keys::MAC));
+        let hidden = view.read_with(cx, |v, _| v.settings.sidebar_hidden);
+        assert_eq!(hidden, can, "{wide}");
+        if hidden {
+            cx.simulate_keystrokes(key.on(keys::MAC));
+        }
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "rows"), "{wide}");
+    }
+}
