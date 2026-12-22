@@ -239,7 +239,6 @@ pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
 /// (`Model::pair_offered`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
-    pub live: bool,
     /// The yard answers, or it did in this run and is asked again: what was
     /// last seen of it still stands.
     pub held: bool,
@@ -256,9 +255,11 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
     YardEntry::ALL
         .into_iter()
         .filter(|entry| match entry {
-            // Each page is drawn from the yard's answers to the operator.
+            // Each page is drawn from the yard's answers to the operator,
+            // and stands as last seen while the yard reconnects, so that a
+            // moment's loss takes no form away.
             YardEntry::Providers | YardEntry::Groups | YardEntry::Routing => {
-                facts.live && facts.providers
+                facts.held && facts.providers
             }
             // Agents & you is read through the yardr of the yard's home,
             // which needs no answer from the yard, or says in a sentence
@@ -267,12 +268,11 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // as the line that says none is kept), and neither asks the yard.
             YardEntry::AgentsYou | YardEntry::Connection => true,
             // Read by the yard's operator alone; a yard too old for one
-            // says so in its page. They stand as last seen while the yard
-            // reconnects, so that a moment's loss takes no form away.
+            // says so in its page.
             YardEntry::Teammates | YardEntry::Grants => facts.held && facts.operator,
             YardEntry::PairPhone => facts.held && facts.pairing,
             // The switch is drawn from the yard's answer to the operator.
-            YardEntry::Telemetry => facts.live && facts.telemetry,
+            YardEntry::Telemetry => facts.held && facts.telemetry,
             // The switch is drawn from the yardr of the yard's home, which
             // needs no answer from the yard: a stopped yard is started at
             // login as well as a running one.
@@ -514,7 +514,6 @@ impl Footplate {
     /// The entries the window lists now ([`listed`]).
     pub(crate) fn yard_entries(&self) -> Vec<YardEntry> {
         listed(Facts {
-            live: self.down.is_none(),
             held: self.answers_or_tries(),
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
             telemetry: self.telemetry_offered(),
@@ -1438,18 +1437,17 @@ mod tests {
             AgentsYou, Connection, Grants, Groups, PairPhone, Providers, Routing, StartAtLogin,
             Teammates, Telemetry,
         };
-        let facts = |live, providers, telemetry| Facts {
-            live,
-            held: live,
+        let facts = |held, providers, telemetry| Facts {
+            held,
             providers,
             telemetry,
             login: false,
             operator: false,
             pairing: false,
         };
-        let near = |live, providers, telemetry| Facts {
+        let near = |held, providers, telemetry| Facts {
             login: true,
-            ..facts(live, providers, telemetry)
+            ..facts(held, providers, telemetry)
         };
         // An operator on a yard that serves Providers and Telemetry, and
         // answers.
@@ -1499,11 +1497,11 @@ mod tests {
         // The people and what the agents may call are the operator's to
         // read, the pairing where the yard is this machine's besides, and
         // none of them while the yard is away.
-        let operator = |live, pairing| {
+        let operator = |held, pairing| {
             listed(Facts {
                 operator: true,
                 pairing,
-                ..facts(live, false, false)
+                ..facts(held, false, false)
             })
         };
         assert_eq!(
@@ -1515,17 +1513,6 @@ mod tests {
             [AgentsYou, Teammates, Grants, Connection]
         );
         assert_eq!(operator(false, true), [AgentsYou, Connection]);
-        // But for one that is asked again: they stand as last seen.
-        let tried = Facts {
-            held: true,
-            operator: true,
-            pairing: true,
-            ..facts(false, true, true)
-        };
-        assert_eq!(
-            listed(tried),
-            [AgentsYou, Teammates, Grants, PairPhone, Connection]
-        );
     }
 
     /// The entry shown is the one chosen while it is listed, and else the

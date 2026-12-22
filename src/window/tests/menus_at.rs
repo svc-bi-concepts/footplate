@@ -17,7 +17,11 @@ const ENTRIES: [&str; 3] = [
 
 /// A yard whose answers fill the bands of the Yard view's three pages.
 pub(super) fn a_yard_of_bands() -> Yard {
-    let yard = Yard::start();
+    fills_the_bands(Yard::start())
+}
+
+/// `yard` with those answers.
+pub(super) fn fills_the_bands(yard: Yard) -> Yard {
     a_yard_of_jo(&yard);
     yard.answer("Providers", &providers_answer(""));
     yard.answer(

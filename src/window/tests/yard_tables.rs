@@ -1,6 +1,8 @@
 //! Window tests of the Yard view's column, Agent Groups and Routing.
 
 use super::colours::fills;
+#[cfg(unix)]
+use super::menus_at::fills_the_bands;
 use super::menus_at::{a_yard_of_bands, on_the_page};
 use super::*;
 use crate::model::{NoticeAct, Undo};
@@ -589,4 +591,56 @@ fn what_was_changed_in_an_edit_panel_waits_for_its_page(cx: &mut TestAppContext)
     groups(cx);
     assert_eq!(agents_of(&view, cx), (None, false));
     assert!(yard.asked("PutGroupSettings").is_empty());
+}
+
+/// A yard that is lost for a moment takes none of its pages from the list:
+/// the page that shows stands as last seen, with what was changed in its
+/// Edit panel, which is saved once the yard is back.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn a_moment_s_loss_takes_no_page_and_no_change(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("yard.sock");
+    let file = dir.path().join("footplate/settings.json");
+    Settings::default().write(&file).unwrap();
+    let yard = fills_the_bands(Yard::start_at(&socket));
+    let env = Env {
+        socket: socket.clone(),
+        ..Env::default()
+    };
+    let (view, cx) = watching_at(env, &file, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    wait(cx, "the groups", |cx| groups_of(&view, cx).is_some());
+    click_on(cx, "agents tile");
+    click_on(cx, "agents entry groups");
+    wait(cx, "the bands", |cx| drawn(cx, "agents group builders"));
+    click_on(cx, "agents group builders menu");
+    click_on(cx, "agents group builders menu edit");
+    click_on(cx, "agents edit limit more");
+    let changed = agents_of(&view, cx);
+    assert!(changed.0.is_some() && changed.1);
+    let listed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.yard_entry(), v.yard_entries()));
+    let before = listed(cx);
+    assert_eq!(before.0, YardEntry::Groups);
+
+    yard.stop();
+    wait(cx, "that the yard reconnects", |cx| {
+        view.read_with(cx, |v, _| v.reconnecting())
+    });
+    cx.run_until_parked();
+    assert_eq!(listed(cx), before);
+    assert_eq!(agents_of(&view, cx), changed);
+    let yard = fills_the_bands(Yard::start_at(&socket));
+    wait(cx, "the yard again", |cx| {
+        view.read_with(cx, |v, _| v.down.is_none())
+    });
+    cx.run_until_parked();
+    assert_eq!(listed(cx), before);
+    assert_eq!(agents_of(&view, cx), changed);
+    click_on(cx, "agents edit save");
+    wait(cx, "the save", |_| {
+        yard.asked("PutGroupSettings").len() == 1
+    });
 }

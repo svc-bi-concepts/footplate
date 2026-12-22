@@ -20272,13 +20272,20 @@ yardr.dev
         assert!(!drawn(cx, "telemetry payload"));
         assert!(!drawn(cx, "telemetry switch on"));
         assert_eq!(notice(&view, cx), "");
-        // The yard away: the entry goes with the answers it is drawn
-        // from, and the view falls to the first entry left.
+        // The yard lost for a moment: the entry stands as last seen.
         view.update(cx, |v, cx| {
             v.told(
                 session::Update::Down("the yard went away".into(), "away"),
                 cx,
             )
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "agents entry telemetry"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::Telemetry);
+        // The yard asked no more: the entry goes with the answers it is
+        // drawn from, and the view falls to the first entry left.
+        view.update(cx, |v, cx| {
+            v.told(session::Update::Out("not let in".into()), cx)
         });
         cx.run_until_parked();
         assert!(agents_open(&view, cx));
@@ -28951,12 +28958,13 @@ yardr.dev
         assert!(drawn(cx, "agents key enter"));
         assert!(drawn(cx, "agents new route"));
 
-        // Routing has dropped out while the yard is away. The stored choice
-        // remains Routing, but the listed entries are Agents & you and
-        // Connection, so a New route action cannot open an editor from the
-        // fallback page.
+        // Routing has dropped out while the yard is away and not asked
+        // again. The stored choice remains Routing, but the listed entries
+        // are Agents & you and Connection, so a New route action cannot open
+        // an editor from the fallback page.
         view.update(cx, |v, cx| {
             v.down = Some("the yard went away".into());
+            v.away = Away::Out;
             cx.notify();
         });
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
@@ -28964,6 +28972,7 @@ yardr.dev
         assert_eq!(editing(cx), None);
         view.update(cx, |v, cx| {
             v.down = None;
+            v.away = Away::Trying;
             cx.notify();
         });
         assert_eq!(agents_entry(&view, cx), YardEntry::Routing);
@@ -29668,12 +29677,13 @@ yardr.dev
         click_on(cx, "agents entry providers");
         click_on(cx, "rail decisions");
 
-        // A yard that goes away leaves it standing: the list holds what
-        // needs no answer from the yard, and the view falls to the first of
-        // it where its own entry went. The tile stays live, with no dot.
+        // A yard lost for a moment changes nothing of it: the pages stand as
+        // last seen while it is asked again. The tile has no dot.
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
         assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
+        let entries = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.yard_entries());
+        let before = entries(cx);
         view.update(cx, |v, cx| {
             v.told(
                 session::Update::Down("the yard went away".into(), "away"),
@@ -29682,21 +29692,26 @@ yardr.dev
         });
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
-        // Start at login and Pair a Phone stay where the yard is this
-        // machine's, as it is but on Windows; the people and the grants as
-        // last seen, since the yard is asked again.
+        assert_eq!(entries(cx), before);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
+        assert!(drawn(cx, "agents entry providers") && !drawn(cx, "agents tile dot"));
+
+        // One that lets this device in no more leaves the view standing: the
+        // list holds what needs no answer from the yard, and the view falls
+        // to the first of it where its own entry went. The tile stays live,
+        // with no dot. Start at login stays where the yard is this
+        // machine's, as it is but on Windows.
+        view.update(cx, |v, cx| {
+            v.told(session::Update::Out("not let in".into()), cx)
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
         assert_eq!(
-            view.read_with(cx, |v, _| v.yard_entries()),
-            [
-                YardEntry::AgentsYou,
-                YardEntry::Teammates,
-                YardEntry::Grants
-            ]
-            .into_iter()
-            .chain(cfg!(unix).then_some(YardEntry::PairPhone))
-            .chain([YardEntry::Connection])
-            .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
-            .collect::<Vec<_>>()
+            entries(cx),
+            [YardEntry::AgentsYou, YardEntry::Connection]
+                .into_iter()
+                .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
+                .collect::<Vec<_>>()
         );
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry agents-you") && !drawn(cx, "agents entry providers"));
