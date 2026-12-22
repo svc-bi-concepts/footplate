@@ -59,9 +59,10 @@ use super::providers::{
     when,
 };
 use super::ui::{
-    self, Choice, Picker, Tip, input as kit_input, key_tip, promise_row, select as kit_select,
-    tip_of, tip_words, tipped_row, yard_glyph,
+    self, Choice, Picker, Tip, input as kit_input, promise_row, select as kit_select, tip_of,
+    tip_words, tipped_row, yard_glyph,
 };
+use super::words::capital;
 use super::yard::{self, YardEntry, step};
 use super::{FocusNext, FocusPrevious, Footplate};
 use crate::api::{
@@ -227,16 +228,6 @@ fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
     }
 }
 
-/// A count line as the column draws it: with a capital, whichever page the
-/// words are from.
-pub(crate) fn capital(words: String) -> String {
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => words,
-    }
-}
-
 /// Whether a group is paused. An agent group is paused by its limit of 0
 /// alone, as the yard counts it: a switch's pause sets the limit and
 /// remembers nothing, and the status, read after the groups, says the same
@@ -385,10 +376,9 @@ pub(crate) const UNDO_KEY: &str = "secondary-z";
 /// What the Agent groups page's foot says while the last save of a group's
 /// settings can still be taken back and the window draws no key hints: the
 /// bar named that undo, and with no bar nothing else would say that the
-/// save can be put back, or by which key. The key stands after the words,
-/// as a button's tip writes it (`ui::key_tip`).
+/// save can be put back, or by which key.
 pub(crate) fn group_undo_line(group: &str, key: &str) -> String {
-    key_tip(&format!("The change to {group} can be taken back"), key)
+    format!("The change to {group} can be taken back with {key}")
 }
 
 /// The selector of the quiet line a page's foot keeps of its key hint bar
@@ -1374,7 +1364,6 @@ fn group_row_drawn(
         .debug_selector(move || text_selector)
         .min_w_0()
         .truncate()
-        .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
         .text_size(rems(TYPE_LABEL))
         .line_height(rems(1.25))
@@ -2601,6 +2590,7 @@ impl Footplate {
         let shown = self.yard_entry();
         // Of an entry and the row chosen under it, that row alone is filled.
         let staged = shown == YardEntry::Routing && !stages.is_empty();
+        let operator = model.is_some_and(Model::is_operator);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (group, entries) in yard::grouped(&self.yard_entries()) {
             rows.push(
@@ -2625,8 +2615,8 @@ impl Footplate {
                 let id = entry.row();
                 let count_selector = format!("{id} count");
                 let filled = shown == entry && !(staged && entry == YardEntry::Routing);
-                let words = count(entry).map(capital);
-                let two = words.is_some() || entry.keeps_line();
+                let words = count(entry).map(|words| capital(&words));
+                let two = words.is_some() || entry.keeps_line(operator);
                 // The line under the name is cut where the column is too
                 // narrow for it, so the row says it whole under the pointer.
                 let row = row_shell(id.clone(), filled, palette);
@@ -2654,7 +2644,6 @@ impl Footplate {
                                     div()
                                         .truncate()
                                         .text_size(rems(TYPE_LABEL))
-                                        .font_weight(FontWeight::MEDIUM)
                                         .child(entry.title()),
                                 )
                                 .children(words.map(|words| {
@@ -2719,7 +2708,7 @@ impl Footplate {
         let picked = stage.to_string();
         let row = row_shell(id.clone(), shown, palette);
         let row = match &answer {
-            Some(answer) => tipped_row(row, &id, tip_words(capital(answer.words()))),
+            Some(answer) => tipped_row(row, &id, tip_words(capital(&answer.words()))),
             None => row,
         };
         row.pl(px(STAGE_INDENT))
@@ -4071,12 +4060,7 @@ impl Footplate {
             Some(_) => picker(Pick::Effort),
         };
         let step = |selector: &'static str, glyph: &'static str| {
-            let button = Button::new(selector)
-                .debug_selector(move || selector.to_string())
-                .outline()
-                .small()
-                .label(glyph);
-            ui::focus_ring(button, palette)
+            ui::focus_ring(ui::in_row(ui::button_bezel(selector, glyph)), palette)
         };
         let limit = div()
             .flex()
@@ -5096,11 +5080,10 @@ impl Footplate {
             })
             .min_w_0()
             .truncate()
-            .font_weight(FontWeight::MEDIUM)
             .text_size(rems(TYPE_LABEL))
             .line_height(rems(1.25))
             .child(match one {
-                true => capital(words.clone()),
+                true => capital(&words),
                 false => words.clone(),
             });
         // The last act on it that did not go, which the popover at its ⋯
@@ -5423,10 +5406,6 @@ mod tests {
         assert_eq!(providers_count(0, 0), None);
         assert_eq!(groups_count(0, 0), None);
         assert_eq!(routes_count(0), None);
-        // The column gives each line its capital, whosever words they are.
-        assert_eq!(capital("shell cards off".into()), "Shell cards off");
-        assert_eq!(capital("11 groups".into()), "11 groups");
-        assert_eq!(capital(String::new()), "");
     }
 
     /// An agent group is paused by its limit of 0 alone, remembered or not
@@ -6253,13 +6232,13 @@ mod tests {
     fn the_foot_says_which_group_s_save_can_be_taken_back_and_by_which_key() {
         assert_eq!(
             group_undo_line("builders", "\u{2318}Z"),
-            "The change to builders can be taken back (\u{2318}Z)"
+            "The change to builders can be taken back with \u{2318}Z"
         );
         assert_eq!(
             group_undo_line("gpt-reviewers", "Ctrl+Z"),
-            "The change to gpt-reviewers can be taken back (Ctrl+Z)"
+            "The change to gpt-reviewers can be taken back with Ctrl+Z"
         );
-        for (mac, key) in [(true, "(\u{2318}Z)"), (false, "(Ctrl+Z)")] {
+        for (mac, key) in [(true, "\u{2318}Z"), (false, "Ctrl+Z")] {
             assert!(group_undo_line("builders", &spell(UNDO_KEY, mac)).ends_with(key));
         }
     }

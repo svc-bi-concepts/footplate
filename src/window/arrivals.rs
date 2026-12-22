@@ -2330,7 +2330,7 @@ impl Footplate {
                                     .px_1p5()
                                     .ml(px(-6.)),
                                 &parent,
-                                tip_words("Open the depot"),
+                                tip_words("Open Depot"),
                             )
                             .flex_none()
                             .tab_stop(false)

@@ -1496,7 +1496,6 @@ pub enum Undo {
     /// The Yard view: the last save of a group's settings.
     Group,
     /// The Yard view: the last change of a route.
-    #[cfg_attr(not(test), allow(dead_code))]
     Route,
     /// The words Esc cleared from an ask's card. A secret never comes here.
     Words {
@@ -1509,12 +1508,7 @@ pub enum Undo {
 /// Where a Show leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Show {
-    Answer {
-        bead: String,
-        ask: u64,
-    },
-    #[cfg_attr(not(test), allow(dead_code))]
-    Bead(String),
+    Answer { bead: String, ask: u64 },
     Providers,
     Teammates,
 }
@@ -12531,14 +12525,14 @@ fn named_beads(text: &str) -> Vec<String> {
 }
 
 /// A mail's time (RFC 3339, as the yard gives it) as `yardr chat` shows it,
-/// in the zone of the person reading: `10-05 13:20`. Nothing for a time
+/// in the zone of the person reading: `5 Oct 13:20`. Nothing for a time
 /// that cannot be read.
 pub fn clock<Tz: TimeZone>(at: &str, zone: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
     match DateTime::parse_from_rfc3339(at) {
-        Ok(t) => t.with_timezone(zone).format("%m-%d %H:%M").to_string(),
+        Ok(t) => t.with_timezone(zone).format("%-d %b %H:%M").to_string(),
         Err(_) => String::new(),
     }
 }
@@ -12859,7 +12853,7 @@ where
 }
 
 /// What one dealt with did with it, in plain words: `you picked 1 · Move
-/// them now`, `put aside, back 10-11 09:30`, `you declined: <words>`,
+/// them now`, `put aside, back 11 Oct 09:30`, `you declined: <words>`,
 /// `left to <asker>`, `taken back by <by>: <words>`. A pick carries no time: the yard serves none of its
 /// own for an answer, and the ask's `since` is when it arrived, not when
 /// it was decided.
@@ -13235,7 +13229,7 @@ pub fn screen_over_the_link(err: &api::Error) -> bool {
 /// plain words, never in red, since nothing is wrong. A window reaches a
 /// hosted yard by its edge, and a yard from before it served the call down
 /// the link refuses it there.
-pub const SCREEN_ON_THE_YARD: &str = "the screen is read on the yard's machine";
+pub const SCREEN_ON_THE_YARD: &str = "The screen is read on the yard's machine";
 
 /// Whether the yard has no Line call: one from before it, which says it
 /// has no such method. That is no error: the drawer and Build say the
@@ -15481,12 +15475,12 @@ pub fn line_source(flow: &LineFlow, depot: &str, copied: Option<&str>) -> Option
 pub fn line_drift_words(flow: &LineFlow, stage: &LineStage) -> Option<String> {
     if stage.differs_from_repo {
         Some(
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed"
+            "Differs from the repository's file: compared as both stand now, so this does not say which side changed"
                 .to_string(),
         )
     } else if flow.differs_from_repo {
         Some(
-            "this flow differs from the repository's: its stages, its moves or another stage's file"
+            "This flow differs from the repository's: its stages, its moves or another stage's file"
                 .to_string(),
         )
     } else {
@@ -16245,7 +16239,7 @@ pub const SHELL_CARDS_SENTENCE: &str = "The yardmaster may ask you to run a shel
 
 /// What the row says of a yard from before `SetSwitch`, which has the
 /// switch but no call to turn it from a window.
-pub const SHELL_CARDS_TOO_OLD: &str = "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
+pub const SHELL_CARDS_TOO_OLD: &str = "This yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
 
 /// The words of a refused change of the Shell cards switch: a yard from
 /// before the call in the window's, with the command; anything else in the
@@ -23092,8 +23086,8 @@ mod tests {
     #[test]
     fn a_mail_s_time_is_shown_in_the_reader_s_zone() {
         let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        assert_eq!(clock("2026-10-05T11:20:00Z", &zone), "10-05 13:20");
-        assert_eq!(clock("2026-12-31T23:30:00.123456Z", &zone), "01-01 01:30");
+        assert_eq!(clock("2026-10-05T11:20:00Z", &zone), "5 Oct 13:20");
+        assert_eq!(clock("2026-12-31T23:30:00.123456Z", &zone), "1 Jan 01:30");
         assert_eq!(clock("", &zone), "");
         assert_eq!(clock("yesterday", &zone), "");
         // The time of day alone, for a time that stands under its day.
@@ -25129,8 +25123,8 @@ mod tests {
             )
         };
         let (stage_words, flow_words) = (
-            "differs from the repository's file: compared as both stand now, so this does not say which side changed",
-            "this flow differs from the repository's: its stages, its moves or another stage's file",
+            "Differs from the repository's file: compared as both stand now, so this does not say which side changed",
+            "This flow differs from the repository's: its stages, its moves or another stage's file",
         );
         assert_eq!(drift(true, true).as_deref(), Some(stage_words));
         assert_eq!(drift(false, true).as_deref(), Some(stage_words));
@@ -35862,7 +35856,7 @@ mod tests {
         assert_eq!(line(6), "you picked 1 · Move them now");
         // The words stand under the picked option, not in the line.
         assert_eq!(line(7), "you picked 2 · After Friday");
-        assert_eq!(line(8), "put aside, back 10-11 09:30");
+        assert_eq!(line(8), "put aside, back 11 Oct 09:30");
         assert_eq!(line(9), "you declined: not mine");
         assert_eq!(line(10), "left to yardmaster");
         assert_eq!(line(11), "you answered: warmly");

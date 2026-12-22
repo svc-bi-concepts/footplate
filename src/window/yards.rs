@@ -36,6 +36,7 @@ use super::ui::{
     in_row, keys_hint, kit_link, measure, pane_head, scrolls, set_input_value, setting_note,
     status_mark, tip_of, tip_words, tipped, tipped_row,
 };
+use super::words::begun;
 use super::yard::LOGIN;
 use crate::api::{self, Address, Client};
 use crate::e2e;
@@ -1362,9 +1363,24 @@ impl Footplate {
                 format!("{} · signed in as {}", yard.address, yard.account)
             }
             (true, _) => yard.address.clone(),
-            (false, true) => "by this run's socket".to_string(),
+            (false, true) => "this run's socket".to_string(),
             (false, false) => yard.socket.clone(),
         }
+    }
+    /// What a yard's row says before how it is reached: that this device is
+    /// sealed to it, or paired with it. A yard of this machine
+    /// is the usual one, and is not said to be.
+    fn yard_kind(&self, yard: &settings::Yard) -> Option<&'static str> {
+        match (yard.sealed(self.kept.as_deref()), yard.kind()) {
+            (true, _) => Some("Sealed to this yard"),
+            (false, "local") => None,
+            (false, _) => Some("Paired"),
+        }
+    }
+    /// Whether the window has more than one yard to tell apart: only then is
+    /// a yard named beside what is of it.
+    pub(crate) fn several_yards(&self) -> bool {
+        self.env.yard.is_none() && self.settings.yards.len() > 1
     }
     /// What the settings say of a yard of the list after its name and its
     /// kind: that it is not reached, with the short why, that it is the
@@ -1465,10 +1481,7 @@ impl Footplate {
         let count = (state == "open")
             .then(|| self.yard_waits(&name))
             .filter(|count| count != NOTHING_WAITS);
-        let kind = match listed.sealed(self.kept.as_deref()) {
-            true => "sealed to this yard",
-            false => listed.kind(),
-        };
+        let kind = self.yard_kind(listed);
         let mut acts = div().flex_none().flex().items_center().gap_2();
         if !open {
             acts = acts.child(
@@ -1523,7 +1536,10 @@ impl Footplate {
             &self.panel_spots,
             menu,
         ));
-        let reach = format!("{kind} \u{b7} {}", Self::yard_reach(listed));
+        let reach = match kind {
+            Some(kind) => format!("{kind} \u{b7} {}", Self::yard_reach(listed)),
+            None => begun(&Self::yard_reach(listed)),
+        };
         let reached = format!("yard reach {name}");
         let second = div()
             .w_full()
@@ -2100,16 +2116,16 @@ impl Footplate {
             }
             _ => count,
         };
-        let kind = || {
-            div()
-                .debug_selector(named(format!("switch kind {name}")))
-                .flex_none()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(match yard.sealed(self.kept.as_deref()) {
-                    true => "sealed to this yard",
-                    false => yard.kind(),
-                })
+        let kind = |mark: &str| {
+            let kind = self.yard_kind(yard)?;
+            Some(
+                div()
+                    .debug_selector(named(format!("switch kind {name}")))
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(format!("{kind}{mark}")),
+            )
         };
         let second = div()
             .w_full()
@@ -2133,14 +2149,13 @@ impl Footplate {
                 .children(self.switcher_fix(yard, why, cx)),
             None => second
                 .text_color(palette.faint)
-                .child(kind())
-                .child("\u{b7}")
+                .children(kind(" \u{b7}"))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(Self::yard_reach(yard)),
+                        .child(begun(&Self::yard_reach(yard))),
                 ),
         };
         div()
@@ -2194,7 +2209,7 @@ impl Footplate {
                                     .when(open, |el| el.font_weight(FontWeight::SEMIBOLD))
                                     .child(yard.title()),
                             )
-                            .children(why.is_some().then(kind))
+                            .children(why.and_then(|_| kind("")))
                             .child(count)
                             .child(div().flex_none().size(rems(0.75)).children(open.then(|| {
                                 Icon::new(IconName::Check).xsmall().text_color(palette.text)
@@ -2791,7 +2806,7 @@ impl Footplate {
             true => div()
                 .debug_selector(|| "keys text yard".to_string())
                 .min_w_0()
-                .child(format!("{}; {YARD_MAIL_READ}", yard_keys(MAC))),
+                .child(format!("{}. {YARD_MAIL_READ}", yard_keys(MAC))),
             false => div()
                 .debug_selector(|| "promise yard".to_string())
                 .min_w_0()
@@ -3033,7 +3048,7 @@ fn yard_keys(mac: bool) -> String {
 
 /// What the yard row's foot promises after its keys, which stays in view
 /// where they go: mail the yard sent is read by being shown, with no key.
-pub(crate) const YARD_MAIL_READ: &str = "mail is read when shown here";
+pub(crate) const YARD_MAIL_READ: &str = "Mail is read when shown here";
 
 /// The entries of the ⋯ menu on the card of the yard `listed`, in the
 /// order the card offered them: pair again (a far yard paired by no
@@ -3264,10 +3279,10 @@ mod tests {
     fn the_yard_row_s_foot_is_its_keys_then_what_it_promises_of_mail() {
         for (mac, all) in [(true, "⇧X"), (false, "Shift+X")] {
             assert_eq!(
-                format!("{}; {YARD_MAIL_READ}", yard_keys(mac)),
-                format!("X marks one notice read, {all} all of them; mail is read when shown here")
+                format!("{}. {YARD_MAIL_READ}", yard_keys(mac)),
+                format!("X marks one notice read, {all} all of them. Mail is read when shown here")
             );
         }
-        assert_eq!(YARD_MAIL_READ, "mail is read when shown here");
+        assert_eq!(YARD_MAIL_READ, "Mail is read when shown here");
     }
 }

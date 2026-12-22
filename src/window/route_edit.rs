@@ -27,7 +27,7 @@ use super::keys::{MAC, Row, row, spell};
 use super::metrics::CONTROL_ROW_H;
 use super::providers::{Lamp, lamp};
 use super::ui::{
-    self, Choice, Picker, SEARCH_AT, Tip, input as kit_input, key_tip, select as kit_select,
+    self, Choice, Picker, SEARCH_AT, Tip, input as kit_input, select as kit_select,
     textarea as kit_textarea, tip_words, tipped,
 };
 use super::yard::YardEntry;
@@ -261,15 +261,15 @@ pub(crate) fn delete_call(read: &Route) -> RouteCall {
 
 /// What Routing's foot says while its last change can still be taken back
 /// and the window draws no key hints, as `agents::group_undo_line` says a
-/// group's: what the one undo puts back, by the change it was, then the
-/// key as a button's tip writes it.
+/// group's: what the one undo puts back, by the change it was, and by
+/// which key.
 pub(crate) fn route_undo_line(op: RouteOp, key: &str) -> String {
     let words = match op {
         RouteOp::Set => "The route's change can be taken back",
         RouteOp::Add => "The new route can be taken out again",
         RouteOp::Rm => "The deleted route can be put back",
     };
-    key_tip(words, key)
+    format!("{words} with {key}")
 }
 
 /// What the toast says once the yard has done `op`, or once an undo has put
@@ -1475,19 +1475,19 @@ mod tests {
     fn the_foot_says_what_the_undo_puts_back_and_its_key_for_each_change() {
         assert_eq!(
             route_undo_line(RouteOp::Set, "\u{2318}Z"),
-            "The route's change can be taken back (\u{2318}Z)"
+            "The route's change can be taken back with \u{2318}Z"
         );
         assert_eq!(
             route_undo_line(RouteOp::Add, "Ctrl+Z"),
-            "The new route can be taken out again (Ctrl+Z)"
+            "The new route can be taken out again with Ctrl+Z"
         );
         assert_eq!(
             route_undo_line(RouteOp::Rm, "Ctrl+Z"),
-            "The deleted route can be put back (Ctrl+Z)"
+            "The deleted route can be put back with Ctrl+Z"
         );
         // Each names the key the bar named, whatever the change.
         for op in [RouteOp::Set, RouteOp::Add, RouteOp::Rm] {
-            for (mac, key) in [(true, "(\u{2318}Z)"), (false, "(Ctrl+Z)")] {
+            for (mac, key) in [(true, "\u{2318}Z"), (false, "Ctrl+Z")] {
                 assert!(route_undo_line(op, &spell(UNDO_KEY, mac)).ends_with(key));
             }
         }

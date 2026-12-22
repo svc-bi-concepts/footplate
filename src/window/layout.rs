@@ -303,7 +303,7 @@ impl Footplate {
         top: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let several = self.env.yard.is_none() && self.settings.yards.len() > 1;
+        let several = self.several_yards();
         let settings = button_plain("settings", "Settings")
             .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let head = div()

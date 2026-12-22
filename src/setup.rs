@@ -1141,22 +1141,22 @@ fn programs_in(dir: &Path, yardr: &Path, doctor: &Doctor) -> Vec<String> {
 pub const STYLES: [(&str, &str, &str); 4] = [
     (
         "guide",
-        "Guide me",
+        "Guide Me",
         "Agents explain each step in plain words before taking it, show no commands, and ask before acting for you.",
     ),
     (
         "show",
-        "Show me",
+        "Show Me",
         "Agents explain briefly, show the command they run, and ask when there is a decision to make.",
     ),
     (
         "work",
-        "Work with me",
+        "Work with Me",
         "Agents are terse, assume you read code and git, and decide small things themselves.",
     ),
     (
         "report",
-        "Just report",
+        "Just Report",
         "Agents decide what is theirs to decide and come to you only for what is yours.",
     ),
 ];
@@ -2766,7 +2766,7 @@ mod tests {
     fn the_styles_are_a_numbered_scale() {
         assert_eq!(
             STYLES.map(|(_, label, _)| label),
-            ["Guide me", "Show me", "Work with me", "Just report",]
+            ["Guide Me", "Show Me", "Work with Me", "Just Report",]
         );
         assert_eq!(style_at("guide"), Some(0));
         assert_eq!(style_at("report"), Some(3));

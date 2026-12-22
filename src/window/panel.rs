@@ -113,7 +113,11 @@ pub(crate) fn fault_line(selector: String, words: &str, said: &str, palette: Pal
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_color(palette.warn).child(words.to_string()))
+                .child(
+                    div()
+                        .text_color(palette.warn)
+                        .child(super::words::begun(words)),
+                )
                 .child(div().text_color(palette.faint).child(said.to_string())),
         )
 }

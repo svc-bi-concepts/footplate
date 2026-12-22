@@ -457,10 +457,10 @@ fn a_secret_card_keeps_what_it_promises_of_the_value_where_its_keys_stood(cx: &m
     assert_eq!(promise.origin, keys.origin);
     // The sentences it keeps name no key that only types, and every
     // promise the line made.
-    let promises = ask::secret_promises("bead-s", 7, approval);
+    let promises = ask::secret_promises("bead-s", 7, approval, true);
     for kept in [
         "sends it to the yard",
-        "esc leaves, and nothing is sent",
+        "Esc leaves, and nothing is sent",
         "in a terminal: yardr bead answer bead-s 7 --secret",
     ] {
         assert!(promises.contains(kept), "{kept}: {promises}");
@@ -628,8 +628,11 @@ fn a_decided_run_card_keeps_that_enter_alone_approves_nothing(cx: &mut TestAppCo
     assert!(!drawn(cx, "promise decided"));
     let keys = bounds_of(cx, "keys text decided");
     let approval = view.read_with(cx, |v, _| v.card_approval("bead-s", 7));
-    assert_eq!(ask::run_promises(approval), "enter alone approves nothing");
-    assert!(ask::run_keys(approval).contains("enter alone approves nothing"));
+    assert_eq!(
+        ask::run_promises(approval, true),
+        "Return alone approves nothing"
+    );
+    assert!(ask::run_keys(approval, true).contains("Return alone approves nothing"));
 
     hints_set(&view, cx, false);
     assert!(!drawn(cx, "keys text decided") && !drawn(cx, "keys hint decided"));

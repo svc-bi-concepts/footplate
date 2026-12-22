@@ -4,8 +4,8 @@
 //! `keys.rs`'s and the others the command table's (`commands.rs`), so that
 //! the sheet names a key as the menus do.
 
+use gpui::FontWeight;
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rems};
-use gpui::{FontWeight, SharedString};
 
 use super::Footplate;
 use super::chrome::KEY_HINTS_NAME;
@@ -15,6 +15,7 @@ use super::metrics::PANE_HEAD;
 use super::motion;
 use super::ui::{self, button_bezel, section_label, tip_of, tipped};
 use super::views::View;
+use super::words::capital;
 use crate::theme::{Palette, TYPE_BODY, TYPE_TITLE};
 use crate::titlebar;
 
@@ -88,15 +89,6 @@ fn names(rows: &[Row], code: &str) -> bool {
     codes.any(|at| at == code)
 }
 
-/// A row's words as a line of a list begins.
-fn sentence(what: &str) -> SharedString {
-    let mut letters = what.chars();
-    match letters.next() {
-        Some(first) => format!("{}{}", first.to_uppercase(), letters.as_str()).into(),
-        None => SharedString::default(),
-    }
-}
-
 /// One column: its name, and a row for each key, the words where the eye
 /// reads and the key at the far side, as a menu has them.
 fn column(code: &str, title: &str, rows: Vec<Row>, palette: Palette) -> Div {
@@ -110,7 +102,7 @@ fn column(code: &str, title: &str, rows: Vec<Row>, palette: Palette) -> Div {
             .justify_between()
             .gap_4()
             .py(px(3.))
-            .child(div().flex_1().min_w_0().child(sentence(&row.what)))
+            .child(div().flex_1().min_w_0().child(capital(&row.what)))
             .child(
                 div()
                     .flex_none()
@@ -348,11 +340,5 @@ mod tests {
         assert_eq!(clear_top(true, 592., 624.), PANE_HEAD);
         assert_eq!(clear_top(false, 592., 624.), CLEAR);
         assert_eq!(clear_top(true, 640., 1280.), CLEAR);
-    }
-
-    #[test]
-    fn a_row_reads_as_a_sentence() {
-        assert_eq!(sentence("breaks the line").as_ref(), "Breaks the line");
-        assert_eq!(sentence("").as_ref(), "");
     }
 }

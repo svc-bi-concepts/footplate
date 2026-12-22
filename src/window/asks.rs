@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, BoxShadow, ClipboardItem, Context, Div, Entity, ExternalPaths, Focusable,
     FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString, StyledText, Window, div, img,
-    prelude::*, px, relative, rems, rgba,
+    prelude::*, px, relative, rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -38,25 +38,26 @@ use super::ask::{
     texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
+use super::chrome::fault_line;
 use super::commands::{self, Id};
 use super::decide::{about_title, column_press, segment_lines, whole_act};
 use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, MAC, spell};
 use super::metrics::{
     ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, GROUP_GAP, HEAD_INSET, LAMP_LINE_OFFSET,
-    LIST, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
-    THREAD_PIC_H, THREAD_PIC_W,
+    LIST, LIST_INSET, NOTE_WORDS, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP,
+    ROW_LAMP_GAP, ROW_MARK, ROW_SIDE, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::ApprovalPairing;
 use super::ui::{
     button_bezel, button_symbol, empty_state, focus_ring, fold_chevron, group, group_row, in_row,
-    input as kit_input, key_tip, keys_row, measure, outcome_glyph, promise_row, scrolls,
-    section_label, segmented, semaphore_glyph_at, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, set_textarea_placeholder, textarea as kit_textarea,
-    tip_of, tip_words, tipped, tipped_row,
+    input as kit_input, keys_row, measure, outcome_glyph, promise_row, scrolls, section_label,
+    segmented, semaphore_glyph_at, send_held, set_input_masked, set_input_placeholder,
+    set_input_value, set_textarea_placeholder, textarea as kit_textarea, tip_of, tip_words, tipped,
+    tipped_row,
 };
-use super::words::{decided_words, left_words};
+use super::words::{begun, decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
@@ -362,9 +363,9 @@ impl Footplate {
                 }
             }
             Some(Selected::Decided(_, _)) => "Words with the pick".to_string(),
-            Some(Selected::Waiting(_)) => key_tip("Note with the move", &spell("i", MAC)),
+            Some(Selected::Waiting(_)) => "Note with the move".to_string(),
             Some(Selected::Bead(_)) if self.waiting_card().is_some() => {
-                key_tip("Note with the move", &spell("i", MAC))
+                "Note with the move".to_string()
             }
             _ => String::new(),
         };
@@ -798,7 +799,7 @@ impl Footplate {
         selector: &'static str,
         palette: Palette,
     ) -> Option<Div> {
-        let promises = run_promises(self.card_approval(bead, ask.ask));
+        let promises = run_promises(self.card_approval(bead, ask.ask), MAC);
         (ask.run.is_some() && !promises.is_empty())
             .then(|| promise_row(promises, selector, palette))
     }
@@ -833,7 +834,7 @@ impl Footplate {
                 .debug_selector(|| format!("{} {} {bead} {ask}", write.name(), sending.name()))
                 .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
-                .child(write.words(sending)),
+                .child(begun(write.words(sending))),
         )
     }
 
@@ -3399,11 +3400,20 @@ impl Footplate {
             if once {
                 words = words.child(self.note_view_sentence(ix, palette));
             }
-            let mut row = div().flex().gap_4().child(words.flex_1().min_w_0());
+            // Its pictures stand beside its words where both have the room,
+            // and under them where the pane is narrow.
+            let mut row = div().flex().flex_wrap().gap_4().child(
+                words
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(px(NOTE_WORDS))
+                    .min_w_0(),
+            );
             if !images.is_empty() {
                 let mut pics = div()
                     .flex_none()
                     .w(px(THREAD_PIC_W))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap_2();
@@ -3522,6 +3532,7 @@ impl Footplate {
         // image stands there.
         let frame = div()
             .w(px(THREAD_PIC_W))
+            .max_w_full()
             .h(px(THREAD_PIC_H))
             .flex_none()
             .rounded(px(RADIUS_CONTROL))
@@ -4097,24 +4108,21 @@ impl Footplate {
                             .gap_3()
                             .children(files.iter().map(|a| self.attachment(a, palette, cx))),
                     )
-                    .children(draft::reasons(files).into_iter().map(|why| {
-                        div()
-                            .text_size(rems(TYPE_BODY))
-                            .text_color(palette.warn)
-                            .child(format!("! {why}"))
-                    }));
+                    .children(
+                        draft::reasons(files)
+                            .into_iter()
+                            .map(|why| fault_line("note file refused", begun(&why), palette)),
+                    );
             }
             // Why the yard did not take the card's answer, in place: its
             // refusal or footplate's words for what else went wrong, as
             // other refusals are said. A new answer clears it.
             if let Some(why) = self.refused.get(&(bead_id.clone(), ask_seq)) {
-                card = card.child(
-                    div()
-                        .debug_selector(|| format!("refused {bead_id} {ask_seq}"))
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.warn)
-                        .child(format!("! {why}")),
-                );
+                card = card.child(fault_line(
+                    &format!("refused {bead_id} {ask_seq}"),
+                    begun(why),
+                    palette,
+                ));
             }
             // Under it the answer row, drawn again pinned to the pane's foot
             // while the band's foot is below the fold.
@@ -4153,7 +4161,7 @@ impl Footplate {
             // of the value stays, quiet, where the line stood.
             if ask.secret.is_some() && self.hints() {
                 card = card.child(keys_row(
-                    secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
+                    secret_keys(&bead_id, ask_seq, approval, unwritable.is_none(), MAC),
                     "keys text card",
                     "keys hint card",
                     palette,
@@ -4161,7 +4169,7 @@ impl Footplate {
                 ));
             } else if ask.secret.is_some() {
                 card = card.child(promise_row(
-                    secret_promises(&bead_id, ask_seq, approval),
+                    secret_promises(&bead_id, ask_seq, approval, MAC),
                     "promise card",
                     palette,
                 ));
@@ -4717,7 +4725,7 @@ impl Footplate {
         let ask_seq = detail.ask;
         let card_key = select::key((mail_seq, bead_id.clone(), ask_seq));
         let state = match detail.taken_line.is_empty() {
-            true => detail.state_line.clone(),
+            true => begun(&detail.state_line),
             false => detail.taken_line.clone(),
         };
         let icon_color = match outcome {
@@ -5243,14 +5251,9 @@ impl Footplate {
                 .map(|words| quiet(words, "gone"))
                 .into_iter()
                 .collect(),
-            model::Outside::Refused(why) => vec![
-                div()
-                    .debug_selector(|| format!("{id} refused"))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.warn)
-                    .child(format!("! {why}"))
-                    .into_any_element(),
-            ],
+            model::Outside::Refused(why) => {
+                vec![fault_line(&format!("{id} refused"), begun(why), palette).into_any_element()]
+            }
         }
     }
 
@@ -6006,29 +6009,33 @@ impl Footplate {
                 &self.decision,
             )
         };
-        // The card's quiet line names its yard, with the yard's dot: it is
-        // opened from histories and links of other views too.
-        let yard = div()
-            .debug_selector(|| format!("in {} {bead} {ask}", self.yard))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard))
-                    .flex_none()
-                    .size(px(ROW_LAMP))
-                    .rounded_full()
-                    .bg(yard_color(&self.yard, palette.dark)),
-            )
-            .child(self.yard.clone());
+        // Where there are several yards the card's quiet line names its own,
+        // with the yard's dot: it is opened from histories and links of
+        // other views too.
+        let yard = self.several_yards().then(|| {
+            div()
+                .debug_selector(|| format!("in {} {bead} {ask}", self.yard))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard))
+                        .flex_none()
+                        .size(px(ROW_LAMP))
+                        .rounded_full()
+                        .bg(yard_color(&self.yard, palette.dark)),
+                )
+                .child(self.yard.clone())
+                .into_any_element()
+        });
         let quiet = self.quiet_line(
             (bead, ask),
             select::key((bead, ask)),
             asked_line(&detail.asker, detail.run.is_some(), bead),
             String::new(),
-            Some(yard.into_any_element()),
+            yard,
             palette,
         );
         // A pairing approval's sitting stands where its decided card
@@ -6106,17 +6113,17 @@ impl Footplate {
                     .debug_selector(|| format!("aside until {bead} {ask}"))
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .child(detail.state_line.clone()),
+                    .child(begun(&detail.state_line)),
                 // The bead read replaced the stale state in the history:
                 // say that once, under the question.
                 true if detail.no_longer_aside => div()
                     .debug_selector(|| format!("no longer aside {bead} {ask}"))
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .child(detail.state_line.clone()),
+                    .child(begun(&detail.state_line)),
                 true => div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(detail.state_line.clone()),
+                    .child(begun(&detail.state_line)),
                 // The yard's answer, said as the yard's and when it was
                 // taken, in place of a person's.
                 false => div()
@@ -6388,13 +6395,11 @@ impl Footplate {
             // Why the yard did not take the card's answer, in place, as on
             // an open card: an approval refused from here is shown whole.
             if let Some(why) = self.refused.get(&(bead.to_string(), ask)) {
-                body = body.child(
-                    div()
-                        .debug_selector(|| format!("refused {bead} {ask}"))
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.warn)
-                        .child(format!("! {why}")),
-                );
+                body = body.child(fault_line(
+                    &format!("refused {bead} {ask}"),
+                    begun(why),
+                    palette,
+                ));
             }
             // A put-aside card answering early says Answer, as an open card
             // does; a dealt-with one changes its pick.
@@ -6527,9 +6532,9 @@ impl Footplate {
             };
             if self.hints() {
                 let keys = match detail.secret {
-                    Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
+                    Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false, MAC),
                     Some(_) => String::new(),
-                    None if detail.run.is_some() => run_keys(run_approval),
+                    None if detail.run.is_some() => run_keys(run_approval, MAC),
                     None => decided_keys(&detail),
                 };
                 body = body.child(keys_row(
@@ -6545,9 +6550,9 @@ impl Footplate {
                 // value given again goes, and that Enter alone approves
                 // nothing. A card whose line was keys alone has none.
                 let promises = match detail.secret {
-                    Some(_) if giving.is_some() => secret_promises(bead, ask, approval),
+                    Some(_) if giving.is_some() => secret_promises(bead, ask, approval, MAC),
                     Some(_) => String::new(),
-                    None if detail.run.is_some() => run_promises(run_approval),
+                    None if detail.run.is_some() => run_promises(run_approval, MAC),
                     None => String::new(),
                 };
                 if !promises.is_empty() {
@@ -6664,7 +6669,7 @@ impl Footplate {
                             div()
                                 .text_size(rems(TYPE_BODY))
                                 .text_color(faint)
-                                .child("the QR would not draw: type the code")
+                                .child("The QR would not draw: type the code")
                                 .into_any_element()
                         }),
                 );
@@ -6675,7 +6680,7 @@ impl Footplate {
                         .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector(|| format!("pair qr unreadable {bead} {ask}"))
-                        .child("the QR would not draw: type the code"),
+                        .child("The QR would not draw: type the code"),
                 );
             }
         }
@@ -6757,7 +6762,7 @@ impl Footplate {
                     .debug_selector(|| format!("pair ended {bead} {ask}"))
                     .child(match expired {
                         true => "the code ran out".to_string(),
-                        false => "the pairing ended".to_string(),
+                        false => "The pairing ended".to_string(),
                     }),
             )
     }
@@ -6854,15 +6859,12 @@ fn decided_lines(
     };
     let (icon_key, head_key, outcome_key) = (key.clone(), key.clone(), key);
     div()
-        .mx_2()
-        .px_3()
+        .mx(px(LIST_INSET))
+        .px(px(ROW_SIDE))
         .py_1p5()
         .rounded(px(RADIUS_CONTROL))
         .flex()
         .items_start()
-        .cursor_pointer()
-        .border_1()
-        .border_color(rgba(0x00000000))
         .child(
             // The mark stands in the lamp's room, on the head's first line.
             div()
@@ -6887,7 +6889,6 @@ fn decided_lines(
                         .truncate()
                         .overflow_hidden()
                         .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
                         .debug_selector(move || format!("{kind} head {head_key}"))
                         .child(head.to_string()),
                 )

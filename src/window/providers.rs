@@ -18,8 +18,8 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, div,
-    prelude::*, px, relative, rems,
+    AnyElement, Context, Div, Entity, MouseButton, Rgba, SharedString, Stateful, div, prelude::*,
+    px, relative, rems,
 };
 use gpui_kit::component::{Disableable as _, menu::PopupMenu};
 
@@ -1428,7 +1428,6 @@ fn named_cell(
                         .truncate()
                         .text_size(rems(TYPE_LABEL))
                         .line_height(rems(1.25))
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(match quiet {
                             true => palette.faint,
                             false => palette.text,

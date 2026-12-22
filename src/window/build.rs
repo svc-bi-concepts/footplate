@@ -1578,7 +1578,7 @@ const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 const TYPES: [(&str, &str, &str); 3] = [
     ("agents", "Agents", "herdr"),
     ("script", "Command", "exec"),
-    ("people", "A person", "manual"),
+    ("people", "A Person", "manual"),
 ];
 
 impl Footplate {
@@ -1999,7 +1999,7 @@ impl Footplate {
                 &flow.flow_type,
                 &stage.stage,
             )),
-            "Stage file",
+            "Stage File",
             file.map(|file| model::build_path_words(&file.path, 1)),
             file.map(|file| file.text.as_str()),
             "No stage file.".to_string(),
@@ -2464,7 +2464,7 @@ impl Footplate {
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
         let head = sheet_head(
-            "Stage file",
+            "Stage File",
             &at.stage,
             model::line_flow_heading(flow),
             palette,

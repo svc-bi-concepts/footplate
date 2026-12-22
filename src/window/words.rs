@@ -767,9 +767,184 @@ pub(crate) fn count_words(n: usize, one: &str, more: &str) -> Option<String> {
     }
 }
 
+/// `words` with a capital first letter, as a line of the window's own begins.
+/// What the yard sent is never put through it.
+pub(crate) fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The plain words a line of the window's own opens with where it was made
+/// with a small letter, since the same words also stand after a mark or a
+/// name. None of them is a name, a program or a command.
+const OPENERS: [&str; 29] = [
+    "a",
+    "an",
+    "decline",
+    "finish",
+    "gave",
+    "invite",
+    "it",
+    "left",
+    "less",
+    "listening",
+    "looking",
+    "no",
+    "not",
+    "nothing",
+    "off",
+    "on",
+    "put",
+    "putting",
+    "reading",
+    "removal",
+    "taken",
+    "that",
+    "the",
+    "this",
+    "wait",
+    "waiting",
+    "words",
+    "you",
+    "your",
+];
+
+/// `text` as a line on its own: with a capital first letter where it opens
+/// with a plain word ([`OPENERS`]). One that opens with anything else, a
+/// name, a command or what a program printed, stands as it came.
+pub(crate) fn begun(text: &str) -> String {
+    let first = text.split([' ', ':', ',', ';', '.']).next();
+    // A stage is often named `approved`, so that word opens a line of the
+    // window's own only as its approvals' lines have it.
+    let ours = text.starts_with("approved, ") || first.is_some_and(|word| OPENERS.contains(&word));
+    match ours {
+        true => capital(text),
+        false => text.to_string(),
+    }
+}
+
+/// The words that stay small inside a label in title case, unless they are
+/// its first or its last.
+#[cfg(test)]
+const SMALL_WORDS: [&str; 13] = [
+    "a", "an", "the", "and", "or", "at", "by", "for", "in", "of", "on", "to", "with",
+];
+
+/// The names that keep their own spelling wherever they stand.
+#[cfg(test)]
+const OWN_NAMES: [&str; 5] = ["yardr", "footplate", "herdr", "exec", "manual"];
+
+/// Whether `label` is written as what is pressed is: each word begins with a
+/// capital but the small ones between the first and the last, a verb's own
+/// particle has its capital (`Sign In Again`), and no key and no parenthesis
+/// stands in it. A part in braces is what a format puts there, a name or a
+/// number, and keeps its own case.
+#[cfg(test)]
+pub(crate) fn title_case(label: &str) -> bool {
+    if label.contains([
+        '(', ')', '\u{2318}', '\u{21e7}', '\u{2325}', '\u{2303}', '\u{21b5}',
+    ]) || label.contains("cmd+")
+        || label.contains("ctrl+")
+    {
+        return false;
+    }
+    let words: Vec<&str> = label.split_whitespace().collect();
+    words.iter().enumerate().all(|(at, word)| {
+        let own = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '{');
+        let small = own.to_lowercase();
+        let capital = own.starts_with(char::is_uppercase);
+        let particle = at > 0
+            && match words[at - 1] {
+                "Sign" | "Log" => small == "in",
+                "Turn" => small == "on",
+                _ => false,
+            };
+        let ends = at == 0 || at + 1 == words.len();
+        if !own.starts_with(char::is_alphabetic) || OWN_NAMES.contains(&own) {
+            true
+        } else if SMALL_WORDS.contains(&small.as_str()) {
+            capital == (ends || particle)
+        } else {
+            capital
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 5.1: small words are small but at the ends, a verb keeps its particle,
+    /// and no key stands in a label.
+    #[test]
+    fn a_line_of_the_window_s_own_is_begun_and_a_name_stands_as_it_is() {
+        assert_eq!(
+            begun("the flows could not be read: gone"),
+            "The flows could not be read: gone"
+        );
+        assert_eq!(
+            begun("not sent: no such project"),
+            "Not sent: no such project"
+        );
+        assert_eq!(begun("listening"), "Listening");
+        assert_eq!(
+            begun("approved, ran: yardr peer"),
+            "Approved, ran: yardr peer"
+        );
+        for as_sent in [
+            "yardr web start",
+            "mckean is away",
+            "theta: gone",
+            "not_kept",
+            "",
+        ] {
+            assert_eq!(begun(as_sent), as_sent);
+        }
+    }
+
+    #[test]
+    fn a_line_begins_with_a_capital() {
+        assert_eq!(capital("shell cards off"), "Shell cards off");
+        assert_eq!(capital("11 groups"), "11 groups");
+        assert_eq!(capital("Off"), "Off");
+        assert_eq!(capital(""), "");
+    }
+
+    #[test]
+    fn a_label_is_in_title_case() {
+        for label in [
+            "Set Up a Yard Here",
+            "On This Machine",
+            "Sign In Again\u{2026}",
+            "Sign In to {}\u{2026}",
+            "Turn On",
+            "Turn On {kind}",
+            "Copy ID",
+            "Install yardr",
+            "Approve in {yard}",
+            "Answer: {number} \u{b7} {label}",
+            "Show {hidden} More Lines",
+            "\u{2212}",
+        ] {
+            assert!(title_case(label), "{label}");
+        }
+        for label in [
+            "read the whole",
+            "Sign in Again",
+            "Turn on {kind}",
+            "Set Up A Yard",
+            "Served by",
+            "Close (esc)",
+            "Save cmd+s",
+            "Approve \u{2318}\u{21b5}",
+            "Show all",
+        ] {
+            assert!(!title_case(label), "{label}");
+        }
+    }
 
     #[test]
     fn a_lamp_has_a_shape() {

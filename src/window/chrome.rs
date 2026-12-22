@@ -57,8 +57,8 @@ use super::metrics::{
     AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, ContextRoom, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP,
     LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
     RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE,
-    ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits, grown,
-    letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
+    ROW_SIDE, ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits,
+    grown, letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
     rail_label,
 };
 use super::motion;
@@ -513,7 +513,7 @@ pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<
         // row's stand apart from the rows beside them.
         .my(px(1.))
         .min_h(px(ROW_ONE))
-        .px_3()
+        .px(px(ROW_SIDE))
         .py(px(ROW_PAD))
         .rounded(px(RADIUS_CONTROL))
         .flex()
@@ -528,16 +528,6 @@ pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<
                 false => palette.pressed,
             })
         })
-}
-
-/// What a row of the crew list says under the pointer: its line, which the
-/// row itself says only where its mark does not, as a sentence begins.
-fn row_tip(line: &str) -> String {
-    let mut letters = line.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => String::new(),
-    }
 }
 
 /// What the list of a conversation is told when its rows went from `old` to
@@ -1132,7 +1122,7 @@ impl Footplate {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(notify::BURST).await;
                     this.update(cx, |this, _| {
-                        let several = this.env.yard.is_none() && this.settings.yards.len() > 1;
+                        let several = this.several_yards();
                         if this.burst_generation == generation
                             && let Some(telling) = this.burst.take(several)
                         {
@@ -4264,7 +4254,6 @@ impl Footplate {
             NoticeAct::Change { bead, ask } => self.open_answer(bead, ask, window, cx),
             NoticeAct::Show(show) => match show {
                 model::Show::Answer { bead, ask } => self.open_answer(bead, ask, window, cx),
-                model::Show::Bead(bead) => self.select(Selected::Bead(bead), window, cx),
                 model::Show::Providers => {
                     if !self.agents_shown() {
                         self.toggle_agents(window, cx);
@@ -4360,7 +4349,11 @@ impl Footplate {
                     el.child(div().text_color(palette.faint).child(parts.result.clone()))
                 });
         } else {
-            words = words.child(notice.text.clone());
+            // What went well may begin with the name of a stage or a group.
+            words = words.child(match notice.fault {
+                true => super::words::begun(&notice.text),
+                false => notice.text.clone(),
+            });
         }
         // One button at the trailing end: the act of what went well, and
         // Close on a fault.
@@ -6341,7 +6334,7 @@ impl Footplate {
     /// the person chose in the settings, else this system's default
     /// (`Means::hints`). It is the one lever: every such place asks it and
     /// nothing else decides, and where it says no, a button says its key
-    /// under the pointer (`ui::key_tipped`) and the cheatsheet has them all.
+    /// under the pointer (`ui::tipped`) and the cheatsheet has them all.
     pub(crate) fn hints(&self) -> bool {
         self.settings.key_hints.unwrap_or(self.means.hints)
     }
@@ -7364,13 +7357,11 @@ impl Footplate {
             .gap(px(GROUP_GAP))
             .children(groups)
             // What keeps a change from the file, whichever section shows.
-            .children(self.unkept.as_ref().map(|why| {
-                div()
-                    .debug_selector(|| "settings unkept".to_string())
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.warn)
-                    .child(format!("! not kept: {why}"))
-            }));
+            .children(
+                self.unkept
+                    .as_ref()
+                    .map(|why| fault_line("settings unkept", format!("Not kept: {why}"), palette)),
+            );
         let body = div()
             .id("settings pane")
             .debug_selector(|| "settings pane".to_string())
@@ -8567,7 +8558,7 @@ impl Footplate {
                 div()
                     .debug_selector(|| "chat nobody".to_string())
                     .mx(px(LIST_INSET))
-                    .px_3()
+                    .px(px(ROW_SIDE))
                     .py_3()
                     .text_size(rems(crate::theme::TYPE_BODY))
                     .text_color(palette.faint)
@@ -8770,7 +8761,8 @@ impl Footplate {
             .when(says.is_some(), |el| el.min_h(px(ROW_TWO)).items_start())
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)));
         super::ui::tipped_row(shell, &id, {
-            let tip = super::ui::tip_words(row_tip(&row.line));
+            // The row itself says its line only where its mark does not.
+            let tip = super::ui::tip_words(super::words::capital(&row.line));
             match row.unread {
                 0 => tip,
                 unread => tip.help(unread_words(unread)),
@@ -8934,12 +8926,12 @@ impl Footplate {
                 let (glyph, title, sentence) = match self.mode() {
                     Mode::Chat => (
                         super::ui::bot_glyph(32., palette.faint).into_any_element(),
-                        "Nobody to write to yet.",
+                        "No Conversations",
                         "This yard has no crew yet, and no linked yard exposes anyone to it.",
                     ),
                     Mode::Decisions => (
                         super::ui::person_glyph(32., palette.faint).into_any_element(),
-                        "Nothing to decide.",
+                        "Nothing Waits for You",
                         "",
                     ),
                     Mode::Timetable => (

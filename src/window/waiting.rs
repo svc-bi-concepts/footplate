@@ -10,9 +10,11 @@ use gpui_kit::component::{
 };
 
 use super::ask::card_kit_button;
+use super::chrome::fault_line;
 use super::decide::says;
 use super::keys::{MAC, spell};
-use super::ui::{button_plain, in_row, key_tip, key_tipped, keys_hint, tip_of, tipped};
+use super::ui::{button_plain, in_row, keys_hint, tip_of, tipped};
+use super::words::begun;
 use super::{FocusWords, Footplate};
 use crate::model::{self, Effect, Model, Selected, WaitingDetail, WaitingMove};
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
@@ -53,12 +55,7 @@ pub(crate) const STAGE_HELP: &str =
 /// A broken flow or template belongs beside the affected moves in
 /// both panes. It is part of the card, independent of the window toast.
 pub(crate) fn move_error(bead: &str, kind: &str, why: &str, palette: Palette) -> Div {
-    let selector = format!("waiting {kind} error {bead}");
-    div()
-        .debug_selector(move || selector.clone())
-        .text_size(rems(TYPE_BODY))
-        .text_color(palette.warn)
-        .child(format!("! {why}"))
+    fault_line(&format!("waiting {kind} error {bead}"), begun(why), palette)
 }
 
 /// The keys under a bead's move block. Several moves are picked by number;
@@ -251,13 +248,11 @@ impl Footplate {
         // Why the yard did not take the last move, whole, or that it did
         // not answer: it is the card's, until the next move is made.
         if let Some(why) = self.refused.get(&(bead.clone(), 0)) {
-            block = block.child(
-                div()
-                    .debug_selector(|| format!("waiting refused {bead}"))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.warn)
-                    .child(format!("! {why}")),
-            );
+            block = block.child(fault_line(
+                &format!("waiting refused {bead}"),
+                begun(why),
+                palette,
+            ));
         }
         if held {
             block = block.child(
@@ -504,7 +499,11 @@ fn move_button(
     card_kit_button(id.clone(), enabled)
         .map(|el| if how.chosen { el.primary() } else { el })
         .map(|el| match how.chosen && !hints {
-            true => key_tipped(el, &id, key_tip(&how.label, &spell("enter", MAC))),
+            true => tipped(
+                el,
+                &id,
+                tip_of(how.label.clone(), Some(spell("enter", MAC))),
+            ),
             false => el,
         })
         .accessibility_label(how.label.clone())

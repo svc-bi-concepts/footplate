@@ -202,6 +202,9 @@ pub(crate) const RAIL_DOT: f32 = 6.;
 /// pixels past the rail ([`titlebar::CLEAR`]). In pixels as the lights are,
 /// whatever the text.
 pub(crate) const HEAD_INSET: f32 = titlebar::CLEAR - RAIL;
+/// What a row of a list keeps inside its fill, so that its words start where
+/// the heads over it do, at every text size.
+pub(crate) const ROW_SIDE: f32 = HEAD_INSET - LIST_INSET;
 
 /// The room at the trailing side of the list column's head and of the row
 /// under it, in pixels.
@@ -715,7 +718,6 @@ pub(crate) const PANE_SIDE: f32 = 24.;
 // The three widths and the heights below are the calm build's (the design's
 // 8.3): each area draws with them as it is redrawn, and the first use of one
 // drops its allowance.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const FORM_WIDTH: f32 = 560.;
 pub(crate) const TABLE_MAX: f32 = 1040.;
 pub(crate) const ALONE_WIDTH: f32 = 440.;
@@ -809,6 +811,10 @@ pub(crate) fn picture_size(pixels: (f32, f32), scale: f32, frame: (f32, f32)) ->
 /// A thread picture's frame, in pixels: the board's 156 by 96, with the
 /// control's radius and the strong border, the image scaled inside it.
 pub(crate) const THREAD_PIC_W: f32 = 156.;
+
+/// How wide the words of a note stand at the least beside its pictures: with
+/// less room the pictures go under them.
+pub(crate) const NOTE_WORDS: f32 = 200.;
 pub(crate) const THREAD_PIC_H: f32 = 96.;
 
 /// An ask's file side by side with others (a context picture or text, an

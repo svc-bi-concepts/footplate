@@ -16,7 +16,7 @@ use super::Expanded;
 use super::Footplate;
 use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
 use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_options};
-use super::chrome::row_shell;
+use super::chrome::{fault_line, row_shell};
 use super::commands::{self, Id};
 use super::keys::{APPROVE_KEY, MAC, Row, row};
 use super::metrics::{
@@ -24,12 +24,12 @@ use super::metrics::{
     ROW_TWO, SUB_ROW_INDENT,
 };
 use super::ui::{
-    PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, key_tip,
-    key_tipped, keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, tip_of,
-    tip_words, tipped, tipped_row,
+    PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, keys_hint,
+    measure, pane_head, scrolls, section_label, semaphore_glyph_at, tip_of, tip_words, tipped,
+    tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, note_words};
-use super::words::lamp_dot;
+use super::words::{begun, lamp_dot};
 use crate::api::DecidedAsk;
 use crate::model::{
     self, CardKind, DecideCard, DecisionDetail, Model, Selected, WaitingDetail, decide_asks,
@@ -1672,16 +1672,11 @@ impl Footplate {
             }),
             false => self.add_note(cx),
         })
-        .children(self.refused.get(&(bead.clone(), 0)).map(|why| {
-            div()
-                .debug_selector({
-                    let bead = bead.clone();
-                    move || format!("waiting refused {bead}")
-                })
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.warn)
-                .child(format!("! {why}"))
-        }))
+        .children(
+            self.refused
+                .get(&(bead.clone(), 0))
+                .map(|why| fault_line(&format!("waiting refused {bead}"), begun(why), palette)),
+        )
         .when(self.reconnecting(), |el| {
             el.child(quiet(format!("waiting held {bead}"), MOVE_HELD))
         })
@@ -1737,10 +1732,13 @@ impl Footplate {
                 palette,
                 click,
             );
-            // A narrow window cuts a long move: it is whole under the pointer.
             row = row.child(match hints {
                 true => tipped(button, &id, tip_words(how.label.clone())),
-                false => key_tipped(button, &id, key_tip(&how.label, &how.number.to_string())),
+                false => tipped(
+                    button,
+                    &id,
+                    tip_of(how.label.clone(), Some(how.number.to_string())),
+                ),
             });
         }
         self.clear_of_toast(row)

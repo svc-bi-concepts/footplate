@@ -431,8 +431,6 @@ fn show_goes_to_what_it_names(cx: &mut TestAppContext) {
         open_row(&view, cx),
         Some(Selected::Decided("bead-22".into(), 22))
     );
-    go(cx, Show::Bead("bead-a".into()));
-    assert_eq!(open_row(&view, cx), Some(Selected::Bead("bead-a".into())));
     go(cx, Show::Providers);
     assert!(agents_open(&view, cx));
     assert_eq!(

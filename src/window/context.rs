@@ -133,11 +133,11 @@ fn runner_detail(group: &LineGroup) -> Option<(&'static str, String)> {
         "manual" => Some((
             "Members",
             match group.members.is_empty() {
-                true => "anyone may move a bead on".to_string(),
+                true => "Anyone may move a bead on".to_string(),
                 false => group.members.join(", "),
             },
         )),
-        "peer" if !group.yard.is_empty() => Some(("yard", group.yard.clone())),
+        "peer" if !group.yard.is_empty() => Some(("Yard", group.yard.clone())),
         _ => None,
     }
 }
@@ -146,7 +146,7 @@ fn runner_detail(group: &LineGroup) -> Option<(&'static str, String)> {
 /// counted, and whose sessions start with it.
 fn prompt_meta(source: &str, lines: usize, group: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if !source.is_empty() {
+    if !matches!(source, "" | "store") {
         parts.push(model::source_words(source));
     }
     match lines {
@@ -305,11 +305,11 @@ fn prime_more_words(omitted: usize) -> Option<String> {
 /// reads the crew's prompts and primes to its operator alone.
 const OPERATOR_ONLY: &str = "The context drawer is the operator's.";
 
-/// A Prime item's title: the meta role in medium weight.
+/// A Prime item's title, as a section's head is.
 fn prime_title(words: &str, palette: Palette) -> Div {
     div()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text)
         .child(words.to_string())
 }
@@ -1068,7 +1068,7 @@ impl Footplate {
                     .child(words)
                     .child("·")
                     .child(
-                        kit_link(format!("{selector} whole"), "Show the whole file")
+                        kit_link(format!("{selector} whole"), "Show Whole File")
                             .on_click(cx.listener(|this, _, _, cx| this.context_unfold(cx))),
                     ),
             );
@@ -1114,7 +1114,7 @@ impl Footplate {
             }
             Some(file) => {
                 let mut meta = format!("depot {depot}");
-                if !read.source.is_empty() {
+                if !matches!(read.source.as_str(), "" | "store") {
                     meta.push_str(&format!(" · {}", model::source_words(&read.source)));
                 }
                 tab = tab.child(self.context_file_meta(
@@ -1211,7 +1211,7 @@ impl Footplate {
                         ),
                 )
                 .child(
-                    button_bezel("context served", "Served by…")
+                    button_bezel("context served", "Served By…")
                         .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                 ),
         );
@@ -1264,7 +1264,7 @@ impl Footplate {
     }
 
     /// The Group tab where no route serves the stage: the warn, and
-    /// Served by… to pick a group for it, whose route card the
+    /// Served By… to pick a group for it, whose route card the
     /// yardmaster files.
     fn context_unserved(
         &self,
@@ -1311,7 +1311,7 @@ impl Footplate {
                         ),
                 )
                 .child(
-                    button_bezel("context served", "Served by…")
+                    button_bezel("context served", "Served By…")
                         .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                 )
                 .child(
@@ -1427,7 +1427,7 @@ impl Footplate {
         };
         if let Some(seats) = seats {
             facts = facts.child(row(
-                "Seats",
+                "Agents",
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1900,7 +1900,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&anyone),
-            Some(("Members", "anyone may move a bead on".to_string()))
+            Some(("Members", "Anyone may move a bead on".to_string()))
         );
         let peer = LineGroup {
             runner: "peer".into(),
@@ -1909,7 +1909,7 @@ mod tests {
         };
         assert_eq!(
             runner_detail(&peer),
-            Some(("yard", "elsewhere".to_string()))
+            Some(("Yard", "elsewhere".to_string()))
         );
         assert_eq!(runner_detail(&LineGroup::default()), None);
         assert_eq!(

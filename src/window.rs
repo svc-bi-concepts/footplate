@@ -786,7 +786,6 @@ pub struct Footplate {
     answer_wanted: Option<asks::AnswerWanted>,
     /// The view that filed the card open now, where a step of Providers or
     /// an invite did: where its answer's notice leads back to.
-    #[cfg_attr(not(test), allow(dead_code))]
     filed_from: Option<model::Show>,
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
@@ -2440,25 +2439,28 @@ mod tests {
 
     #[test]
     fn a_writable_secret_card_lists_ask_about_this_in_its_footer() {
-        let ordinary = "i types it · enter sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret";
+        let ordinary = "i types it · Return sends it to the yard · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret";
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Direct, true),
+            secret_keys("bead-s", 7, Approval::Direct, true, true),
             format!("{ordinary} · a ask about this")
         );
-        assert_eq!(secret_keys("bead-s", 7, Approval::Direct, false), ordinary);
+        assert_eq!(
+            secret_keys("bead-s", 7, Approval::Direct, false, true),
+            ordinary
+        );
         // Where the Mac's unlock stands in front, Enter opens it first;
         // where no unlock is offered, `i` types the number before the value.
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Unlock, true),
-            "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
+            secret_keys("bead-s", 7, Approval::Unlock, true, true),
+            "i types it · Return sends it to the yard after unlocking · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::TypeBack, true),
-            "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
+            secret_keys("bead-s", 7, Approval::TypeBack, true, true),
+            "i types the number, then it · Return sends it to the yard with its number · Esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::Nowhere, true),
-            "in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
+            secret_keys("bead-s", 7, Approval::Nowhere, true, true),
+            "In a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(approval(false, true, false), Approval::Direct);
         assert_eq!(approval(false, false, false), Approval::Direct);
@@ -2473,30 +2475,36 @@ mod tests {
         );
         assert_eq!(
             typeback_line(7, "approve"),
-            "type the ask's number, 7, to approve this weighty card"
+            "Type the ask's number, 7, to approve this weighty card"
         );
         assert_eq!(
             typeback_line(7, "give"),
-            "type the ask's number, 7, to give this weighty card"
+            "Type the ask's number, 7, to give this weighty card"
         );
         assert_eq!(
             typeback_line(7, "pick"),
-            "type the ask's number, 7, to pick this weighty card"
+            "Type the ask's number, 7, to pick this weighty card"
         );
         assert_eq!(
             typeback_mismatch(7),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         // A run card's keys line names only what no button
         // does: the approval and ask-about-this stand on their buttons'
         // chips.
-        assert_eq!(run_keys(Approval::Direct), "enter alone approves nothing");
-        assert_eq!(run_keys(Approval::Unlock), "enter alone approves nothing");
         assert_eq!(
-            run_keys(Approval::TypeBack),
-            "enter alone approves nothing · i types the number"
+            run_keys(Approval::Direct, true),
+            "Return alone approves nothing"
         );
-        assert_eq!(run_keys(Approval::Nowhere), "");
+        assert_eq!(
+            run_keys(Approval::Unlock, true),
+            "Return alone approves nothing"
+        );
+        assert_eq!(
+            run_keys(Approval::TypeBack, true),
+            "Return alone approves nothing · i types the number"
+        );
+        assert_eq!(run_keys(Approval::Nowhere, true), "");
     }
 
     /// The secret's button names the value the field takes now.
@@ -4439,7 +4447,7 @@ mod tests {
         });
         frames(cx);
         let at = "2026-10-08T09:31:00Z";
-        let dated = local(at, "%m-%d %H:%M");
+        let dated = local(at, "%-d %b %H:%M");
         let time = local(at, "%H:%M");
         assert!(drawn(cx, &format!("clock 30 {dated}")));
         assert!(!drawn(cx, &format!("clock 30 {time}")));
@@ -11029,13 +11037,13 @@ yardr.dev
         click_on(cx, &format!("file save {report}"));
         let saved = downloads.join("figures.pdf");
         wait(cx, "the saved file", |cx| {
-            notice(&view, cx) == format!("saved to {}", saved.display())
+            notice(&view, cx) == format!("Saved to {}", saved.display())
         });
         assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF figures");
         click_on(cx, &format!("file save {report}"));
         let again = downloads.join("figures (2).pdf");
         wait(cx, "the file saved again", |cx| {
-            notice(&view, cx) == format!("saved to {}", again.display())
+            notice(&view, cx) == format!("Saved to {}", again.display())
         });
         assert_eq!(std::fs::read(&again).unwrap(), b"%PDF figures");
         assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF figures");
@@ -11044,13 +11052,13 @@ yardr.dev
         click_on(cx, &format!("file save {bare}"));
         let hashed = downloads.join(format!("{bare}.pdf"));
         wait(cx, "the nameless file", |cx| {
-            notice(&view, cx) == format!("saved to {}", hashed.display())
+            notice(&view, cx) == format!("Saved to {}", hashed.display())
         });
         assert_eq!(std::fs::read(&hashed).unwrap(), b"%PDF bare");
         click_on(cx, &format!("page save {page}"));
         let paged = downloads.join(format!("{page}.html"));
         wait(cx, "the page", |cx| {
-            notice(&view, cx) == format!("saved to {}", paged.display())
+            notice(&view, cx) == format!("Saved to {}", paged.display())
         });
         assert_eq!(std::fs::read(&paged).unwrap(), b"<p>a page</p>");
         // A file the yard no longer holds says so, and writes nothing.
@@ -11421,7 +11429,7 @@ yardr.dev
         wait(cx, "the saved picture", |_| saved.exists());
         assert_eq!(std::fs::read(&saved).unwrap(), bytes);
         wait(cx, "what the save said", |cx| {
-            notice(&view, cx) == format!("saved to {}", saved.display())
+            notice(&view, cx) == format!("Saved to {}", saved.display())
         });
         assert!(drawn(cx, "image said"));
         assert_eq!(overlay_image(&view, cx), Some(image.clone()));
@@ -11433,7 +11441,7 @@ yardr.dev
         assert_eq!(std::fs::read(&again).unwrap(), bytes);
         assert_eq!(std::fs::read(&saved).unwrap(), bytes);
         wait(cx, "what the second save said", |cx| {
-            notice(&view, cx) == format!("saved to {}", again.display())
+            notice(&view, cx) == format!("Saved to {}", again.display())
         });
         // Esc shuts it, and the line has the keys again; a click on the
         // thumbnail reaches through again, and opens it.
@@ -11492,7 +11500,7 @@ yardr.dev
         assert_eq!(overlay_image(&view, cx), None);
         assert!(line_focused(&view, cx));
         wait(cx, "what the menu's save said", |cx| {
-            notice(&view, cx) == format!("saved to {}", third.display())
+            notice(&view, cx) == format!("Saved to {}", third.display())
         });
         // A click outside shuts it and does nothing more: pressed on the
         // thumbnail's corner to dismiss the menu, it opens nothing, and the
@@ -11529,7 +11537,7 @@ yardr.dev
         assert_eq!(picture_menu_of(&view, cx), None);
         assert_eq!(overlay_image(&view, cx), Some(image.clone()));
         wait(cx, "what the view's menu said", |cx| {
-            overlay_said(&view, cx) == Some(format!("saved to {}", fourth.display()))
+            overlay_said(&view, cx) == Some(format!("Saved to {}", fourth.display()))
         });
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
@@ -11592,7 +11600,7 @@ yardr.dev
         wait(cx, "the saved picture", |_| saved.exists());
         assert_eq!(std::fs::read(&saved).unwrap(), png());
         wait(cx, "what the save said", |cx| {
-            notice(&view, cx) == format!("saved to {}", saved.display())
+            notice(&view, cx) == format!("Saved to {}", saved.display())
         });
         // The × shuts it: a click on the thumbnail reaches through
         // again. The yard was asked for the bytes once.
@@ -11612,7 +11620,7 @@ yardr.dev
         let again = home.path().join(format!("{image} (2).png"));
         wait(cx, "the saved picture of the menu", |_| again.exists());
         wait(cx, "what the menu's save said", |cx| {
-            notice(&view, cx) == format!("saved to {}", again.display())
+            notice(&view, cx) == format!("Saved to {}", again.display())
         });
         // A save that cannot be made says where it tried and why, and
         // writes nothing: a file stands where the folder should.
@@ -11950,7 +11958,7 @@ yardr.dev
         );
         click_on(cx, "talk screen assembly");
         wait(cx, "the refusal", |cx| {
-            screen_of(&view, cx).starts_with("the screen could not be read: ")
+            screen_of(&view, cx).starts_with("The screen could not be read: ")
         });
         assert!(drawn(cx, "screen body assembly"));
         // A refusal of many words (the yard's own, for a screen asked in
@@ -13720,7 +13728,21 @@ yardr.dev
         let long = bounds_of(cx, "pick words bead-d 11 1");
         assert!(long.size.height > line, "it wraps: {long:?}");
 
-        // The decided card's header names the yard, with its dot.
+        // The decided card's header names the yard, with its dot, once there
+        // is another to tell it from.
+        assert!(!drawn(cx, "in this machine bead-d 11"));
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                for name in ["this machine", "second home"] {
+                    v.settings.yards.push(settings::Yard {
+                        name: name.into(),
+                        ..Default::default()
+                    });
+                }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
         assert!(drawn(cx, "in this machine bead-d 11"));
         assert!(drawn(cx, "in this machine bead-d 11 dot"));
 
@@ -13740,7 +13762,7 @@ yardr.dev
         // Put aside, and the bead's read says so too: it answers early.
         let d = decided_detail_of(&view, cx, "bead-d", 13);
         assert_eq!(d.picked, 0);
-        assert_eq!(d.state_line, "Put aside until 10-13 09:30");
+        assert_eq!(d.state_line, "Put aside until 13 Oct 09:30");
 
         let d = decided_detail_of(&view, cx, "bead-d", 14);
         assert_eq!(d.state_line, "you declined: not mine");
@@ -13942,7 +13964,7 @@ yardr.dev
         wait(cx, "the options", |cx| drawn(cx, "pick bead-d 13 1"));
         let d = decided_detail_of(&view, cx, "bead-d", 13);
         assert!(d.answerable && !d.no_longer_aside);
-        assert_eq!(d.state_line, "Put aside until 10-13 09:30");
+        assert_eq!(d.state_line, "Put aside until 13 Oct 09:30");
         assert_eq!(d.chosen, 1, "the recommendation stands chosen");
         assert_eq!(decided_keys(&d), "1-4 pick · enter answers · d declines");
         assert!(drawn(cx, "aside until bead-d 13"));
@@ -16114,7 +16136,7 @@ yardr.dev
         });
         assert_eq!(
             view.read_with(cx, |v, _| v.agents_you_words()).as_deref(),
-            Some("Work with me, shell cards off")
+            Some("Work with Me, shell cards off")
         );
         // A space and the view's own keys typed in the line are text.
         cx.update(|window, _| window.activate_window());
@@ -38517,7 +38539,9 @@ yardr.dev
         click_on(cx, "yard chip");
         for row in ["this machine", "second home", "far"] {
             assert!(drawn(cx, &format!("switch dot {row}")), "{row}");
-            assert!(drawn(cx, &format!("switch kind {row}")), "{row}");
+            // A yard of this machine is the usual kind, and not said to be.
+            let near = view.read_with(cx, |v, _| v.settings.yard(row).unwrap().kind() == "local");
+            assert_eq!(drawn(cx, &format!("switch kind {row}")), !near, "{row}");
             assert!(drawn(cx, &format!("switch count {row}")), "{row}");
             assert!(drawn(cx, &format!("switch key {row}")), "{row}");
         }
@@ -45753,7 +45777,7 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         assert!(drawn(cx, "typeback bead-s 7"));
         assert!(drawn(cx, "approve bead-s 7"));
@@ -46047,9 +46071,9 @@ yardr.dev
         );
         let wanted = match yard.at_listener() {
             true => {
-                "approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
+                "Approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
             }
-            false => "approving shows the pairing's code on this screen alone: no edge carries it",
+            false => "Approving shows the pairing's code on this screen alone: no edge carries it",
         };
         assert_eq!(selected(&view, cx).as_deref(), Some(wanted));
 
@@ -46350,7 +46374,7 @@ yardr.dev
         assert_eq!(
             selected(&view, cx).as_deref(),
             Some(
-                "approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
+                "Approving shows the pairing's code on this screen: show it to the device and to nobody else, since whoever has it within its minutes, the carrier of this approval included, could spend it first"
             )
         );
     }
@@ -46483,7 +46507,7 @@ yardr.dev
         );
         assert_eq!(
             selected(&view, cx).as_deref(),
-            Some("email: eve@example.net")
+            Some("Email: eve@example.net")
         );
 
         // Approving names the ask, and nothing of the command.
@@ -46539,7 +46563,7 @@ yardr.dev
         );
         assert_eq!(
             selected(&view, cx).as_deref(),
-            Some("role: operator — can approve and administer this yard")
+            Some("Role: operator — can approve and administer this yard")
         );
     }
 
@@ -47323,7 +47347,7 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         unlock_as(&view, cx, true, false);
         assert!(drawn(cx, "approve bead-s 7"));
@@ -47786,7 +47810,7 @@ yardr.dev
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         assert!(drawn(cx, "typeback bead-s 7"));
         view.update_in(cx, |v, window, cx| {
@@ -47798,7 +47822,7 @@ yardr.dev
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
 
         // The number typed back sends the pick with weighed, and the
@@ -48623,12 +48647,12 @@ yardr.dev
         // many texts it holds.
         let bare = api::Run::default();
         assert!(run_texts(&bare).is_empty());
-        assert_eq!(texts_label(1, false), "show 1 text");
-        assert_eq!(texts_label(6, false), "show 6 texts");
-        assert_eq!(texts_label(6, true), "hide 6 texts");
+        assert_eq!(texts_label(1, false), "Show 1 Text");
+        assert_eq!(texts_label(6, false), "Show 6 Texts");
+        assert_eq!(texts_label(6, true), "Hide 6 Texts");
         assert_eq!(
             description_line("Import a connector into the yard"),
-            "what the command does: Import a connector into the yard"
+            "What the command does: Import a connector into the yard"
         );
     }
 
@@ -49309,7 +49333,7 @@ yardr.dev
         assert_eq!(yard.asked("GiveSecret").len(), 1);
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         assert_eq!(secret_field(&view, cx).0, VALUE);
 
@@ -49389,8 +49413,8 @@ yardr.dev
         assert!(drawn(cx, "secret bead-s 7"));
         assert!(!drawn(cx, "send bead-s 7"));
         assert!(
-            secret_keys("bead-s", 7, Approval::Unlock, true)
-                .contains("enter sends it to the yard after unlocking")
+            secret_keys("bead-s", 7, Approval::Unlock, true, true)
+                .contains("Return sends it to the yard after unlocking")
         );
 
         // Disabled on an empty field: a click sends nothing and says
@@ -49462,7 +49486,7 @@ yardr.dev
         assert_eq!(yard.asked("GiveSecret").len(), 1);
         assert_eq!(
             notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
+            "Ask 7's number was not typed back, so nothing was done"
         );
         assert!(!notice(&view, cx).contains(VALUE));
         assert_eq!(secret_field(&view, cx).0, VALUE);

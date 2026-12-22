@@ -14,6 +14,7 @@ use super::{
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
+use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 use gpui::{
     Context, Div, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div, prelude::*, px, rems,
@@ -875,15 +876,20 @@ impl Footplate {
                 || selected.is_some_and(|(d, _)| !d.error.is_empty());
             let status = div()
                 .debug_selector(|| "line view status".into())
+                .min_w_0()
+                .max_w_full()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap_2()
                 .when(wrong, |el| {
-                    el.text_color(palette.text).child(status_mark(
-                        MarkShape::Triangle,
-                        palette.warn,
-                        palette,
-                    ))
+                    el.text_color(palette.text).child(
+                        div()
+                            .flex_none()
+                            .h(select::line_of(TYPE_BODY))
+                            .flex()
+                            .items_center()
+                            .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+                    )
                 })
                 .child(div().min_w_0().child(status.to_string()));
             // A failed view can be drawn again, as Zoom to Fit does. While a

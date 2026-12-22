@@ -265,7 +265,7 @@ impl Footplate {
                         }
                         Shown::OnTheYard
                     }
-                    Err(err) => Shown::Not(format!("the screen could not be read: {err}")),
+                    Err(err) => Shown::Not(format!("The screen could not be read: {err}")),
                 };
                 this.screen_open
                     .as_mut()

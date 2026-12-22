@@ -411,7 +411,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ),
             (
                 "secondary-c",
-                "copy the band's command, on Agent groups and Routing",
+                "copy the band's command, on Agent Groups and Routing",
             ),
             ("escape", "back to what was open"),
         ],

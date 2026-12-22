@@ -399,9 +399,9 @@ pub(crate) fn band(top: f32, palette: Palette) -> Div {
 pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
     div()
         .debug_selector(|| "send held".to_string())
-        .text_xs()
+        .text_size(rems(TYPE_META))
         .text_color(palette.faint)
-        .child("sends when the yard answers")
+        .child("Sends when the yard answers")
 }
 
 /// A control that is a word and no button, for what acts on the text it
@@ -419,29 +419,10 @@ pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
         .child(div().debug_selector(move || id).child(label))
 }
 
-/// What a button says of its key under the pointer while the window draws
-/// no key hints (`Footplate::hints`): the act's words, then the key as its
-/// cap spelled it (`keys::spell`), as the window's other tooltips, and the
-/// labels and field hints that name a key, do (`Put aside (X)`, `Approve in
-/// home (⌘↵)`).
-pub(crate) fn key_tip(words: &str, key: &str) -> String {
-    format!("{words} ({key})")
-}
-
 #[cfg(test)]
 thread_local! {
     static KEY_TIPS: std::cell::RefCell<std::collections::HashMap<String, String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// `button` with `tip` under the pointer: what a button whose key stands on
-/// no cap is drawn through, so that its key is still one hover away. `id`
-/// is the button's selector; a test reads what the button `id` was last
-/// given by [`key_tip_given`], since the kit's tooltip has no selector and
-/// the test platform reads no text back.
-pub(crate) fn key_tipped(button: Button, id: &str, tip: String) -> Button {
-    key_tip_kept(id, &tip);
-    button.tooltip(tip)
 }
 
 /// Keeps for a test what `id` says under the pointer; nothing in a build
@@ -455,14 +436,14 @@ fn key_tip_kept(id: &str, tip: &str) {
     let _ = (id, tip);
 }
 
-/// The tooltip [`key_tipped`] last gave the button `id`, or none: a test
+/// The tooltip [`tipped`] or [`tipped_row`] last gave `id`, or none: a test
 /// forgets them with [`key_tips_forget`] before the frame it asks about.
 #[cfg(test)]
 pub(crate) fn key_tip_given(id: &str) -> Option<String> {
     KEY_TIPS.with(|tips| tips.borrow().get(id).cloned())
 }
 
-/// Forgets every tooltip [`key_tipped`] gave.
+/// Forgets every tooltip kept so.
 #[cfg(test)]
 pub(crate) fn key_tips_forget() {
     KEY_TIPS.with(|tips| tips.borrow_mut().clear());
@@ -508,7 +489,7 @@ pub(crate) fn tip_text(tip: &Tip) -> (String, Option<String>, Option<String>) {
 fn tip_said(tip: &Tip) -> String {
     let (title, key, help) = tip_text(tip);
     let title = match key {
-        Some(key) => key_tip(&title, &key),
+        Some(key) => format!("{title} ({key})"),
         None => title,
     };
     match help {
@@ -1389,7 +1370,7 @@ pub(crate) fn keys_row(
         .flex_wrap()
         .items_baseline()
         .gap_1()
-        .text_xs()
+        .text_size(rems(TYPE_META))
         .text_color(palette.faint)
         .children(prose.then(|| {
             div()
@@ -1419,7 +1400,7 @@ pub(crate) fn promise_row(words: String, selector: &'static str, palette: Palett
         .flex_wrap()
         .items_baseline()
         .gap_1()
-        .text_xs()
+        .text_size(rems(TYPE_BODY))
         .text_color(palette.faint)
         .child(
             div()
@@ -1664,7 +1645,7 @@ impl SelectDelegate for ChoiceList {
             .min_w_0()
             .truncate()
             .overflow_hidden()
-            .text_sm()
+            .text_size(rems(TYPE_META))
             .text_color(cx.theme().muted_foreground)
             .child(match item.note_selector.as_deref() {
                 Some(key) => text_measured(key, note.clone()),
@@ -2110,7 +2091,7 @@ fn pieces_of_a_pane(palette: Palette) -> Div {
         .child(mark(MarkShape::Dot, palette.accent))
         .child(mark(MarkShape::Ring, palette.ok))
         .child(mark(MarkShape::Triangle, palette.warn))
-        .child(kit_link("piece link".into(), "A link"));
+        .child(kit_link("piece link".into(), "A Link"));
     let name = |words: &'static str| div().w(px(140.)).text_size(rems(TYPE_LABEL)).child(words);
     let heads: Vec<(SharedString, Length)> = vec![
         ("Group".into(), px(140.).into()),
@@ -2226,14 +2207,5 @@ mod tests {
             ("Read from the yard a minute ago".into(), None, None)
         );
         assert_eq!(tip_said(&tip), "Read from the yard a minute ago");
-    }
-
-    #[test]
-    fn a_key_tip_is_the_acts_words_then_its_key_as_the_cap_spelled_it() {
-        assert_eq!(key_tip("Put aside", "X"), "Put aside (X)");
-        assert_eq!(
-            key_tip("Approve in home", "\u{2318}\u{21b5}"),
-            "Approve in home (\u{2318}\u{21b5})"
-        );
     }
 }

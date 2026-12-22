@@ -20,7 +20,6 @@ use gpui::{
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, input::InputState};
 
 use super::Footplate;
-use super::agents::capital;
 use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
 use super::keys::{MAC, spell};
 use super::metrics::{
@@ -33,6 +32,7 @@ use super::ui::{
     band, button_bezel, button_plain, group, group_row, input as kit_input, measure, segmented,
     setting_note, switch, text_measured, tip_of, tip_words, tipped, tipped_row,
 };
+use super::words::capital;
 use super::yards::status_line;
 use crate::api::{Address, Reach, TelemetryPreview};
 use crate::model::{self, Effect, Model, Selected};
@@ -147,12 +147,14 @@ impl YardEntry {
     /// Whether the entry's row keeps the room of a line under its name while
     /// it says none: the line comes with an answer, and the rows under it
     /// must not move from the pointer then. The others have none to come and
-    /// stand at one line's height.
-    pub(crate) fn keeps_line(self) -> bool {
-        !matches!(
-            self,
-            YardEntry::Grants | YardEntry::PairPhone | YardEntry::Connection
-        )
+    /// stand at one line's height, and so does Agents & You for who is not
+    /// the yard's `operator`: its line is the operator's own settings.
+    pub(crate) fn keeps_line(self, operator: bool) -> bool {
+        match self {
+            YardEntry::Grants | YardEntry::PairPhone | YardEntry::Connection => false,
+            YardEntry::AgentsYou => operator,
+            _ => true,
+        }
     }
 
     /// The selector of the entry's row.
@@ -1089,7 +1091,7 @@ impl Footplate {
             ),
             None => setting_help(
                 "telemetry state",
-                capital(model::telemetry_state(preview)),
+                capital(&model::telemetry_state(preview)),
                 palette,
             ),
         };
@@ -1206,7 +1208,7 @@ impl Footplate {
                 )),
             None => setting_note(
                 "telemetry no batch",
-                capital(model::telemetry_no_batch(&preview.no_batch)),
+                capital(&model::telemetry_no_batch(&preview.no_batch)),
                 palette,
             ),
         };
@@ -1217,7 +1219,7 @@ impl Footplate {
                 "Next request",
                 Some(setting_help(
                     "telemetry next",
-                    capital(model::telemetry_next_request(preview)),
+                    capital(&model::telemetry_next_request(preview)),
                     palette,
                 )),
                 div(),
@@ -1547,13 +1549,13 @@ mod tests {
     fn entry_count_lines_say_what_their_rows_show() {
         assert_eq!(
             agents_you_count(Some(1), Some(false)).as_deref(),
-            Some("Show me, shell cards off")
+            Some("Show Me, shell cards off")
         );
         assert_eq!(
             agents_you_count(Some(3), Some(true)).as_deref(),
-            Some("Just report, shell cards on")
+            Some("Just Report, shell cards on")
         );
-        assert_eq!(agents_you_count(Some(0), None).as_deref(), Some("Guide me"));
+        assert_eq!(agents_you_count(Some(0), None).as_deref(), Some("Guide Me"));
         assert_eq!(
             agents_you_count(None, Some(false)).as_deref(),
             Some("shell cards off")
@@ -1587,7 +1589,7 @@ mod tests {
         };
         assert_eq!(
             head(&near, "Stopped"),
-            "this machine \u{b7} by this run's socket \u{b7} Stopped"
+            "this machine \u{b7} this run's socket \u{b7} Stopped"
         );
         let paired = settings::Yard {
             name: "airy".into(),
@@ -1619,5 +1621,15 @@ mod tests {
             yard_head("the yard at airy.local:8789".into(), None, None),
             "the yard at airy.local:8789"
         );
+    }
+
+    #[test]
+    fn agents_and_you_keeps_a_line_s_room_for_the_operator_alone() {
+        assert!(YardEntry::AgentsYou.keeps_line(true));
+        assert!(!YardEntry::AgentsYou.keeps_line(false));
+        for operator in [true, false] {
+            assert!(YardEntry::Telemetry.keeps_line(operator));
+            assert!(!YardEntry::Connection.keeps_line(operator));
+        }
     }
 }

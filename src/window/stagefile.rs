@@ -465,9 +465,9 @@ pub(crate) struct FlowCopied {
 pub(crate) fn typeback_stage_line(stage: &str, copies: bool) -> String {
     match copies {
         true => format!(
-            "type the stage's name, {stage}, to copy the repository flows and save this weighty change"
+            "Type the stage's name, {stage}, to copy the repository flows and save this weighty change"
         ),
-        false => format!("type the stage's name, {stage}, to save this weighty change"),
+        false => format!("Type the stage's name, {stage}, to save this weighty change"),
     }
 }
 
@@ -494,7 +494,7 @@ fn owner_noun(owner: &PromptOwner) -> &'static str {
 /// what to type and why, in the terminal's words.
 pub(crate) fn typeback_prompt_line(owner: &PromptOwner) -> String {
     format!(
-        "type the {}'s name, {}, to save this weighty change",
+        "Type the {}'s name, {}, to save this weighty change",
         owner_noun(owner),
         owner.name()
     )
@@ -512,7 +512,7 @@ pub(crate) fn typeback_prompt_mismatch(owner: &PromptOwner) -> String {
 
 /// What the copy says over its field where this window has no gate.
 pub(crate) fn typeback_depot_line(depot: &str) -> String {
-    format!("type the depot's name, {depot}, to copy its flows into the yard")
+    format!("Type the depot's name, {depot}, to copy its flows into the yard")
 }
 
 /// What the copy says where the field holds anything but the depot's name.
@@ -2909,11 +2909,11 @@ mod tests {
         );
         assert_eq!(
             typeback_prompt_line(&group),
-            "type the group's name, builders, to save this weighty change"
+            "Type the group's name, builders, to save this weighty change"
         );
         assert_eq!(
             typeback_prompt_line(&crew),
-            "type the crew member's name, yardmaster, to save this weighty change"
+            "Type the crew member's name, yardmaster, to save this weighty change"
         );
         assert_eq!(
             typeback_prompt_mismatch(&crew),

@@ -205,7 +205,7 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, _, cx| this.check_plugins(cx))),
             )
             .child(
-                button_bezel("pick-plugin", "Install from File…")
+                button_bezel("pick-plugin", "Install From File…")
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_plugin(cx))),
             );

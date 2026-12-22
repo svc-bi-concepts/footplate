@@ -50,7 +50,9 @@ use super::ui::{
     set_textarea_value_at_end, status_mark, textarea as kit_textarea, tip_of, tip_words,
     tipped_row,
 };
-use super::words::{arrives, ask_words, bead_back_name, bead_sub, remark_color, worker_words};
+use super::words::{
+    arrives, ask_words, bead_back_name, bead_sub, begun, remark_color, worker_words,
+};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
 use super::{JumpNewest, JumpOldest};
@@ -343,7 +345,7 @@ const VIEW_UNSET: &str = "This yard's web view is not set.";
 /// machine, wants the edge's token. The browser's own address of the yard
 /// is what the settings take instead.
 const VIEW_REFUSED: &str =
-    "the web view is behind a login: save the yard's browser address in Yard, Connection";
+    "The web view is behind a login: save the yard's browser address in Yard, Connection";
 
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1177,7 +1179,7 @@ impl Footplate {
     /// The session's state beside the composer's button: quiet words, while
     /// a session stands.
     fn voice_words(&self, palette: Palette) -> Option<impl IntoElement> {
-        let words = self.voice_label()?;
+        let words = super::words::begun(&self.voice_label()?);
         Some(
             div()
                 .debug_selector(|| "voice words".to_string())
@@ -1217,7 +1219,7 @@ impl Footplate {
                 .debug_selector(|| name.to_string())
                 .text_size(rems(TYPE_BODY))
                 .text_color(palette.warn)
-                .child(words.clone())
+                .child(super::words::begun(words))
         })
     }
 
@@ -1918,7 +1920,7 @@ impl Footplate {
                 })
                 .await;
             this.update(cx, |this, cx| match saved {
-                Ok(path) => this.said(&hash, Ok(format!("saved to {}", path.display())), cx),
+                Ok(path) => this.said(&hash, Ok(format!("Saved to {}", path.display())), cx),
                 Err(err) => this.said(
                     &hash,
                     Err(format!("not saved to {}: {err}", dir.display())),
@@ -1971,7 +1973,7 @@ impl Footplate {
                         })
                         .await;
                     this.update(cx, |this, cx| match saved {
-                        Ok(path) => this.done(format!("saved to {}", path.display()), cx),
+                        Ok(path) => this.done(format!("Saved to {}", path.display()), cx),
                         Err(err) => this.notice(format!("not saved: {err}"), cx),
                     })
                     .ok();
@@ -2188,7 +2190,7 @@ impl Footplate {
                     };
                     let run = self.means.open.clone();
                     row.child(
-                        kit_link(format!("page run {hash}"), "run")
+                        kit_link(format!("page run {hash}"), "Run")
                             .text_size(rems(TYPE_BODY))
                             .on_click(move |_, _, cx| (run)(&url, cx)),
                     )
@@ -2200,7 +2202,7 @@ impl Footplate {
                             .text_color(palette.faint)
                             .debug_selector(move || format!("page run down {hash}"))
                             .child(
-                                "run is not reached: update the yard's yardr, or set the run base",
+                                "Run is not reached: update the yard's yardr, or set the run base",
                             ),
                     )
                     .into_any_element(),
@@ -2244,7 +2246,7 @@ impl Footplate {
                         };
                         let run = self.means.open.clone();
                         row.child(
-                            kit_link(format!("page run {hash}"), "run")
+                            kit_link(format!("page run {hash}"), "Run")
                                 .text_size(rems(TYPE_BODY))
                                 .on_click(move |_, _, cx| (run)(&url, cx)),
                         )
@@ -2255,7 +2257,7 @@ impl Footplate {
                             div()
                                 .text_color(palette.faint)
                                 .debug_selector(move || format!("page run down {hash}"))
-                                .child("run is not reached: update the yard's yardr, or set the run base"),
+                                .child("Run is not reached: update the yard's yardr, or set the run base"),
                         )
                         .into_any_element(),
                     _ => row.into_any_element(),
@@ -2284,7 +2286,7 @@ impl Footplate {
                                 let hash = hash.clone();
                                 move || format!("page start {hash}")
                             })
-                            .child("the web view is not reached: start it with yardr web start"),
+                            .child("The web view is not reached: start it with yardr web start"),
                     )
                 })
                 .into_any_element(),
@@ -2392,7 +2394,7 @@ impl Footplate {
                                 let hash = hash.clone();
                                 move || format!("file start {hash}")
                             })
-                            .child("the web view is not reached: start it with yardr web start"),
+                            .child("The web view is not reached: start it with yardr web start"),
                     )
                 })
                 .into_any_element(),
@@ -2449,7 +2451,7 @@ impl Footplate {
         sentence
             .text_color(palette.faint)
             .debug_selector(move || format!("note view start {ix}"))
-            .child("the web view is not reached: start it with yardr web start")
+            .child("The web view is not reached: start it with yardr web start")
     }
 
     /// An attachment of the draft: the image small, or its name when it is
@@ -3146,6 +3148,7 @@ impl Footplate {
             }
         };
         let model::About { who, goes, held } = model.about_parts();
+        let who = who.map(|who| super::words::begun(&who));
         let state = model.crew_state(with).map(str::to_string);
         let mine = with == model.me();
         let title = match mine {
@@ -3397,7 +3400,7 @@ impl Footplate {
                             .children(
                                 reasons
                                     .into_iter()
-                                    .map(|why| fault_words(why.to_string(), palette).px_2()),
+                                    .map(|why| fault_words(begun(&why), palette).px_2()),
                             )
                             // In a narrow column the session's state is over
                             // the line, which keeps its words whole.

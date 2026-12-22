@@ -12,8 +12,8 @@
 //! for them, and no word of them is cut.
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Length, Rgba, SharedString, Stateful, Window,
-    div, img, prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, Length, Rgba, SharedString, Stateful, Window, div, img,
+    prelude::*, px, rems,
 };
 use gpui_kit::component::{Disableable as _, IconName};
 
@@ -25,6 +25,7 @@ use super::expanded_text_key;
 use super::metrics::{FORM_WIDTH, PANE_SIDE, RADIUS_CARD, TABLE_MAX};
 use super::providers::counted;
 use super::ui::{self, input as kit_input, tip_of, tipped};
+use super::words::capital;
 use super::yard::YardEntry;
 use crate::api;
 use crate::model::{self, Model, Selected};
@@ -97,7 +98,7 @@ fn columns<const N: usize>(
 /// The first letter a capital, for the window's own words where they begin a
 /// line.
 fn sentence(words: &str) -> String {
-    let words = agents::capital(words.to_string());
+    let words = capital(words);
     match words.ends_with(['.', '…']) || words.is_empty() {
         true => words,
         false => format!("{words}."),
@@ -135,13 +136,10 @@ fn given(at: Option<&api::GrantGiven>) -> (String, Option<String>) {
 /// what it lets them do where that is more than a member's.
 fn role(role: &str) -> (String, Option<String>) {
     let words = teammate_role(role);
-    let words = words.strip_prefix("role: ").unwrap_or(&words);
+    let words = words.strip_prefix("Role: ").unwrap_or(&words);
     match words.split_once(" \u{2014} ") {
-        Some((name, may)) => (
-            agents::capital(name.to_string()),
-            Some(agents::capital(may.to_string())),
-        ),
-        None => (agents::capital(words.to_string()), None),
+        Some((name, may)) => (capital(name), Some(capital(may))),
+        None => (capital(words), None),
     }
 }
 
@@ -498,10 +496,7 @@ impl Footplate {
         let cells = vec![
             cell(
                 width(0),
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(model::plain(call))
-                    .into_any_element(),
+                div().child(model::plain(call)).into_any_element(),
                 vec![
                     said(format!("grants source {source}"), model::plain(source))
                         .into_any_element(),
@@ -643,14 +638,12 @@ impl Footplate {
         let (called, may) = role(&row.role);
         let address = match row.teammate {
             Some(teammate) => model::plain(&teammate.email),
-            None => agents::capital(model::NO_ADDRESS.to_string()),
+            None => capital(model::NO_ADDRESS),
         };
         let mut cells = vec![
             cell(
                 width(0),
-                said(named("name"), model::plain(&row.name))
-                    .font_weight(FontWeight::MEDIUM)
-                    .into_any_element(),
+                said(named("name"), model::plain(&row.name)).into_any_element(),
                 vec![said(named("email"), address).into_any_element()],
                 palette,
             ),
@@ -667,26 +660,19 @@ impl Footplate {
                 width(2),
                 said(named("state"), model::teammate_state(teammate)).into_any_element(),
                 model::teammate_devices(teammate)
-                    .map(|devices| {
-                        said(named("devices"), agents::capital(devices)).into_any_element()
-                    })
+                    .map(|devices| said(named("devices"), capital(&devices)).into_any_element())
                     .into_iter()
                     .collect(),
                 palette,
             ));
-            let invited = agents::capital(model::teammate_invited(teammate));
+            let invited = capital(&model::teammate_invited(teammate));
             // Its head says the word already.
-            let invited = agents::capital(
-                invited
-                    .strip_prefix("Invited ")
-                    .unwrap_or(&invited)
-                    .to_string(),
-            );
+            let invited = capital(invited.strip_prefix("Invited ").unwrap_or(&invited));
             cells.push(cell(
                 width(3),
                 said(named("invited"), invited).into_any_element(),
                 model::teammate_mailed(teammate)
-                    .map(|mailed| said(named("mailed"), agents::capital(mailed)).into_any_element())
+                    .map(|mailed| said(named("mailed"), capital(&mailed)).into_any_element())
                     .into_iter()
                     .collect(),
                 palette,
@@ -791,7 +777,7 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .text_color(palette.warn)
-                        .child(agents::capital(model.pairing_line().to_string())),
+                        .child(capital(model.pairing_line())),
                 )
         });
         let page = div().flex().flex_col().gap_4().child(page).children(line);
@@ -965,12 +951,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .text_size(rems(TYPE_LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Name of the Phone"),
-            )
+            .child(div().text_size(rems(TYPE_LABEL)).child("Name of the Phone"))
             .child(
                 div()
                     .flex()
