@@ -860,29 +860,35 @@ impl Footplate {
         }
     }
 
-    /// Whether the open editor has no place of its own left in `depot`'s line
-    /// as read: the flow of its stage file is gone, or no stage has the group
-    /// whose prompt it is. Build then draws it over whichever flow of the depot
-    /// it shows, held as one that moved, since nothing else would, and an
-    /// editor that is not drawn can be neither copied from nor left.
+    /// Whether the open editor has no place of its own left, as `depot`'s line
+    /// is read, whose flow Build shows: the flow of its stage file is gone, or
+    /// no stage has the group whose prompt it is, or the crew has no such
+    /// member, or the yard no such depot as its own. Build then draws it over
+    /// whichever flow it shows, held as one that moved, since nothing else
+    /// would, and an editor that is not drawn can be neither copied from nor
+    /// left.
     pub(crate) fn editor_unplaced(&self, depot: &str) -> bool {
-        let Some(at) = (self.stage_edit.as_ref())
-            .map(|edit| &edit.at)
-            .filter(|at| at.depot() == depot)
-        else {
+        let Some(at) = self.stage_edit.as_ref().map(|edit| &edit.at) else {
             return false;
         };
+        if at.depot() != depot {
+            return self.depot_gone(at.depot());
+        }
         let Some(line) = self.model.as_ref().and_then(|m| m.line_read_for(depot)) else {
             return false;
         };
         match (at, at.prompt_of()) {
             (EditAt::StageFile(at), _) => !(line.flows.iter())
                 .any(|flow| flow.name == at.flow && flow.flow_type == at.flow_type),
-            (_, Some((_, owner @ PromptOwner::Group(_)))) => {
-                model::line_prompt_of(line, owner).is_none()
-            }
+            (_, Some((_, owner))) => model::line_prompt_of(line, owner).is_none(),
             _ => false,
         }
+    }
+
+    /// Whether the yard serves other depots and not `depot`: one that is
+    /// taken out of it. No line of it is read any more.
+    pub(crate) fn depot_gone(&self, depot: &str) -> bool {
+        (self.model.as_ref()).is_some_and(|m| !m.depots().is_empty() && m.depot(depot).is_none())
     }
 
     /// A copy succeeded but its save did not: the copied file may have
@@ -979,14 +985,14 @@ impl Footplate {
 
     /// Whether the line as read says the file or prompt `edit` was opened
     /// over is another now, or gone. A line not read at the moment (a read
-    /// is on its way) says nothing.
+    /// is on its way) says nothing, but where its depot is gone.
     fn stage_edit_moved(&self, edit: &StageEdit) -> bool {
         let Some(line) = self
             .model
             .as_ref()
             .and_then(|m| m.line_now(edit.at.depot()))
         else {
-            return false;
+            return self.depot_gone(edit.at.depot());
         };
         match &edit.at {
             EditAt::StageFile(at) => {
@@ -2913,7 +2919,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let (depot, owner) = edit.at.prompt_of()?;
-        let reach = edit.reach.as_ref()?;
+        let reach = edit.reach.as_ref().filter(|_| !self.depot_gone(depot))?;
         let line = self.model.as_ref().and_then(|model| model.line_now(depot));
         let mut view = div().flex().flex_col().gap_1();
         if let Some(line) = line {

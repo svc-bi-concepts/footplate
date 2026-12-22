@@ -1051,7 +1051,7 @@ impl Footplate {
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
-        // One whose own flow is gone is drawn over any of its depot's.
+        // One with no place of its own left is drawn over any flow.
         let unplaced = self.editor_unplaced(depot);
         let editing = self
             .stage_edit
@@ -1076,25 +1076,24 @@ impl Footplate {
         // editor, a group's prompt's (of a group a stage of this flow names),
         // or the cards Review… laid out. One stands at a time, since each is
         // a layer that takes the presses.
-        let prompting = self
-            .stage_edit
-            .as_ref()
-            .and_then(|edit| match edit.at.prompt_of() {
-                Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
-                _ => None,
-            })
-            .filter(|group| {
-                unplaced
-                    || flow.stages.iter().any(|stage| {
-                        stage.route.as_ref().is_some_and(|route| {
-                            route.chain.iter().any(|served| served.name == *group)
-                        })
-                    })
+        let prompting = (self.stage_edit.as_ref())
+            .and_then(|edit| edit.at.prompt_of())
+            .filter(|(at, owner)| match owner {
+                _ if unplaced => true,
+                PromptOwner::Group(group) if *at == depot => flow.stages.iter().any(|stage| {
+                    (stage.route.as_ref())
+                        .is_some_and(|route| route.chain.iter().any(|on| on.name == *group))
+                }),
+                _ => false,
             });
         let sheet: Option<AnyElement> = if let Some(at) = editing {
             Some(self.build_sheet(at, flow, floor, pane, palette, cx))
-        } else if let Some(group) = prompting {
-            Some(self.build_prompt_sheet(depot, group, flow, floor, pane, palette, cx))
+        } else if let Some((at, owner)) = prompting {
+            let of = match unplaced {
+                true => format!("in {at}"),
+                false => model::line_flow_heading(flow),
+            };
+            Some(self.build_prompt_sheet(at, owner, of, floor, pane, palette, cx))
         } else if self.build_cards.as_deref() == Some(depot) {
             self.build_cards_sheet(model, depot, line, floor, pane, palette, cx)
         } else {
@@ -2729,26 +2728,26 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Over another flow of the depot, its own being gone, the sheet says
-        // which flow the file is of, and nothing of the one that is drawn.
+        // Over another flow, its own being gone, the sheet says which flow of
+        // which depot the file is of, and nothing of the one that is drawn.
         let gone = LineFlow {
             name: at.flow.clone(),
             flow_type: at.flow_type.clone(),
             source: "store".to_string(),
             ..LineFlow::default()
         };
-        let flow = match flow.name == at.flow && flow.flow_type == at.flow_type {
-            true => flow,
-            false => &gone,
+        let own =
+            flow.name == at.flow && flow.flow_type == at.flow_type && !self.depot_gone(&at.depot);
+        let (flow, of) = match own {
+            true => (flow, model::line_flow_heading(flow)),
+            false => (
+                &gone,
+                format!("{} in {}", model::line_flow_heading(&gone), at.depot),
+            ),
         };
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
-        let head = sheet_head(
-            "Stage File",
-            &at.stage,
-            model::line_flow_heading(flow),
-            palette,
-        );
+        let head = sheet_head("Stage File", &at.stage, of, palette);
         let path = stage
             .and_then(|stage| stage.stage_file.as_ref())
             .map(|file| model::build_path_words(&file.path, 4));
@@ -2850,7 +2849,8 @@ impl Footplate {
 
     /// The sheet a group's prompt is edited in, over the flow whose stage
     /// the group serves: 756 wide at the most and 584 high, as the stage
-    /// file's is. Its head names the prompt and its group, under it stand
+    /// file's is. A crew member's is edited here only once they are gone. Its
+    /// head names the prompt and whose it is, `of` where, under it stand
     /// the prompt's file and what it is, and the editor of
     /// `src/window/stagefile.rs` is drawn whole under that over a field that
     /// takes what the sheet leaves. Its Cancel, Review…, review and Save
@@ -2859,25 +2859,20 @@ impl Footplate {
     fn build_prompt_sheet(
         &self,
         depot: &str,
-        group: &str,
-        flow: &LineFlow,
+        owner: &PromptOwner,
+        of: String,
         floor: bool,
         pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
-        let of = match self.editor_unplaced(depot) {
-            true => String::new(),
-            false => model::line_flow_heading(flow),
-        };
-        let head = sheet_head("Prompt", group, of, palette);
+        let head = sheet_head("Prompt", owner.name(), of, palette);
         let path = self
             .model
             .as_ref()
             .and_then(|m| m.line_read_for(depot))
-            .and_then(|line| model::line_prompt_of(line, &owner))
+            .and_then(|line| model::line_prompt_of(line, owner))
             .map(|prompt| model::build_path_words(&prompt.path, 4));
         let from = sheet_from(
             path,
@@ -2885,7 +2880,7 @@ impl Footplate {
             mono,
             palette,
         );
-        let editor = self.prompt_sheet(depot, &owner, "build prompt", palette, cx);
+        let editor = self.prompt_sheet(depot, owner, "build prompt", palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
         self.build_layer("build sheet", parts, true, floor, pane, palette, cx)

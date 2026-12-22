@@ -1874,6 +1874,99 @@ fn an_editor_whose_flow_is_gone_can_still_be_left(cx: &mut TestAppContext) {
     assert_eq!(near.asked("PutStageFile").len(), 1);
 }
 
+/// So can one over the prompt of a crew member who is gone, and one over a
+/// file of a depot that is: no conversation and no line of its own is left to
+/// draw it in, and Build does. A member who is there has it in their drawer,
+/// whichever depot is the first by then.
+#[gpui::test]
+fn an_editor_whose_member_or_depot_is_gone_can_still_be_left(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let serve = |names: &[&str]| {
+        let mut board: Value = serde_json::from_str(&stage_file_flows()).unwrap();
+        let depot = board["result"]["depots"][0].clone();
+        let named = |name: &&str| {
+            let mut depot = depot.clone();
+            depot["name"] = (*name).into();
+            depot
+        };
+        board["result"]["depots"] = names.iter().map(named).collect();
+        yard.answer("Flows", &board.to_string());
+    };
+    let line = |depot: &str, crew: bool| {
+        let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+        let mut line: Value = serde_json::from_str(&line).unwrap();
+        line["result"]["depot"] = depot.into();
+        if !crew {
+            line["result"]["crew"] = json!([]);
+        }
+        yard.answer_for("Line", "depot", depot, &line.to_string());
+    };
+    for depot in ["api", "web", "yardr"] {
+        line(depot, true);
+    }
+    serve(&["web", "yardr"]);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    let read_board = |depots: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.change(cx, |_| vec![model::Effect::Flows]));
+        wait(cx, "the depots", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().depots().len() == depots
+            })
+        });
+    };
+    let held = |editor: &str, cx: &mut VisualTestContext| {
+        wait(cx, "the editor, held", |cx| {
+            drawn(cx, &format!("{editor} moved"))
+        });
+        click_on(cx, &format!("{editor} save"));
+        assert_eq!(stage_step(&view, cx), Some(stagefile::StageStep::Edit));
+        click_on(cx, &format!("{editor} cancel"));
+        wait(cx, "no editor", |cx| stage_typed(&view, cx).is_none());
+    };
+
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Conversation("yardmaster".into()), window, cx)
+    });
+    wait(cx, "the conversation", |cx| {
+        drawn(cx, "talk context yardmaster")
+    });
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the role", |cx| drawn(cx, "context role file"));
+    click_on(cx, "context edit");
+    stage_type(&view, cx, "Mind the yard, well.\n");
+    click_on(cx, "context close");
+    serve(&["api", "web", "yardr"]);
+    read_board(3, cx);
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the same editor", |cx| drawn(cx, "context role editor"));
+
+    line("web", false);
+    to_build(&view, cx);
+    let build = |depot: &str, cx: &mut VisualTestContext| {
+        let flow = Selected::Flow(depot.into(), "default".into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+    };
+    build("web", cx);
+    held("build prompt editor", cx);
+
+    click_on(cx, "build stage new");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    click_on(cx, "build read stagefile edit");
+    stage_type(&view, cx, "Build it well.\n");
+    serve(&["yardr"]);
+    read_board(1, cx);
+    build("yardr", cx);
+    held("build stagefile new editor", cx);
+    click_on(cx, "build stage new");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    click_on(cx, "build read stagefile edit");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.stage_edit.as_ref().unwrap().at.depot(), "yardr");
+    });
+}
+
 /// What is with its yard when that is left is with it still when the person is
 /// back before it answered: neither a save nor a comment goes a second time.
 #[gpui::test]

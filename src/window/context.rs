@@ -587,8 +587,11 @@ impl Footplate {
     /// Stands the context drawer open on the crew member's
     /// conversation, and reads the first depot's line where the one
     /// held is another depot's or none: the crew's prompts read the
-    /// same whatever depot names the call. One right-side panel shows:
-    /// the bead drawer shuts with it, as does a stage's drawer. A
+    /// same whatever depot names the call. Where an editor stands over the
+    /// member's prompt it is read for the depot that was named then, though
+    /// another is the first now: the editor is of that one's line. One
+    /// right-side panel shows: the bead drawer shuts with it, as does a
+    /// stage's drawer. A
     /// press on the button it stands on shuts it again; another press
     /// reads again, as a failed read's hint says.
     pub(crate) fn open_crew_context(&mut self, member: String, cx: &mut Context<Self>) {
@@ -596,10 +599,16 @@ impl Footplate {
             self.shut_context(cx);
             return;
         }
-        let depot = self
-            .model
-            .as_ref()
-            .and_then(|model| model.depots().first().map(|depot| depot.name.clone()))
+        let edited = (self.stage_edit.as_ref())
+            .and_then(|edit| edit.at.prompt_of())
+            .filter(|(_, owner)| **owner == PromptOwner::Crew(member.clone()))
+            .map(|(depot, _)| depot);
+        let depot = (self.model.as_ref())
+            .and_then(|model| {
+                (edited.and_then(|depot| model.depot(depot)))
+                    .or(model.depots().first())
+                    .map(|depot| depot.name.clone())
+            })
             .unwrap_or_default();
         self.drawer = None;
         self.change(cx, |m| m.open_crew_context(&depot, &member));
