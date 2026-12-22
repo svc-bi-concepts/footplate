@@ -347,6 +347,9 @@ pub(crate) struct Standing<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Status {
     pub words: String,
+    /// What it means for this window, where that takes a sentence: whole, on
+    /// lines of its own under the row.
+    pub under: Option<&'static str>,
     /// The words' selector.
     pub selector: &'static str,
     pub mark: (super::ui::MarkShape, gpui::Rgba),

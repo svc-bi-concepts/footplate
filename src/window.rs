@@ -29601,13 +29601,23 @@ yardr.dev
         assert!(agents_open(&view, cx));
         let told = |v: &Footplate| {
             v.status_shown(Palette::of(Look::Light, gpui::WindowAppearance::Light))
-                .map(|status| status.words)
+                .and_then(|status| status.under)
         };
         wait(cx, "the operator read", |cx| {
-            view.read_with(cx, |v, _| told(v))
-                .is_some_and(|words| words.ends_with("you are not its operator"))
+            view.read_with(cx, |v, _| told(v)) == Some("You are not its operator")
         });
         assert!(drawn(cx, "status row"));
+        // Whole, under the row's words, in the column at its width.
+        let (words, line) = measured_text("switch under");
+        assert_eq!(words, "You are not its operator");
+        let list = bounds_of(cx, "list band");
+        let (state, row) = (bounds_of(cx, "switch state"), bounds_of(cx, "status row"));
+        assert!(
+            (line.left() - state.left()).abs() < px(1.),
+            "{line:?} {state:?}"
+        );
+        assert!(line.top() >= state.bottom() && line.bottom() <= row.bottom());
+        assert!(measured_reach("switch under") <= list.right());
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
             [YardEntry::AgentsYou, YardEntry::Connection]

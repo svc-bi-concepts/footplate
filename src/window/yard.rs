@@ -630,7 +630,8 @@ impl Footplate {
             .then(|| self.settings.yard(&self.yard).map(Footplate::yard_reach))
             .flatten();
         let name = self.which_yard_short();
-        let state = status_line(&self.switch_now(), &self.standing(), palette).words;
+        let status = status_line(&self.switch_now(), &self.standing(), palette);
+        let state = yard_head(status.words, None, status.under.map(str::to_string));
         let words = yard_head(name.clone(), reach, Some(state));
         let tip = match switches {
             true => tip_of("Switch Yard\u{2026}", Some(spell("secondary-y", MAC))).help(words),
@@ -1611,9 +1612,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            head(&member, "Running \u{b7} you are not its operator"),
+            head(&member, "Running \u{b7} You are not its operator"),
             "plantime — member of ana's yard \u{b7} my.yardr.dev · signed in as \
-             chris@example.com \u{b7} Running \u{b7} you are not its operator"
+             chris@example.com \u{b7} Running \u{b7} You are not its operator"
         );
         // A yard the environment names is told whole in its name, with no
         // reach of its own.

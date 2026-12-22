@@ -1842,7 +1842,8 @@ impl Footplate {
         }
     }
     /// The status row: one line under the yard's head, with the state's
-    /// mark, its words and the one act that answers it.
+    /// mark, its words and the one act that answers it, and under it what
+    /// that means for this window, where it takes a sentence.
     pub(crate) fn status_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let status = self.status_shown(palette)?;
         let (shape, color) = status.mark;
@@ -1859,9 +1860,24 @@ impl Footplate {
             Some(whole) => tipped_row(words, selector, tip_words(whole)),
             None => words,
         };
+        // Under the words, not under their mark.
+        let under = status.under.map(|under| {
+            div()
+                .debug_selector(|| "switch under".to_string())
+                .w_full()
+                .max_w(rems(LIST / 16.))
+                .pl(px(ROW_LAMP + 8.))
+                .pb_1p5()
+                .text_color(palette.faint)
+                .child(text_measured("switch under", under))
+        });
         // No wider than a list column, so that the button stands by its words
         // where the row runs across a whole pane.
         let said = div()
+            .flex_none()
+            .h(rems(STATUS_ROW / 16.))
+            // The line under the row takes no height of its own.
+            .mb(px(-1.))
             .w_full()
             .max_w(rems(LIST / 16.))
             .flex()
@@ -1890,15 +1906,15 @@ impl Footplate {
                 .debug_selector(|| "status row".to_string())
                 .flex_none()
                 .w_full()
-                .h(rems(STATUS_ROW / 16.))
                 .pl(px(HEAD_INSET))
                 .pr(px(HEAD_TRAIL))
                 .border_b_1()
                 .border_color(palette.line)
                 .flex()
-                .items_center()
+                .flex_col()
                 .text_size(rems(TYPE_META))
-                .child(said),
+                .child(said)
+                .children(under),
         )
     }
     /// Does what the status row's button says: the one place a fix is done,
@@ -2924,22 +2940,27 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
     let fails = (MarkShape::Triangle, palette.warn);
     let said = |words: &str, mark, fix| Status {
         words: words.to_string(),
+        under: None,
         selector: "switch state",
         mark,
         tip: None,
         fix,
     };
-    let running_words = match standing.operator {
-        true => "Running",
-        false => "Running \u{b7} you are not its operator",
-    };
+    // Said of a yard that runs.
+    let guest = (!standing.operator).then_some("You are not its operator");
     match state {
-        SwitchState::Running => said(
-            running_words,
-            runs,
-            fix("Stop\u{2026}", "switch stop", FixAct::Stop),
-        ),
-        SwitchState::Far if standing.answers => said(running_words, runs, None),
+        SwitchState::Running => Status {
+            under: guest,
+            ..said(
+                "Running",
+                runs,
+                fix("Stop\u{2026}", "switch stop", FixAct::Stop),
+            )
+        },
+        SwitchState::Far if standing.answers => Status {
+            under: guest,
+            ..said("Running", runs, None)
+        },
         SwitchState::Far => said(
             "Not reached",
             rests,
@@ -2961,6 +2982,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
             ..said(words, fails, start())
         },
         SwitchState::NoYardr { running } => Status {
+            under: guest.filter(|_| *running),
             tip: match standing.note.filter(|_| failed) {
                 Some(note) => Some(note.to_string()),
                 None => (*running && !standing.operator)
@@ -2970,7 +2992,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
                 match running {
                     // Whose window it is comes first: the button says what
                     // is missing.
-                    true if !standing.operator => running_words,
+                    true if !standing.operator => "Running",
                     true => "Running \u{b7} yardr is not installed",
                     false => "yardr is not installed",
                 },
@@ -3280,11 +3302,22 @@ mod tests {
             operator: false,
             ..standing()
         };
-        for state in [SwitchState::Running, SwitchState::NoYardr { running: true }] {
-            assert_eq!(
-                status_line(&state, &guest, palette()).words,
-                "Running \u{b7} you are not its operator"
-            );
+        let under = |state: &SwitchState, of: &Standing| status_line(state, of, palette()).under;
+        for state in [
+            SwitchState::Running,
+            SwitchState::Far,
+            SwitchState::NoYardr { running: true },
+        ] {
+            let status = status_line(&state, &guest, palette());
+            assert_eq!(status.words, "Running");
+            assert_eq!(status.under, Some("You are not its operator"), "{state:?}");
+            assert_eq!(under(&state, &standing()), None, "{state:?}");
+        }
+        for state in [
+            SwitchState::Stopped,
+            SwitchState::NoYardr { running: false },
+        ] {
+            assert_eq!(under(&state, &guest), None, "{state:?}");
         }
     }
 
