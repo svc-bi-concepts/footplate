@@ -732,9 +732,49 @@ pub(crate) const MAIL_NEAR_TOP: usize = 12;
 /// gutter in pixels cut the time at the larger text sizes.
 pub(crate) const LETTER_GUTTER: f32 = 3.5;
 
-/// The row of a letter's actions under it, in pixels: its room kept whether
-/// it shows or not, so that nothing moves as the pointer comes and goes.
+/// The row of a letter's actions under it, in pixels, where the column has no
+/// room for them beside its words ([`letter_trail_fits`]): its room is kept
+/// whether they show or not, so that nothing moves as the pointer comes and
+/// goes.
 pub(crate) const LETTER_ACTIONS: f32 = 26.;
+
+/// The trailing gutter of another's letter, in rems: Copy, the two thumbs and
+/// the time stand in it under the pointer, over no word of the letter.
+pub(crate) const LETTER_TRAIL: f32 = 8.;
+
+/// The least the words keep beside that gutter, in rems.
+const LETTER_WORDS: f32 = 30.;
+
+/// Whether a column `column` pixels wide, at a rem of `rem` pixels, holds a
+/// letter's acts beside its words. Where it does not they stand in a row
+/// under them.
+pub(crate) fn letter_trail_fits(column: f32, rem: f32) -> bool {
+    column >= (LETTER_WORDS + LETTER_TRAIL) * rem
+}
+
+/// The width of the column a conversation is read in, in pixels: the
+/// reading width, or what a pane `pane` pixels wide has between its sides.
+pub(crate) fn letters_column(pane: f32, rem: f32) -> f32 {
+    (pane - 2. * PANE_SIDE)
+        .min(READING_WIDTH / 16. * rem)
+        .max(0.)
+}
+
+/// How wide a picture stands in a letter at the most, in pixels at the usual
+/// text size.
+pub(crate) const IMAGE_WIDTH: f32 = 480.;
+
+/// The size a picture of `pixels` is drawn at in a frame of `frame` points,
+/// on a screen of `scale` pixels to the point: its own, since a picture is
+/// never enlarged, or what the frame holds of it with its shape kept.
+pub(crate) fn picture_size(pixels: (f32, f32), scale: f32, frame: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (pixels.0 / scale, pixels.1 / scale);
+    if w <= 0. || h <= 0. {
+        return (0., 0.);
+    }
+    let fit = (frame.0 / w).min(frame.1 / h).clamp(0., 1.);
+    (w * fit, h * fit)
+}
 
 /// A thread picture's frame, in pixels: the board's 156 by 96, with the
 /// control's radius and the strong border, the image scaled inside it.
@@ -760,6 +800,32 @@ mod tests {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16., true), 290.);
         assert_eq!(pane_width(px(960.), 16., true), 608.);
+    }
+
+    /// A letter's acts take the gutter while its words keep thirty rems: to
+    /// the pixel, at every text size, and in the reading column always.
+    #[test]
+    fn a_letter_s_gutter_is_given_only_beside_its_words() {
+        for rem in [16., 18., 20.] {
+            assert!(letter_trail_fits(38. * rem, rem));
+            assert!(!letter_trail_fits(38. * rem - 1., rem));
+            assert!(letter_trail_fits(letters_column(2000., rem), rem));
+        }
+        assert_eq!(letters_column(2000., 16.), READING_WIDTH);
+        assert_eq!(letters_column(500., 16.), 500. - 2. * PANE_SIDE);
+        assert_eq!(letters_column(10., 16.), 0.);
+    }
+
+    /// A picture is as large as its pixels are on the screen, and no larger;
+    /// one the frame does not hold is cut down to it in its own shape.
+    #[test]
+    fn a_picture_is_never_enlarged() {
+        let frame = (480., 320.);
+        assert_eq!(picture_size((100., 60.), 1., frame), (100., 60.));
+        assert_eq!(picture_size((100., 60.), 2., frame), (50., 30.));
+        assert_eq!(picture_size((960., 320.), 1., frame), (480., 160.));
+        assert_eq!(picture_size((640., 1280.), 2., frame), (160., 320.));
+        assert_eq!(picture_size((0., 60.), 1., frame), (0., 0.));
     }
 
     /// A Board column's head holds its name over three lines of group words

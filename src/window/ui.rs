@@ -551,7 +551,6 @@ fn tip_said(tip: &Tip) -> String {
 
 impl Tip {
     /// One sentence under the title, wrapped.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn help(mut self, sentence: impl Into<SharedString>) -> Self {
         self.help = Some(sentence.into());
         self
@@ -698,7 +697,6 @@ pub(crate) fn button_danger(
 
 /// A glyph alone in a square of a control's height, with `tip` under the
 /// pointer, which is its name for a screen reader too.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn button_symbol(
     id: impl Into<SharedString>,
     icon: impl Into<Icon>,
@@ -719,7 +717,6 @@ pub(crate) fn button_symbol(
 /// One of the five at the height of a control inside a row
 /// ([`CONTROL_ROW_H`]), a symbol's square with it. The kit's own `.small()`
 /// does nothing to them, since the height they set stands over its.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn in_row(mut button: Button) -> Button {
     let low = rems(CONTROL_ROW_H / 16.);
     // A symbol alone is given a width.
@@ -761,7 +758,6 @@ pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
 /// title, which ends in an ellipsis. What trails never shrinks, wraps or
 /// leaves the pane.
 #[derive(IntoElement)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct PaneHead {
     code: SharedString,
     title: SharedString,
@@ -776,7 +772,6 @@ pub(crate) struct PaneHead {
 /// A pane's head titled `title`. `code` names it for a test, and stays where
 /// the title's words change: `{code} head`, `{code} title`, `{code} back`.
 /// An empty title is none, for a head whose `lead` stands in its place.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Palette) -> PaneHead {
     PaneHead {
         code: code.to_string().into(),
@@ -790,7 +785,6 @@ pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Pal
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl PaneHead {
     /// Words beside the title that are the first to go.
     pub(crate) fn quiet(mut self, words: impl Into<SharedString>) -> Self {
@@ -827,6 +821,7 @@ impl PaneHead {
     }
 
     /// A second row, for what one row was never meant to hold.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn second(mut self, el: impl IntoElement) -> Self {
         self.second = Some(el.into_any_element());
         self
@@ -845,9 +840,10 @@ const PANE_HEAD_SECOND: f32 = 36.;
 impl RenderOnce for PaneHead {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let palette = self.palette;
-        let (head, title) = (
+        let (head, title, quiet) = (
             format!("{} head", self.code),
             format!("{} title", self.code),
+            format!("{} quiet", self.code),
         );
         let titled = !self.title.is_empty();
         let row = div()
@@ -892,6 +888,7 @@ impl RenderOnce for PaneHead {
                     })
                     .children(self.quiet.map(|words| {
                         div()
+                            .debug_selector(move || quiet)
                             .min_w_0()
                             .flex_shrink(QUIET_SHRINK)
                             .truncate()
@@ -1075,7 +1072,6 @@ pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Pa
 /// What a pane says that has nothing to show: one glyph (32 pixels, in
 /// `faint`, the caller's), a title, a sentence and at most one button, in the
 /// middle of its parent. `id` is its selector.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn empty_state(
     id: &str,
     glyph: AnyElement,
@@ -1204,7 +1200,6 @@ impl RenderOnce for Coded {
 /// Code, a command or a path, on its own ground: it wraps and is never cut.
 /// With `copy`, a button at its top trailing corner puts the whole text on
 /// the clipboard (`{id} copy`). `id` is its selector.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn code_block(
     id: &str,
     text: impl Into<SharedString>,

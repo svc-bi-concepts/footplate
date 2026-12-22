@@ -52,10 +52,11 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, LIST, LIST_INSET, MAIL_NEAR_TOP, RADIUS_CONTROL, RAIL, RAIL_DOT,
-    RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP,
-    ROW_ONE, ROW_TWO, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap, list_shown,
-    pane_width, rail_label,
+    BUILD_COLUMN, CONTEXT_WIDTH, DRAWER_WIDTH, LIST, LIST_INSET, MAIL_NEAR_TOP, RADIUS_CONTROL,
+    RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP,
+    RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_TWO, VOICE_LABEL, build_column_fits, build_pane,
+    context_beside, drawer_fits, grown, letters_column, list_cap, list_shown, pane_width,
+    rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -340,6 +341,16 @@ pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<
         })
 }
 
+/// What a row of the crew list says under the pointer: its line, which the
+/// row itself says only where its mark does not, as a sentence begins.
+fn row_tip(line: &str) -> String {
+    let mut letters = line.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
 /// What the list of a conversation is told when its rows went from `old` to
 /// `new`, as the items it holds (the line above the oldest mail is the first):
 /// the items that stand in place of others, and how many stand there now. The
@@ -365,10 +376,10 @@ fn mail_splice(old: &MailRows, new: &MailRows) -> (Range<usize>, usize) {
 
 /// The yard row's name in the list: what the yard did, one entry an event,
 /// and the mail of anyone with no row of their own.
-pub(crate) const YARD_LOG: &str = "Yard log";
+pub(crate) const YARD_LOG: &str = "Yard Notices";
 
 /// The window's own row's name in the list: mail to oneself.
-pub(crate) const YOUR_NOTES: &str = "Your notes";
+pub(crate) const YOUR_NOTES: &str = "Your Notes";
 
 impl Footplate {
     /// As [`Footplate::opened`], with each yard's stream watched as
@@ -1855,11 +1866,8 @@ impl Footplate {
                     if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("image-menu") {
                         let (hash, _) = crate::shot::IMAGE_OPEN;
                         let (x, y) = crate::shot::IMAGE_MENU_AT;
-                        self.picture_menu = Some(super::rail::PictureMenu {
-                            hash: hash.to_string(),
-                            name: String::new(),
-                            at: gpui::point(px(x), px(y)),
-                        });
+                        let at = gpui::point(px(x), px(y));
+                        self.open_picture_menu(hash.to_string(), String::new(), at, cx);
                     }
                     // The delivered-message and hook-message shots press
                     // `Read message` and `Read whole`, as the operator
@@ -5169,6 +5177,13 @@ impl Footplate {
             self.drafts.unsend(to, unsent.text);
         }
         self.drafts.turn_to(&open);
+        // Where the attachment that kept it stands marked in the composer,
+        // with the reason beside it, a notice over the mail would say it a
+        // second time.
+        if here && shown && unsent.at.is_some() {
+            cx.notify();
+            return;
+        }
         let whom = match here {
             true => at.to_string(),
             false => format!("{at} in {yard}"),
@@ -8430,47 +8445,52 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Each group by the name a test and the folds know it by, and the
+        // title it wears.
         let groups = [
-            ("This yard's crew", model.crew_rows()),
-            ("Linked yards", model.linked_rows()),
-            ("People", model.people_rows()),
+            ("This yard's crew", "Crew", model.crew_rows()),
+            ("Linked yards", "Linked Yards", model.linked_rows()),
+            ("People", "People", model.people_rows()),
         ];
         let mut body = self.list_body();
-        if groups.iter().all(|(_, rows)| rows.is_empty()) {
-            body =
-                body.child(
-                    div().p_3().text_sm().text_color(palette.faint).child(
-                        "This yard has no crew yet, and no linked yard exposes anyone to it.",
-                    ),
-                )
-        } else {
-            for (title, rows) in groups {
-                if rows.is_empty() {
+        if groups.iter().all(|(_, _, rows)| rows.is_empty()) {
+            body = body.child(
+                div()
+                    .debug_selector(|| "chat nobody".to_string())
+                    .mx(px(LIST_INSET))
+                    .px_3()
+                    .py_3()
+                    .text_size(rems(crate::theme::TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("Nobody to write to yet."),
+            );
+        }
+        for (code, title, rows) in groups {
+            if rows.is_empty() {
+                continue;
+            }
+            // A press on the head folds the group to it, and opens it
+            // again; folded, the open row still stands under it.
+            let folded = self.groups_folded.contains(code);
+            body = body.child(
+                group_head(code, title, Some(rows.len()), Some(!folded), palette)
+                    .id(SharedString::from(format!("group fold {code}")))
+                    .debug_selector(move || format!("group fold {code}"))
+                    .hover(|style| style.text_color(palette.text))
+                    .active(|style| style.text_color(palette.text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.groups_folded.remove(code) {
+                            this.groups_folded.insert(code);
+                        }
+                        cx.notify();
+                    })),
+            );
+            for row in rows {
+                if folded && !row.selected {
                     continue;
                 }
-                // A press on the head folds the group to it, and opens it
-                // again; folded, the open row still stands under it.
-                let folded = self.groups_folded.contains(title);
-                body = body.child(
-                    group_head(title, title, Some(rows.len()), Some(!folded), palette)
-                        .id(SharedString::from(format!("group fold {title}")))
-                        .debug_selector(move || format!("group fold {title}"))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.groups_folded.remove(title) {
-                                this.groups_folded.insert(title);
-                            }
-                            cx.notify();
-                        })),
-                );
-                for row in rows {
-                    if folded && !row.selected {
-                        continue;
-                    }
-                    let sel = Selected::Conversation(row.name.clone());
-                    body = body.child(self.row(row, sel, palette, cx));
-                }
+                let sel = Selected::Conversation(row.name.clone());
+                body = body.child(self.row(row, sel, palette, cx));
             }
         }
         // The person's own notes and the yard's log at the column's foot,
@@ -8588,17 +8608,14 @@ impl Footplate {
         strip
     }
 
-    /// One conversation's row, or the yard's: the name with its state
-    /// as a lamp before it where it has one (every row keeps the lamp's
-    /// room), the words under it, the unread at the right. A linked name's peer suffix stands in its
-    /// own colour, past a name that still ends in an ellipsis before it.
-    /// The yard's notices are FYI, not waiting, so their count is a grey
-    /// badge; every other count is quiet words, never a numeral badge.
-    /// The open row keeps its fill, and a row under the pointer a
-    /// hairline instead: hover drawn apart from selection, so exactly
-    /// one row ever reads open. No row carries Screen: the open
-    /// conversation's header holds the crew member's screen at its
-    /// right edge instead.
+    /// One conversation's row, or the yard's: a mark for its state where it
+    /// has one (every row keeps the mark's room, so the names stand in one
+    /// line), the name, and at the right a dot and a number while mail in it
+    /// is unread. A second line stands only where it says more than the mark
+    /// and the group do ([`model::Row::says`]); the rest is in the tooltip. A
+    /// linked name's peer suffix stands in its own colour, past a name that
+    /// still ends in an ellipsis before it. No row carries Screen: the open
+    /// conversation's head has it.
     pub(crate) fn row(
         &self,
         row: Row,
@@ -8637,83 +8654,103 @@ impl Footplate {
             .flex()
             .items_center()
             .children(dot);
-        row_shell(id, row.selected, palette)
-            .min_h(px(ROW_TWO))
-            .items_start()
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(lamp)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    // Resolve the available row width before measuring the
-                    // name, so truncate() can draw its ellipsis.
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .text_size(rems(TYPE_LABEL))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .debug_selector(|| format!("row name {}", name))
-                                    .when(row.unread > 0, |el| el.font_weight(FontWeight::SEMIBOLD))
-                                    .child(div().min_w_0().truncate().child(who))
-                                    .children(peer.map(|peer| {
-                                        div()
-                                            .debug_selector(|| format!("row peer {}", name))
-                                            .flex_none()
-                                            .text_color(palette.peer)
-                                            .child(peer)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .truncate()
-                            .child(row.line),
-                    ),
-            )
-            .when(row.unread > 0, |el| match is_yard {
-                true => el.child(
+        // What the mark and the group cannot say, under the name; the rest is
+        // in the tooltip.
+        let says = row.says().map(str::to_string);
+        let shell = row_shell(id.clone(), row.selected, palette)
+            .when(says.is_some(), |el| el.min_h(px(ROW_TWO)).items_start())
+            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)));
+        super::ui::tipped_row(shell, &id, {
+            let tip = super::ui::tip_words(row_tip(&row.line));
+            match row.unread {
+                0 => tip,
+                unread => tip.help(unread_words(unread)),
+            }
+        })
+        .child(lamp)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                // Resolve the available row width before measuring the
+                // name, so truncate() can draw its ellipsis.
+                .flex_1()
+                .min_w_0()
+                .child(
                     div()
-                        .flex_none()
-                        .debug_selector(|| format!("row unread {}", name))
-                        .h(px(16.))
-                        .min_w(px(16.))
-                        .px(px(7.))
-                        .rounded_full()
-                        .bg(Rgba {
-                            a: 0.25,
-                            ..palette.faint
-                        })
-                        .text_color(palette.text)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .child(row.unread.to_string()),
-                ),
-                // Unread mail waits on the person reading, so it
-                // reads in text rust; the yard's notices are FYI, and
-                // keep their muted badge above.
-                false => el.child(
+                        .min_w_0()
+                        .text_size(rems(TYPE_LABEL))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(|| format!("row name {}", name))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(div().min_w_0().truncate().child(who))
+                                .children(peer.map(|peer| {
+                                    div()
+                                        .debug_selector(|| format!("row peer {}", name))
+                                        .flex_none()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(palette.peer)
+                                        .child(peer)
+                                })),
+                        ),
+                )
+                .children(says.map(|says| {
                     div()
-                        .flex_none()
-                        .debug_selector(|| format!("row unread {}", name))
+                        .debug_selector(|| format!("row says {}", name))
                         .text_size(rems(TYPE_META))
-                        .text_color(palette.text_accent)
-                        .child(unread_words(row.unread)),
-                ),
-            })
+                        .text_color(palette.faint)
+                        .truncate()
+                        .child(says)
+                })),
+        )
+        // Unread mail waits on the person reading: a dot in the accent
+        // and how many. The yard's notices wait for nobody, so theirs is
+        // the number alone, quiet.
+        .when(row.unread > 0, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .debug_selector(|| format!("row unread {}", name))
+                    .h(select::line_of(TYPE_LABEL))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(rems(TYPE_META))
+                    .text_color(match is_yard {
+                        true => palette.faint,
+                        false => palette.text,
+                    })
+                    .when(!is_yard, |el| {
+                        el.child(super::ui::status_mark(
+                            super::ui::MarkShape::Dot,
+                            palette.accent,
+                            palette,
+                        ))
+                    })
+                    .child(row.unread.to_string()),
+            )
+        })
+    }
+
+    /// The width of the column a conversation in the pane is read in: what
+    /// the list and the drawer that stands beside it leave of the window.
+    fn talk_room(&self, window: &Window) -> f32 {
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        let beside = |width: f32| width.max(width / 16. * rem);
+        let drawer = if self.context.is_some() && context_beside(wide, rem) {
+            beside(CONTEXT_WIDTH)
+        } else if self.drawer.is_some() && drawer_fits(wide, rem) {
+            beside(DRAWER_WIDTH)
+        } else {
+            0.
+        };
+        letters_column(self.pane(window) - drawer, rem)
     }
 
     pub(crate) fn talk(
@@ -8725,6 +8762,11 @@ impl Footplate {
     ) -> impl IntoElement {
         if matches!(self.rail_view(), View::Plugin(_)) {
             return self.view_pane(model, palette, cx).into_any_element();
+        }
+        // Beside Build's line the conversation is the column's, which says so
+        // itself.
+        if !model.building() {
+            self.letters_room.set(self.talk_room(window));
         }
         match model.selected() {
             Some(Selected::Conversation(with)) => self
@@ -8780,23 +8822,28 @@ impl Footplate {
             None if self.mode() == Mode::Decisions => self
                 .talk_decide(model, window, palette, cx)
                 .into_any_element(),
-            // A mode with no row open. Chat always has the yard row, and
-            // timetable the arrivals.
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .text_color(palette.faint)
-                .child(match self.mode() {
-                    Mode::Chat => "Nobody to write to yet.",
-                    Mode::Decisions => "Nothing to decide.",
-                    Mode::Timetable => "None in transit.",
-                })
-                .into_any_element(),
+            // A mode with no row open.
+            None => {
+                let (glyph, title, sentence) = match self.mode() {
+                    Mode::Chat => (
+                        super::ui::bot_glyph(32., palette.faint).into_any_element(),
+                        "Nobody to write to yet.",
+                        "This yard has no crew yet, and no linked yard exposes anyone to it.",
+                    ),
+                    Mode::Decisions => (
+                        super::ui::person_glyph(32., palette.faint).into_any_element(),
+                        "Nothing to decide.",
+                        "",
+                    ),
+                    Mode::Timetable => (
+                        super::ui::track_glyph_at(32., palette.faint).into_any_element(),
+                        "None in transit.",
+                        "",
+                    ),
+                };
+                super::ui::empty_state("talk empty", glyph, title, sentence, None, palette)
+                    .into_any_element()
+            }
         }
     }
 
@@ -8818,7 +8865,7 @@ impl Footplate {
             .small()
             .map(|button| match marked {
                 true => button.primary(),
-                false => button.outline(),
+                false => button,
             })
             .child(
                 div()

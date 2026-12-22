@@ -1173,7 +1173,6 @@ impl Footplate {
         self.switching.is_some()
             || self.image_open.is_some()
             || self.picture_menu.is_some()
-            || self.open_picture_menu.is_some()
             || self.screen_open.is_some()
             || self.show_keys
             || self.about.is_some()

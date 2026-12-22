@@ -188,11 +188,8 @@ impl Footplate {
         if let Some(open) = &self.image_open {
             layers.push(self.image_layer(open, window, cx).into_any_element());
         }
-        // The menu of a picture, in the thread or full size, over that:
-        // Esc shuts it before the image.
-        if let Some(menu) = &self.picture_menu {
-            layers.push(self.picture_menu_layer(menu, cx).into_any_element());
-        }
+        // The menu at the pointer, a picture's among them, over that: Esc
+        // shuts it before the image.
         layers.extend(
             self.menu_at_layer(window, cx)
                 .map(IntoElement::into_any_element),
@@ -364,7 +361,8 @@ impl Footplate {
             return list.into_iter().chain([pieces]).collect();
         }
         let talk = self.talk(model, palette, window, cx).into_any_element();
-        let talk = match stands {
+        // A conversation's own head names the yard.
+        let talk = match stands || model.selected_conversation().is_some() {
             true => talk,
             false => {
                 let body = div().flex_1().min_h_0().flex().child(talk);

@@ -113,7 +113,18 @@ fn the_mail_stands_in_a_width_that_grows_with_the_text(cx: &mut TestAppContext) 
     cx.simulate_resize(gpui::size(px(1920.), px(800.)));
     for text in [settings::TEXT, 18] {
         let rem = text_set(&view, cx, text);
-        stand_in_the_column(cx, rem, &["text 12", "composer"]);
+        stand_in_the_column(cx, rem, &["composer"]);
+        // The words and the gutter their acts stand in are the column.
+        let (words, acts) = (bounds_now(cx, "text 12"), bounds_now(cx, "actions 12"));
+        let line = bounds_now(cx, "composer");
+        assert!(
+            (words.left() - line.left()).abs() <= px(1.),
+            "{words:?} {line:?}"
+        );
+        assert!(
+            (acts.right() - line.right()).abs() <= px(1.),
+            "{acts:?} {line:?}"
+        );
     }
 }
 
@@ -173,7 +184,8 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
     let lists: [(&str, &[&str]); 5] = [
         (
             "rail chat",
-            &["row assembly", "row yardmaster", "row clerk@north"],
+            // The yardmaster's mark says all there is: one line.
+            &["row assembly", "row clerk@north"],
         ),
         (
             "rail decisions",

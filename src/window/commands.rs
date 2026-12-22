@@ -633,7 +633,6 @@ pub(crate) fn dock(bar: &Bar) -> Vec<MenuItem> {
 
 /// What a control that performs the command says under the pointer: the
 /// title its menu has, and its key.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tip(id: Id) -> ui::Tip {
     let command = command(id);
     let key = (command.key).map(|key| keys::spell(key.on(keys::MAC), keys::MAC));

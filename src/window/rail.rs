@@ -88,6 +88,13 @@ pub(crate) struct PictureMenu {
     pub(crate) at: Point<Pixels>,
 }
 
+impl PictureMenu {
+    /// What the window keeps its menu open by, among the menus of the rows.
+    pub(crate) fn key(&self) -> String {
+        format!("picture {}", self.hash)
+    }
+}
+
 /// What a probe of the web view or the sandbox origin was asked of: the
 /// yard it was asked for, and the address it was asked at. Asked once per
 /// yard and address; the answer stands until the yard or the address

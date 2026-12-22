@@ -34,10 +34,10 @@ use crate::theme::{Palette, TYPE_CODE};
 #[derive(Default)]
 pub struct Selection {
     at: Option<Selected>,
-    /// The block whose copy control reads "copied": the last block copied,
-    /// by text key and block, until it reads "copy" again.
+    /// The block whose copy control reads "Copied": the last block copied,
+    /// by text key and block, until it reads "Copy" again.
     copied: Option<(u64, usize)>,
-    /// Which wait for "copied" to end is the current one: an older timer
+    /// Which wait for "Copied" to end is the current one: an older timer
     /// ends nothing.
     copied_generation: u64,
     /// Where each text's copy controls were last drawn, by text key and
@@ -228,7 +228,7 @@ impl Selection {
         }
     }
 
-    /// The block of the text `key` whose copy control reads "copied", if
+    /// The block of the text `key` whose copy control reads "Copied", if
     /// one still does.
     #[cfg(test)]
     pub fn copied_in(&self, key: u64) -> Option<usize> {
@@ -255,7 +255,7 @@ impl Selection {
     }
 
     /// The copy control of the block `block` of the text `key` was
-    /// clicked: it reads "copied" for a short while, then "copy" again.
+    /// clicked: it reads "Copied" for a short while, then "Copy" again.
     fn copied_block(&mut self, key: u64, block: usize, cx: &mut Context<Self>) {
         self.copied_generation += 1;
         let generation = self.copied_generation;
@@ -1018,11 +1018,11 @@ const NEAR: f32 = 0.3;
 /// of the code's own.
 const WRAPPED: &str = "↪";
 /// How far the copy control of a code block stands in from the right of its
-/// ground, and how large it is, in rems: room for "copied" at any text size.
+/// ground, and how large it is, in rems: room for "Copied" at any text size.
 const COPY_INSET: f32 = 0.25;
 const COPY_WIDTH: f32 = 4.;
 const COPY_HEIGHT: f32 = 1.5;
-/// How long a copy control reads "copied" after it was clicked.
+/// How long a copy control reads "Copied" after it was clicked.
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// The size the window's text is drawn at, in rems: the root sets it and
@@ -2089,7 +2089,10 @@ impl Element for Text {
                     let text = layout.bounds();
                     match &shown.block.kind {
                         Kind::Code => {
-                            window.paint_quad(fill(frame, palette.code).corner_radii(rem * 0.25));
+                            window.paint_quad(
+                                fill(frame, palette.code)
+                                    .corner_radii(px(crate::window::metrics::RADIUS_CONTROL)),
+                            );
                             let rows = wrapped_rows(&layout, &shown.display);
                             if !rows.is_empty() {
                                 let mark = beside(WRAPPED, palette.faint, window);
@@ -2149,7 +2152,7 @@ impl Element for Text {
         }
 
         // The copy control of a code block shows while the pointer is over
-        // the block, and after a click reads "copied" for a short while.
+        // the block, and after a click reads "Copied" for a short while.
         let copied = self.selection.read(cx).copied;
         let hovered = hitbox
             .is_hovered(window)
@@ -2169,8 +2172,10 @@ impl Element for Text {
             let Some(layout) = drawn.layouts[*ix].as_ref() else {
                 continue;
             };
-            let label = if just_copied { "copied" } else { "copy" };
-            window.paint_quad(fill(*chip, palette.side).corner_radii(rem * 0.25));
+            let label = if just_copied { "Copied" } else { "Copy" };
+            window.paint_quad(
+                fill(*chip, palette.side).corner_radii(px(crate::window::metrics::RADIUS_CONTROL)),
+            );
             let mut run = base.to_run(label.len());
             // Said, not waiting: the text colour, never the accent.
             let color = if just_copied {

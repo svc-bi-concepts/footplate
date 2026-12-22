@@ -147,7 +147,6 @@ pub const TYPE_CODE: f32 = 12. / 16.;
 /// the size the window's own text stands at, so what sets no size of its own
 /// is this already ([`crate::select::ROOT_TEXT_REM`]).
 // No view names it yet; the first that does drops the allowance.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const TYPE_READ: f32 = crate::select::ROOT_TEXT_REM;
 
 /// The two roles whose line is not the window's own

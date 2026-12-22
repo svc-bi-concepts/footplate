@@ -3,11 +3,9 @@
 
 use gpui::{AnyElement, Div, div, prelude::*, px, rems};
 
-use gpui_kit::component::separator::Separator;
-
 use super::READING_WIDTH;
 use crate::model;
-use crate::theme::Palette;
+use crate::theme::{LINE_META, Palette, TYPE_META};
 
 /// A row of the reading column: full width, its content centred in
 /// the reading width.
@@ -23,17 +21,22 @@ pub(crate) fn reading_column(row: AnyElement) -> Div {
         .child(div().max_w(rems(READING_WIDTH / 16.)).mx_auto().child(row))
 }
 
-/// The day's separator: the kit's `Separator`, its name centred over
-/// the hairline, in the reading column.
-pub(crate) fn day_break(day: String) -> AnyElement {
+/// The day's name, small and quiet, in the middle of the reading column.
+pub(crate) fn day_break(day: String, palette: Palette) -> AnyElement {
     reading_column(
         div()
             .debug_selector({
                 let day = day.clone();
                 move || format!("day {day}")
             })
-            .mt_2()
-            .child(Separator::horizontal().label(day))
+            .pt_4()
+            .pb_1()
+            .flex()
+            .justify_center()
+            .text_size(rems(TYPE_META))
+            .line_height(rems(TYPE_META * LINE_META))
+            .text_color(palette.faint)
+            .child(day)
             .into_any_element(),
     )
     // What the rows' gap carried under a row with no body.

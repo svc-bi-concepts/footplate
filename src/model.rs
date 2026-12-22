@@ -416,6 +416,80 @@ pub struct Row {
     pub dot: Option<Dot>,
 }
 
+impl Row {
+    /// What stands under the name in the list: the words of [`Row::line`]
+    /// where they say more than the mark beside the name or than the row's
+    /// group does, else nothing, and the row is one line. A member that works
+    /// or idles is told by its mark; one that waits, is stopped or failed is
+    /// told in words as well, since a dot and a ring each stand for two of
+    /// those. A linked yard's own says its role alone: that it is a person or
+    /// crew stays in the row's tooltip with the rest of the line.
+    pub fn says(&self) -> Option<&str> {
+        match self.dot {
+            Some(Dot::Working | Dot::Idle) => None,
+            Some(Dot::Blocked | Dot::Stopped | Dot::Failed) => Some(&self.line),
+            None => ["crew member: ", "person: "]
+                .iter()
+                .find_map(|is| self.line.strip_prefix(is))
+                .filter(|role| !role.is_empty()),
+        }
+    }
+}
+
+/// How the state of the person's last mail reads: whether it only stands
+/// there, or needs something of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// On its way, or there: its rest is in the tooltip.
+    Quiet,
+    /// It arrived and will not be read as things stand: why is in view.
+    Held,
+    /// It did not arrive: a fault, said as one.
+    Fault,
+}
+
+/// Where a mail the user sent stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    /// One or two words, which stand under the mail.
+    pub word: String,
+    /// The rest of it, empty where the word says all.
+    pub more: String,
+    /// The command that mends it, or that says why, where one does.
+    pub command: Option<String>,
+    pub weight: Weight,
+}
+
+impl Standing {
+    fn quiet(word: impl Into<String>, more: impl Into<String>) -> Self {
+        Standing {
+            word: word.into(),
+            more: more.into(),
+            command: None,
+            weight: Weight::Quiet,
+        }
+    }
+
+    /// Sent, to one who cannot read it until something is done.
+    fn held(more: String, command: Option<String>) -> Self {
+        Standing {
+            word: "Sent".to_string(),
+            more,
+            command,
+            weight: Weight::Held,
+        }
+    }
+
+    fn fault(more: String, command: Option<String>) -> Self {
+        Standing {
+            word: "Not Delivered".to_string(),
+            more,
+            command,
+            weight: Weight::Fault,
+        }
+    }
+}
+
 /// A mail of the open conversation, as it is shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -430,7 +504,7 @@ pub struct Entry {
     pub mine: bool,
     /// Where a mail the user sent stands. Mails that stand alike share one
     /// line, under the last of them.
-    pub standing: Option<String>,
+    pub standing: Option<Box<Standing>>,
     /// Whether the name and the time stand above it: the first of its
     /// sender's mails within five minutes that answer the same mail does,
     /// and the rest read under it.
@@ -8655,6 +8729,25 @@ impl Model {
         out
     }
 
+    /// [`Model::about`] in two: who that is, which the pane's head says
+    /// quietly, and what stands in view under it, which is whom the next mail
+    /// goes to where that is not plain and whatever keeps mail from arriving.
+    pub fn about_parts(&self) -> (Option<String>, Vec<String>) {
+        let mut lines = self.about();
+        let elsewhere = self.party_of_thread().is_none()
+            && self
+                .thread()
+                .is_some_and(|sel| self.sources(&sel).len() > 1);
+        match lines.is_empty() || elsewhere {
+            true => (None, lines),
+            false => (Some(lines.remove(0)), lines),
+        }
+    }
+
+    fn party_of_thread(&self) -> Option<&Party> {
+        self.thread_name().and_then(|name| self.party(name))
+    }
+
     /// The line above the conversation with a user of this yard, the
     /// window's own too: with names trusted as them it says that their
     /// mail is here, and whom the next mail goes to.
@@ -9217,7 +9310,7 @@ impl Model {
         let mine = self.own(&l.from, sel);
         // Where a mail stands is said under the person's last alone: the
         // answers under the ones before say what became of them.
-        let standing = (mine && rows.last_mine == Some(k)).then(|| self.standing(l));
+        let standing = (mine && rows.last_mine == Some(k)).then(|| Box::new(self.standing(l)));
         // What a reply answers is said only where it is not the mail just
         // above it, and then in that mail's first words.
         let answered = match k.checked_sub(1).map(|j| rows.letter(self, j).seq) {
@@ -9422,52 +9515,81 @@ impl Model {
     /// Where a mail the user sent stands: read or not for a crew member,
     /// and for one of a linked yard its delivery, since that yard does not
     /// say what was read.
-    fn standing(&self, l: &Letter) -> String {
+    fn standing(&self, l: &Letter) -> Standing {
         if is_pending(l.seq) {
-            return "sending…".to_string();
+            return Standing::quiet("Sending…", "");
         }
         if let Some((_, peer)) = l.to.split_once('@') {
             return match l.delivery.as_str() {
-                "queued" => format!("queued for {peer}: the daemon delivers it"),
+                "queued" => {
+                    Standing::quiet(format!("Queued for {peer}"), "The daemon delivers it.")
+                }
                 "failed" => self.not_delivered(peer),
-                _ => format!("delivered to {peer}, which does not say when it is read"),
+                _ => Standing::quiet(
+                    "Delivered",
+                    format!("Delivered to {peer}, which does not say when it is read."),
+                ),
             };
         }
         if l.read {
-            return "read".to_string();
+            return Standing::quiet("Read", "");
         }
         let name = &l.to;
         let member = self.member(name);
         match member.map(state_of) {
-            Some("idle") => format!("sent; {name} is idle"),
-            Some("working") => format!("sent; {name} is working and reads mail when idle"),
-            Some("blocked") => format!("{name} waits at a prompt in its pane and cannot read mail"),
+            Some("idle") => Standing::quiet("Sent", format!("{name} is idle.")),
+            Some("working") => Standing::quiet(
+                "Sent",
+                format!("{name} is working and reads mail when idle."),
+            ),
+            Some("blocked") => Standing::held(
+                format!("{name} waits at a prompt in its pane and cannot read mail."),
+                None,
+            ),
             // Where the yard leads the login, the person answers it at the
             // asks: footplate's Decisions.
-            Some("not logged in") if member.is_some_and(|r| r.login_led) => format!(
-                "{name} is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)"
+            Some("not logged in") if member.is_some_and(|r| r.login_led) => Standing::held(
+                format!(
+                    "{name} is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)."
+                ),
+                None,
             ),
-            Some("not logged in") => format!("{name} is not logged in and cannot read mail"),
-            Some("not running") => format!("{name} is not running: yardr crew start {name}"),
-            Some("failed to start") => format!("{name} failed to start: yardr crew show {name}"),
-            _ => "sent".to_string(),
+            Some("not logged in") => Standing::held(
+                format!("{name} is not logged in and cannot read mail."),
+                None,
+            ),
+            Some("not running") => Standing::held(
+                format!("{name} is not running."),
+                Some(format!("yardr crew start {name}")),
+            ),
+            Some("failed to start") => Standing::held(
+                format!("{name} failed to start."),
+                Some(format!("yardr crew show {name}")),
+            ),
+            _ => Standing::quiet("Sent", ""),
         }
     }
 
     /// Why mail to the peer was not delivered: what the peer takes in an
     /// hour and when the hour ends, where the yard refused one of this
     /// yard's over the hour, else that the inbox says why.
-    fn not_delivered(&self, peer: &str) -> String {
+    fn not_delivered(&self, peer: &str) -> Standing {
         if let Some(hour) = self.hours.get(peer) {
             let end = hour.end();
             if !end.is_empty() {
-                return format!(
-                    "not delivered: {peer} takes {} mails an hour from this yard; send again after {end}",
-                    hour.limit
+                return Standing::fault(
+                    format!(
+                        "{peer} takes {} mails an hour from this yard. Send again after {end}.",
+                        hour.limit
+                    ),
+                    None,
                 );
             }
         }
-        "not delivered: yardr inbox says why".to_string()
+        Standing::fault(
+            "The yard's inbox says why.".to_string(),
+            Some("yardr inbox".to_string()),
+        )
     }
 
     /// Where what is typed goes, when a conversation is open. In the row
@@ -17509,6 +17631,93 @@ mod tests {
         }
     }
 
+    /// A mail's standing in one line: its word, how it weighs where that is
+    /// more than standing there, the rest and the command in brackets.
+    fn stands(entry: &Entry) -> Option<String> {
+        let s = entry.standing.as_ref()?;
+        let weight = match s.weight {
+            Weight::Quiet => "",
+            Weight::Held => ", held",
+            Weight::Fault => ", fault",
+        };
+        let more = match s.more.is_empty() {
+            true => String::new(),
+            false => format!(": {}", s.more),
+        };
+        let command = s.command.as_ref().map(|c| format!(" [{c}]"));
+        Some(format!(
+            "{}{weight}{more}{}",
+            s.word,
+            command.unwrap_or_default()
+        ))
+    }
+
+    /// A row says under its name what its mark cannot: a member that waits,
+    /// is stopped or failed, and a linked yard's own's role. One that works or
+    /// idles, a person and the foot's rows are one line.
+    #[test]
+    fn a_row_says_only_what_its_mark_does_not() {
+        let row = |line: &str, dot| Row {
+            name: "north".to_string(),
+            line: line.to_string(),
+            unread: 0,
+            selected: false,
+            dot,
+        };
+        for (line, dot) in [("working", Dot::Working), ("idle", Dot::Idle)] {
+            assert_eq!(row(line, Some(dot)).says(), None, "{line}");
+        }
+        for (line, dot) in [
+            ("blocked", Dot::Blocked),
+            ("not logged in", Dot::Blocked),
+            ("not running", Dot::Stopped),
+            ("failed to start", Dot::Failed),
+        ] {
+            assert_eq!(row(line, Some(dot)).says(), Some(line));
+        }
+        for line in [
+            "person",
+            "crew member",
+            "notes to self",
+            "what happened in the yard",
+        ] {
+            assert_eq!(row(line, None).says(), None, "{line}");
+        }
+        let role = row("crew member: Keeps the books", None);
+        assert_eq!(role.says(), Some("Keeps the books"));
+        assert_eq!(row("person: Operates it", None).says(), Some("Operates it"));
+    }
+
+    /// Mail to a member that is not running, or failed to start, names the
+    /// command that starts it or says why, apart from the words.
+    #[test]
+    fn mail_to_one_that_does_not_run_carries_its_command() {
+        for (state, word, command) in [
+            (
+                "stopped",
+                "yardmaster is not running.",
+                "yardr crew start yardmaster",
+            ),
+            (
+                "failed",
+                "yardmaster failed to start.",
+                "yardr crew show yardmaster",
+            ),
+        ] {
+            let mut yard = yard(&[]);
+            yard.crew = vec![member("yardmaster", state, "")];
+            let (mut m, _) = Model::new(yard, Mode::Chat, None);
+            m.conversation("yardmaster", vec![letter(12, "jo", "yardmaster", "one")]);
+            assert_eq!(
+                m.entries()[0].standing,
+                Some(Box::new(Standing::held(
+                    word.to_string(),
+                    Some(command.to_string())
+                )))
+            );
+        }
+    }
+
     #[test]
     fn the_rows_are_the_crew_then_those_the_linked_yards_expose() {
         let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
@@ -17784,20 +17993,20 @@ mod tests {
                 letter(13, "jo", "yardmaster", "two"),
             ],
         );
-        let standing: Vec<Option<String>> = m.entries().into_iter().map(|e| e.standing).collect();
+        let standing: Vec<Option<String>> = m.entries().iter().map(stands).collect();
         assert_eq!(
             standing,
             [
                 None,
-                Some("yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)".to_string())
+                Some("Sent, held: yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks).".to_string())
             ]
         );
 
         m.select(Selected::Conversation("assembly".into()));
         m.conversation("assembly", vec![letter(14, "jo", "assembly", "hi")]);
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("assembly is not logged in and cannot read mail")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Sent, held: assembly is not logged in and cannot read mail.")
         );
     }
 
@@ -18391,7 +18600,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].from.as_str(), "mckean@yardr");
         assert!(entries[0].mine);
-        assert_eq!(entries[0].standing.as_deref(), Some("sent; mayor is idle"));
+        assert_eq!(stands(&entries[0]).as_deref(), Some("Sent: mayor is idle."));
         assert_eq!(m.unread("mayor"), 0);
         // A mail from a name trusted as someone else is dropped, as
         // before.
@@ -19001,11 +19210,11 @@ mod tests {
         let held = m.letters(&sel).into_iter().find(|l| l.seq == 12).unwrap();
         assert!(held.read);
         let entries = m.entries();
-        assert_eq!(entries[0].standing, None);
-        assert_eq!(entries[1].standing, None);
+        assert_eq!(stands(&entries[0]), None);
+        assert_eq!(stands(&entries[1]), None);
         assert_eq!(
-            entries[2].standing.as_deref(),
-            Some("sent; yardmaster is working and reads mail when idle")
+            stands(&entries[2]).as_deref(),
+            Some("Sent: yardmaster is working and reads mail when idle.")
         );
     }
 
@@ -19021,10 +19230,10 @@ mod tests {
                 letter(14, "jo", "assembly", "three"),
             ],
         );
-        let standing: Vec<Option<String>> = m.entries().into_iter().map(|e| e.standing).collect();
+        let standing: Vec<Option<String>> = m.entries().iter().map(stands).collect();
         assert_eq!(
             standing,
-            [None, None, Some("sent; assembly is idle".to_string())]
+            [None, None, Some("Sent: assembly is idle.".to_string())]
         );
     }
 
@@ -20227,8 +20436,8 @@ mod tests {
         let entries = m.entries();
         assert_eq!(entries.len(), 1);
         assert_eq!(
-            entries[0].standing.as_deref(),
-            Some("queued for north: the daemon delivers it")
+            stands(&entries[0]).as_deref(),
+            Some("Queued for north: The daemon delivers it.")
         );
 
         // The link says it was sent: the linked yards and the open
@@ -20248,8 +20457,8 @@ mod tests {
             }],
         );
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("delivered to north, which does not say when it is read")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Delivered: Delivered to north, which does not say when it is read.")
         );
         // The stream telling of it again as queued does not put that back.
         m.event(&event(
@@ -20259,8 +20468,8 @@ mod tests {
             json!({"to": "clerk", "to_peer": "north", "text": "Is the ledger closed?"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("delivered to north, which does not say when it is read")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Delivered: Delivered to north, which does not say when it is read.")
         );
 
         m.conversation(
@@ -20271,8 +20480,8 @@ mod tests {
             }],
         );
         assert_eq!(
-            m.entries()[1].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[1]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
     }
 
@@ -20292,8 +20501,8 @@ mod tests {
         );
         // Without the yard's word of the hour, the inbox says why.
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // Another peer's hour is none of this mail's.
         m.event(&event(
@@ -20310,8 +20519,8 @@ mod tests {
                    "until": "2026-10-12T21:00:00Z", "text": "mail of south's hour"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // The yard gave the message up, then told of it with the hour:
         // the mail names the message alone, the failed event before it
@@ -20336,10 +20545,10 @@ mod tests {
             .format("%H:%M")
             .to_string();
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
+            stands(&m.entries()[0]).as_deref(),
             Some(
                 format!(
-                    "not delivered: north takes 30 mails an hour from this yard; send again after {end}"
+                    "Not Delivered, fault: north takes 30 mails an hour from this yard. Send again after {end}."
                 )
                 .as_str()
             )
@@ -20360,8 +20569,8 @@ mod tests {
                    "text": "your mail to clerk@north of 10-12 20:33 was not delivered"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
         // A telling of a message the yard never said it gave up names no
         // peer, so it says nothing under the mail.
@@ -20373,8 +20582,8 @@ mod tests {
                    "until": "2026-10-12T21:00:00Z", "text": "mail of no failure"}),
         ));
         assert_eq!(
-            m.entries()[0].standing.as_deref(),
-            Some("not delivered: yardr inbox says why")
+            stands(&m.entries()[0]).as_deref(),
+            Some("Not Delivered, fault: The yard's inbox says why. [yardr inbox]")
         );
     }
 
@@ -22208,8 +22417,8 @@ mod tests {
         let entries = m.entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(
-            (entries[1].mine, entries[1].standing.as_deref()),
-            (true, Some("sent"))
+            (entries[1].mine, stands(&entries[1]).as_deref()),
+            (true, Some("Sent"))
         );
         m.event(&event(
             22,
@@ -22217,7 +22426,7 @@ mod tests {
             "ada",
             json!({"reader": "ada", "through": 21}),
         ));
-        assert_eq!(m.entries()[1].standing.as_deref(), Some("read"));
+        assert_eq!(stands(&m.entries()[1]).as_deref(), Some("Read"));
     }
 
     #[test]
@@ -22268,7 +22477,7 @@ mod tests {
         );
         let rows = m.mail_rows().unwrap();
         let last = m.entry(&rows, 1, &m.entry_context());
-        assert_eq!(last.standing.as_deref(), Some("sending…"));
+        assert_eq!(stands(&last).as_deref(), Some("Sending…"));
         // The stream tells of the yard's mail: it takes the pending's place.
         let effects = m.pending_taken(pending);
         assert!(!effects.is_empty());
@@ -22509,11 +22718,15 @@ mod tests {
         assert_eq!(
             m.entries()
                 .iter()
-                .map(|e| (e.from.as_str(), e.mine, e.standing.as_deref()))
+                .map(|e| (e.from.as_str(), e.mine, stands(e)))
                 .collect::<Vec<_>>(),
             [
                 ("mayor", false, None),
-                ("mckean@yardr", true, Some("sent; mayor is idle"))
+                (
+                    "mckean@yardr",
+                    true,
+                    Some("Sent: mayor is idle.".to_string())
+                )
             ]
         );
 
@@ -22594,7 +22807,7 @@ mod tests {
             "jo",
             json!({"reader": "jo", "through": 22}),
         ));
-        assert_eq!(m.entries()[1].standing.as_deref(), Some("read"));
+        assert_eq!(stands(&m.entries()[1]).as_deref(), Some("Read"));
     }
 
     #[test]

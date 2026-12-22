@@ -8,7 +8,6 @@ use gpui::{
     prelude::*, px, rgb, rgba,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 
 use super::Footplate;
@@ -52,7 +51,7 @@ pub(crate) enum Shown {
 }
 
 /// What the entries' hover says: what opening the screen shows.
-pub(crate) const SCREEN_TIP: &str = "screen: what the session's pane shows";
+pub(crate) const SCREEN_TIP: &str = "What the session's pane shows.";
 
 /// A monospaced character's width, in ems: Menlo, the widest face
 /// [`select::mono`] names, measures about 0.602.
@@ -101,17 +100,15 @@ pub(crate) fn screen_control(
 /// the window holds the keys once the screen shows, and the focus goes back
 /// where the click found it when it shuts.
 pub(crate) fn screen_icon(session: String, id: String, cx: &mut Context<Footplate>) -> Button {
-    Button::new(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
-        .outline()
-        .small()
-        .icon(IconName::SquareTerminal)
-        .label("Screen")
-        .tooltip(SCREEN_TIP)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            this.open_screen(session.clone(), window, cx);
-        }))
+    super::ui::button_symbol(
+        id,
+        IconName::SquareTerminal,
+        super::commands::tip(super::commands::Id::ShowScreen).help(SCREEN_TIP),
+    )
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        this.open_screen(session.clone(), window, cx);
+    }))
 }
 
 /// The triple draws as an Rgba.

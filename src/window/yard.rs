@@ -628,7 +628,6 @@ impl Footplate {
 
     /// The open yard's button where no list column stands to name it, for a
     /// pane's head to start with; none where one does.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn yard_lead(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         (!self.list_stands()).then(|| self.yard_button(palette, cx).into_any_element())
     }

@@ -4036,15 +4036,6 @@ pub(crate) struct OpenMenu {
     _sub: Subscription,
 }
 
-/// The kit `PopupMenu` entity currently built for `Footplate::picture_menu`.
-pub(crate) struct OpenPictureMenu {
-    pub hash: String,
-    pub name: String,
-    pub menu: Entity<PopupMenu>,
-    previous_focus: FocusHandle,
-    _sub: Subscription,
-}
-
 /// Builds a kit `PopupMenuItem` from a [`MenuEntry`]. `PopupMenuItem::new`
 /// cannot carry a debug selector, so every item uses `PopupMenuItem::element`
 /// with `.accessibility_label(label)`; `PopupMenuItem::danger()` is a no-op
@@ -4279,6 +4270,17 @@ impl Footplate {
     /// The entries and `panel_spots` key of the ⋯ menu currently named by
     /// `providers_menu`, if that menu stands on the visible view.
     fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
+        // A picture's and a letter's stand at the pointer alone, whatever
+        // view shows them.
+        if let Some(menu) = self.picture_menu.as_ref()
+            && menu.key() == key
+        {
+            return Some((key.to_string(), super::bead::picture_menu_entries(menu)));
+        }
+        if let Some(seq) = key.strip_prefix("letter ") {
+            let entries = self.letter_menu_entries(seq.parse().ok()?)?;
+            return Some((key.to_string(), entries));
+        }
         if self.agents_shown() {
             match self.yard_entry() {
                 YardEntry::Groups => {
@@ -4411,17 +4413,25 @@ impl Footplate {
     }
 
     /// At the start of each frame: keeps the kit `PopupMenu` entities for
-    /// `providers_menu` and `picture_menu` in sync with footplate's open
+    /// `providers_menu` in sync with footplate's open
     /// state, focusing each when it opens and restoring focus when dropped.
     /// A ⋯ menu a right press opened stands at its point while it is the
     /// open one ([`point_kept`]), and else hangs from its ⋯.
     pub(crate) fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 1. ⋯ menus (`providers_menu`).
-        self.menu_point = point_kept(
-            self.menu_point,
-            self.providers_menu.as_deref(),
-            self.open_menu.as_ref().map(|open| open.key.as_str()),
-        );
+        // A picture's menu always stands where the pointer was, also where
+        // the press moved it from another's; shut, or with another menu in
+        // its place, it is gone.
+        self.menu_point = match self.picture_menu.as_ref() {
+            Some(menu) if self.providers_menu.as_ref() == Some(&menu.key()) => Some(menu.at),
+            _ => {
+                self.picture_menu = None;
+                point_kept(
+                    self.menu_point,
+                    self.providers_menu.as_deref(),
+                    self.open_menu.as_ref().map(|open| open.key.as_str()),
+                )
+            }
+        };
         let spec = self.providers_menu.clone().and_then(|key| {
             self.open_menu_spec(&key)
                 .map(|(spot, entries)| (key, spot, entries))
@@ -4505,68 +4515,6 @@ impl Footplate {
                             focus.dispatch_action(&SelectDown, window, cx);
                         });
                     }
-                }
-            }
-        }
-
-        // 2. Picture right-click menu (`picture_menu`).
-        let pic = self
-            .picture_menu
-            .as_ref()
-            .map(|p| (p.hash.clone(), p.name.clone()));
-        match pic {
-            None => {
-                if let Some(old) = self.open_picture_menu.take()
-                    && old.menu.focus_handle(cx).contains_focused(window, cx)
-                {
-                    window.focus(&old.previous_focus, cx);
-                }
-            }
-            Some((pic_hash, pic_name)) => {
-                let same = self
-                    .open_picture_menu
-                    .as_ref()
-                    .is_some_and(|open| open.hash == pic_hash && open.name == pic_name);
-                if !same {
-                    let previous_focus = self
-                        .open_picture_menu
-                        .as_ref()
-                        .map(|old| old.previous_focus.clone())
-                        .or_else(|| window.focused(cx))
-                        .unwrap_or_else(|| self.focus.clone());
-                    let (hash, name) = (pic_hash.clone(), pic_name.clone());
-                    let entries = vec![MenuEntry {
-                        selector: "image menu save".to_string(),
-                        label: "Save image".to_string(),
-                        separated: false,
-                        danger: false,
-                        disabled: false,
-                        act: Box::new(move |this, _, cx| {
-                            this.picture_menu = None;
-                            this.save_picture(&hash, &name, cx);
-                        }),
-                    }];
-                    let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, previous_focus.clone(), view, window, cx);
-                    let entity_hash = pic_hash.clone();
-                    let sub =
-                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
-                            if this
-                                .picture_menu
-                                .as_ref()
-                                .is_some_and(|p| p.hash == entity_hash)
-                            {
-                                this.shut_picture_menu(cx);
-                            }
-                        });
-                    menu.read(cx).focus_handle(cx).focus(window, cx);
-                    self.open_picture_menu = Some(OpenPictureMenu {
-                        hash: pic_hash,
-                        name: pic_name,
-                        menu,
-                        previous_focus,
-                        _sub: sub,
-                    });
                 }
             }
         }

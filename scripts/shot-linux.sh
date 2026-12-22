@@ -10,7 +10,9 @@
 # A state opens the window against a fake yard serving it (src/shot.rs),
 # in the debug build alone, or with no yard where the state says none:
 # `yardmaster` (the conversation with the
-# yardmaster), `crew` (chat with the sidebar's groups full), `thread`
+# yardmaster), `crew` (chat with the sidebar's groups full),
+# `crew-empty` (a conversation before a word is said in it), `crew-none` (a
+# yard with nobody to write to), `thread`
 # (a long wrapped thread from alternating senders,
 # the newest mail with an image), `column` (a long conversation over
 # three days, grouped, with short links, a correction and a code block

@@ -11,11 +11,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, ClipboardEntry, ClipboardItem, Context,
-    Div, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit,
-    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window, anchored,
-    deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px, relative, rems,
-    rgba, white,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem,
+    Context, Div, ExternalPaths, Focusable, FontWeight, Image, ImageFormat, MouseButton,
+    MouseDownEvent, ObjectFit, PathPromptOptions, Pixels, Point, ScrollHandle, SharedString,
+    WeakEntity, Window, div, ease_out_quint, img, list, prelude::*, pulsating_between, px,
+    relative, rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
@@ -25,23 +25,28 @@ use gpui_kit::component::input::{
 };
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
-use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, Size as KitSize};
+use gpui_kit::component::{Disableable as _, Selectable as _, Size as KitSize};
 
 use super::Expanded;
+use super::agents::{MenuEntry, own_press};
 use super::ask::ask_preview_head;
+use super::commands::{self, Id};
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::keys::{self, MAC, spell};
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CONTROL,
-    RADIUS_FLOAT, READING_WIDTH, drawer_fits,
+    ATTACHMENT, BUILD_COLUMN, CONTROL_H, CONTROL_ROW_H, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_WIDTH,
+    LETTER_ACTIONS, LETTER_GUTTER, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
+    RADIUS_FLOAT, READING_WIDTH, drawer_fits, letter_trail_fits, picture_size,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{
-    key_tip, kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea,
+    self, Level, MarkShape, button_plain, button_symbol, code_block, empty_state, floating, in_row,
+    kit_link, pane_head, send_held, set_textarea_value_at_end, status_mark,
+    textarea as kit_textarea, tip_of, tip_words, tipped_row,
 };
 use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
@@ -55,8 +60,183 @@ use crate::model::{
 };
 use crate::save;
 use crate::select::{self, Tooltip};
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_READ};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
+
+/// The two thumbs of another's letter: the word its selector ends in, the
+/// yard's emoji, and what its tooltip and its menu say.
+const THUMBS: [(&str, &str, &str); 2] = [("up", "👍", "Good"), ("down", "👎", "Not Good")];
+
+/// The room at each side of the conversation in Build's column, in pixels.
+const COLUMN_SIDE: f32 = 12.;
+
+/// The room round what the composer holds, in pixels.
+const COMPOSER_PAD: f32 = 5.;
+
+/// What a dragged file is over while the composer lights for it: the whole
+/// conversation, since the window takes a drop anywhere.
+/// The height of a line of text, in its size: gpui's own.
+const LINE: f32 = 1.618;
+
+const DROP: &str = "talk drop";
+
+/// The share of the column a bubble of the person's own takes at the most.
+const BUBBLE: f32 = 0.75;
+
+/// What a right press on a picture offers.
+pub(crate) fn picture_menu_entries(menu: &PictureMenu) -> Vec<MenuEntry> {
+    let (hash, name) = (menu.hash.clone(), menu.name.clone());
+    vec![MenuEntry {
+        selector: "image menu save".to_string(),
+        label: "Save Image".to_string(),
+        separated: false,
+        danger: false,
+        disabled: false,
+        act: Box::new(move |this, _, cx| this.save_picture(&hash, &name, cx)),
+    }]
+}
+
+/// Where a letter's acts stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Acts {
+    /// In the trailing gutter of another's letter.
+    Trail,
+    /// At the leading side of the person's own bubble.
+    Beside,
+    /// In a row under the letter, where the column is too narrow for either.
+    Under,
+}
+
+/// A picture in a letter, a note or a card: its own size, a pixel of it to a
+/// pixel of the screen, or what `frame` holds of it, with its corners round
+/// and a hairline that ends a pale one. Until it is drawn it has the frame's
+/// height.
+#[derive(IntoElement)]
+struct Thumb {
+    image: Arc<Image>,
+    frame: (f32, f32),
+    palette: Palette,
+}
+
+/// Where the person's last mail stands, under it. In one or two quiet words
+/// with the rest under the pointer; why it will not be read as things stand
+/// is in view beside them; and a mail that did not arrive is a fault: its
+/// mark and the words in the error's colour, why, and the command that says
+/// more, to copy.
+fn standing_line(seq: u64, standing: &model::Standing, palette: Palette) -> AnyElement {
+    let selector = format!("standing {seq}");
+    let id = SharedString::from(selector.clone());
+    let quiet = div()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(standing.word.clone());
+    if standing.weight == model::Weight::Quiet {
+        let line = div()
+            .id(id)
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector
+            })
+            .child(quiet);
+        let line = match standing.more.is_empty() {
+            true => line,
+            false => tipped_row(line, &selector, tip_words(standing.more.clone())),
+        };
+        return div()
+            .pt_1()
+            .flex()
+            .justify_end()
+            .child(line)
+            .into_any_element();
+    }
+    let fault = standing.weight == model::Weight::Fault;
+    let word = match fault {
+        true => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(status_mark(MarkShape::Triangle, palette.warn, palette))
+            .child(
+                div()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.warn)
+                    .child(standing.word.clone()),
+            ),
+        false => quiet,
+    };
+    div()
+        .debug_selector(move || selector)
+        .pt_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_1()
+        .child(word)
+        .child(
+            div()
+                .max_w(relative(BUBBLE))
+                .text_right()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(standing.more.clone()),
+        )
+        .children(standing.command.clone().map(|command| {
+            div().w(rems(18.)).max_w_full().pt_1().child(code_block(
+                &format!("standing {seq} command"),
+                command,
+                true,
+                palette,
+            ))
+        }))
+        .into_any_element()
+}
+
+impl RenderOnce for Thumb {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = self.palette;
+        let size = self
+            .image
+            .clone()
+            .use_render_image(window, cx)
+            .filter(|rendered| rendered.frame_count() > 0)
+            .map(|rendered| rendered.size(0))
+            .map(|size| {
+                picture_size(
+                    (i32::from(size.width) as f32, i32::from(size.height) as f32),
+                    window.scale_factor(),
+                    self.frame,
+                )
+            })
+            .filter(|(w, h)| *w > 0. && *h > 0.);
+        let shown = img(self.image)
+            .max_w_full()
+            .rounded(px(RADIUS_CARD))
+            .object_fit(ObjectFit::ScaleDown)
+            .with_fallback(move || {
+                div()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("an image footplate cannot draw")
+                    .into_any_element()
+            });
+        let edge = size.is_some();
+        let shown = match size {
+            Some((w, h)) => shown.w(px(w)).h(px(h)),
+            None => shown.h(px(self.frame.1)),
+        };
+        div().relative().max_w_full().child(shown).when(edge, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(palette.line),
+            )
+        })
+    }
+}
 
 /// How long the person's own mail takes to rise in as it is sent, in
 /// milliseconds: quick, a nod to the press and no more.
@@ -98,9 +278,9 @@ pub(crate) fn composer_words(
     }
 }
 
-/// The words under the column's head, which say what the conversation is
-/// for there: the drawing's, in the quiet colour.
-pub(crate) const COLUMN_ABOUT: &str = "changes this line from plain words";
+/// What the conversation is for in Build's column, which its head says under
+/// the pointer.
+pub(crate) const COLUMN_ABOUT: &str = "Changes this line from plain words.";
 
 /// How often a voice session that stands looks at itself: the state words it
 /// draws from the speaker's queue, the minutes it counts, and whether it has
@@ -119,6 +299,9 @@ pub(crate) enum Heard {
 /// session queues nothing, since a mail sent as the connection broke cannot
 /// be told apart from one that never arrived.
 const YARD_AWAY: &str = "the yard does not answer";
+
+/// What a page's or a file's row says where this yard has no web view.
+const VIEW_UNSET: &str = "This yard's web view is not set.";
 
 /// What a page's or file's row says where the web view answers a login the
 /// browser cannot pass: the view of a yard behind the edge, on this
@@ -930,32 +1113,24 @@ impl Footplate {
             Button::Voice => (
                 "voice button",
                 IconName::AudioLines,
-                format!("Voice: talk with {with} by voice"),
+                commands::tip(Id::ToggleVoice).help(format!("Talk with {with} by voice.")),
             ),
             Button::Send | Button::SendDisabled => (
                 "send button",
                 IconName::ArrowUp,
-                key_tip("Send", &spell("enter", MAC)),
+                tip_of("Send", Some(spell("enter", MAC))),
             ),
-            Button::Stop => (
-                "stop button",
-                IconName::Square,
-                "Stop: end the voice session".to_string(),
-            ),
+            Button::Stop => ("stop button", IconName::Square, tip_of("End Voice", None)),
         };
-        KitButton::new(id)
-            .icon(icon)
-            .debug_selector(|| id.to_string())
+        button_symbol(id, icon, tip)
             .flex_none()
-            .rounded(px(RADIUS_CONTROL))
             .map(|el| match button {
                 Button::Send => el.primary(),
-                // Nothing to send: neutral, as the plus beside it, and the
+                // Nothing to send: neutral, as Attach beside it, and the
                 // accent only once there is.
-                Button::SendDisabled => el.ghost().disabled(true),
-                Button::Voice | Button::Stop => el.ghost(),
+                Button::SendDisabled => el.disabled(true),
+                Button::Voice | Button::Stop => el,
             })
-            .tooltip(tip)
             .when(button != Button::SendDisabled, |el| {
                 el.on_click(cx.listener(move |this, _, window, cx| match button {
                     Button::Send => this.send(window, cx),
@@ -973,7 +1148,7 @@ impl Footplate {
                 .debug_selector(|| "voice words".to_string())
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(words),
         )
@@ -987,7 +1162,7 @@ impl Footplate {
             div()
                 .debug_selector(|| "voice meter".to_string())
                 .flex_none()
-                .text_sm()
+                .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(talk.meter.clone()),
         )
@@ -1005,7 +1180,7 @@ impl Footplate {
         self.voice_refusal.as_ref().map(|words| {
             div()
                 .debug_selector(|| name.to_string())
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.warn)
                 .child(words.clone())
         })
@@ -1031,15 +1206,19 @@ impl Footplate {
         let own = self.voice.as_ref().is_some_and(|talk| talk.words.is_some());
         let color = if own { palette.warn } else { palette.text };
         Some(
-            div()
-                .debug_selector(|| "voice caption".to_string())
-                .flex_none()
-                .px_3()
-                .py_1()
-                .min_h(rems(1.75))
-                .text_sm()
-                .text_color(color)
-                .child(said),
+            div().flex_none().px(px(PANE_SIDE)).child(
+                // Over the mail it is about, in the same column.
+                div()
+                    .debug_selector(|| "voice caption".to_string())
+                    .max_w(rems(READING_WIDTH / 16.))
+                    .mx_auto()
+                    .pt_2()
+                    .pb_1()
+                    .min_h(rems(1.75))
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(color)
+                    .child(said),
+            ),
         )
     }
 
@@ -1120,17 +1299,17 @@ impl Footplate {
         );
     }
 
-    /// The composer's Attach, at its bottom left: a plus alone with its
+    /// The composer's Attach, at its leading edge: a paperclip alone with its
     /// tooltip, as the composer's one button is drawn. The system's picker,
     /// whose files go as dropped ones do. A cancelled picker does nothing.
     fn attach_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        KitButton::new("attach button")
-            .debug_selector(|| "attach button".to_string())
-            .icon(IconName::Plus)
-            .ghost()
-            .flex_none()
-            .tooltip("Attach files")
-            .on_click(cx.listener(|this, _, _, cx| this.choose_attachments(cx)))
+        button_symbol(
+            "attach button",
+            IconName::Paperclip,
+            commands::tip(Id::AttachFiles),
+        )
+        .flex_none()
+        .on_click(cx.listener(|this, _, _, cx| this.choose_attachments(cx)))
     }
 
     /// Asks the system for files or folders to attach, and attaches
@@ -1389,12 +1568,14 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let palette = Palette::now(window, cx);
         let saveable = matches!(self.images.get(&open.hash), Some(Picture::Here(_)));
         let hash = open.hash.clone();
         let shown = match self.images.get(&open.hash) {
             Some(Picture::Here(image)) => {
-                // The box the image draws in: its own size, scaled down
-                // to fit the window minus the margin, the shape kept.
+                // The box the image draws in: its own size, a pixel of it to
+                // a pixel of the screen, scaled down to fit the window minus
+                // the margin, the shape kept.
                 // The element's own sizing caps each side apart, and
                 // where one side binds the box would outgrow the image:
                 // a click there must shut. While the bytes are not
@@ -1405,35 +1586,32 @@ impl Footplate {
                     .filter(|rendered| rendered.frame_count() > 0)
                     .map(|rendered| rendered.size(0))
                     .map(|size| {
-                        let scale = window.scale_factor();
-                        (
-                            i32::from(size.width) as f32 / scale,
-                            i32::from(size.height) as f32 / scale,
-                        )
-                    })
-                    .filter(|(w, h)| *w > 0. && *h > 0.)
-                    .map(|(w, h)| {
                         let margin = f32::from(window.rem_size()) * IMAGE_MARGIN;
                         let avail = window.viewport_size();
-                        let scale = ((f32::from(avail.width) - 2. * margin) / w)
-                            .min((f32::from(avail.height) - 2. * margin) / h)
-                            .clamp(0., 1.);
-                        (w * scale, h * scale)
-                    });
+                        picture_size(
+                            (i32::from(size.width) as f32, i32::from(size.height) as f32),
+                            window.scale_factor(),
+                            (
+                                f32::from(avail.width) - 2. * margin,
+                                f32::from(avail.height) - 2. * margin,
+                            ),
+                        )
+                    })
+                    .filter(|(w, h)| *w > 0. && *h > 0.);
                 let mut shown = img(image.clone()).object_fit(ObjectFit::ScaleDown);
                 match fit {
                     Some((w, h)) => shown = shown.w(px(w)).h(px(h)),
                     None => shown = shown.max_w_full().max_h_full(),
                 }
                 shown
+                    .rounded(px(RADIUS_CARD))
                     .debug_selector({
                         let hash = hash.clone();
                         move || format!("image shown {hash}")
                     })
                     .with_fallback(move || {
                         div()
-                            .text_sm()
-                            .text_color(white())
+                            .text_size(rems(TYPE_BODY))
                             .child("an image footplate cannot draw".to_string())
                             .into_any_element()
                     })
@@ -1450,19 +1628,19 @@ impl Footplate {
                 let why = why.clone();
                 div()
                     .id(SharedString::from(format!("image line {hash}")))
-                    .text_sm()
-                    .text_color(white())
+                    .text_size(rems(TYPE_BODY))
                     .debug_selector(move || format!("image line {hash}"))
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .map(|el| floating(el, Level::Pop, palette).p_3())
                     .child(why)
                     .into_any_element()
             }
             Some(Picture::Asked) | None => div()
                 .id(SharedString::from(format!("image line {hash}")))
-                .text_sm()
-                .text_color(white())
+                .text_size(rems(TYPE_BODY))
                 .debug_selector(move || format!("image line {hash}"))
                 .on_click(|_, _, cx| cx.stop_propagation())
+                .map(|el| floating(el, Level::Pop, palette).p_3())
                 .child(format!("image, {}…", model::size(open.bytes)))
                 .into_any_element(),
         };
@@ -1477,50 +1655,51 @@ impl Footplate {
             .left(px(0.))
             .right(px(0.))
             .bottom(px(0.))
-            .bg(rgba(0x000000cc))
+            .bg(palette.scrim)
             .flex()
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _, window, cx| this.shut_image(window, cx)))
             .child(shown)
+            // Its two acts stand over the picture or the scrim on a ground of
+            // their own, so that they read on either.
             .child(
-                div()
+                floating(div(), Level::Pop, palette)
+                    .id("image acts")
                     .absolute()
                     .top(rems(0.75))
-                    .right(rems(1.))
+                    .right(rems(0.75))
+                    .p_1()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    // The kit's secondary button: bordered, one verb, 32
-                    // high. A click saves and shuts nothing.
+                    .gap_1()
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .when(saveable, |row| {
                         let (hash, name) = (open.hash.clone(), open.name.clone());
                         row.child(
-                            KitButton::new("image save")
-                                .outline()
-                                .label("Save")
-                                .debug_selector(|| "image save".to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            ui::tipped(
+                                button_plain("image save", "Save"),
+                                "image save",
+                                commands::tip(Id::SavePicture),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.save_picture(&hash, &name, cx)
-                                })),
+                                },
+                            )),
                         )
                     })
                     .child(
-                        div()
-                            .id("image close")
-                            .debug_selector(|| "image close".to_string())
-                            .size(px(32.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xl()
-                            .text_color(white())
-                            .cursor_pointer()
-                            .child("×")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.shut_image(window, cx)),
-                            ),
+                        button_symbol(
+                            "image close",
+                            IconName::Close,
+                            tip_of("Close", Some(spell("escape", MAC))),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.shut_image(window, cx)
+                        })),
                     ),
             )
             .when(!open.said.is_empty(), |overlay| {
@@ -1534,11 +1713,11 @@ impl Footplate {
                         .flex()
                         .justify_center()
                         .child(
-                            div()
+                            floating(div(), Level::Pop, palette)
+                                .p_3()
                                 .id("image said")
                                 .debug_selector(|| "image said".to_string())
-                                .text_sm()
-                                .text_color(white())
+                                .text_size(rems(TYPE_BODY))
                                 .child(open.said.clone()),
                         ),
                 )
@@ -1555,49 +1734,117 @@ impl Footplate {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.picture_menu = Some(PictureMenu { hash, name, at });
+        let menu = PictureMenu { hash, name, at };
+        // The one place of the window's menus holds it: whatever stood there
+        // is gone, and the frame builds it (`sync_menus`).
+        self.providers_menu = Some(menu.key());
+        self.picture_menu = Some(menu);
         cx.notify();
     }
 
     /// Shuts the picture's menu, whatever shut it.
     pub(crate) fn shut_picture_menu(&mut self, cx: &mut Context<Self>) {
-        self.picture_menu = None;
+        if self
+            .picture_menu
+            .take()
+            .is_some_and(|menu| self.providers_menu.as_ref() == Some(&menu.key()))
+        {
+            self.providers_menu = None;
+        }
         cx.notify();
     }
 
-    /// The menu of a picture: one item, Save image, in a kit `PopupMenu`
-    /// where the pointer was pressed, held inside the window. A press
-    /// outside it shuts it, and a click meant to dismiss a menu does
-    /// nothing more, as the switcher's list has it; a right press goes on,
-    /// so that one on another picture opens that one's menu. The item saves
-    /// and shuts it.
-    pub(crate) fn picture_menu_layer(
-        &self,
-        menu: &PictureMenu,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let popup = self
-            .open_picture_menu
-            .as_ref()
-            .map(|open| open.menu.clone());
-        deferred(
-            anchored()
-                .position(menu.at)
-                .anchor(Anchor::TopLeft)
-                .snap_to_window_with_margin(px(8.))
-                .child(
-                    div()
-                        .id("image menu")
-                        .debug_selector(|| "image menu".to_string())
-                        .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.shut_picture_menu(cx);
-                            if event.button != MouseButton::Right {
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .children(popup),
-                ),
-        )
+    /// The letter `seq` of what the pane or the column shows, for its menu.
+    fn letter(&self, seq: u64) -> Option<Entry> {
+        let model = self.model.as_ref()?;
+        if model.thread().is_none() {
+            return model.yard_mail().into_iter().find(|entry| entry.seq == seq);
+        }
+        let seen = self.mail_seen.borrow();
+        let rows = &seen.as_ref()?.rows;
+        let row = rows.row_of_key((seq, MailPart::Body))?;
+        let (k, _) = rows.at(row)?;
+        Some(model.entry(rows, k, &model.entry_context())).filter(|entry| entry.seq == seq)
+    }
+
+    /// What a right press on the letter `seq` offers: the words selected in
+    /// it first, where some are; the letter whole; and the two thumbs of
+    /// another's, where the yard takes them, as its own row has them.
+    pub(crate) fn letter_menu_entries(&self, seq: u64) -> Option<Vec<MenuEntry>> {
+        let entry = self.letter(seq)?;
+        let given = self.model.as_ref().and_then(|m| m.own_reaction(seq));
+        let reacts = !entry.mine
+            && !entry.pending
+            && self.model.as_ref().is_some_and(|m| !m.react_too_old());
+        let item =
+            |word: &str, label: String, separated: bool, act: super::agents::MenuAct| MenuEntry {
+                selector: format!("letter {seq} menu {word}"),
+                label,
+                separated,
+                danger: false,
+                disabled: false,
+                act,
+            };
+        let mut entries = Vec::new();
+        if let Some(words) = self.menu_words.clone() {
+            entries.push(item(
+                "words",
+                "Copy".to_string(),
+                false,
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))
+                }),
+            ));
+        }
+        let text = entry.text.clone();
+        entries.push(item(
+            "copy",
+            "Copy Message".to_string(),
+            false,
+            Box::new(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            }),
+        ));
+        if reacts {
+            for (n, (word, emoji, label)) in THUMBS.into_iter().enumerate() {
+                let label = match given.as_deref() == Some(emoji) {
+                    true => format!("Take Back {label}"),
+                    false => label.to_string(),
+                };
+                entries.push(item(
+                    word,
+                    label,
+                    n == 0,
+                    Box::new(move |this, _, cx| this.react(seq, emoji, cx)),
+                ));
+            }
+        }
+        Some(entries)
+    }
+
+    /// What a page's or a file's row says of a web view that another address
+    /// would mend, and the way to set it. `said` and `act` name the two.
+    fn view_mended(said: String, act: String, words: &'static str, palette: Palette) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_color(palette.faint)
+                    .debug_selector(move || said)
+                    .child(words),
+            )
+            .child(
+                // Its words, not its room, in line with the row's where it
+                // stands on a line of its own.
+                div()
+                    .ml(px(-8.))
+                    .child(in_row(button_plain(act, "Set Web Address…")).on_click(
+                        |_, window, cx| window.dispatch_action(Box::new(super::OpenConnection), cx),
+                    )),
+            )
     }
 
     /// Saves the picture `hash` into the Downloads folder, under the name
@@ -1713,7 +1960,7 @@ impl Footplate {
         let file = file.clone();
         Some(
             kit_link(format!("{what} save {hash}"), "Save")
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, cx))),
         )
     }
@@ -1748,7 +1995,12 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let line = move |text: String| div().text_sm().text_color(palette.faint).child(text);
+        let line = move |text: String| {
+            div()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(text)
+        };
         if !file.not_taken.is_empty() {
             let name = file.name.clone();
             return line(model::not_taken(file))
@@ -1765,13 +2017,14 @@ impl Footplate {
         }
         match self.images.get(&file.hash) {
             Some(Picture::Here(image)) => {
-                let shown = img(image.clone())
-                    .h(px(IMAGE_HEIGHT))
-                    .max_w_full()
-                    .object_fit(ObjectFit::ScaleDown)
-                    .with_fallback(move || {
-                        line("an image footplate cannot draw".to_string()).into_any_element()
-                    });
+                let shown = Thumb {
+                    image: image.clone(),
+                    frame: (
+                        IMAGE_WIDTH.min(self.letters_room.get() * BUBBLE),
+                        IMAGE_HEIGHT,
+                    ),
+                    palette,
+                };
                 // A click shows it full size over the window, from the
                 // bytes the window holds: no second fetch, and no
                 // browser. The press takes no focus: the window holds
@@ -1782,26 +2035,33 @@ impl Footplate {
                 let hash = file.hash.clone();
                 let bytes = file.bytes;
                 let name = file.name.clone();
-                shown
+                let thumb = div()
                     .id(SharedString::from(format!("image open {hash}")))
                     .debug_selector({
                         let hash = hash.clone();
                         move || format!("image open {hash}")
                     })
-                    .cursor_pointer()
+                    .max_w_full()
+                    .active(|style| style.opacity(0.8))
                     .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_mouse_down(MouseButton::Right, {
                         let (hash, name) = (hash.clone(), name.clone());
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             window.prevent_default();
+                            // The press is the picture's, not the letter's
+                            // round it.
+                            cx.stop_propagation();
                             this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
                         })
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_image(hash.clone(), bytes, name.clone(), window, cx)
                     }))
-                    .into_any_element()
+                    .child(shown);
+                // As wide as the picture, so that a press beside it is not
+                // on it.
+                div().flex().child(thumb).into_any_element()
             }
             Some(Picture::Not(why)) => line(why.clone()).into_any_element(),
             // The bytes are not there yet: a click opens the overlay all
@@ -1819,9 +2079,9 @@ impl Footplate {
                         let hash = hash.clone();
                         move || format!("image open {hash}")
                     })
-                    .cursor_pointer()
                     .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .active(|style| style.opacity(0.8))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_image(hash.clone(), bytes, name.clone(), window, cx)
                     }))
@@ -1861,7 +2121,7 @@ impl Footplate {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .debug_selector({
                 let hash = hash.clone();
                 move || format!("page row {hash}")
@@ -1871,15 +2131,12 @@ impl Footplate {
             .child(format!("page, {}", model::size(file.bytes)));
         let Some(base) = self.view_base() else {
             let row = row.child(label).children(save).when(!quiet, |row| {
-                row.child(
-                    div()
-                        .text_color(palette.faint)
-                        .debug_selector({
-                            let hash = hash.clone();
-                            move || format!("page unset {hash}")
-                        })
-                        .child("this yard's web view is not set: set it in Yard, Connection"),
-                )
+                row.child(Self::view_mended(
+                    format!("page unset {hash}"),
+                    format!("page address {hash}"),
+                    VIEW_UNSET,
+                    palette,
+                ))
             });
             // A note's page can still run through an explicitly set run
             // base when this yard has no web view. The run base is a
@@ -1895,7 +2152,7 @@ impl Footplate {
                     let run = self.means.open.clone();
                     row.child(
                         kit_link(format!("page run {hash}"), "run")
-                            .text_sm()
+                            .text_size(rems(TYPE_BODY))
                             .on_click(move |_, _, cx| (run)(&url, cx)),
                     )
                     .into_any_element()
@@ -1929,7 +2186,7 @@ impl Footplate {
                     .child(label)
                     .child(
                         kit_link(format!("page open {hash}"), "Open")
-                            .text_sm()
+                            .text_size(rems(TYPE_BODY))
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save);
@@ -1951,7 +2208,7 @@ impl Footplate {
                         let run = self.means.open.clone();
                         row.child(
                             kit_link(format!("page run {hash}"), "run")
-                                .text_sm()
+                                .text_size(rems(TYPE_BODY))
                                 .on_click(move |_, _, cx| (run)(&url, cx)),
                         )
                         .into_any_element()
@@ -1971,15 +2228,12 @@ impl Footplate {
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(Self::view_mended(
+                        format!("page refused {hash}"),
+                        format!("page address {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             Some(Reach::Down) => row
@@ -2033,7 +2287,7 @@ impl Footplate {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .debug_selector({
                 let hash = hash.clone();
                 move || format!("file row {hash}")
@@ -2048,15 +2302,12 @@ impl Footplate {
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file unset {hash}")
-                            })
-                            .child("this yard's web view is not set: set it in Yard, Connection"),
-                    )
+                    row.child(Self::view_mended(
+                        format!("file unset {hash}"),
+                        format!("file address {hash}"),
+                        VIEW_UNSET,
+                        palette,
+                    ))
                 })
                 .into_any_element();
         };
@@ -2075,7 +2326,7 @@ impl Footplate {
                 row.child(label)
                     .child(
                         kit_link(format!("file open {hash}"), "Open")
-                            .text_sm()
+                            .text_size(rems(TYPE_BODY))
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .children(save)
@@ -2085,15 +2336,12 @@ impl Footplate {
                 .child(label)
                 .children(save)
                 .when(!quiet, |row| {
-                    row.child(
-                        div()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file refused {hash}")
-                            })
-                            .child(VIEW_REFUSED),
-                    )
+                    row.child(Self::view_mended(
+                        format!("file refused {hash}"),
+                        format!("file address {hash}"),
+                        VIEW_REFUSED,
+                        palette,
+                    ))
                 })
                 .into_any_element(),
             Some(Reach::Down) => row
@@ -2163,7 +2411,7 @@ impl Footplate {
             }
         };
         div()
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .debug_selector(move || match (unset, refused) {
                 (true, _) => format!("note view unset {ix}"),
@@ -2189,7 +2437,7 @@ impl Footplate {
             div()
                 .size_full()
                 .p_1()
-                .text_xs()
+                .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(name.clone())
         };
@@ -2208,7 +2456,7 @@ impl Footplate {
             .child(
                 div()
                     .size_full()
-                    .rounded_md()
+                    .rounded(px(RADIUS_CONTROL))
                     .overflow_hidden()
                     .border_1()
                     .border_color(if marked { palette.warn } else { palette.line })
@@ -2230,8 +2478,8 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_xs()
-                    .cursor_pointer()
+                    .text_size(rems(TYPE_META))
+                    .active(|style| style.bg(palette.pressed))
                     .child("×")
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
             )
@@ -2287,10 +2535,9 @@ impl Footplate {
     }
 
     /// The letter's head where more than one other writes in the row: the
-    /// sender's name over the first letter of their turn, after its date and
-    /// time where `at` gives them (the yard's log, which is read by when),
-    /// with the bar of reactions at its right while the pointer stands on
-    /// the letter. `item` is the row of the list the head stands in.
+    /// sender's name over the first letter of their turn, then when it was
+    /// written, which is `at` where that says more than the time (the yard's
+    /// log, which is read by when).
     pub(crate) fn entry_head(
         &self,
         entry: &Entry,
@@ -2307,6 +2554,7 @@ impl Footplate {
                 .relative()
                 .w_full()
                 .flex()
+                .items_baseline()
                 .gap_2()
                 // A turn stands apart from the one before; the breathing
                 // room to the body stands inside the head, so the two touch
@@ -2314,24 +2562,24 @@ impl Footplate {
                 // between them that is neither.
                 .pt_5()
                 .pb_1()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
                 .debug_selector(|| format!("head {seq}")),
             cx,
         )
-        .children(at.map(|at| {
-            let said = at.clone();
-            div()
-                .debug_selector(move || format!("clock {seq} {said}"))
-                .text_sm()
-                .text_color(palette.faint)
-                .child(at)
-        }))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_sm()
-                .text_color(palette.faint)
+                .text_color(palette.text)
                 .child(entry.from.clone()),
         )
+        .child({
+            let at = at.unwrap_or_else(|| model::clock_time(&entry.at, &chrono::Local));
+            let said = at.clone();
+            div()
+                .debug_selector(move || format!("clock {seq} {said}"))
+                .child(at)
+        })
         .into_any_element()
     }
 
@@ -2339,10 +2587,10 @@ impl Footplate {
     /// column's right, on a soft ground, with its files inside and, under the
     /// last of theirs, where it stands; another's stands as plain text from
     /// the column's left, under a quote of what it answers where that is
-    /// not the mail just above. A turn (another sender, or a new day) stands
-    /// apart from the one before. The time shows beside the letter while the
-    /// pointer is on it, and the bar of reactions floats on its top edge.
-    /// `item` is the row of the list the body stands in.
+    /// not the mail just above. What is done with a letter stands beside its
+    /// words while the pointer is on it, in room that is theirs alone
+    /// ([`Acts`]): nothing moves and no word is covered as it comes and goes.
+    /// A right press anywhere on it offers the same.
     pub(crate) fn entry_body(
         &self,
         entry: Entry,
@@ -2353,6 +2601,12 @@ impl Footplate {
         let mine = entry.mine;
         let hovered = self.hovering(seq);
         let at = model::clock_time(&entry.at, &chrono::Local);
+        let wide = letter_trail_fits(self.letters_room.get(), f32::from(self.settings.rem()));
+        let acts = match (wide, mine) {
+            (false, _) => Acts::Under,
+            (true, true) => Acts::Beside,
+            (true, false) => Acts::Trail,
+        };
         let open = cx.entity();
         let on_ref: select::RefClick = Rc::new(move |target, window, cx| {
             open.update(cx, |this, cx| this.open_reference(target, window, cx));
@@ -2362,6 +2616,7 @@ impl Footplate {
         let words = div()
             .relative()
             .min_w_0()
+            .text_size(rems(TYPE_READ))
             .flex()
             .flex_col()
             .gap_1()
@@ -2369,7 +2624,7 @@ impl Footplate {
                 el.child(
                     div()
                         .debug_selector(|| format!("correction {seq}"))
-                        .text_sm()
+                        .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child("correction"),
                 )
@@ -2380,7 +2635,7 @@ impl Footplate {
                     .pl_2()
                     .border_l_2()
                     .border_color(palette.line)
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .truncate()
                     .child(quote)
@@ -2401,19 +2656,42 @@ impl Footplate {
                     .pt_1()
                     .child(self.picture(file, false, false, palette, cx))
             }));
+        let (beside, under) = {
+            let row = self.letter_actions(&entry, acts, hovered, at, palette, cx);
+            match acts {
+                Acts::Under => (None, Some(row)),
+                Acts::Trail | Acts::Beside => (Some(row), None),
+            }
+        };
         // The person's own in a bubble at the right; another's as it is.
         let letter = match mine {
-            true => div().w_full().flex().flex_col().items_end().child(
-                div()
-                    .debug_selector(|| format!("bubble {seq}"))
-                    .max_w(relative(0.75))
-                    .px_4()
-                    .py_2()
-                    .rounded(px(RADIUS_FLOAT))
-                    .bg(palette.bubble())
-                    .child(words),
-            ),
-            false => div().w_full().child(words),
+            true => div()
+                .w_full()
+                .flex()
+                .items_start()
+                .justify_end()
+                .children(beside)
+                .child(
+                    div()
+                        .debug_selector(|| format!("bubble {seq}"))
+                        .max_w(relative(BUBBLE))
+                        .px_4()
+                        .py_2()
+                        .rounded(px(RADIUS_FLOAT))
+                        .bg(match self.letters_room.get() > 0. {
+                            true => palette.bubble(),
+                            // A column's own ground is the bubble's, near
+                            // enough: there it is raised.
+                            false => palette.raised,
+                        })
+                        .child(words),
+                ),
+            false => div()
+                .w_full()
+                .flex()
+                .items_start()
+                .child(words.flex_1())
+                .children(beside),
         };
         let asks: Vec<AnyElement> = entry
             .asks
@@ -2426,26 +2704,34 @@ impl Footplate {
             .w_full()
             .flex()
             .flex_col()
-            // The breathing room to the row below stands inside the body,
-            // under the letter's actions, so a body touches the row under it.
-            .pb_2();
-        let actions = self.letter_actions(&entry, hovered, at, palette, cx);
+            // The breathing room to the row below stands inside the body, so
+            // a body touches the row under it.
+            .map(|el| match acts {
+                Acts::Under => el.pb_2(),
+                // Further apart than the paragraphs within one.
+                Acts::Trail => el.pb_5(),
+                Acts::Beside => el.pb_3(),
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let words = this.selection.read(cx).text_in(seq).map(str::to_string);
+                    this.menu_words = words.filter(|words| !words.is_empty());
+                    this.open_menu_at(format!("letter {seq}"), event.position, window, cx)
+                }),
+            );
+        let given = self.reactions_given(&entry, palette);
         Self::hover_react(seq, Piece::Body, body, cx)
             .child(letter)
+            .children(given)
             .children(asks)
-            .when_some(entry.standing, |el, standing| {
-                el.child(
-                    div()
-                        .debug_selector(|| format!("standing {seq}"))
-                        .pt_1()
-                        .flex()
-                        .when(mine, |el| el.justify_end())
-                        .text_xs()
-                        .text_color(palette.faint)
-                        .child(standing),
-                )
-            })
-            .child(actions)
+            .children(
+                entry
+                    .standing
+                    .as_ref()
+                    .map(|standing| standing_line(seq, standing, palette)),
+            )
+            .children(under)
             // A mail on its way rises in, quickly, then breathes, faint,
             // until the yard's own takes its place, which settles from faint
             // to solid. Nothing else moves: only what the person just did.
@@ -2481,104 +2767,115 @@ impl Footplate {
             })
     }
 
-    /// The row under a letter: its room always kept, so that nothing moves
-    /// as it shows. While the pointer is on the letter, left to right: Copy,
-    /// which copies the letter's words; a thumb up and a thumb down on
-    /// another's letter, the yard's 👍 and 👎, the one the person gave
-    /// standing chosen and taken back by a second tap; and the time it was
-    /// written. The person's own letter has Copy and its time alone, at its
-    /// bubble's right; one on its way has its time alone. With the pointer
-    /// elsewhere the row keeps what was said of the letter: the thumb the
-    /// person gave, and the others' reactions as quiet words.
+    /// What was put on a letter, under it where anything was: each emoji with
+    /// who put it, the person's own first.
+    fn reactions_given(&self, entry: &Entry, palette: Palette) -> Option<impl IntoElement + use<>> {
+        let seq = entry.seq;
+        let me = self.model.as_ref().map(Model::me).unwrap_or_default();
+        let (own, theirs): (Vec<_>, Vec<_>) = entry.reactions.iter().partition(|r| r.from == me);
+        let said: Vec<String> = own
+            .iter()
+            .map(|r| model::plain(&format!("{} You", r.emoji)))
+            .chain(
+                theirs
+                    .iter()
+                    .map(|r| model::plain(&format!("{} {}", r.emoji, r.from))),
+            )
+            .collect();
+        (!said.is_empty()).then(|| {
+            div()
+                .debug_selector(move || format!("reactions {seq}"))
+                .pt_1()
+                .flex()
+                .flex_wrap()
+                .when(entry.mine, |el| el.justify_end())
+                .gap_3()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .children(said)
+        })
+    }
+
+    /// What is done with a letter, while the pointer is on it (`shown`): Copy,
+    /// which copies its words; a thumb up and a thumb down on another's, the
+    /// yard's 👍 and 👎, the one the person gave standing chosen and taken
+    /// back by a second tap; and the time it was written. The person's own
+    /// has its time and Copy alone. The room is kept with the pointer
+    /// elsewhere, so that nothing moves as they show, and `acts` says where
+    /// it is.
     fn letter_actions(
         &self,
         entry: &Entry,
+        acts: Acts,
         shown: bool,
         at: String,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let seq = entry.seq;
+        let row = div()
+            .debug_selector(move || format!("actions {seq}"))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .map(|el| match acts {
+                Acts::Trail => el.w(rems(LETTER_TRAIL)).h(rems(CONTROL_ROW_H / 16.)).pl_2(),
+                // Level with the bubble's first line.
+                Acts::Beside => el.h(rems(CONTROL_ROW_H / 16.)).mt(rems(0.375)).pr_2(),
+                Acts::Under => el
+                    .h(px(LETTER_ACTIONS))
+                    .when(entry.mine, |el| el.justify_end()),
+            });
+        if !shown {
+            return row;
+        }
+        let clock = div()
+            .debug_selector({
+                let at = at.clone();
+                move || format!("hover clock {seq} {at}")
+            })
+            .px_1()
+            .whitespace_nowrap()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(at);
+        let text = entry.text.clone();
+        let copy = own_press(in_row(button_symbol(
+            format!("copy {seq}"),
+            IconName::Copy,
+            tip_of("Copy", None),
+        )))
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
+        // At the bubble's side Copy stands next to it, and its time past it.
+        if acts == Acts::Beside {
+            return row.child(clock).child(copy);
+        }
+        let reacts = !entry.mine && self.reacting(seq);
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
         let given = entry
             .reactions
             .iter()
             .find(|r| r.from == me)
             .map(|r| r.emoji.clone());
-        // What the others put on it, quiet, after the row's controls.
-        let theirs: Vec<String> = entry
-            .reactions
-            .iter()
-            .filter(|r| r.from != me)
-            .map(|r| model::plain(&format!("{} {}", r.emoji, r.from)))
-            .collect();
-        let others = (!theirs.is_empty()).then(|| {
-            div()
-                .debug_selector(move || format!("reactions {seq}"))
-                .pl_1()
-                .flex()
-                .gap_2()
-                .text_xs()
-                .text_color(palette.faint)
-                .children(theirs)
-        });
-        let row = div()
-            .debug_selector(move || format!("actions {seq}"))
-            .h(px(LETTER_ACTIONS))
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(entry.mine, |el| el.justify_end());
-        let reacts = !entry.mine && self.reacting(seq);
-        let thumb =
-            |emoji: &'static str, icon: IconName, tip: &'static str, cx: &mut Context<Self>| {
-                KitButton::new(SharedString::from(format!("react {seq} {emoji}")))
-                    .debug_selector(move || format!("react {seq} {emoji}"))
-                    .icon(icon)
-                    .ghost()
-                    .xsmall()
-                    .selected(given.as_deref() == Some(emoji))
-                    .tooltip(tip)
-                    .on_click(cx.listener(move |this, _, _, cx| this.react(seq, emoji, cx)))
-            };
-        if !shown {
-            // The thumb the person gave stays, chosen, with the pointer away.
-            let kept = match given.as_deref() {
-                Some("👍") => Some(thumb("👍", IconName::ThumbsUp, "Good", cx)),
-                Some("👎") => Some(thumb("👎", IconName::ThumbsDown, "Not good", cx)),
-                _ => None,
-            };
-            return row.children(kept).children(others);
-        }
-        let text = entry.text.clone();
-        row.child(
-            KitButton::new(SharedString::from(format!("copy {seq}")))
-                .debug_selector(move || format!("copy {seq}"))
-                .icon(IconName::Copy)
-                .ghost()
-                .xsmall()
-                .tooltip("Copy")
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                }),
-        )
-        .when(reacts, |el| {
-            el.child(thumb("👍", IconName::ThumbsUp, "Good", cx))
-                .child(thumb("👎", IconName::ThumbsDown, "Not good", cx))
-        })
-        .child(
-            div()
-                .debug_selector({
-                    let at = at.clone();
-                    move || format!("hover clock {seq} {at}")
-                })
-                .pl_1()
-                .whitespace_nowrap()
-                .text_xs()
-                .text_color(palette.faint)
-                .child(at),
-        )
-        .children(others)
+        let thumbs = THUMBS
+            .into_iter()
+            .filter(|_| reacts)
+            .map(|(word, emoji, tip)| {
+                let icon = match word {
+                    "up" => IconName::ThumbsUp,
+                    _ => IconName::ThumbsDown,
+                };
+                own_press(in_row(button_symbol(
+                    format!("react {seq} {emoji}"),
+                    icon,
+                    tip_of(tip, None),
+                )))
+                .selected(given.as_deref() == Some(emoji))
+                .on_click(cx.listener(move |this, _, _, cx| this.react(seq, emoji, cx)))
+            })
+            .collect::<Vec<_>>();
+        row.child(copy).children(thumbs).child(clock)
     }
 
     /// A mail among the yard row's notices. No separator names its day
@@ -2704,7 +3001,7 @@ impl Footplate {
     /// first after the line above the oldest mail; the list asks for the
     /// ones in view, and each head and body is told the item it stands in,
     /// for the bar of reactions to stop at the list's top by. An item keeps
-    /// the mail's side edges on the composer's 12px margin, and the first and
+    /// the mail's side edges on the composer's, `side` pixels in, and the first and
     /// the last stand in the 16px of breathing room above and below the
     /// mail. Items have no gap between them: the breathing room between rows
     /// stands inside the head and the body, so a letter's two touch and the
@@ -2714,12 +3011,13 @@ impl Footplate {
         ix: usize,
         rows: &MailRows,
         ctx: &EntryContext,
+        side: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         #[cfg(test)]
         self.mail_items_made.set(self.mail_items_made.get() + 1);
-        let item = div().w_full().px_3();
+        let item = div().w_full().px(px(side));
         let Some(model) = self.model.as_ref() else {
             return item.into_any_element();
         };
@@ -2742,7 +3040,7 @@ impl Footplate {
                         .debug_selector(|| "conversation top".to_string())
                         .flex()
                         .justify_center()
-                        .text_sm()
+                        .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(top)
                         .into_any_element(),
@@ -2760,7 +3058,7 @@ impl Footplate {
                 match part {
                     MailPart::Ask => unreachable!(),
                     MailPart::Day => match entry.day {
-                        Some(day) => day_break(day),
+                        Some(day) => day_break(day, palette),
                         None => div().into_any_element(),
                     },
                     // The room a turn stands apart by.
@@ -2795,85 +3093,97 @@ impl Footplate {
             // what is left under its status row.
             Thread::Column => div().flex_1().min_h_0().w_full().flex().flex_col(),
         };
-        let about = model.about();
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(with.to_string()),
-                            )
-                            // What the agent is doing, beside its name, so the
-                            // reader looks no further than the header. People and
-                            // a linked yard's people have no state.
-                            .children(model.crew_state(with).map(|state| {
-                                div()
-                                    .debug_selector(|| "conversation state".to_string())
-                                    .text_color(palette.faint)
-                                    .child(format!("· {state}"))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            // A voice session's minutes and cost, quiet.
-                            .children(self.voice_meter(palette))
-                            // The crew member's context, beside its screen.
-                            // Who is no member of this yard's crew has no
-                            // role prompt, and the header carries no button,
-                            // nor where the window is not the operator's.
-                            // Nor in Build's column: the drawer reads the
-                            // line of a depot, which is the line Build is
-                            // drawing, and the role it opens on is not for
-                            // changing the line.
-                            .children(
-                                (thread == Thread::Pane && model.crew_context_offered(with))
-                                    .then(|| self.context_button(with, palette, cx)),
-                            )
-                            // The crew member's screen, at the header's right
-                            // edge, a button as Context is. Who is no member of
-                            // this yard's crew has no session, and the header
-                            // carries no such button.
-                            .children(model.screen_for_crew(with).map(|session| {
-                                screen_icon(session, format!("talk screen {with}"), cx)
-                            })),
-                    ),
-            )
-            .children(self.voice_refusal_line("voice refusal", palette))
-            // What the conversation is for beside the line, where it stands
-            // in Build's column.
-            .children((thread == Thread::Column).then(|| {
-                div()
-                    .debug_selector(|| "column about".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(COLUMN_ABOUT)
-            }))
-            .children(about.into_iter().enumerate().map(|(i, line)| {
-                // The first says who that is; what follows keeps mail from
-                // arriving.
-                div()
-                    .text_sm()
-                    .text_color(if i == 0 { palette.faint } else { palette.warn })
-                    .child(line)
-            }));
+        // In the column beside Build's line the window's own side margin
+        // stands, since it has no width to give; in the pane every head's.
+        let side = match thread {
+            Thread::Pane => PANE_SIDE,
+            Thread::Column => {
+                self.letters_room.set(BUILD_COLUMN - 2. * COLUMN_SIDE);
+                COLUMN_SIDE
+            }
+        };
+        let (who, about) = model.about_parts();
+        let state = model.crew_state(with).map(str::to_string);
+        let mine = with == model.me();
+        let title = match mine {
+            true => super::chrome::YOUR_NOTES.to_string(),
+            false => with.to_string(),
+        };
+        // Who that is, where the head has no state to say beside the name.
+        let quiet = match (&state, with.contains('@')) {
+            (Some(state), _) => Some(state.clone()),
+            (None, true) => who.clone(),
+            (None, false) => None,
+        };
+        let context = (thread == Thread::Pane && model.crew_context_offered(with)).then(|| {
+            // The crew member's context, beside its screen. Who is no
+            // member of this yard's crew has no role prompt, and the head
+            // carries no button, nor where the window is not the
+            // operator's. Nor in Build's column: the drawer reads the
+            // line of a depot, which is the line Build is drawing, and
+            // the role it opens on is not for changing the line.
+            self.context_button(with, palette, cx).into_any_element()
+        });
+        // Who is no member of this yard's crew has no session either.
+        let screen = model.screen_for_crew(with).map(|session| {
+            screen_icon(session, format!("talk screen {with}"), cx).into_any_element()
+        });
+        // Where no list stands beside it the pane names the yard itself, and
+        // how the yard is stands under its head.
+        let alone = thread == Thread::Pane && !self.list_stands();
+        // A column has no room for a gutter beside the letters.
+        if thread == Thread::Column {
+            self.letters_room.set(0.);
+        }
+        let lead = match thread {
+            Thread::Pane => self.yard_lead(palette, cx),
+            Thread::Column => None,
+        };
+        let status = alone.then(|| self.status_row(palette, cx)).flatten();
+        let head = pane_head("talk", title, palette)
+            .when_some(lead, |head, lead| head.lead(lead))
+            .when_some(quiet, |head, words| head.quiet(words))
+            // A voice session's minutes and cost, quiet.
+            .when_some(self.voice_meter(palette), |head, meter| head.trail(meter))
+            .when(context.is_some() || screen.is_some(), |head| {
+                head.trail(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .children(context)
+                        .children(screen),
+                )
+            });
+        // What the conversation is for, or with whom, under the pointer on
+        // its head.
+        let tip = match thread {
+            Thread::Column => Some(COLUMN_ABOUT.to_string()),
+            Thread::Pane => who,
+        };
+        let head = div().id("talk about").flex_none().w_full().child(head);
+        let head = match tip {
+            Some(tip) => tipped_row(head, "talk about", tip_words(tip)),
+            None => head,
+        };
+        // Why voice did not start, whom the next mail goes to where that is
+        // not plain, and what keeps mail from arriving: in view, under the
+        // head.
+        let refused = self.voice_refusal_line("voice refusal", palette);
+        let notes = (refused.is_some() || !about.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .px(px(side))
+                .py_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .border_b_1()
+                .border_color(palette.line)
+                .text_size(rems(TYPE_BODY))
+                .children(refused)
+                .children(about.into_iter().map(|line| div().child(line)))
+        });
 
         // The mail reads as a column: each row stands full width up to the
         // reading width, centred in the pane. The list draws the rows in view
@@ -2886,35 +3196,42 @@ impl Footplate {
             .map(|seen| seen.rows.clone())
             .filter(|rows| rows.rows() > 0);
         let mail = match rows {
-            None => div()
-                .id("conversation")
-                .flex_1()
-                .min_h_0()
-                .px_3()
-                .py_4()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(reading_column(
-                    div()
-                        .text_color(palette.faint)
-                        .child(if with == model.me() {
-                            "No notes to yourself yet. What you write here is mail to yourself."
-                                .to_string()
-                        } else {
-                            format!(
-                                "No mail between you and {with} yet. What you write here is mail."
-                            )
-                        })
-                        .into_any_element(),
-                ))
-                .into_any_element(),
+            // A conversation the yard has not told yet is not called empty.
+            None if !model.answered() => div().flex_1().into_any_element(),
+            None => {
+                let (title, sentence) = match mine {
+                    true => (
+                        "No Notes Yet".to_string(),
+                        "What you write here is mail to yourself.".to_string(),
+                    ),
+                    false => (
+                        "No Messages Yet".to_string(),
+                        format!("What you write here is mail to {with}."),
+                    ),
+                };
+                let glyph = match state.is_some() {
+                    true => ui::bot_glyph(32., palette.faint).into_any_element(),
+                    false => ui::person_glyph(32., palette.faint).into_any_element(),
+                };
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(empty_state(
+                        "talk empty",
+                        glyph,
+                        &title,
+                        &sentence,
+                        None,
+                        palette,
+                    ))
+                    .into_any_element()
+            }
             Some(rows) => {
                 let ctx = Rc::new(model.entry_context());
                 list(
                     self.mail.clone(),
                     cx.processor(move |this, ix: usize, _, cx| {
-                        this.mail_item(ix, &rows, &ctx, palette, cx)
+                        this.mail_item(ix, &rows, &ctx, side, palette, cx)
                     }),
                 )
                 .flex_1()
@@ -2941,6 +3258,7 @@ impl Footplate {
                 .flex_wrap()
                 .gap_3()
                 .pt_1()
+                .px_1()
                 .children(attached.iter().map(|a| self.attachment(a, palette, cx)))
         });
         let reasons = self.drafts.reasons(with);
@@ -2954,7 +3272,7 @@ impl Footplate {
                     .debug_selector(|| "working".to_string())
                     .pt_1()
                     .pb_2()
-                    .text_sm()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(format!("{name} is working"))
                     .with_animation(
@@ -2966,9 +3284,10 @@ impl Footplate {
                     )
                     .into_any_element(),
             )
-            .px_3()
+            .px(px(side))
         });
-        pane.key_context(super::keys::THREAD_CONTEXT)
+        pane.group(DROP)
+            .key_context(super::keys::THREAD_CONTEXT)
             .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
                 this.step_inline(false, window, cx)
             }))
@@ -2976,6 +3295,8 @@ impl Footplate {
                 this.step_inline(true, window, cx)
             }))
             .child(head)
+            .children(status)
+            .children(notes)
             .children(self.voice_caption(palette))
             .child(mail)
             .children(working)
@@ -2987,21 +3308,26 @@ impl Footplate {
                 // on the outer one so the frame meets the column's edges,
                 // and where the pane is narrower than the reading width the
                 // frame keeps today's margins.
-                self.clear_of_toast(div().mx_3()).child(
+                self.clear_of_toast(div().mx(px(side))).child(
                     div().max_w(rems(READING_WIDTH / 16.)).mx_auto().child(
                         div()
                             .debug_selector(|| "composer".to_string())
                             .my_3()
-                            .px_3()
-                            .pt_3()
-                            .pb_2()
-                            .rounded(px(RADIUS_FLOAT))
+                            .p(px(COMPOSER_PAD))
+                            .rounded(px(RADIUS_CARD))
                             .border_1()
                             .border_color(palette.line)
-                            .bg(palette.side)
+                            .bg(palette.raised)
+                            // Where a dragged file lands.
+                            .group_drag_over::<ExternalPaths>(DROP, move |style| {
+                                style.bg(palette.tint).shadow(vec![
+                                    BoxShadow::new(px(0.), px(0.), palette.accent.into())
+                                        .spread_radius(px(2.)),
+                                ])
+                            })
                             .flex()
                             .flex_col()
-                            .gap_2()
+                            .gap_1()
                             // A press anywhere in the frame is for the line. The
                             // window itself takes the focus of a press no one
                             // claimed, so this one is claimed.
@@ -3014,34 +3340,68 @@ impl Footplate {
                             // keeps from being sent.
                             .children(reasons.into_iter().map(|why| {
                                 div()
-                                    .text_sm()
-                                    .text_color(palette.warn)
-                                    .child(format!("! {why}"))
+                                    .px_2()
+                                    .flex()
+                                    .items_start()
+                                    .gap_2()
+                                    // By the first of its lines.
+                                    .child(
+                                        div()
+                                            .h(rems(TYPE_BODY * LINE))
+                                            .flex()
+                                            .items_center()
+                                            .child(status_mark(
+                                                MarkShape::Triangle,
+                                                palette.warn,
+                                                palette,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(rems(TYPE_BODY))
+                                            .text_color(palette.warn)
+                                            .child(why.to_string()),
+                                    )
                             }))
-                            .child(self.composer_box_with(false, cx))
-                            // The draft stays as typed while the yard is
-                            // reconnecting, with the reason beside the line.
-                            .when(self.reconnecting(), |el| el.child(send_held(palette)))
-                            // The bottom row: Attach at its left; the session's
-                            // state in quiet words while one stands; and the one
-                            // button at its right, which is voice, send or stop.
+                            // One row: Attach at its leading edge, the line,
+                            // the session's state in quiet words while one
+                            // stands, and the one button, which is voice, send
+                            // or stop. The buttons stay by the last line as
+                            // the text grows.
                             .child(
                                 div()
                                     .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
+                                    .items_end()
                                     .child(self.attach_control(cx))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .flex()
-                                            .justify_end()
-                                            .children(self.voice_words(palette)),
+                                            // The kit's field keeps its
+                                            // words high of its middle: down
+                                            // to the buttons' own line.
+                                            .relative()
+                                            .top(px(3.))
+                                            .child(self.composer_box_with(false, cx)),
                                     )
+                                    .children(self.voice_words(palette).map(|words| {
+                                        div()
+                                            .h(rems(CONTROL_H / 16.))
+                                            .max_w(relative(0.4))
+                                            .px_2()
+                                            .flex()
+                                            .items_center()
+                                            .child(words)
+                                    }))
                                     .child(self.composer_control(button, with, cx)),
-                            ),
+                            )
+                            // The draft stays as typed while the yard is
+                            // reconnecting, with the reason under the line.
+                            .when(self.reconnecting(), |el| {
+                                el.child(div().px_2().pb_1().child(send_held(palette)))
+                            }),
                     ),
                 ),
             )

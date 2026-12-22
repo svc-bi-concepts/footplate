@@ -47,7 +47,7 @@ mod keys;
 mod layout;
 mod line;
 mod line_view;
-mod metrics;
+pub(crate) mod metrics;
 mod motion;
 mod pages;
 mod painted;
@@ -900,8 +900,13 @@ pub struct Footplate {
     /// Whether the next frame's newly opened ⋯ menu was opened by keyboard
     /// (`.`), so its first item is highlighted once drawn.
     menu_select_first: bool,
-    /// The kit `PopupMenu` entity for the open picture menu (`picture_menu`).
-    open_picture_menu: Option<agents::OpenPictureMenu>,
+    /// The words that stood selected in the letter whose menu a right press
+    /// opened: that menu's first entry copies them.
+    menu_words: Option<String>,
+    /// How wide the column the open conversation is read in stands, in
+    /// pixels, or 0 where it is a column beside something else: what is drawn
+    /// of a letter goes by it, and the frame that draws the pane sets it.
+    letters_room: std::cell::Cell<f32>,
     /// Which of Decide's column sections the pane shows.
     decide_section: decide::DecideSection,
     /// Whether Decide's Parked beads section stands folded to its head: a
@@ -1648,7 +1653,8 @@ impl Footplate {
             menu_point: None,
             open_menu: None,
             menu_select_first: false,
-            open_picture_menu: None,
+            menu_words: None,
+            letters_room: std::cell::Cell::new(READING_WIDTH),
             decide_section: decide::DecideSection::default(),
             decide_parked_folded: false,
             decide_parked_all: false,
@@ -3181,9 +3187,16 @@ mod tests {
         );
         cx.simulate_input("And this.");
         cx.simulate_keystrokes("enter");
+        // It is said by the line, once: no notice says it over again.
         wait(cx, "why the image was not sent", |cx| {
-            notice(&view, cx) == format!("not sent to yardmaster: {refused}")
+            view.read_with(cx, |v, _| {
+                v.drafts
+                    .reasons("yardmaster")
+                    .iter()
+                    .any(|why| why == refused)
+            })
         });
+        assert_eq!(notice(&view, cx), "");
         assert_eq!(typed(&view, cx), "And this.");
         assert_eq!(
             attached(&view, cx),
@@ -3939,12 +3952,13 @@ mod tests {
         wait(cx, "the reaction under the letter", |cx| {
             reactions_of(&view, cx) == [(12, vec![("👍".into(), "jo".into())]), (13, vec![])]
         });
-        // With the pointer away, the thumb jo gave stays in the row, and no
-        // words say it: they are for the others' reactions.
+        // With the pointer away the acts are gone, and the thumb jo gave
+        // stays, under the letter with whose it is.
+        assert!(drawn(cx, "reactions 12"));
         hover_on(cx, "conversation top");
-        assert!(drawn(cx, "react 12 👍"));
+        assert!(!drawn(cx, "react 12 👍"));
         assert!(!drawn(cx, "react 12 👎"));
-        assert!(!drawn(cx, "reactions 12"));
+        assert!(drawn(cx, "reactions 12"));
         hover_on(cx, "text 12");
 
         // A tap on the other replaces it.
@@ -4587,7 +4601,7 @@ mod tests {
         assert_eq!(selected(&view, cx).as_deref(), Some(said));
         // The yardmaster idles in jo's yard: the header says so beside
         // the name.
-        assert!(drawn(cx, "conversation state"));
+        assert!(drawn(cx, "talk quiet"));
     }
 
     /// A crew member whose session sits at its harness's login screen is
@@ -4625,7 +4639,10 @@ mod tests {
                 let model = v.model.as_ref().unwrap();
                 (
                     model.crew_state("yardmaster"),
-                    model.entries()[0].standing.clone(),
+                    model.entries()[0]
+                        .standing
+                        .as_ref()
+                        .map(|s| format!("{}: {}", s.word, s.more)),
                     model.crew_rows()[1].dot,
                 )
             })
@@ -4634,7 +4651,7 @@ mod tests {
             stands(&view, cx),
             (
                 Some("not logged in"),
-                Some("yardmaster is not logged in and cannot read mail".to_string()),
+                Some("Sent: yardmaster is not logged in and cannot read mail.".to_string()),
                 Some(model::Dot::Blocked)
             )
         );
@@ -4646,7 +4663,7 @@ mod tests {
         wait(cx, "the yard's words for the login", |cx| {
             stands(&view, cx).1.is_some_and(|line| {
                 line.ends_with(
-                    "the yard leads its login, and waits for the operator at its asks (yardr asks)",
+                    "the yard leads its login, and waits for the operator at its asks (yardr asks).",
                 )
             })
         });
@@ -4661,7 +4678,7 @@ mod tests {
             stands(&view, cx)
                 == (
                     Some("idle"),
-                    Some("sent; yardmaster is idle".to_string()),
+                    Some("Sent: yardmaster is idle.".to_string()),
                     Some(model::Dot::Idle),
                 )
         });
@@ -10914,6 +10931,12 @@ yardr.dev
             current != previous && current.starts_with("not saved: ")
         });
         assert_eq!(std::fs::read(&blocker).unwrap(), b"keep");
+        // Beside the words is the way to set the view.
+        click_on(cx, &format!("file address {report}"));
+        assert!(drawn(cx, "agents content"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.yard_entry(), super::yard::YardEntry::Connection)
+        });
     }
 
     /// Switching yards probes the shown yard's view again: no yard opens
@@ -11248,7 +11271,8 @@ yardr.dev
         assert!(drawn(cx, "image save"));
         let (save, close) = (bounds_of(cx, "image save"), bounds_of(cx, "image close"));
         assert!(save.right() <= close.left(), "{save:?} beside {close:?}");
-        assert!((save.size.height - px(32.)).abs() < px(1.), "{save:?}");
+        let control = metrics::CONTROL_H;
+        assert!((save.size.height - px(control)).abs() < px(1.), "{save:?}");
         assert!((save.center().y - close.center().y).abs() < px(1.));
         assert!(!drawn(cx, "image said"));
         click_on(cx, "image save");
@@ -11308,7 +11332,7 @@ yardr.dev
         assert_eq!(picture_menu_of(&view, cx), None);
         right_click_on(cx, &format!("image open {image}"));
         assert_eq!(picture_menu_of(&view, cx), Some(image.clone()));
-        assert!(drawn(cx, "image menu"));
+        assert!(drawn(cx, &format!("menu at picture {image}")));
         assert!(drawn(cx, "image menu save"));
         assert_eq!(overlay_image(&view, cx), None);
         // Esc shuts it and nothing else, returning focus to the line.
@@ -11511,10 +11535,15 @@ yardr.dev
         assert_eq!(yard.blobs_asked().len(), 2);
         // One menu stands at a time: a right press on the other thumbnail
         // shuts the first's menu, and opens that one's.
-        right_click_on(cx, &format!("image open {first}"));
-        assert_eq!(picture_menu_of(&view, cx), Some(first.clone()));
+        // (The first is above the second, clear of the second's menu, which
+        // opens down from the pointer.)
         right_click_on(cx, &format!("image open {second}"));
         assert_eq!(picture_menu_of(&view, cx), Some(second.clone()));
+        assert!(drawn(cx, &format!("menu at picture {second}")));
+        right_click_on(cx, &format!("image open {first}"));
+        assert_eq!(picture_menu_of(&view, cx), Some(first.clone()));
+        assert!(drawn(cx, &format!("menu at picture {first}")));
+        assert!(!drawn(cx, &format!("menu at picture {second}")));
     }
 
     #[gpui::test]
@@ -18658,7 +18687,7 @@ yardr.dev
         // its state beside the name and the Screen at the header's edge, as
         // on the yard's own machine, and the Screen asks the yard through
         // the edge.
-        assert!(drawn(cx, "conversation state"));
+        assert!(drawn(cx, "talk quiet"));
         assert!(drawn(cx, "talk screen yardmaster"));
         click_on(cx, "talk screen yardmaster");
         wait(cx, "the hosted yard's screen", |cx| {
@@ -20408,8 +20437,8 @@ yardr.dev
     /// crew with their states as dots beside their names, the linked
     /// yards' people with their peer suffixes drawn apart, this yard's
     /// people; and the yard's log at the column's foot, under no head.
-    /// Only the crew carries dots. The yard's
-    /// count is a badge; the rows' counts stay quiet words.
+    /// Only the crew carries dots. What the yard
+    /// counts is a numeral at its row's end.
     #[gpui::test]
     fn the_chat_groups_hold_their_rows_with_dots_and_peers(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -20485,11 +20514,17 @@ yardr.dev
             peer.right() <= clerk.right() + px(1.) && peer.left() >= clerk.left(),
             "the peer stands off its name: {peer:?} {clerk:?}"
         );
-        // The yard's count is a badge sixteen high, not words.
-        let badge = bounds_of(cx, "row unread yard");
+        // The yard's count is a numeral at its row's trailing edge, on the
+        // line of its name.
+        let (count, name) = (
+            bounds_of(cx, "row unread yard"),
+            bounds_of(cx, "row name yard"),
+        );
+        assert!(count.left() > name.right(), "{count:?} {name:?}");
+        assert!(count.size.width < px(24.), "more than a numeral: {count:?}");
         assert!(
-            (badge.size.height - px(16.)).abs() < px(1.),
-            "the notices count is no badge: {badge:?}"
+            (count.center().y - name.center().y).abs() <= px(1.),
+            "the count stands off its name: {count:?} {name:?}"
         );
     }
 
@@ -30640,16 +30675,23 @@ yardr.dev
         assert_eq!(beside(&view, cx), (true, true, true));
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Build);
         let column = bounds_of(cx, "build column");
+        // Its letters have the column's width, their acts under them.
+        let (words, acts) = (bounds_of(cx, "text 12"), bounds_of(cx, "actions 12"));
+        assert!(words.size.width > px(250.), "{words:?}");
+        assert!(acts.top() >= words.bottom(), "{acts:?} {words:?}");
         assert_eq!((column.left(), column.size.width), (px(RAIL), px(300.)));
         let pane = bounds_of(cx, "flow build");
         assert_eq!(pane.left(), column.right());
         assert_eq!(pane.right(), px(1200.));
         // The conversation is the yardmaster's, as the Crew view has it: its
-        // mail, read once for both, and what it is for under its head.
+        // mail, read once for both, and what it is for is under the pointer
+        // on its name.
         wait(cx, "the yardmaster's mail", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
         });
-        assert!(drawn(cx, "column about"));
+        assert!(
+            ui::key_tip_given("talk about").is_some_and(|tip| tip.contains(bead::COLUMN_ABOUT))
+        );
         assert_eq!(yard.asked("Conversation").len(), 1);
         // Its composer stands in the column and asks what to change.
         let composer = bounds_of(cx, "composer");
@@ -33272,10 +33314,11 @@ yardr.dev
                 text.size.width <= px(720.),
                 "mail {seq} runs past the column: {text:?}"
             );
-            // Another's words run across the column.
+            // Another's words run across the column, but for the gutter
+            // that a letter's acts stand in.
             if seq != 14 {
                 assert!(
-                    text.size.width >= px(640.),
+                    text.size.width >= px(560.),
                     "mail {seq} stands off the column's width: {text:?}"
                 );
             }
@@ -33293,10 +33336,10 @@ yardr.dev
         let (bubble, text) = (bounds_of(cx, "bubble 14"), bounds_of(cx, "text 14"));
         let column = bounds_of(cx, "text 12");
         assert!(
-            (bubble.right() - column.right()).abs() <= px(1.),
+            (bubble.right() - column.left() - px(720.)).abs() <= px(1.),
             "the bubble stands off the column's right: {bubble:?} {column:?}"
         );
-        assert!(bubble.size.width <= column.size.width * 0.76, "{bubble:?}");
+        assert!(bubble.size.width <= px(720. * 0.76), "{bubble:?}");
         assert!(bubble.contains(&text.center()), "{text:?} in {bubble:?}");
         // The composer stands in the same column: capped at 720 and
         // centred in the pane as the mail is, so its edges meet the

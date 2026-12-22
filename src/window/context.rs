@@ -19,7 +19,7 @@ use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
 use super::motion;
 use super::stagefile::StageAt;
-use super::ui::{file_glyph, kit_link};
+use super::ui::kit_link;
 use crate::api::{
     Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
     PrimeMemory, PrimeOperator,
@@ -27,6 +27,7 @@ use crate::api::{
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -608,29 +609,23 @@ impl Footplate {
     }
 
     /// The conversation head's Context button: the member's drawer open
-    /// or shut. It stands selected, its glyph in the text colour, while
+    /// or shut. It stands selected while
     /// the drawer stands on this conversation.
     pub(crate) fn context_button(
         &self,
         with: &str,
-        palette: Palette,
+        _: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let on = self.context.as_ref().and_then(ContextOpen::crew_member) == Some(with);
-        let color = match on {
-            true => palette.text,
-            false => palette.faint,
-        };
         let member = with.to_string();
-        let selector = format!("talk context {with}");
-        Button::new(SharedString::from(selector.clone()))
-            .outline()
-            .small()
-            .selected(on)
-            .debug_selector(move || selector.clone())
-            .child(file_glyph(14., color))
-            .child("Context")
-            .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
+        super::ui::button_symbol(
+            format!("talk context {with}"),
+            IconName::FileText,
+            super::commands::tip(super::commands::Id::ToggleContext),
+        )
+        .selected(on)
+        .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
     }
 
     /// What the context drawer stands on, as the line its mails say they

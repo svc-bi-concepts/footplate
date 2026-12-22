@@ -189,6 +189,8 @@ pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
     "rail-usage",
+    "crew-empty",
+    "crew-none",
     "thread",
     "column",
     "column-hover",
@@ -3627,6 +3629,26 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
             yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
+        }
+        "crew-empty" => {
+            // The yardmaster's conversation before a word is said in it.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        }
+        "crew-none" => {
+            // A yard with no crew, no linked yard and no one but jo.
+            yard.answer("Crew", r#"{"result": []}"#);
+            yard.answer("Peers", r#"{"result": []}"#);
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
         }
         "plain" | "plain-select" | "lines" | "keys" => {
             yard.answer(
@@ -8587,6 +8609,15 @@ mod tests {
                     assert_eq!(prompt.digest.len(), 64, "{state}");
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
+                }
+                "crew-empty" => {
+                    assert_eq!(loaded.crew.len(), 2, "{state}");
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    assert!(letters.is_empty(), "{state}");
+                }
+                "crew-none" => {
+                    assert!(loaded.crew.is_empty(), "{state}");
+                    assert!(loaded.peers.is_empty(), "{state}");
                 }
                 "crew" | "pieces" | "rail-usage" => {
                     // The sidebar's groups full: three crew with their
