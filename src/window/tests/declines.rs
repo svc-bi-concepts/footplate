@@ -48,7 +48,7 @@ fn asks_why(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) ->
 }
 
 /// The weighty command of bead-s beside the three questions of bead-a, in this
-/// machine's yard and a second one's.
+/// machine's yard and a second one's. One more was answered before.
 fn a_command_and_questions(near: &Yard, second: &Yard) {
     a_second_yard_of_jo(second);
     a_yard_of_jo(near);
@@ -58,6 +58,10 @@ fn a_command_and_questions(near: &Yard, second: &Yard) {
     let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
     let open = queue["result"]["open"].as_array_mut().unwrap();
     open.insert(0, command);
+    queue["result"]["decided"] = json!([{"bead": "bead-d", "bead_title": "Move the docs",
+        "ask": 11, "question": "Move them?", "asker": "yardmaster",
+        "since": "2026-10-09T10:00:00Z", "state": "answered", "option": 1,
+        "option_label": "Yes"}]);
     near.answer("UserAsks", &queue.to_string());
     near.answer("Bead", &bead_three());
     near.answer_for("Bead", "bead", "bead-s", &weighty_run_bead(None, "open"));
@@ -357,4 +361,58 @@ fn words_that_come_back_are_in_the_line_of_their_card_after_another_yard(cx: &mu
     assert_eq!(typed(&view, cx), "because");
     there_and_back(false, &view, "bead-a", cx, |_| {});
     assert_eq!(typed(&view, cx), "because");
+}
+
+/// Esc is for what is in view: over a list of Done, under the away screen and
+/// in the history's filter it leaves no decline of the card behind them, whose
+/// words would then go with the answer the card recommends.
+#[gpui::test]
+fn esc_leaves_no_decline_that_is_out_of_view(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    to_card(&view, "bead-a", cx);
+    begins(&view, "not mine to take", cx);
+
+    view.update_in(cx, |v, window, cx| {
+        v.show_decide(crate::window::decide::DecideSection::Aside, cx);
+        window.focus(&v.focus.clone(), cx);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.decide_history_list()));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.decide_history_list()));
+    assert!(asks_why(&view, "not mine to take", cx), "a list of Done");
+
+    wait(cx, "the history", |cx| {
+        decided_in_queue(&view, cx, "bead-d", 11)
+    });
+    let filtering = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.filter.focus_handle(cx).is_focused(window)
+        })
+    };
+    cx.simulate_keystrokes("/");
+    assert!(filtering(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!filtering(cx));
+    assert!(asks_why(&view, "not mine to take", cx), "the filter");
+
+    view.update_in(cx, |v, window, cx| {
+        v.down = Some("signed out".into());
+        v.away = Away::SignedOut;
+        window.focus(&v.focus.clone(), cx);
+        v.leave(&Leave, window, cx);
+        v.down = None;
+        v.away = Away::Trying;
+        v.shown(cx);
+    });
+    cx.run_until_parked();
+    assert!(asks_why(&view, "not mine to take", cx), "the away screen");
+
+    // On its card the press leaves it.
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.declining().is_none()));
 }

@@ -6236,6 +6236,7 @@ impl Footplate {
         // mode, in another flow or under a sheet it is not in view, nor
         // Esc's.
         let building = !self.sheet_open() && self.model.as_ref().is_some_and(Model::building);
+        let in_filter = self.filter.focus_handle(cx).is_focused(window);
         LeaveState {
             app_menu: self.app_menu.is_open(),
             keys: self.show_keys,
@@ -6281,8 +6282,15 @@ impl Footplate {
             yard: self.agents_shown(),
             pages: self.pages_shown(),
             first_run: self.first_run.is_some(),
-            declining: self.declining().is_some(),
-            in_filter: self.filter.focus_handle(cx).is_focused(window),
+            // A decline stands for as long as it is not left, so Esc leaves one
+            // that is in view alone: not under a list of Done or the away
+            // screen, and not from the history's filter, which has a press of
+            // its own.
+            declining: self.declining().is_some()
+                && !hidden
+                && !self.decide_history_list()
+                && !in_filter,
+            in_filter,
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),
             build_cards: building && self.build_cards.is_some(),
