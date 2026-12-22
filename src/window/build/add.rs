@@ -18,7 +18,7 @@ pub(crate) struct BuildPlus {
 
 pub(crate) struct WorkerFields {
     pub(crate) group: Entity<InputState>,
-    pub(super) worker: String,
+    pub(crate) worker: String,
     pub(super) worker_list: Picker,
     people: bool,
     members: Vec<String>,

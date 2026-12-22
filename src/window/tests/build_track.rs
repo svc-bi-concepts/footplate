@@ -642,6 +642,103 @@ fn a_type_tile_pressed_by_mistake_is_left_with_esc(cx: &mut TestAppContext) {
     assert!(standin::calls(&program).is_empty());
 }
 
+/// Has the window read the yard's state again, as it does where the yard went
+/// away and is back.
+#[cfg(unix)]
+fn found_again(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    let state = session::load(&yard.client(), "jo").unwrap();
+    view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+}
+
+/// Picks the command group for review under its Type tile, not saved yet.
+#[cfg(unix)]
+fn assembly_chosen(cx: &mut VisualTestContext) {
+    click_on(cx, "build type exec off");
+    wait(cx, "the command groups", |cx| drawn(cx, "worker assembly"));
+    click_on(cx, "worker assembly");
+    wait(cx, "Save", |cx| drawn(cx, "build worker save"));
+}
+
+/// A yard that goes away and is back leaves Build as it was: the line and the
+/// picked stage's panel in view while the line is read again, a worker chosen
+/// and not saved, and what is typed to the yardmaster beside it.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn build_stands_as_a_yard_is_found_again(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    view.update_in(cx, |v, window, cx| {
+        window.focus(&v.line.focus_handle(cx), cx)
+    });
+    cx.simulate_input("Shall review run a command?");
+    assembly_chosen(cx);
+    let asked = yard.asked("Line").len();
+    found_again(&yard, &view, cx);
+    // Before the yard has answered: it is written from by nothing.
+    assert!(view.read_with(cx, |v, _| v.line_held()));
+    for part in [
+        "build stage review",
+        "build panel name",
+        "build worker save",
+    ] {
+        assert!(drawn_untick(cx, part), "{part}");
+    }
+    assert!(!drawn_untick(cx, "build reading"));
+    wait(cx, "the line read again", |cx| {
+        view.read_with(cx, |v, _| !v.line_held())
+    });
+    assert_eq!(yard.asked("Line").len(), asked + 1);
+    assert!(drawn(cx, "build worker save"));
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.line.read(cx).value(), "Shall review run a command?");
+        let fields = &v.build_worker.as_ref().unwrap().fields;
+        assert_eq!(
+            (fields.worker.as_str(), fields.kind),
+            ("assembly", Some("exec"))
+        );
+    });
+}
+
+/// So does the drawer of a stage's context: what it reads of the line stays in
+/// view, and the line is read again under it. A flow stays on its Board.
+#[cfg(unix)]
+#[gpui::test]
+fn a_drawer_and_a_board_stand_as_a_yard_is_found_again(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "flow board");
+    found_again(&yard, &view, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.model.as_ref().unwrap().flow_view(),
+            model::FlowView::Board
+        )
+    });
+    cx.run_until_parked();
+
+    view.update(cx, |v, cx| {
+        let (depot, flow) = ("yardr".into(), "default".into());
+        v.open_context(depot, flow, String::new(), "review".into(), cx)
+    });
+    wait(cx, "the stage's file", |cx| drawn(cx, "context stage file"));
+    let asked = yard.asked("Line").len();
+    found_again(&yard, &view, cx);
+    assert!(drawn_untick(cx, "context stage file") && !drawn_untick(cx, "context empty"));
+    wait(cx, "the line read again", |cx| {
+        view.read_with(cx, |v, _| !v.line_held())
+    });
+    assert_eq!(yard.asked("Line").len(), asked + 1);
+    assert!(drawn(cx, "context stage file"));
+}
+
 /// The words for who works a stage are the Type tiles' where the Served-by
 /// picker names a group that runs a command.
 #[test]

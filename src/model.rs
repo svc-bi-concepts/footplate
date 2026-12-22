@@ -3127,9 +3127,8 @@ pub struct Model {
 type BeadPlace<'a> = (Option<&'a str>, Option<(&'a str, &'a str)>);
 
 impl Model {
-    /// The model of a state just read. `selected` is what was open before
-    /// the yard was lost, if any: it stays open when its row is still
-    /// there. Else the mode's own default is.
+    /// The model of a yard opened for the first time, for a test: nothing
+    /// unfolded, and a flow on its List.
     #[cfg(test)]
     pub fn new(state: State, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
         Self::new_returning(
@@ -3143,7 +3142,9 @@ impl Model {
         )
     }
 
-    /// The model of a state read when returning to a yard. The folded
+    /// The model of a state just read. `selected` is what was open before
+    /// the yard was lost or left, if any: it stays open when its row is
+    /// still there. Else the mode's own default is. The folded
     /// "Decided" list and the quiet lines must be open before `selected`
     /// is checked, since their rows do not exist in the order while
     /// folded.
@@ -3340,7 +3341,7 @@ impl Model {
     }
 
     /// The model of a state read again after the yard was lost: what was
-    /// open stays open as in [`Model::new`], and the conversation to come
+    /// open stays open as in [`Model::new_returning`], and the conversation to come
     /// back to from a decision stays that one.
     pub fn resumed(&self, mut state: State, mode: Mode) -> (Model, Vec<Effect>) {
         let head = state.head;
@@ -3383,6 +3384,7 @@ impl Model {
             false => found.opened_in(mode, self.selected.clone()),
         };
         m.stand_beside(self, &mut effects);
+        m.carry_line(self, &effects);
         m.seeded = seeded;
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
@@ -3598,6 +3600,25 @@ impl Model {
     /// Whether the ask is one of the open ones.
     fn asks_still(&self, bead: &str, ask: u64) -> bool {
         self.open.iter().any(|a| a.bead == bead && a.ask == ask)
+    }
+
+    /// The line and the prime that Build and the context drawer stand on, as
+    /// the model of a yard that was lost held them: each stays in view while
+    /// it is read again, as after a write, and the line is written from by
+    /// nothing until then.
+    fn carry_line(&mut self, before: &Model, effects: &[Effect]) {
+        for effect in effects {
+            match effect {
+                Effect::Line { depot, .. } if before.line_read_for(depot).is_some() => {
+                    self.line = before.line.clone();
+                    self.line_stale = true;
+                }
+                Effect::Prime { crew, .. } if before.prime_read_for(crew).is_some() => {
+                    self.prime = before.prime.clone();
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The stamps of the reads made of the yard.
