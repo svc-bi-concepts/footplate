@@ -5854,13 +5854,14 @@ impl Footplate {
                 tip_of(OPEN_IN_DECIDE, Some(spell("enter", MAC))),
                 Some(go),
             ))
-            .child(
+            // One that went and got no answer says so, as any write does.
+            .child(self.sending_words(bead, ask, palette).unwrap_or_else(|| {
                 div()
                     .debug_selector(|| format!("inline declining {bead} {ask}"))
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .child(DECLINE_BEGUN),
-            )
+                    .child(DECLINE_BEGUN)
+            }))
     }
 
     /// A run ask's question lines, the asker's words each as written, in

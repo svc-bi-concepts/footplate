@@ -2459,6 +2459,9 @@ impl Footplate {
                             self.decide_section = super::decide::DecideSection::Aside;
                             model.begin_decline("bead-p", 22);
                         }
+                        // The card in a letter of a question whose decline was
+                        // begun in Decide, and waits there.
+                        Ok("inline-ask-declining") => model.begin_decline("yardr-n8ta", 41),
                         // The Yard view's Agents & you, of the operator and
                         // a member, with its Shell cards row off, its confirm
                         // open, on, and refused by a yard from before the

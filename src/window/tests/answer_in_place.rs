@@ -1054,3 +1054,31 @@ fn words_decide_sent_come_back_to_the_card_that_is_open(cx: &mut TestAppContext)
         json!("because of Friday")
     );
 }
+
+/// A decline sent from Decide that got no answer says so on the question's
+/// card on its page, as any write that waits does, in place of what is said of
+/// one that was only begun.
+#[gpui::test]
+fn a_decline_with_no_answer_says_so_on_a_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    let model = |view: &Entity<Footplate>, cx: &mut VisualTestContext, f: fn(&mut Model)| {
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                f(m);
+                Vec::new()
+            })
+        });
+        cx.run_until_parked();
+    };
+    let (begun, unsure) = ("inline declining bead-a 4", "decline unsure bead-a 4");
+    model(&view, cx, |m| m.begin_decline("bead-a", 4));
+    assert!(drawn(cx, begun) && !drawn(cx, unsure));
+    model(&view, cx, |m| {
+        m.write_out("bead-a", 4, crate::model::Write::Decline);
+        let _ = m.write_unanswered("bead-a", 4, crate::model::Write::Decline, "no".into());
+    });
+    assert!(drawn(cx, unsure) && !drawn(cx, begun));
+    assert!(drawn(cx, "inline decline bead-a 4") && !drawn(cx, "send bead-a 4"));
+}

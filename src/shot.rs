@@ -201,6 +201,7 @@ pub const STATES: &[&str] = &[
     "inline-ask-weighty",
     "inline-ask-put",
     "inline-ask-plain",
+    "inline-ask-declining",
     "inline-ask-pictures",
     "inline-ask-several",
     "inline-ask-answered",
@@ -4100,6 +4101,7 @@ fn populate(yard: &Yard, state: &str) {
         | "inline-ask-weighty"
         | "inline-ask-put"
         | "inline-ask-plain"
+        | "inline-ask-declining"
         | "inline-ask-pictures"
         | "inline-ask-several"
         | "inline-ask-answered"
@@ -4162,7 +4164,7 @@ fn populate(yard: &Yard, state: &str) {
                         .to_string(),
                     );
                 }
-                "inline-ask-plain" => {
+                "inline-ask-plain" | "inline-ask-declining" => {
                     let default_at = at(120);
                     yard.answer(
                         "Conversation",
@@ -9276,6 +9278,7 @@ mod tests {
                 | "inline-ask-weighty"
                 | "inline-ask-put"
                 | "inline-ask-plain"
+                | "inline-ask-declining"
                 | "inline-ask-pictures"
                 | "inline-ask-several"
                 | "inline-ask-answered"
