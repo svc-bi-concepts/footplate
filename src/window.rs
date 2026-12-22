@@ -8676,16 +8676,18 @@ yardr.dev
     }
 
     /// The page `pg-new` as the yard answers it: two versions (the first a
-    /// page alone, the current one a page, an image and a file), the bead
+    /// document alone, the current one a deck, an image and a file), the bead
     /// that published it, and `comments` after them.
     fn page_bead(page: &str, image: &str, file: &str, comments: &[(u64, &str)]) -> String {
         let html = |hash: &str| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": 2048, "name": "index.html"});
+        let mut deck = html(page);
+        deck["page_kind"] = json!("deck");
         let mut notes = vec![
             json!({"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
                    "at": "2026-12-01T09:30:00Z", "files": [html(&"cd".repeat(32))]}),
             json!({"seq": 5, "kind": "note", "author": "yardmaster", "text": "with the figures",
             "at": "2026-12-02T09:30:00Z", "files": [
-                html(page),
+                deck,
                 {"hash": image, "type": "image/png", "bytes": 70, "name": "chart.png"},
                 {"hash": file, "type": "application/pdf", "bytes": 4096, "name": "figures.pdf"}
             ]}),
@@ -8826,6 +8828,19 @@ yardr.dev
         click_on(cx, &format!("page open {page}"));
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), [format!("{base}/blobs/{page}")]);
+        // It is a deck: its row says so, and Present opens the same address
+        // at its first slide.
+        let size = crate::model::size(2048);
+        assert_eq!(
+            measured_text(&format!("page words {page}")).0,
+            format!("index.html, deck, {size}")
+        );
+        click_on(cx, &format!("page present {page}"));
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().last(),
+            Some(&format!("{base}/blobs/{page}#s1"))
+        );
         // Its other file opens for download, as a note's does.
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -8847,6 +8862,12 @@ yardr.dev
         click_on(cx, "page pick 1");
         assert!(drawn(cx, "page version 1"));
         let first = "cd".repeat(32);
+        // That one is a document: no Present, and no kind in its words.
+        assert!(!drawn(cx, &format!("page present {first}")));
+        assert_eq!(
+            measured_text(&format!("page words {first}")).0,
+            format!("index.html, {size}")
+        );
         click_on(cx, &format!("page open {first}"));
         cx.run_until_parked();
         assert_eq!(
@@ -8991,14 +9012,15 @@ yardr.dev
         let opened = opened_pages(&view, cx);
         let held =
             |view: &Entity<Footplate>, cx: &mut VisualTestContext, line: &Result<(), String>| {
-                // The page still lists, Open stands with the line, and a press
-                // opens nothing.
+                // The page still lists, Open and Present stand over the one
+                // line, and a press on either opens nothing.
                 assert!(drawn(cx, "page row pg-new"));
                 assert!(drawn(cx, &format!("page held {page}")));
                 assert!(!drawn(cx, &format!("page first time {page}")));
                 assert_eq!(page_gate(view, cx).as_ref(), Some(line));
                 assert_eq!(view.read_with(cx, |v, _| v.page_open_url(&page)), None);
                 click_on(cx, &format!("page open {page}"));
+                click_on(cx, &format!("page present {page}"));
                 cx.run_until_parked();
                 assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
             };
@@ -9055,6 +9077,9 @@ yardr.dev
             click_on(cx, &format!("page open {page}"));
             cx.run_until_parked();
             assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&address));
+            click_on(cx, &format!("page present {page}"));
+            cx.run_until_parked();
+            assert_eq!(opened.borrow().last(), Some(&format!("{address}#s1")));
             assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-old")), None);
         }
         // A Mac held back, for a window not the operator's.

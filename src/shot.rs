@@ -247,6 +247,7 @@ pub const STATES: &[&str] = &[
     "pages-held",
     "pages-edge",
     "pages-preedit",
+    "pages-deck",
     "pages-checking",
     "pages-check-failed",
     "yard-telemetry-off",
@@ -485,8 +486,12 @@ fn shot_page_rows(state: &str) -> String {
 
 /// The page the Pages shots show: two versions and a comment, published
 /// from a bead.
-fn shot_page(page: &[u8]) -> String {
+fn shot_page(state: &str, page: &[u8]) -> String {
     let html = |hash: &str, bytes: u64| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": bytes, "name": "index.html"});
+    let mut current = html(&crate::fetch::sha256(page), page.len() as u64);
+    if state == "pages-deck" {
+        current["page_kind"] = json!("deck");
+    }
     json!({"result": {
         "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
         "page_from": "footplate-1wmf",
@@ -498,7 +503,7 @@ fn shot_page(page: &[u8]) -> String {
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
              "at": "2026-12-10T16:05:00Z", "files": [
-                html(&crate::fetch::sha256(page), page.len() as u64),
+                current,
                 {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
                 {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
              ]}
@@ -2726,6 +2731,7 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-held"
             | "pages-edge"
             | "pages-preedit"
+            | "pages-deck"
             | "pages-checking"
             | "pages-check-failed"
     ) {
@@ -2733,7 +2739,7 @@ fn populate(yard: &Yard, state: &str) {
         yard.blob(IMAGE_HASH, IMAGE);
         yard.blob(&crate::fetch::sha256(html), html);
         yard.answer("Pages", &shot_page_rows(state));
-        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(html));
+        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -2764,6 +2770,7 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-held"
         | "pages-edge"
         | "pages-preedit"
+        | "pages-deck"
         | "pages-checking"
         | "pages-check-failed"
         | "settings"
@@ -7370,6 +7377,7 @@ mod tests {
                 | "pages-held"
                 | "pages-edge"
                 | "pages-preedit"
+                | "pages-deck"
                 | "pages-checking"
                 | "pages-check-failed"
                 | "settings"

@@ -1519,6 +1519,10 @@ says "The first time, open the address yardr web serve printed.": a browser
 that has never had the view's cookie is answered a missing page, and that
 address gives it the cookie.
 
+Where the page is a deck (it declares so itself), its row says `deck` before
+its size, and Present stands after Open: it opens the same address at the
+deck's first slide (`#s1`), and is disabled whenever Open is.
+
 A page the yard does not list for you is not shown, and one opened by its id
 that is not yours to read says "This page is missing.". Share, unshare and
 erase are the command line's (`yardr page`), not the window's.

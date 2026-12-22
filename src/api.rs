@@ -372,6 +372,10 @@ pub struct BlobRef {
     /// pasted, and for a letter from before files carried names.
     #[serde(default)]
     pub name: String,
+    /// What a page declares itself to be: `deck` or `board`; empty for a
+    /// document, for a file that is no page, and from an older yard.
+    #[serde(default)]
+    pub page_kind: String,
     /// On mail from a linked yard and on a hook delivery's file only: why
     /// this yard did not take the file, when it did not. There is none to
     /// ask for then, and no hash.
@@ -13692,6 +13696,7 @@ mod tests {
                 kind: "image/png".into(),
                 bytes: 70,
                 name: String::new(),
+                page_kind: String::new(),
                 not_taken: String::new()
             }
         );
@@ -13984,6 +13989,7 @@ mod tests {
             kind: "image/png".into(),
             bytes: 70,
             name: "fence.png".into(),
+            page_kind: String::new(),
             not_taken: String::new(),
         };
         assert_eq!(letters[0].files, vec![png.clone()]);
@@ -14054,6 +14060,7 @@ mod tests {
                         kind: "image/png".into(),
                         bytes: 70,
                         name: String::new(),
+                        page_kind: String::new(),
                         not_taken: String::new(),
                     },
                     BlobRef {
@@ -14061,6 +14068,7 @@ mod tests {
                         kind: String::new(),
                         bytes: 1048576,
                         name: "shed-plans.pdf".into(),
+                        page_kind: String::new(),
                         not_taken: "document of 1048576 bytes, over the yard's limit of 8192"
                             .into(),
                     },
