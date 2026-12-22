@@ -1580,3 +1580,32 @@ fn a_command_is_not_declined_with_words_out_of_view(cx: &mut TestAppContext) {
         assert_eq!(yard.asked("DeclineAsk").len(), 1);
     }
 }
+
+/// The words field says what the card does with what is typed: words go with
+/// the pick where an answer is recommended, since Return gives that one where
+/// nothing is picked, and alone as a note only where none is.
+#[gpui::test]
+fn the_words_field_promises_a_note_only_where_words_alone_are_one(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    yard.answer("AddNote", "{}");
+    yard.answer("AnswerAsk", "{}");
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert_eq!(placeholder(&view, cx), "Words with the pick");
+    cx.simulate_keystrokes("down down");
+    assert_eq!(current_ask_of(&view, cx), 5);
+    cx.run_until_parked();
+    assert_eq!(
+        placeholder(&view, cx),
+        "Words with the pick, or alone as a note"
+    );
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("what does it hold?");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the note", |_| !yard.asked("AddNote").is_empty());
+    assert_eq!(
+        yard.asked("AddNote")[0]["text"],
+        json!("what does it hold?")
+    );
+    assert!(yard.asked("AnswerAsk").is_empty());
+}

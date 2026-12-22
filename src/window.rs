@@ -14853,13 +14853,9 @@ yardr.dev
         });
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
 
-        // The control stands beside Later and Decline, and the words field
-        // still takes a note alone.
+        // The control stands beside Later and Decline.
         assert!(drawn(cx, "ask bead-a 3"));
-        assert_eq!(
-            placeholder(&view, cx),
-            "Words with the pick, or alone as a note"
-        );
+        assert_eq!(placeholder(&view, cx), "Words with the pick");
 
         // The `a` key opens the yardmaster with the card named first in
         // the draft, the caret on the empty line after it. Nothing is
@@ -15042,10 +15038,7 @@ yardr.dev
         assert!(!drawn(cx, "ask bead-u 3"));
         assert!(drawn(cx, "ask unreachable bead-u 3"));
         assert!(drawn(cx, "send bead-u 3"));
-        assert_eq!(
-            placeholder(&view, cx),
-            "Words with the pick, or alone as a note"
-        );
+        assert_eq!(placeholder(&view, cx), "Words with the pick");
 
         // The key says so too, and opens no conversation: the card stays
         // open.

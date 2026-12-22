@@ -446,10 +446,11 @@ impl Footplate {
                 } else if self.current_options_empty() {
                     let sends = keys::name("enter", MAC);
                     format!("Words wanted: {sends} sends the answer")
-                } else if self.current_foreign() {
+                } else if self.current_foreign() || self.current_recommends() {
                     // The yard refuses a plain note on another yard's
                     // bead: words go with a pick, and talking to the asker
-                    // is "ask about this" below.
+                    // is "ask about this" below. Words alone on a question
+                    // that recommends an answer go with that answer.
                     "Words with the pick".to_string()
                 } else {
                     "Words with the pick, or alone as a note".to_string()
@@ -661,6 +662,18 @@ impl Footplate {
             .as_ref()
             .and_then(|m| m.current_ask())
             .is_some_and(|(bead, _)| model::foreign_bead(&bead))
+    }
+
+    /// Whether the open card's current ask recommends an answer, which is
+    /// what Return gives where nothing is picked.
+    fn current_recommends(&self) -> bool {
+        let model = self.model.as_ref();
+        model
+            .and_then(|m| {
+                m.current_ask()
+                    .and_then(|(bead, ask)| m.bead_ask(&bead, ask))
+            })
+            .is_some_and(|ask| ask.recommend != 0)
     }
 
     /// Whether the open card's current ask wants words: it has no options.
