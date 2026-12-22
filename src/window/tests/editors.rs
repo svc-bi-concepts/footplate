@@ -396,3 +396,69 @@ fn the_edit_panel_stays_where_no_line_reads_the_prompt(cx: &mut TestAppContext) 
     });
     assert!(drawn(cx, "agents edit save"));
 }
+
+/// A stage file saved from Build says so under its read in the panel, as in
+/// the drawer, and only while the panel reads the text that was saved.
+#[gpui::test]
+fn a_stage_file_saved_from_build_says_so_in_its_panel(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 4)).to_string();
+    yard.answer_for("Line", "depot", "yardr", &line);
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    let saved = "build stagefile review saved";
+    assert!(!drawn(cx, saved));
+
+    click_on(cx, "build read stagefile edit");
+    wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+    stage_type(&view, cx, &numbered("the check", 5));
+    let editor = "build stagefile review editor";
+    click_on(cx, &format!("{editor} save"));
+    unlock_as(&view, cx, true, true);
+    click_on(cx, &format!("{editor} confirm"));
+    wait(cx, "the line of the save", |cx| drawn(cx, saved));
+    assert!(bounds_of(cx, saved).top() >= bounds_of(cx, "build read stagefile text").bottom());
+
+    // Another stage's file was not saved, nor is this one while it differs.
+    click_on(cx, "build stage new");
+    wait(cx, "the other stage", |cx| !drawn(cx, saved));
+    let of_another = |digest: String, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, _, cx| {
+            cx.notify();
+            std::mem::replace(&mut v.stage_saved.as_mut().unwrap().digest, digest)
+        })
+    };
+    let digest = of_another("another".into(), cx);
+    click_on(cx, "build stage review");
+    wait(cx, "the panel again", |cx| {
+        drawn(cx, "build read stagefile edit")
+    });
+    assert!(!drawn(cx, saved));
+    of_another(digest, cx);
+    wait(cx, "the line again", |cx| drawn(cx, saved));
+
+    // The way back that the line names stands under it, and opens the review
+    // of the text the file stood as before.
+    let restore = "build stagefile review restore";
+    assert!(bounds_of(cx, restore).top() >= bounds_of(cx, saved).bottom());
+    // It rests while the line is read again, as Edit… does.
+    view.update(cx, |v, cx| {
+        assert_eq!(v.model.as_mut().unwrap().reread_line("yardr").len(), 1);
+        cx.notify();
+    });
+    click_on(cx, restore);
+    assert!(view.read_with(cx, |v, _| v.stage_edit.is_none()));
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    wait(cx, "the line read", |cx| {
+        view.read_with(cx, |v, _| !v.line_stale())
+    });
+    click_on(cx, restore);
+    wait(cx, "the way back", |cx| {
+        drawn(cx, &format!("{editor} confirm"))
+    });
+    assert_eq!(yard.asked("PutStageFile").len(), 1);
+    click_on(cx, &format!("{editor} cancel"));
+}

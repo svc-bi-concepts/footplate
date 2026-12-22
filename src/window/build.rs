@@ -42,14 +42,14 @@ use super::metrics::{
     build_track, build_widths,
 };
 use super::motion;
-use super::stagefile::{StageAt, change_box};
+use super::stagefile::{RESTORE, StageAt, change_box};
 use super::ui::{
     self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, person_glyph, plus_glyph,
     select as kit_select, terminal_glyph_at, text_measured,
 };
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
-use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
+use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
 use crate::model::{
     self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowView, Model, PromptOwner,
     Selected, TextHeld,
@@ -2031,8 +2031,9 @@ impl Footplate {
     /// the fold, with an Edit (an Add stage file where the stage has none),
     /// which opens the sheet, on every flow whose source the window knows: a
     /// repository's too, whose first save copies the depot's flows, which the
-    /// review says. On a flow of a source it does not know the stage file's
-    /// section (`stage_file_source`) stands under it instead.
+    /// review says. What a save of the file left stands under the read. On a
+    /// flow of a source it does not know the stage file's section
+    /// (`stage_file_source`) stands under it instead.
     fn build_stage_read(
         &self,
         depot: &str,
@@ -2105,19 +2106,49 @@ impl Footplate {
             palette,
             cx,
         );
-        if !source.editable()
-            && let Some(section) = self.stage_file_source(
-                &at,
-                flow,
-                stage,
-                &format!("build stagefile {}", stage.stage),
-                palette,
-                cx,
-            )
-        {
-            read = read.child(section);
+        let selector = format!("build stagefile {}", stage.stage);
+        match source.editable() {
+            true => {
+                if let Some(saved) = self.stage_file_saved(&at, stage, &selector, palette) {
+                    read = read
+                        .child(saved)
+                        .children(self.build_restore(at, file, &selector, cx));
+                }
+            }
+            false => {
+                let section = self.stage_file_source(&at, flow, stage, &selector, palette, cx);
+                read = read.children(section);
+            }
         }
         read
+    }
+
+    /// The way back that the line of a save names, under that line: the
+    /// review of the text the file stood as before, in the sheet.
+    fn build_restore(
+        &self,
+        at: StageAt,
+        file: Option<&LineStageFile>,
+        selector: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let file = file
+            .filter(|file| !file.prior_text.is_empty() && file.prior_text != file.text)?
+            .clone();
+        let restore = ui::button_plain(format!("{selector} restore"), RESTORE)
+            .ml(px(-12.))
+            .disabled(self.line_stale())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.edit_stage_file(at.clone(), Some(&file), true, window, cx);
+                if this
+                    .stage_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.at.stage() == Some(&at))
+                {
+                    this.decision.set_offset(gpui::point(px(0.), px(0.)));
+                }
+            }));
+        Some(div().flex().child(restore))
     }
 
     /// The group's prompt read in place, as the stage file is, with an Edit

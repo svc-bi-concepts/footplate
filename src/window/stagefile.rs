@@ -1950,9 +1950,7 @@ impl Footplate {
     ) -> (Option<AnyElement>, Vec<AnyElement>) {
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
-        let saved = self.stage_saved.as_ref().filter(|saved| {
-            saved.at.stage() == Some(at) && file.is_some_and(|file| file.digest == saved.digest)
-        });
+        let saved = self.stage_saved_at(at, stage);
         // The warning right under the head, unless the line of the save
         // that was just made says it already, and stands where it is read.
         let mut warning = None;
@@ -2032,14 +2030,33 @@ impl Footplate {
             }
             section.push(controls.into_any_element());
         }
-        if let Some(saved) = saved {
-            let (words, at) = (saved.words.clone(), format!("{selector} saved"));
-            section.push(match saved.warning.is_empty() {
-                true => Self::stage_words(words, at, palette.faint).into_any_element(),
-                false => Self::stage_fault(words, at, palette).into_any_element(),
-            });
-        }
+        section.extend(self.stage_file_saved(at, stage, selector, palette));
         (warning, section)
+    }
+
+    /// The last save, while the stage's file is the one it saved.
+    fn stage_saved_at(&self, at: &StageAt, stage: &LineStage) -> Option<&StageSaved> {
+        self.stage_saved.as_ref().filter(|saved| {
+            saved.at.stage() == Some(at)
+                && (stage.stage_file.as_ref()).is_some_and(|file| file.digest == saved.digest)
+        })
+    }
+
+    /// What the last save left, in a line under the file it saved: in the
+    /// drawer's section, and under Build's read of the file.
+    pub(crate) fn stage_file_saved(
+        &self,
+        at: &StageAt,
+        stage: &LineStage,
+        selector: &str,
+        palette: Palette,
+    ) -> Option<AnyElement> {
+        let saved = self.stage_saved_at(at, stage)?;
+        let (words, at) = (saved.words.clone(), format!("{selector} saved"));
+        Some(match saved.warning.is_empty() {
+            true => Self::stage_words(words, at, palette.faint).into_any_element(),
+            false => Self::stage_fault(words, at, palette).into_any_element(),
+        })
     }
 
     /// The top line of a flow: where its stage files come from, in a few
