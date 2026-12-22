@@ -5453,8 +5453,10 @@ impl Footplate {
                     )
                 })
                 .or_else(|| {
-                    // Words alone write nothing, and take no number.
-                    words_send(ask, foreign).then(|| {
+                    // Words alone write nothing, and take no number. In a
+                    // letter or on a bead's page they go with a pick alone,
+                    // as their field says: the button waits for one.
+                    words_send(ask, foreign || inline).then(|| {
                         let words_answer = ask.options.is_empty();
                         (
                             format!("{prefix}send {bead_id} {ask_seq}"),

@@ -853,3 +853,56 @@ fn a_long_command_is_shown_in_place_before_it_is_approved(cx: &mut TestAppContex
         wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
     }
 }
+
+/// A question that recommends nothing takes words with a pick alone on its
+/// bead's page: with words and no pick its button stands as one that waits,
+/// and neither it nor Return sends or loses them. The pick goes with them,
+/// and what is written to the crew meanwhile stays its own.
+#[gpui::test]
+fn words_with_no_pick_wait_for_one_on_a_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(5), queued(6)]));
+    // Beside it a question with no options, whose button waits for words.
+    let mut bead: Value = serde_json::from_str(&bead_three()).unwrap();
+    let mut words = bead["result"]["asks"][2].clone();
+    (words["ask"], words["options"]) = (json!(6), json!([]));
+    bead["result"]["asks"].as_array_mut().unwrap().push(words);
+    yard.answer("Bead", &bead.to_string());
+    for call in ["AnswerAsk", "AddNote"] {
+        yard.answer(call, "{}");
+    }
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    let mail = Selected::Conversation("yardmaster".into());
+    view.update_in(cx, |v, window, cx| v.select(mail.clone(), window, cx));
+    cx.simulate_input("a letter begun");
+    to_page(&view, "bead-a", cx);
+    wait(cx, "both cards", |cx| {
+        drawn(cx, "send bead-a 5") && drawn(cx, "send bead-a 6")
+    });
+
+    click_on(cx, "words bead-a 5");
+    cx.simulate_input("what does it hold?");
+    assert_eq!(
+        bounds_of(cx, "send bead-a 5").size,
+        bounds_of(cx, "send bead-a 6").size,
+        "Answer, as on the card that waits for words"
+    );
+    cx.simulate_keystrokes("enter");
+    click_on(cx, "send bead-a 5");
+    cx.run_until_parked();
+    assert!(yard.asked("AddNote").is_empty() && yard.asked("AnswerAsk").is_empty());
+    assert_eq!(words_on(&view, 5, cx), "what does it hold?");
+
+    click_on(cx, "pick bead-a 5 1");
+    click_on(cx, "send bead-a 5");
+    wait(cx, "the answer", |_| {
+        yard.asked("AnswerAsk")
+            == [json!({"bead": "bead-a", "ask": 5, "option": 1,
+                "words": "what does it hold?", "actor": "jo"})]
+    });
+    assert!(yard.asked("AddNote").is_empty());
+    view.update_in(cx, |v, window, cx| v.select(mail, window, cx));
+    assert_eq!(typed(&view, cx), "a letter begun");
+}

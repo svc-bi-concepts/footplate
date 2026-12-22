@@ -1056,16 +1056,17 @@ pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) 
 /// Whether the words of an open ordinary card want their own button:
 /// they are the answer where there are no options, or a note where there
 /// is no pick and none recommended. With a pick the pick's button sends
-/// them, and with a recommendation and no pick the recommendation's does;
-/// on another yard's bead words alone go as no note.
-pub(crate) fn words_send(ask: &DecisionAsk, foreign: bool) -> bool {
+/// them, and with a recommendation and no pick the recommendation's does.
+/// `noteless` is where words alone go as no note: on another yard's bead, and
+/// on a card in a letter or on its bead's page.
+pub(crate) fn words_send(ask: &DecisionAsk, noteless: bool) -> bool {
     if ask.secret.is_some() || ask.run.is_some() || ask.chosen != 0 {
         return false;
     }
     if ask.options.is_empty() {
         return true;
     }
-    ask.recommend == 0 && !foreign
+    ask.recommend == 0 && !noteless
 }
 
 #[cfg(test)]
