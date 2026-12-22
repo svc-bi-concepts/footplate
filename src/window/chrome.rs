@@ -6570,7 +6570,12 @@ impl Footplate {
             return;
         };
         match yard::keep_voice_key(&file.with_file_name(yard::VOICE_KEY_FILE), key.trim()) {
-            Ok(()) => self.voice_said = None,
+            // What the last session was refused was refused without this key:
+            // the next one says what still keeps it from starting.
+            Ok(()) => {
+                self.voice_said = None;
+                self.voice_refusal = None;
+            }
             Err(why) => self.voice_said = Some(why),
         }
         self.voice_key_stands = None;

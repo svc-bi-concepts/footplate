@@ -264,3 +264,37 @@ fn a_yard_is_taken_off_the_list_by_the_question_s_remove_alone(cx: &mut TestAppC
     assert_eq!(said.contains("token goes with it"), token, "{said}");
     assert!(said.ends_with("The yard itself stays as it is."), "{said}");
 }
+
+/// A key that is saved after a session was refused for the want of one takes
+/// that refusal with it: the section does not say that nothing is kept over a
+/// field that says the key is.
+#[gpui::test]
+fn a_voice_key_that_is_saved_answers_the_refusal_for_want_of_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    Settings {
+        voice: true,
+        ..Settings::default()
+    }
+    .write(&file)
+    .unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    let none = yard::voice_key_as(None, Some(&file)).unwrap_err();
+    view.update(cx, |v, _| v.voice_refusal = Some(none.clone()));
+    let refusal = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.voice_refusal.clone())
+    };
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section voice");
+    assert!(drawn(cx, "voice refused"));
+    // What is no key leaves it as it stands.
+    click_on(cx, "voice key");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(refusal(&view, cx), Some(none));
+    cx.simulate_input("sk-voice-test-key");
+    click_on(cx, "voice save");
+    assert_eq!(refusal(&view, cx), None);
+    assert_eq!(view.read_with(cx, |v, _| v.voice_key_stands), Some(true));
+}
