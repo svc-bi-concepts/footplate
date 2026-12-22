@@ -186,11 +186,10 @@ impl Footplate {
         {
             self.stage_edit = None;
         }
-        if self.agents_shown()
-            && self.yard_entry() == YardEntry::Groups
-            && self.agents_editing.is_none()
-        {
-            self.agents_editing = open.panel;
+        // With a change in it the panel waits for its page to be back.
+        if self.agents_editing.is_none() {
+            let shows = self.agent_groups_shown();
+            (self.agents_editing) = (open.panel).filter(|panel| shows || panel.now != panel.read);
         }
         self.change(cx, Model::close_assist);
         cx.notify();

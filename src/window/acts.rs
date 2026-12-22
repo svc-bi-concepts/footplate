@@ -276,7 +276,7 @@ impl Footplate {
             // One that is being written keeps its words.
             Id::YardNewRoute => {
                 !self.covered()
-                    && self.agents_route_editing.is_none()
+                    && !self.route_panel_shown()
                     && self.can_in(Id::OpenRouting, "", window, cx)
             }
             Id::BandToggle => self.band_switches(),
@@ -611,8 +611,7 @@ impl Footplate {
         }
         self.agents_entry = entry;
         self.agents_row_to = true;
-        self.next_provider_act();
-        self.agents_band = None;
+        self.leave_page(cx);
         cx.notify();
     }
 
@@ -633,8 +632,8 @@ impl Footplate {
     /// Whether there is a band to edit and none is being edited: with a panel
     /// open Enter saves, which an item that says Edit must not do.
     fn band_edits(&self) -> bool {
-        let editing = self.agents_editing.is_some()
-            || self.agents_route_editing.is_some()
+        let editing = self.group_panel_shown()
+            || self.route_panel_shown()
             || self.agents_route_confirm.is_some()
             || self.group_prompt_shown();
         self.agents_shown()

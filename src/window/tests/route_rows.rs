@@ -5,6 +5,7 @@ use super::menus_at::{a_yard_of_bands, on_the_page};
 use super::yard_tables::{press_at, press_key};
 use super::*;
 use crate::model::{NoticeAct, Undo};
+use crate::window::commands::Id;
 use crate::window::route_edit::RouteFault;
 
 /// A yard whose stage `new` has ten routes, which says what each link of
@@ -466,4 +467,39 @@ fn return_saves_after_a_press_on_the_chain_s_end(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(yard.asked("PutRoute").len(), 1);
     wait(cx, "saved", |cx| editing(&view, cx).is_none());
+}
+
+/// A route half written waits for its stage on Routing, though it could not
+/// be saved as it stands, and New Route… from another place leads back to it
+/// and not to an empty one.
+#[gpui::test]
+fn a_route_half_written_waits_for_its_page(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    let label = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            v.agents_route_filters.label.read(cx).value().to_string()
+        })
+    };
+    cx.simulate_keystrokes("n");
+    wait(cx, "the panel", |cx| drawn(cx, "agents route new edit"));
+    click_on(cx, "agents edit label");
+    cx.simulate_keystrokes("u r g e n t");
+    assert_eq!(label(cx), "urgent");
+    for leave in ["agents entry groups", "rail chat"] {
+        click_on(cx, leave);
+        cx.run_until_parked();
+        assert_eq!(editing(&view, cx).as_deref(), Some("new"), "{leave}");
+        assert!(!drawn(cx, "agents route new edit"), "{leave}");
+        view.update_in(cx, |v, window, cx| v.perform(Id::YardNewRoute, window, cx));
+        wait(cx, "the panel again", |cx| {
+            drawn(cx, "agents route new edit")
+        });
+        assert_eq!(label(cx), "urgent", "{leave}");
+    }
+    // Esc in it is Cancel.
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(editing(&view, cx), None);
+    assert!(yard.asked("PutRoute").is_empty());
 }

@@ -506,3 +506,87 @@ fn a_yard_with_no_group_says_so(cx: &mut TestAppContext) {
     assert!(line.bottom() <= crew.top());
     assert!(!drawn(cx, "agents entry groups count"));
 }
+
+/// The number of agents the open Edit panel of a group holds, and whether
+/// the panel is drawn.
+fn agents_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> (Option<i64>, bool) {
+    let now = view.read_with(cx, |v, _| {
+        (v.agents_editing.as_ref()).map(|draft| draft.now.limit)
+    });
+    (now, drawn(cx, "agents group builders edit"))
+}
+
+/// A change in a group's Edit panel waits for its page, whichever way the
+/// page was left, and takes no key and no act of another page meanwhile. A
+/// panel with nothing changed in it does not come back.
+#[gpui::test]
+fn what_was_changed_in_an_edit_panel_waits_for_its_page(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let edit = |cx: &mut VisualTestContext| {
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        assert!(drawn(cx, "agents group builders edit"));
+    };
+    edit(cx);
+    let read = agents_of(&view, cx).0.unwrap();
+    click_on(cx, "agents edit limit more");
+    let changed = Some(read + 1);
+    assert_eq!(agents_of(&view, cx), (changed, true));
+
+    // By its key and by the rail, to a mode and with the view itself.
+    let groups = |cx: &mut VisualTestContext| {
+        if !agents_open(&view, cx) {
+            cx.simulate_keystrokes("secondary-shift-y");
+            cx.run_until_parked();
+        }
+        click_on(cx, "agents entry groups");
+        cx.run_until_parked();
+    };
+    for leave in [
+        "secondary-shift-y",
+        "secondary-,",
+        "rail chat",
+        "agents tile",
+    ] {
+        match leave.starts_with("secondary") {
+            true => cx.simulate_keystrokes(leave),
+            false => click_on(cx, leave),
+        }
+        cx.run_until_parked();
+        assert!(!agents_open(&view, cx), "{leave}");
+        assert_eq!(agents_of(&view, cx), (changed, false), "{leave}");
+        groups(cx);
+        assert_eq!(agents_of(&view, cx), (changed, true), "{leave}");
+    }
+
+    // To another page of the view, whose acts and keys are its own.
+    click_on(cx, "agents entry providers");
+    wait(cx, "the providers", |cx| {
+        drawn(cx, "providers block Anthropic")
+    });
+    assert_eq!(agents_of(&view, cx), (changed, false));
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("tab");
+    assert!(band_of(&view, cx).is_some(), "Tab did not walk the page");
+    click_on(cx, "providers menu block word claude");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(agents_of(&view, cx), (changed, false));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!agents_open(&view, cx), "Esc went to a panel out of view");
+    groups(cx);
+    assert_eq!(agents_of(&view, cx), (changed, true));
+
+    // A press beside it on its own page is Cancel, as before.
+    let at = on_row(cx, "sonnet-reviewers");
+    press_at(cx, at, 1);
+    assert_eq!(agents_of(&view, cx), (None, false));
+    // With nothing changed it is let go of with its page.
+    edit(cx);
+    cx.simulate_keystrokes("secondary-shift-y");
+    cx.run_until_parked();
+    groups(cx);
+    assert_eq!(agents_of(&view, cx), (None, false));
+    assert!(yard.asked("PutGroupSettings").is_empty());
+}

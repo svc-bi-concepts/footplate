@@ -49,8 +49,8 @@ use super::add_yard::in_dialog;
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::metrics::{
-    HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, TABLE_MAX,
-    ledger_fits,
+    AGENTS_LIST, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO,
+    TABLE_MAX, ledger_fits, pane_width_at,
 };
 use super::motion;
 use super::providers::{
@@ -1638,9 +1638,7 @@ impl Footplate {
         }
         self.agents_open = opening;
         self.agents_row_to = opening;
-        // What a page left of its last act goes with the view.
-        self.next_provider_act();
-        self.agents_band = None;
+        self.leave_page(cx);
         // One sheet stands at a time.
         self.settings_open = false;
         self.pages.open = false;
@@ -1660,6 +1658,55 @@ impl Footplate {
         };
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// The page that showed is left, for another or with the view, and
+    /// `yard_entry` is the one that shows from here on: what the last act
+    /// left goes, and the walk with it. An Edit panel with a change in it, or
+    /// whose save is with the yard, waits for its page to be back instead:
+    /// nothing typed goes with a press that did not ask for it.
+    pub(crate) fn leave_page(&mut self, cx: &App) {
+        let group = (self.group_edit_changed(cx))
+            .then(|| self.agents_editing.take())
+            .flatten();
+        let route = (self.route_edit_changed(cx))
+            .then(|| self.agents_route_editing.take())
+            .flatten();
+        self.next_provider_act();
+        self.agents_editing = group;
+        self.agents_route_editing = route;
+        self.agents_band = None;
+        // The row it hangs from comes in view with it.
+        self.agents_group_scroll_to = match self.yard_entry() {
+            YardEntry::Groups => (self.agents_editing.as_ref()).map(|draft| draft.group.clone()),
+            YardEntry::Routing => (self.agents_route_editing.as_ref())
+                .and_then(|draft| draft.id())
+                .map(str::to_string),
+            _ => None,
+        };
+    }
+
+    /// Whether a group's Edit panel is in view: one stands open, and so does
+    /// its page. One that was left with changes in it waits there.
+    pub(crate) fn group_panel_shown(&self) -> bool {
+        self.agents_editing.is_some() && self.agent_groups_shown()
+    }
+
+    /// Whether the group's Edit panel holds a change, or its save is with the
+    /// yard.
+    fn group_edit_changed(&self, cx: &App) -> bool {
+        (self.agents_editing.as_ref())
+            .zip(self.draft_now(cx))
+            .is_some_and(|(draft, now)| draft.sending || now != draft.read)
+    }
+
+    /// Whether a press at `at` that shuts the Edit panel in view would take a
+    /// change with it that the press did not ask to drop: one on the rail or
+    /// the list is on its way to another page, and the panel waits.
+    fn press_leaves_page(&self, at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+        let wide = window.viewport_size().width;
+        let pane = pane_width_at(AGENTS_LIST, wide, window.rem_size().into());
+        at.x < wide - px(pane) && (self.group_edit_changed(cx) || self.route_edit_changed(cx))
     }
 
     /// Whether the Agent groups entry stands in the view: its keys walk its
@@ -1800,7 +1847,7 @@ impl Footplate {
     /// coming back.
     pub(crate) fn step_agents(&mut self, by: isize, cx: &mut Context<Self>) {
         // Tab stays in an open Edit panel (`step`): the walk would shut it.
-        if self.agents_editing.is_some() || self.agents_route_editing.is_some() {
+        if self.group_panel_shown() || self.route_panel_shown() {
             return;
         }
         self.next_act();
@@ -2251,8 +2298,7 @@ impl Footplate {
 
     /// The picker of the Edit panel whose list stands open, if one does.
     pub(crate) fn group_list_open(&self, cx: &App) -> Option<Pick> {
-        let fields = self.agents_fields.as_ref()?;
-        self.agents_editing.as_ref()?;
+        let fields = (self.agents_fields.as_ref()).filter(|_| self.group_panel_shown())?;
         PICKS
             .into_iter()
             .find(|pick| fields.picker(*pick).is_open(cx))
@@ -2671,8 +2717,7 @@ impl Footplate {
                             this.agents_entry = entry;
                             // A menu or a popover stands over its band: it
                             // goes with the entry, and so does the walk.
-                            this.next_provider_act();
-                            this.agents_band = None;
+                            this.leave_page(cx);
                             cx.notify();
                         }))
                         .child(
@@ -2760,8 +2805,7 @@ impl Footplate {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
                 // A menu or the walk stands on a row of the stage left.
-                this.next_provider_act();
-                this.agents_band = None;
+                this.leave_page(cx);
                 cx.notify();
             }))
             .children(answer.map(|answer| {
@@ -2967,7 +3011,7 @@ impl Footplate {
                 (!keys.is_empty()).then(|| key_bar(&keys, palette))
             }
             YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
-                || self.agents_route_editing.is_some()
+                || self.route_panel_shown()
                 || self.agents_route_saved.is_some())
             .then(|| key_bar(&self.route_bar_keys(cx), palette)),
             YardEntry::AgentsYou
@@ -3685,7 +3729,8 @@ pub(crate) struct EditShell {
 /// as it was → as it is, what the last save that did not go says, the
 /// weight line, and Cancel and Save, the filled one, disabled while the
 /// shell says it takes no press and loading while a save is with the yard.
-/// A press outside it shuts it with nothing saved.
+/// A press outside it shuts it with nothing saved, but for one on the rail or
+/// the list, which leaves the page: what was changed waits there.
 pub(crate) fn edit_shell(
     shell: EditShell,
     lines: Div,
@@ -3796,22 +3841,27 @@ pub(crate) fn edit_shell(
         .flex()
         .flex_col()
         .text_color(palette.faint)
-        .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-            // Two quick presses on a row open its panel: a third is the end
-            // of that run and no press outside.
-            if event.click_count > 2 {
-                return;
-            }
-            // A press outside the panel shuts its open list first, which
-            // the list's own press outside does (look.md: innermost first),
-            // and the panel stays. The list floats past the panel's edge,
-            // so a press on it is outside the panel too. The panel is drawn
-            // before the kit's list, so it hears the press first, while the
-            // list still stands.
-            if this.group_list_open(cx).is_none() && this.route_list_open(cx).is_none() {
-                cancel_act(this, None, cx);
-            }
-        }))
+        .on_mouse_down_out(
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                // Two quick presses on a row open its panel: a third is the end
+                // of that run and no press outside.
+                if event.click_count > 2 {
+                    return;
+                }
+                // A press outside the panel shuts its open list first, which
+                // the list's own press outside does (look.md: innermost first),
+                // and the panel stays. The list floats past the panel's edge,
+                // so a press on it is outside the panel too. The panel is drawn
+                // before the kit's list, so it hears the press first, while the
+                // list still stands.
+                if this.group_list_open(cx).is_none()
+                    && this.route_list_open(cx).is_none()
+                    && !this.press_leaves_page(event.position, window, cx)
+                {
+                    cancel_act(this, None, cx);
+                }
+            }),
+        )
         .child(title)
         .child(
             lines

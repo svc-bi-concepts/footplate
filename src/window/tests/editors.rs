@@ -307,6 +307,30 @@ fn a_prompt_half_edited_waits_for_the_page_to_be_back(cx: &mut TestAppContext) {
     assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
 }
 
+/// The change in an Edit panel waits for its page as well where the page was
+/// left from the prompt's editor with nothing typed there: the editor is let
+/// go of, and the panel it was opened from stands again.
+#[gpui::test]
+fn an_edit_panel_under_its_prompt_waits_for_the_page_to_be_back(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = an_edit_panel(&yard, &routes_answer(), cx);
+    let limits = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.agents_editing.as_ref()).map(|draft| (draft.read.limit, draft.now.limit))
+        })
+    };
+    let changed = limits(cx).expect("the panel");
+    assert_ne!(changed.0, changed.1);
+    click_on(cx, "agents edit prompt text");
+    wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    click_on(cx, "rail chat");
+    wait(cx, "the crew", |cx| !drawn(cx, "agents content"));
+    assert!(view.read_with(cx, |v, _| v.agents_prompt.is_none()));
+    click_on(cx, "agents tile");
+    wait(cx, "the panel again", |cx| drawn(cx, "agents edit save"));
+    assert_eq!(limits(cx), Some(changed));
+}
+
 /// While the prompt stands no Edit panel can be opened under it, by the menu
 /// bar's Edit… or a key: it would take the place of the one that is kept.
 #[gpui::test]

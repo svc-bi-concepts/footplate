@@ -1981,12 +1981,17 @@ impl PageActs<'_> {
 
 impl Footplate {
     /// Each act on the Providers page ends what the last one left: a
-    /// refused step's popover, a confirm, an open menu.
+    /// refused step's popover, a confirm, an open menu, and the Edit panel
+    /// that stands in view. One that waits on another page is none of its.
     pub(crate) fn next_provider_act(&mut self) {
         self.agents_failed = None;
         self.agents_undo_failed = None;
-        self.agents_editing = None;
-        self.agents_route_editing = None;
+        if self.group_panel_shown() {
+            self.agents_editing = None;
+        }
+        if self.route_panel_shown() {
+            self.agents_route_editing = None;
+        }
         self.agents_route_confirm = None;
         self.agents_route_failed = None;
         self.providers_failed = None;

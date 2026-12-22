@@ -140,6 +140,18 @@ pub(crate) fn chain_of(route: &Route) -> Chain {
     chain
 }
 
+/// The chain the panel opens over: the route's as read, or for New Route…
+/// one link with nothing in it.
+fn chain_opened(read: Option<&Route>) -> Chain {
+    match read {
+        Some(route) => chain_of(route),
+        None => Chain {
+            links: vec![(String::new(), String::new())],
+            wait: false,
+        },
+    }
+}
+
 /// A route of `stage` with `chain` (each condition trimmed) and the filters
 /// typed: a type, a label and a priority, each empty for none. None where
 /// the chain has no first group, a link has no group, or the priority is
@@ -442,6 +454,21 @@ impl RouteDraft {
     }
 }
 
+/// The chain as the panel's links and its end stand now.
+fn chain_now(draft: &RouteDraft, cx: &App) -> Chain {
+    Chain {
+        links: (draft.links.iter())
+            .map(|link| {
+                (
+                    link.group.clone(),
+                    condition_line(&link.when.read(cx).value()),
+                )
+            })
+            .collect(),
+        wait: draft.wait,
+    }
+}
+
 /// One `PutRoute` by the yard's client.
 fn send(
     client: &crate::api::Client,
@@ -525,13 +552,7 @@ impl Footplate {
         if !self.model.as_ref().is_some_and(Model::is_operator) {
             return;
         }
-        let chain = match read.as_ref() {
-            Some(route) => chain_of(route),
-            None => Chain {
-                links: vec![(String::new(), String::new())],
-                wait: false,
-            },
-        };
+        let chain = chain_opened(read.as_ref());
         let links = (chain.links.iter())
             .map(|(group, when)| LinkDraft {
                 group: group.clone(),
@@ -570,9 +591,42 @@ impl Footplate {
         if self.yard_entry() != YardEntry::Routing {
             return;
         }
+        // One that waits with changes in it keeps its words: it is shown.
+        if self.route_edit_changed(cx)
+            && let Some(draft) = self.agents_route_editing.as_ref()
+        {
+            self.agents_stage = Some(draft.stage.clone());
+            self.agents_group_scroll_to = draft.id().map(str::to_string);
+            cx.notify();
+            return;
+        }
         if let Some(stage) = self.routing_stage() {
             self.open_route_panel(None, stage, window, cx);
         }
+    }
+
+    /// Whether a route's panel is in view: one stands open, and so does its
+    /// stage on Routing. One that was left with changes in it waits there.
+    pub(crate) fn route_panel_shown(&self) -> bool {
+        self.routes_walked()
+            && (self.agents_route_editing.as_ref())
+                .is_some_and(|draft| self.routing_stage().as_deref() == Some(draft.stage.as_str()))
+    }
+
+    /// Whether the open panel holds a change, or its save is with the yard:
+    /// a change that could not be saved as it stands is one too.
+    pub(crate) fn route_edit_changed(&self, cx: &App) -> bool {
+        let Some(draft) = self.agents_route_editing.as_ref() else {
+            return false;
+        };
+        let mut was = chain_opened(draft.read.as_ref());
+        for (_, when) in &mut was.links {
+            *when = condition_line(when);
+        }
+        let filtered = draft.read.is_none()
+            && (self.agents_route_filters.all().iter())
+                .any(|field| !field.read(cx).value().trim().is_empty());
+        draft.sending || filtered || chain_now(draft, cx) != was
     }
 
     /// The panel's route as it stands: the links as picked and typed, the
@@ -580,17 +634,7 @@ impl Footplate {
     /// saved as it stands (a link with no group, a priority not a number).
     pub(crate) fn route_now(&self, cx: &App) -> Option<Route> {
         let draft = self.agents_route_editing.as_ref()?;
-        let chain = Chain {
-            links: (draft.links.iter())
-                .map(|link| {
-                    (
-                        link.group.clone(),
-                        condition_line(&link.when.read(cx).value()),
-                    )
-                })
-                .collect(),
-            wait: draft.wait,
-        };
+        let chain = chain_now(draft, cx);
         let filter_values = match draft.read {
             Some(_) => None,
             None => Some(
@@ -738,8 +782,7 @@ impl Footplate {
     /// The link of the open route panel whose group picker stands open, if
     /// one does.
     pub(crate) fn route_list_open(&self, cx: &App) -> Option<usize> {
-        let fields = self.agents_route_fields.as_ref()?;
-        self.agents_route_editing.as_ref()?;
+        let fields = (self.agents_route_fields.as_ref()).filter(|_| self.route_panel_shown())?;
         fields.links.iter().position(|picker| picker.is_open(cx))
     }
 
@@ -1010,7 +1053,7 @@ impl Footplate {
     /// Delete where it stands, else Edit Links… on the route walked to (or
     /// whose menu stands open).
     pub(crate) fn route_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.agents_route_editing.is_some() {
+        if self.route_panel_shown() {
             return self.save_route_edit(cx);
         }
         if let Some(id) = self.agents_route_confirm.clone() {
@@ -1033,7 +1076,7 @@ impl Footplate {
     /// taken back, and by which key, exactly while the bar would name that
     /// undo, with neither the panel nor the popover standing.
     pub(crate) fn route_undo_promise(&self) -> Option<String> {
-        if self.agents_route_editing.is_some() || self.agents_route_confirm.is_some() {
+        if self.route_panel_shown() || self.agents_route_confirm.is_some() {
             return None;
         }
         (self.agents_route_saved.as_ref())
@@ -1046,7 +1089,7 @@ impl Footplate {
     /// menu, the group, the Edit and New Route…, with the undo of the last
     /// change while it can be taken back.
     pub(crate) fn route_bar_keys(&self, cx: &App) -> Vec<Row> {
-        if self.agents_route_editing.is_some() {
+        if self.route_panel_shown() {
             let mut keys = vec![row("escape", "cancel", MAC)];
             if self.route_save_call(cx).is_some() {
                 keys.push(row(EDIT_KEY, "save", MAC));
@@ -1176,7 +1219,7 @@ impl Footplate {
         )
         .on_click(cx.listener(|this, _, window, cx| this.new_route(window, cx)));
         let panel = (self.agents_route_editing.as_ref())
-            .filter(|draft| draft.read.is_none())
+            .filter(|draft| draft.read.is_none() && self.route_panel_shown())
             .cloned()
             .and_then(|draft| self.route_panel(&draft, palette, cx));
         super::agents::kit_hang(

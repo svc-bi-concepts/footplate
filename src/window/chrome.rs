@@ -5668,9 +5668,7 @@ impl Footplate {
         // On the Agent groups entry a step walks its bands first, whose
         // switches space pulls (look.md's key hint bar: `tab switch`).
         // In an Edit panel it goes to the panel's own controls.
-        if self.agents_shown()
-            && (self.agents_editing.is_some() || self.agents_route_editing.is_some())
-        {
+        if self.agents_shown() && (self.group_panel_shown() || self.route_panel_shown()) {
             return super::agents::step_form(by > 0, window, cx);
         }
         if self.agents_shown() {
@@ -6181,8 +6179,8 @@ impl Footplate {
             group_prompt: self.group_prompt_shown(),
             prompt_typed: (self.stage_edit.as_ref())
                 .is_some_and(|edit| edit.sending || edit.changed(cx)),
-            group_edit: self.agents_editing.is_some(),
-            route_edit: self.agents_route_editing.is_some(),
+            group_edit: self.group_panel_shown(),
+            route_edit: self.route_panel_shown(),
             route_delete: self.agents_route_confirm.is_some(),
             shell_cards: self.shell_cards_confirm,
             agents_you: self.agents_you_shown(),
