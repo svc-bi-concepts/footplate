@@ -28,14 +28,14 @@ use super::agents::{dots_control, kit_hang, menu_frame};
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
     CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL,
-    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_act,
-    answer_label, approval, approval_words, approve_act, ask_file_name, ask_line, asked_line,
-    card_act, card_plain, decided_keys, decline_tip, description_line, fenced, fold_head,
-    fold_label, follow_head, from_words, give_label, give_unlock_label, inline_fold_label,
-    is_device_pair_run, lever_plate, pair_door, pins_aside, read_label, recommended_line, run_keys,
-    run_promises, run_runs, run_texts, secret_goes, secret_keys, secret_promises, several_label,
-    show_button, teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user,
-    texts_label, typeback_line, typeback_mismatch, words_send,
+    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, WRITE_ANSWER,
+    answer_act, answer_label, approval, approval_words, approve_act, ask_file_name, ask_line,
+    asked_line, card_act, card_plain, decided_keys, decline_tip, description_line, enter_label,
+    fenced, fold_head, fold_label, follow_head, from_words, give_label, give_unlock_label,
+    inline_fold_label, is_device_pair_run, lever_plate, pair_door, pins_aside, read_label,
+    recommended_line, run_keys, run_promises, run_runs, run_texts, secret_goes, secret_keys,
+    secret_promises, several_label, show_button, teammate_email, teammate_kind, teammate_of,
+    teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::chrome::fault_line;
@@ -2815,6 +2815,7 @@ impl Footplate {
         }
         self.declining = Some((bead, ask));
         self.shown_in_window(Some(window), cx);
+        self.show_words_field(window, cx);
         window.focus(&self.line.focus_handle(cx), cx);
         cx.notify();
     }
@@ -2905,7 +2906,7 @@ impl Footplate {
         if let Some(bead) = self.waiting_card() {
             if self.waiting_moves() > 0 {
                 match self.mode() == model::Mode::Decisions {
-                    true => self.show_card_foot(window, cx),
+                    true => self.show_words_field(window, cx),
                     // A bead's page ends with its moves and their line.
                     false => self.decision.scroll_to_bottom(),
                 }
@@ -2951,7 +2952,17 @@ impl Footplate {
             true => self.secret.focus_handle(cx),
             false => self.line.focus_handle(cx),
         };
+        self.show_words_field(window, cx);
         window.focus(&focus, cx);
+    }
+
+    /// The field that has just taken the keys is brought into view where a
+    /// tall card has it below the fold: nothing is typed where no one sees
+    /// it. Decide alone has its cards in a pane of their own.
+    fn show_words_field(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.mode() == Mode::Decisions {
+            self.show_card_foot(window, cx);
+        }
     }
 
     /// `/` types in the history's filter: the folded history stands open
@@ -5065,32 +5076,66 @@ impl Footplate {
         // A decline that waits for its words is what Return sends now, so it
         // is the one filled act, and beside it the way back out of it.
         let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
-        let filled = if declining {
-            let click = (!line_empty && !held && !waiting)
-                .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-            Some(card_act(
-                format!("{prefix}send decline {at}"),
-                SEND_DECLINE.to_string(),
-                true,
-                tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
-                click,
-            ))
-        } else if run {
-            let click = (sends && self.approving.is_none() && !held && !waiting)
-                .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
-            Some(approve_act(
-                format!("{prefix}approve {at}"),
-                &self.yard,
-                approval == Approval::Unlock,
-                click,
-            ))
-        } else {
-            answer.or(give).map(|(id, label, enabled)| {
-                let click = (enabled && !held && !waiting)
+        let filled =
+            if declining {
+                let click = (!line_empty && !held && !waiting)
                     .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                card_act(id, label, true, commands::tip(Id::CardAnswer), click)
-            })
-        };
+                Some(card_act(
+                    format!("{prefix}send decline {at}"),
+                    SEND_DECLINE.to_string(),
+                    true,
+                    tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
+                    click,
+                ))
+            } else if run {
+                let click = (sends && self.approving.is_none() && !held && !waiting)
+                    .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+                Some(approve_act(
+                    format!("{prefix}approve {at}"),
+                    &self.yard,
+                    approval == Approval::Unlock,
+                    click,
+                ))
+            } else {
+                // The pinned row stands over a card whose field is below the
+                // fold: while it is empty the row leads there, and is what
+                // answers once something is typed.
+                let write = match (&give, ask.secret.is_some()) {
+                    _ if prefix.is_empty() || !sends || held || waiting => None,
+                    (Some(_), _) if self.secret.read(cx).value().is_empty() => {
+                        (self.giving()).map(|secret| enter_label(&secret, self.secret_typed.len()))
+                    }
+                    (None, false) if ask.options.is_empty() && answer.is_some() && line_empty => {
+                        Some(WRITE_ANSWER.to_string())
+                    }
+                    _ => None,
+                };
+                match write {
+                    Some(label) => Some(card_act(
+                        format!("{prefix}write {at}"),
+                        label.clone(),
+                        false,
+                        tip_of(label, Some(spell("i", MAC))),
+                        Some(cx.listener(|this, _, window, cx| {
+                            this.focus_words(&FocusWords, window, cx)
+                        })),
+                    )),
+                    None => answer.or(give).map(|(id, label, enabled)| {
+                        let click = (enabled && !held && !waiting)
+                            .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+                        card_act(id, label, true, commands::tip(Id::CardAnswer), click)
+                    }),
+                }
+            };
+        // None of a question's options shows over the pinned row, and the
+        // pane is too low for the row to repeat them: it leads to them.
+        let options = (!prefix.is_empty())
+            .then(|| self.options_link(f32::from(self.settings.rem())))
+            .flatten()
+            .map(|all| {
+                card_plain("decide show all", format!("Show All {all}"))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_options(cx)))
+            });
         // An asker with no conversation has no way to be asked: the card
         // says so under the row.
         let ask_about = unwritable.is_none().then(|| {
@@ -5149,6 +5194,7 @@ impl Footplate {
             .children(ask_about)
             .children(later)
             .child(decline)
+            .children(options)
     }
 
     /// A run ask's question lines, the asker's words each as written, in
@@ -6046,7 +6092,9 @@ impl Footplate {
                 palette,
             ));
         };
-        let column = |body: Div| {
+        // The card, then what it is about: apart, so that the card's foot is
+        // its answer row (`Footplate::show_card_foot`).
+        let column = |body: Div, about: Option<Div>| {
             scrolls(
                 div()
                     .id("decided")
@@ -6056,7 +6104,8 @@ impl Footplate {
                     .track_scroll(&self.decision)
                     .px(px(PANE_SIDE))
                     .py(px(GROUP_GAP))
-                    .child(measure(READING_WIDTH, true, body)),
+                    .child(measure(READING_WIDTH, true, body))
+                    .children(about.map(|about| measure(READING_WIDTH, true, about).pt_3())),
                 &self.decision,
             )
         };
@@ -6099,6 +6148,7 @@ impl Footplate {
             let body = self.approval_pairing_body(bead, ask, sitting, palette, cx);
             return pane.child(head).child(column(
                 div().flex().flex_col().gap_3().child(quiet).child(body),
+                None,
             ));
         }
         // The card stands flat on the pane, as an open one does.
@@ -6201,6 +6251,7 @@ impl Footplate {
                     .child(printed),
             );
         }
+        let mut about = None;
         if !model.has_bead(bead) {
             body = body.child(div().text_color(palette.faint).child("Reading the bead."));
         } else {
@@ -6612,25 +6663,8 @@ impl Footplate {
             }
             // The bead whole, one press or one key away, under its title.
             let bead_click = bead.to_string();
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(section_label(
-                        "about",
-                        &about_title(bead, &detail.title),
-                        palette,
-                    ))
-                    .child(div().flex().child(
-                        whole_act(format!("expand {bead} {ask}"), detail.expanded).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.expand_for(bead_click.clone(), ask, cx)
-                            }),
-                        ),
-                    )),
-            );
-            if detail.expanded {
-                body = body.child(self.expanded_body(
+            let whole = detail.expanded.then(|| {
+                self.expanded_body(
                     select::key((bead, ask)),
                     Expanded {
                         body: &detail.body,
@@ -6640,10 +6674,35 @@ impl Footplate {
                     },
                     palette,
                     cx,
-                ));
-            }
+                )
+            });
+            about = Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(section_label(
+                                "about",
+                                &about_title(bead, &detail.title),
+                                palette,
+                            ))
+                            .child(
+                                div().flex().child(
+                                    whole_act(format!("expand {bead} {ask}"), detail.expanded)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.expand_for(bead_click.clone(), ask, cx)
+                                        })),
+                                ),
+                            ),
+                    )
+                    .children(whole),
+            );
         }
-        pane.child(head).child(column(body))
+        pane.child(head).child(column(body, about))
     }
 
     /// A pairing approval's sitting on its decided card: the QR screen

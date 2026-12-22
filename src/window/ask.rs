@@ -920,6 +920,14 @@ pub(crate) fn pins_options(options: usize, under: f32, rest: f32, pane: f32) -> 
     options > 0 && foot < pane / 2. && under > pane - rest - ROW_ONE
 }
 
+/// Whether the pinned foot has the way to a question's options instead:
+/// none of the card's own is in view above it, and the pane is too low for
+/// it to repeat them ([`pins_options`], which says what each number is).
+pub(crate) fn links_options(options: usize, under: f32, rest: f32, pane: f32) -> bool {
+    let hidden = options > 0 && under > pane - rest - ROW_ONE;
+    hidden && !pins_options(options, under, rest, pane)
+}
+
 /// The least pane, in pixels, whose pinned foot has Put Aside. In a narrower
 /// one it would wrap the row to a third line over the card's own words; it
 /// stands in the card's menu, in the card's own row and on its key.
@@ -993,6 +1001,18 @@ pub(crate) fn give_label(secret: &api::Secret, typed: usize) -> String {
         None => "Give".to_string(),
     }
 }
+
+/// What stands in Give's place at the pane's foot while the field is empty
+/// and below the fold: the way to it, by the name it takes now.
+pub(crate) fn enter_label(secret: &api::Secret, typed: usize) -> String {
+    match secret.env.get(typed) {
+        Some(name) => format!("Enter {name}\u{2026}"),
+        None => "Enter Value\u{2026}".to_string(),
+    }
+}
+
+/// The same for an ask that takes words alone.
+pub(crate) const WRITE_ANSWER: &str = "Write Answer\u{2026}";
 
 /// What the button on a weighty secret ask's card says where the Mac's
 /// unlock stands in front of it: the name, and that unlocking comes
@@ -1349,6 +1369,23 @@ mod tests {
         assert!(pins_options(2, 420., 84., 420.));
         assert!(!pins_options(0, 800., 84., 800.));
         assert!(pins_aside(481.) && !pins_aside(291.));
+        // Where it has no room for them it leads to them, while none shows.
+        assert!(links_options(4, 420., 84., 420.));
+        assert!(!links_options(4, 200., 84., 420.), "one is in view");
+        assert!(!links_options(2, 420., 84., 420.), "the foot repeats them");
+        assert!(!links_options(0, 420., 84., 420.));
+    }
+
+    /// The way to a secret's field says the name the field takes now.
+    #[test]
+    fn the_way_to_a_field_says_what_it_takes() {
+        let secret = api::Secret {
+            env: vec!["ONE".into(), "TWO".into()],
+            ..Default::default()
+        };
+        assert_eq!(enter_label(&secret, 0), "Enter ONE\u{2026}");
+        assert_eq!(enter_label(&secret, 1), "Enter TWO\u{2026}");
+        assert_eq!(enter_label(&secret, 2), "Enter Value\u{2026}");
     }
 
     /// The quiet line leaves out what the yard did not say.

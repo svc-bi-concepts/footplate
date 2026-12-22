@@ -15,7 +15,9 @@ use gpui::{
 use super::Expanded;
 use super::Footplate;
 use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
-use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_options};
+use super::ask::{
+    Approval, PINNED_OPTIONS, answer_move_button, card_plain, links_options, pins_options,
+};
 use super::chrome::{fault_line, row_shell};
 use super::commands::{self, Id};
 use super::keys::{APPROVE_KEY, MAC, Row, row};
@@ -875,10 +877,28 @@ impl Footplate {
             pins_options(options, under, rest, high)
         });
         Foot {
+            link: (self.options_link(f32::from(window.rem_size()))).is_some(),
             pinned: true,
             next,
             options,
         }
+    }
+
+    /// How many options the open question has, where its answer row stands
+    /// pinned with none of them in view over it and the pane is too low for
+    /// the foot to repeat them: the row then leads to them. `rem` is the
+    /// size of the text, and the rest is as the last frame laid it out.
+    pub(crate) fn options_link(&self, rem: f32) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        if !self.decide_pinned(model) {
+            return None;
+        }
+        let (options, gated) = self.pinnable(model)?;
+        let pane = self.decision.bounds();
+        let (high, wide) = (f32::from(pane.size.height), f32::from(pane.size.width));
+        let under = self.decide_options_top.get()? - f32::from(pane.top());
+        let rest = foot_rest(rem, wide, high >= NEXT_LEAST, gated);
+        links_options(options, under, rest, high).then_some(options)
     }
 
     /// The options of the open card, where it is a question with some, and
@@ -907,11 +927,16 @@ impl Footplate {
                     return;
                 };
                 view.update(cx, |this, cx| {
-                    let below = this.model.as_ref().is_some_and(|m| this.decide_pinned(m));
-                    let Some(band) = this.decision.bounds_for_item(0).filter(|_| below) else {
+                    // A card dealt with has its foot there too, though no
+                    // row of it stands pinned.
+                    let mut at = this.decision.offset();
+                    let pane = f32::from(this.decision.bounds().bottom());
+                    let Some(band) = this.decision.bounds_for_item(0).filter(|band| {
+                        let (top, end) = (f32::from(band.top()), f32::from(band.bottom()));
+                        foot_below(top, end, f32::from(at.y), pane)
+                    }) else {
                         return;
                     };
-                    let mut at = this.decision.offset();
                     // With the inset under it that the pane has at its end.
                     at.y = this.decision.bounds().bottom() - band.bottom() - px(GROUP_GAP);
                     this.decision.set_offset(at);
@@ -1909,6 +1934,9 @@ impl Footplate {
 /// fold: nothing where the card shows whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Foot {
+    /// The way to the question's options in the answer row, while none of
+    /// the card's own shows and the foot has no room to repeat them.
+    pub link: bool,
     pub pinned: bool,
     /// The next card's line, where the pane is high enough for it.
     pub next: bool,

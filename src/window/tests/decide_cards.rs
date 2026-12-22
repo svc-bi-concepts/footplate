@@ -378,9 +378,137 @@ fn a_decline_that_waits_for_its_words_is_what_the_card_offers(cx: &mut TestAppCo
     assert!(yard.asked("AnswerAsk").is_empty());
 }
 
+/// What the keys have in the field `at` stands inside Decide's pane, once
+/// the frames it takes to bring it there are drawn.
+fn comes_in_view(view: &Entity<Footplate>, cx: &mut VisualTestContext, at: &str) {
+    wait(cx, "the field in view", |cx| {
+        // A test's platform runs what waits for a frame only when told.
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        let pane = view.read_with(cx, |v, _| v.decision.bounds());
+        drawn(cx, at) && {
+            let field = bounds_of(cx, at);
+            pane.top() <= field.top() && field.bottom() <= pane.bottom()
+        }
+    });
+}
+
+/// Decline… on a card that was put aside brings the line for its words into
+/// view too, though no row of it stands at the pane's foot; and with the
+/// bead shown whole under the card it goes to the card's own foot, not to
+/// the end of what follows it.
+#[gpui::test]
+fn a_put_aside_card_s_decline_is_typed_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let put_aside = queued_run("put aside", false);
+    let queue = json!({"result": {"open": [], "decided": [put_aside]}});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut bead: Value = serde_json::from_str(&bead_run()).unwrap();
+    bead["result"]["asks"][0]["state"] = json!("put aside");
+    let long = "The link was made in the spring and has carried little. ".repeat(60);
+    bead["result"]["body"] = json!(long.trim());
+    yard.answer("Bead", &bead.to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    to_decisions(&view, cx);
+    for whole in [false, true] {
+        open_decided(&view, cx, "bead-s", 7);
+        wait(cx, "the card", |cx| drawn(cx, "decline bead-s 7"));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        if whole {
+            cx.simulate_keystrokes("e");
+            wait(cx, "the bead whole", |cx| {
+                view.read_with(cx, |v, _| v.decision.max_offset().y > px(800.))
+            });
+        }
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::Point::default());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let row = bounds_of(cx, "decline bead-s 7");
+        let pane = view.read_with(cx, |v, _| v.decision.bounds());
+        assert!(row.top() > pane.bottom(), "{row:?} in {pane:?}");
+        cx.simulate_keystrokes("d");
+        comes_in_view(&view, cx, "words bead-s 7");
+        cx.simulate_input("not now");
+        assert_eq!(typed(&view, cx), "not now", "whole: {whole}");
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window(String::new(), Some(window), cx)
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// Where a secret's field is below the fold the row at the pane's foot leads
+/// to it, by the name it takes, in place of a Give that does nothing; once
+/// something is typed there it is Give again.
+#[gpui::test]
+fn the_row_at_the_foot_leads_to_the_field_of_a_secret(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_secret_ask(&yard, &["BOOKS_TOKEN"], &file, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    wait(cx, "the card whole", |cx| drawn(cx, "give bead-s 7"));
+    assert!(!drawn(cx, "pinned write bead-s 7") && !drawn(cx, "write bead-s 7"));
+
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    wait(cx, "the pinned row", |cx| {
+        drawn(cx, "pinned write bead-s 7")
+    });
+    assert!(!drawn(cx, "pinned give bead-s 7"));
+    click_on(cx, "pinned write bead-s 7");
+    comes_in_view(&view, cx, "secret bead-s 7");
+    let focused = view.update_in(cx, |v, window, cx| {
+        v.secret.focus_handle(cx).is_focused(window)
+    });
+    assert!(focused);
+    cx.simulate_input("bk");
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    wait(cx, "Give at the foot", |cx| {
+        drawn(cx, "pinned give bead-s 7")
+    });
+    assert!(!drawn(cx, "pinned write bead-s 7"));
+}
+
+/// So does the row of a question that takes words alone.
+#[gpui::test]
+fn the_row_at_the_foot_leads_to_the_line_of_a_written_answer(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut asks: Value = serde_json::from_str(&long_asks()).unwrap();
+    asks["result"]["open"].as_array_mut().unwrap().remove(0);
+    yard.answer("UserAsks", &asks.to_string());
+    let mut bead: Value = serde_json::from_str(&long_bead("yd-p1js", 31590, "How?")).unwrap();
+    bead["result"]["asks"][0]["options"] = json!([]);
+    bead["result"]["asks"][0]["recommend"] = json!(0);
+    yard.answer("Bead", &bead.to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    to_decisions(&view, cx);
+    wait(cx, "the pinned row", |cx| {
+        drawn(cx, "pinned write yd-p1js 31590")
+    });
+    assert!(!drawn(cx, "pinned send yd-p1js 31590"));
+    // It has no options for the row to lead to.
+    assert!(!drawn(cx, "decide show all"));
+    click_on(cx, "pinned write yd-p1js 31590");
+    comes_in_view(&view, cx, "words yd-p1js 31590");
+    cx.simulate_input("in place");
+    assert_eq!(typed(&view, cx), "in place");
+}
+
 /// A question longer than its pane has its options in the pinned foot, a
 /// line each, until its own come into view; a press on one picks it. A pane
-/// too low to leave the card half of itself has the answer row alone.
+/// too low to leave the card half of itself has the way to them in the answer
+/// row instead.
 #[gpui::test]
 fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -422,8 +550,10 @@ fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestA
         v.decision.set_offset(gpui::Point::default());
         cx.notify();
     });
-    wait(cx, "the answer row alone", |cx| {
-        drawn(cx, "pinned send yd-p1js 31590") && !drawn(cx, "pinned pick yd-p1js 31590 1")
+    wait(cx, "the answer row", |cx| {
+        drawn(cx, "pinned send yd-p1js 31590")
+            && !drawn(cx, "pinned pick yd-p1js 31590 1")
+            && drawn(cx, "decide show all")
     });
     assert!(!drawn(cx, "decide next"));
     let foot = bounds_of(cx, "decide pinned");
@@ -436,4 +566,18 @@ fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestA
             "{act}"
         );
     }
+    let all = bounds_of(cx, "decide show all");
+    assert!(foot.contains(&all.origin) && all.right() <= foot.right());
+    // It brings the card's own in view, and has nothing to lead to then.
+    click_on(cx, "decide show all");
+    wait(cx, "the options in view", |cx| {
+        !drawn(cx, "decide show all")
+    });
+    let own = bounds_of(cx, "pick yd-p1js 31590 1");
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    let foot = bounds_of(cx, "decide pinned");
+    assert!(
+        own.top() >= pane.top() && own.top() < foot.top(),
+        "{own:?} {foot:?}"
+    );
 }
