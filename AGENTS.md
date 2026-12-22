@@ -110,8 +110,12 @@ The window, its state and the yard:
     `pane_frame`); its entries are `yard.rs`'s. Tab walks the rows of a page
     and then the entries (`step_agents`, `walked_names`). A page that is left
     drops what its last act left, but an Edit panel or a route's with a change
-    in it, or its save under way, waits for its page to be back (`leave_page`,
-    `group_panel_shown`).
+    in it, or its save under way, waits for its page to be back (`leave_page`;
+    `group_panel_shown` and `route_panel_shown` say whether it is in view).
+    There it has the keys, and no row is walked to (`arrive_at`). It goes by
+    itself, with a notice, where the yard has its group or route no more
+    (`drop_lost_panels`, `let_group_edit_go`), and by no press while Go to… or
+    a sheet stands over it (`over_panel`).
 
     A page is a table: `page_group` and `page_row` in a `RowState`, its
     columns' widths by `share_out`. One press walks to a row (`press_row`),
@@ -202,19 +206,21 @@ The window, its state and the yard:
     `Means::card_hold`, nor while a sentence is still typed, and the key that
     is down does nothing until it is let go (`card_turns`, `card_held`,
     `typing_on`, `hold_key` in `go_to.rs`). A card the person opened answers
-    at once (`card_opened`). The key that approves a run shows its command
-    first where that was not in view to its end: `decide.rs` has it for the
-    pane, `approve_inline` for a letter's card.
+    at once (`card_opened`), but one opened in the place of its own list,
+    whose double click would answer it. The key that approves a run shows its
+    command first where that was not in view to its end: `decide.rs` has it
+    for the pane, `approve_inline` for a letter's card.
 
-    A run ask's block is its command, its help line and each file it carries
-    behind one tap. The commands the yard runs after its own (`follows`) stand
-    in `follows_block`; the approval or pick sends how many it drew at the
-    press (`follows_drawn`) as `shown`. A mapping card's held messages
-    (`IdentityHeldPayloads`) and the hook deliveries its pick released
-    (`HookPayload`) stand in `outside_block`: a stranger's words, for the
-    operator's window alone, drawn verbatim and never as Markdown, headed as
-    outside text, folded past 12 lines, with `outside_lines` for a read that
-    is on its way, gone or refused. A code card (an open ask with
+    What a card weighs is drawn by `consequence_line`, and so is a grant's in
+    `access.rs`. A run ask's block is its command, its help line and each file
+    it carries behind one tap. The commands the yard runs after its own
+    (`follows`) stand in `follows_block`; the approval or pick sends how many
+    it drew at the press (`follows_drawn`) as `shown`. A mapping card's held
+    messages (`IdentityHeldPayloads`) and the hook deliveries its pick
+    released (`HookPayload`) stand in `outside_block`: a stranger's words, for
+    the operator's window alone, drawn verbatim and never as Markdown, headed
+    as outside text, folded past 12 lines, with `outside_lines` for a read
+    that is on its way, gone or refused. A code card (an open ask with
     `shows_code`, a harness's device sign-in) draws `code_lines` from
     `Model::login_code` as the frame is built and keeps the code nowhere else;
     `Copy` reads it again when pressed.
@@ -222,11 +228,12 @@ The window, its state and the yard:
     is a bead whole: its title (`bead_title`), its asks (`bead_asks`), its
     body and its notes, newest first (`bead_body`). As a page it stands under
     the pane's head with the way back to where it was opened from
-    (`Model::bead_opened_from`), answers its open asks where it stands, and
-    ends with `waiting.rs`'s moves. In the drawer beside another row it has
-    none of these, and an ask opens in Decide, as a secret, an identity and a
-    sign-in code do from the page too (`model::inline_option_ask`).
-    `expanded_body` is what a card in Decide says of its bead.
+    (`Model::bead_opened_from`, over the model's `bead_opener`), answers its
+    open asks where it stands, and ends with `waiting.rs`'s moves. In the
+    drawer beside another row it has none of these, and an ask opens in
+    Decide, as a secret, an identity and a sign-in code do from the page too
+    (`model::inline_option_ask`). `expanded_body` is what a card in Decide
+    says of its bead.
 
     `talk_conversation` draws a conversation in a `Thread`: the pane, or the
     yardmaster's column beside Build, the same conversation with the same
@@ -342,6 +349,12 @@ The window, its state and the yard:
     that stays in view is wrapped in `foot_clear`. A fault waits for Esc or
     Close; a success goes after its `ToastTimer`, and its act (`NoticeAct`) is
     done by `perform_notice_act`. The yard log's own notices are `YardNotice`.
+    Whatever opens over the settings calls `drop_removals`, so that no Remove…
+    is asked under it. Stop (`stop_yard`) asks yardr first, and its question
+    comes only where the person is still at the Yard view's Stop by then
+    (`ask_at_stop`, `stays_at_stop`): else nothing is stopped, and `StopLetGo`
+    is the line under Stop that says so until it was seen
+    (`sync_stop_let_go`).
   - `src/window/commands.rs`: the window's commands in one table, `TABLE`:
     each one's title, its place in the menus, its key and which systems show
     it. The Mac's menu bar and Dock menu (`menu_bar`, `gpui_menus`, `dock`),
@@ -442,12 +455,13 @@ The window, its state and the yard:
     refusal. Review… (`review_invite`) files the card and opens it in Decide
     once the queue holds it (`Model::invite_filed`, `invite_card_in`), as a
     Providers step's card is opened.
-  - `src/window/keys.rs`: the contexts the window's key bindings answer in;
-    `key`, which builds a `KeyBinding` whose keys may say `secondary`
-    (re-exported by `src/window.rs` for `src/main.rs`); `extra`, the keys of
-    the menus' commands, which are bound first; `spell`, the one place a key
-    is spelled for a person, by system; and `rows`, each view's own keys for
-    the shortcuts sheet. The bindings are held to a ledger
+  - `src/window/keys.rs`: the contexts the window's key bindings answer in
+    (`KEYS_CONTEXT` is the shortcuts sheet's, with Esc and `?` alone); `key`,
+    which builds a `KeyBinding` whose keys may say `secondary` (re-exported by
+    `src/window.rs` for `src/main.rs`); `extra`, the keys of the menus'
+    commands, which are bound first; `spell`, the one place a key is spelled
+    for a person, by system; and `rows`, each view's own keys for the
+    shortcuts sheet. The bindings are held to a ledger
     (`src/window/tests/ledger.rs`): a key a person has is not taken away, and
     a painted page keeps its own from one bound everywhere (`NoAction` in
     `PAGE_WEB_CONTEXT`).
@@ -460,8 +474,9 @@ The window, its state and the yard:
     Build keeps its keys while its conversation has the focus,
     `talk_answers`); `layer_context` is the one context a layer's keys answer
     in; and a field that kept the focus under Keyboard Shortcuts, the usage
-    panel or the question before a stop takes no key (`field_rests`). A drawer
-    beside a pane and the toast are no layers.
+    panel or the question before a stop takes no key (`field_rests`, asked of
+    every key first by `hold_fields`). A drawer beside a pane and the toast
+    are no layers.
   - `src/window/layout.rs`: what stands in the window, a function for each
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
@@ -615,10 +630,12 @@ The window, its state and the yard:
     where the route has no row (`route_failed_line`). The answer stands in the
     model (`Model::route_put_read`), and one undo is kept
     (`Footplate::agents_route_saved`), which ⌘Z makes once by `undo_call` and
-    which a Routes read that differs drops (`drop_stale_route_undo`). The
-    chain read and written (`chain_of`, `route_of`), the calls and the undo
-    are plain functions, tested with no screen; the shot poses are
-    `shot_route_edit`.
+    which a Routes read that differs drops (`drop_stale_route_undo`). One
+    panel stands at a time: with a change in it, another route's Edit Links…
+    and New Route… lead back to it (`waiting_route_shown`). It goes by itself
+    as a group's does (`let_route_edit_go`). The chain read and written
+    (`chain_of`, `route_of`), the calls and the undo are plain functions,
+    tested with no screen; the shot poses are `shot_route_edit`.
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
     `SessionScreen` answer, which `src/ansi.rs` parses. Each answer stands the
@@ -661,9 +678,10 @@ The window, its state and the yard:
     text that moved since holds the save (`stage_edit_moved`); a refusal or no
     answer leaves the text typed, with why, and no mail goes in its place.
     After it the line is read again and one line says what was done
-    (`StageSaved`): a stage file has Restore Prior Text…, the same review over
-    the text before; a prompt names the file its old text is kept in
-    (`prompt_saved`). A crew member's proposal is still a card, in Decide.
+    (`StageSaved`, drawn by `stage_file_saved` while no editor stands over the
+    file): a stage file has Restore Prior Text…, the same review over the text
+    before; a prompt names the file its old text is kept in (`prompt_saved`).
+    A crew member's proposal is still a card, in Decide.
 
     A role file (`EditAt::RoleFile`, by `model::prompt_is_role_file`) is the
     repository's, which the yard does not write to: File Bead files a bead in
@@ -698,13 +716,14 @@ The window, its state and the yard:
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, `Counts`), how the open yard stands and what mends it
     (`SwitchState`, `Status`, `Fix`), and what the switch and the settings are
-    asking (`Removal`) or doing.
+    asking (`Removal`), doing or let go of (`StopLetGo`).
   - `src/window/ui.rs`: the pieces every view is drawn with, so that a head, a
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:
     always in view, whole), `empty_state`, `segmented`, `switch`,
-    `code_block`, `status_mark` (a state is a shape as well as a colour), and
-    the buttons (`button_filled`, `button_bezel`, `button_plain`,
+    `code_block`, `status_mark` (a state is a shape as well as a colour),
+    `yard_mark` (the one place that draws a yard's colour, and never round),
+    and the buttons (`button_filled`, `button_bezel`, `button_plain`,
     `button_danger`, `button_symbol`): a view has one filled button at most,
     the act that answers it, and what destroys is a bezel with red words. A
     tooltip is a `Tip` with its key (`tipped`, `tip_of`); a float stands on
@@ -775,11 +794,13 @@ The window, its state and the yard:
     the open yard stands (`switch_now`, `status_row`, and `perform_fix`, the
     one place a fix is done wherever its button stands), Settings' Yards, a
     row for each yard with its ⋯ (`yard_card`), whose Remove… asks first
-    (`removal`), start at login (`login_card`, `set_login`), what the fields
-    of `add_yard.rs` send (`pair`, `sign_in`) and what asks for them again
-    (`pair_again`, `sign_in_again`; `pair_label` says Pair Device… until this
-    device has a token), the away screen (`away`: why the yard is away,
-    `away_as`, and what may be done, with the act that rights it filled,
+    (`removal`) and says so where anything written for the yard is not sent
+    (`holds_unsent`, the words on a letter's card with it,
+    `InlineCard::has_words`), start at login (`login_card`, `set_login`), what
+    the fields of `add_yard.rs` send (`pair`, `sign_in`) and what asks for
+    them again (`pair_again`, `sign_in_again`; `pair_label` says Pair Device…
+    until this device has a token), the away screen (`away`: why the yard is
+    away, `away_as`, and what may be done, with the act that rights it filled,
     `away_acts`), and the yard row's notices (`talk_yard`), a hook delivery's
     with `Read Whole` for the operator's window alone, which draws `asks.rs`'s
     `outside_block`.
@@ -804,10 +825,13 @@ The window, its state and the yard:
 
   A yard lost and found is `Model::resumed` (`src/window/tests/seams.rs`):
   what the person had open, picked, folded and filtered stands as it stood.
-  The row, a card's pick while its ask is the same (`carry_picks`), a flow's
-  view, the context drawer and the prompt editor (`stand_beside`), and the
-  line they read, which is drawn and not written from until it is read again
-  (`carry_line`, `Model::line_now`).
+  The row, a card's pick while its ask is the same (`carry_picks`), a bead's
+  moves and the one picked (`carry_moves`), a flow's view, the context drawer
+  and the prompt editor (`stand_beside`), and the line they read, which is
+  drawn and not written from until it is read again (`carry_line`,
+  `Model::line_now`). The pick of a move is the move and not its number
+  (`moves_picked`): each read of the bead's moves seats it anew, or lets it go
+  where that move is offered no more (`seat_move`).
 
   The person's queue is read in two widths (`Width`, which `Effect::Asks`
   carries): the open asks alone, which the state, every event's reread and the
@@ -1341,8 +1365,9 @@ Setup, release and tests:
   before anything else is the kit's `Dialog`, stood by `sync_dialogs`
   (`src/window/agents.rs`). Then its row in `layers_standing` and its arm in
   `layer_context` (`src/window/layer.rs`), which take the keys from what is
-  under it; its place in `under` of `src/window/tests/keys_rest.rs`, which
-  does not compile without it; an arm of `leave_step` (`src/window/chrome.rs`)
+  under it; its place (`under`), its own keys (`own`) and its way in (`stand`)
+  in `src/window/tests/keys_rest.rs`, which does not compile without them; a
+  field of `LeaveState` with its arm in `leave_step` (`src/window/chrome.rs`)
   for what Esc leaves, with its row in `src/window/tests/leave_order.rs`; and
   a line of `over_panes` (`src/window/acts.rs`) where Go to… is not to open
   over it.
