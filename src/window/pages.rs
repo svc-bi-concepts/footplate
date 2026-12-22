@@ -1398,24 +1398,25 @@ impl Footplate {
                     let said = format!("Your comment on {title} was not sent: {err}");
                     this.notice_in(session, said, cx);
                 }
-                if here {
-                    this.pages.sending = false;
-                }
                 // Another yard is open: the comment that went does not come
                 // back as one not sent, and one refused is kept.
                 if this.session != session {
-                    let yard = (this.held.iter()).find(|(_, held)| held.session == session);
+                    let held = (this.held.iter_mut()).find(|(_, held)| held.session == session);
+                    let Some((yard, held)) = held else {
+                        return;
+                    };
+                    held.commenting = false;
                     if answer.is_ok()
-                        && let Some(yard) = yard.map(|(yard, _)| yard.clone())
-                        && let Some(kept) = this.kept_page_drafts.get_mut(&yard)
+                        && let Some(kept) = this.kept_page_drafts.get_mut(yard)
                     {
                         kept.retain(|at, text| at != &id || text.trim() != words);
                         if kept.is_empty() {
-                            this.kept_page_drafts.remove(&yard);
+                            this.kept_page_drafts.remove(yard);
                         }
                     }
                     return;
                 }
+                this.pages.sending = false;
                 match answer {
                     Ok(()) => {
                         match (this.pages.drafted == Some(id.clone()), &this.pages.comment) {

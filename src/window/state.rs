@@ -603,6 +603,8 @@ pub(crate) struct Held {
     /// It stays with the yard across a switch so a second filing cannot
     /// send the same change while the first call is unresolved.
     pub(crate) line_filing: bool,
+    /// The same of a comment on a page of its.
+    pub(crate) commenting: bool,
 }
 
 /// A pairing approval's sitting: the transient the approval answered,

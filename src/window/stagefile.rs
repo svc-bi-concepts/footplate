@@ -48,7 +48,7 @@ use super::Footplate;
 use super::line::sendable;
 use super::metrics::RADIUS_CONTROL;
 use super::ui::{self, input as kit_input, set_input_value, textarea as kit_textarea};
-use super::words::{begun, plural};
+use super::words::{begun, capital, plural};
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
 use crate::select;
@@ -701,21 +701,39 @@ impl Footplate {
             .find(|edit| edit.field.entity_id() == editor)
     }
 
-    /// What became of a save whose yard was left before it was answered. One
-    /// the yard took leaves no editor to come back to, since what is typed in
-    /// it is saved; one that did not go leaves the text, with `refused`.
-    fn save_answered_away(&mut self, editor: gpui::EntityId, refused: Option<String>) {
-        match (refused, self.edit_of(editor)) {
-            (Some(said), Some(edit)) => {
-                edit.sending = false;
-                edit.said = Some(said);
-            }
-            (None, Some(_)) => {
+    /// What became of a save whose yard was left before it was answered,
+    /// `answer` in the words the editor or the line under it has: the toast
+    /// says it there, since the editor may not be in view once the yard is
+    /// back. One the yard took leaves no editor to come back to, since what is
+    /// typed in it is saved; one that did not go leaves the text.
+    fn save_answered_away(
+        &mut self,
+        session: u64,
+        editor: gpui::EntityId,
+        answer: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(edit) = self.edit_of(editor) else {
+            return;
+        };
+        let of = capital(&edit.at.words());
+        match answer {
+            Ok(saved) => {
                 self.stage_edit
                     .take_if(|edit| edit.field.entity_id() == editor);
                 (self.kept_edits).retain(|_, edit| edit.field.entity_id() != editor);
+                self.done_in(session, format!("{of}: {saved}"), cx);
             }
-            (_, None) => {}
+            Err(said) => {
+                edit.sending = false;
+                let reads_on = said.starts_with("not saved: ") || said.starts_with("not filed: ");
+                let told = match reads_on {
+                    true => format!("{of} was {said}"),
+                    false => format!("{of}: {said}"),
+                };
+                edit.said = Some(said);
+                self.notice_in(session, told, cx);
+            }
         }
     }
 
@@ -1286,11 +1304,8 @@ impl Footplate {
             }
             // The system's unlock first: its cancel sends nothing, and the
             // review stands as it was for another try.
-            (true, false) => self.unlock_then(session, reason, cx, go, move |this, session, cx| {
-                if session == this.session
-                    && let Some(edit) = this.stage_edit.as_mut()
-                    && edit.field.entity_id() == editor
-                {
+            (true, false) => self.unlock_then(session, reason, cx, go, move |this, _, cx| {
+                if let Some(edit) = this.edit_of(editor) {
                     edit.sending = false;
                 }
                 cx.notify();
@@ -1353,7 +1368,7 @@ impl Footplate {
                         Ok(None) => COPIED_WITHOUT_IT.to_string(),
                         Err(err) => copy_failed_words(err),
                     };
-                    return this.save_answered_away(editor, Some(refused));
+                    return this.save_answered_away(session, editor, Err(refused), cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1416,13 +1431,14 @@ impl Footplate {
                 client.put_stage_file(&flow, &stage, &proposed, &over_digest, me, true)
             },
             move |this, saved, cx| {
-                // A yard that is not open any more shows nothing of this.
+                // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let refused = saved.err().map(|err| match copied {
-                        true => save_after_copy_failed_words(&err),
-                        false => failed_words("saved", &err),
-                    });
-                    return this.save_answered_away(editor, refused);
+                    let answer = match saved {
+                        Ok(file) => Ok(saved_words(copied, &file.warning)),
+                        Err(err) if copied => Err(save_after_copy_failed_words(&err)),
+                        Err(err) => Err(failed_words("saved", &err)),
+                    };
+                    return this.save_answered_away(session, editor, answer, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1508,10 +1524,13 @@ impl Footplate {
                 client.put_prompt(&call_depot, group, crew, &proposed, &over_digest, me, true)
             },
             move |this, saved, cx| {
-                // A yard that is not open any more shows nothing of this.
+                // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let refused = saved.err().map(|err| prompt_failed_words(&err));
-                    return this.save_answered_away(editor, refused);
+                    let answer = match saved {
+                        Ok(prompt) => Ok(saved_prompt_words(&prompt.prior_path)),
+                        Err(err) => Err(prompt_failed_words(&err)),
+                    };
+                    return this.save_answered_away(session, editor, answer, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1588,10 +1607,13 @@ impl Footplate {
             cx,
             move |client, me| client.file_bead(&title, &body, &project, me),
             move |this, filed, cx| {
-                // A yard that is not open any more shows nothing of this.
+                // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let refused = filed.err().map(|err| failed_words("filed", &err));
-                    return this.save_answered_away(editor, refused);
+                    let answer = match filed {
+                        Ok(bead) => Ok(filed_words(&bead.id, &depot)),
+                        Err(err) => Err(failed_words("filed", &err)),
+                    };
+                    return this.save_answered_away(session, editor, answer, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit

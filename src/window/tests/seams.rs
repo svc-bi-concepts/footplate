@@ -1328,6 +1328,15 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     assert_eq!(near.asked("PutStageFile").len(), 1);
     near_again(cx);
     assert!(!drawn(cx, "build sheet"));
+    let toast = |cx: &mut VisualTestContext| {
+        let model = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.clone());
+        (model.fault, model.text)
+    };
+    let told = toast(cx);
+    assert!(
+        !told.0 && told.1.starts_with("The stage file of review: Saved."),
+        "{told:?}"
+    );
 
     near.answer(
         "PutStageFile",
@@ -1347,6 +1356,9 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     });
     assert!(said(cx).unwrap().contains("the store is locked"));
     assert_eq!(stage_typed(&view, cx).as_deref(), Some("Check it well.\n"));
+    let told = toast(cx);
+    let refused = "The stage file of new was not saved: the store is locked";
+    assert_eq!((told.0, told.1.as_str()), (true, refused));
     click_on(cx, "build stagefile new editor cancel");
 
     // A save that copies the depot's flows first goes on over the copy, and
@@ -1362,6 +1374,65 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
         assert!(!edit.sending);
     });
     assert!(second.asked("PutStageFile").is_empty());
+}
+
+/// What is with its yard when that is left is with it still when the person is
+/// back before it answered: neither a save nor a comment goes a second time.
+#[gpui::test]
+fn nothing_on_its_way_goes_twice_as_its_yard_is_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    near.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12)).to_string();
+    near.answer_for("Line", "depot", "yardr", &line);
+    let image = fetch::sha256(&png());
+    let page = page_bead(&"ab".repeat(32), &image, &"12".repeat(32), &[]);
+    near.blob(&image, &png());
+    near.answer("Pages", &page_rows());
+    near.answer_for("Bead", "bead", "pg-new", &page);
+    near.answer("AddNote", "{}");
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    view.update(cx, |v, _| v.means.web = Rc::new(|| pages::Engine::None));
+    unlock_as(&view, cx, true, true);
+    let there_and_back = |v: &mut Footplate, cx: &mut Context<Footplate>| {
+        v.show("second home", true, cx);
+        assert!(!v.pages.sending);
+        v.show(settings::HERE, true, cx);
+    };
+
+    to_build(&view, cx);
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    click_on(cx, "build read stagefile edit");
+    wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+    stage_type(&view, cx, "Check it well.\n");
+    click_on(cx, "build stagefile review editor save");
+    view.update(cx, |v, cx| {
+        v.confirm_stage_edit(cx);
+        there_and_back(v, cx);
+        assert!(v.stage_edit.as_ref().unwrap().sending);
+        v.confirm_stage_edit(cx);
+    });
+    wait(cx, "the save", |cx| stage_typed(&view, cx).is_none());
+    cx.run_until_parked();
+    assert_eq!(near.asked("PutStageFile").len(), 1);
+
+    cx.simulate_keystrokes("secondary-shift-p");
+    wait(cx, "the page", |cx| drawn(cx, "page version 2"));
+    click_on(cx, "page comment box");
+    cx.simulate_input("For the summary");
+    view.update(cx, |v, cx| {
+        v.send_comment(cx);
+        there_and_back(v, cx);
+        assert!(v.pages.sending);
+    });
+    wait(cx, "the answer", |cx| {
+        view.read_with(cx, |v, _| !v.pages.sending)
+    });
+    assert_eq!(near.asked("AddNote").len(), 1);
+    assert!(view.read_with(cx, |v, cx| v.page_drafts(cx).is_empty()));
 }
 
 /// A group's prompt half edited in the Yard view is there again at its Edit
@@ -1446,7 +1517,17 @@ fn a_prompt_half_edited_is_there_after_another_yard(cx: &mut TestAppContext) {
     to_editor(cx);
     assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it well.\n"));
 
+    // The question before it goes says so, wherever the yard is.
+    let asked = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.ask_remove_yard("shop", cx);
+            let asked = v.yard_removing.take().expect("the question");
+            assert!(asked.goes.contains("have not sent"), "{}", asked.goes);
+        });
+    };
+    asked(cx);
     to_second(&view, cx);
+    asked(cx);
     view.update(cx, |v, cx| {
         assert!(v.kept_edits.contains_key("shop"));
         v.remove_yard("shop", cx);

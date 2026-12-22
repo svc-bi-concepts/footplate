@@ -1384,7 +1384,13 @@ impl Footplate {
             ask_generation: 0,
             returns_read: None,
             line_filing: false,
+            commenting: false,
         };
+        // A save made by an earlier following may never be answered: the
+        // editor kept for the yard waits for it no longer.
+        if let Some(edit) = self.kept_edits.get_mut(yard) {
+            edit.sending = false;
+        }
         let client = match opening {
             Ok(client) => client,
             Err(why) => {
@@ -1442,6 +1448,7 @@ impl Footplate {
         // the yard that is left. A pending call's answer is dropped when the
         // opening changes, so leave no page or in-flight state on the next
         // yard's screen. The comments typed and not sent are kept.
+        let commenting = self.pages.sending;
         let drafts = self.page_drafts(cx);
         if !drafts.is_empty() {
             self.kept_page_drafts.insert(self.yard.clone(), drafts);
@@ -1504,10 +1511,11 @@ impl Footplate {
         self.note_files = self.kept_note_files.remove(to).unwrap_or_default();
         // An open editor names a stage file or a prompt of the yard that is
         // left: it goes with it, and with what is typed in it. A save on its
-        // way is answered there (`save_answered_away`).
+        // way is answered there (`save_answered_away`), and is not sent a
+        // second time before it is; a yard followed no longer may not answer.
         let edit = self.stage_edit.take().filter(|edit| edit.changed(cx));
         if let Some(mut edit) = edit {
-            edit.sending = false;
+            edit.sending &= keep;
             self.kept_edits.insert(self.yard.clone(), edit);
         }
         self.stage_edit = self.kept_edits.remove(to);
@@ -1541,6 +1549,7 @@ impl Footplate {
             ask_generation: self.ask_generation,
             returns_read: self.returns_read.take(),
             line_filing: self.line_filing,
+            commenting,
         };
         let from = std::mem::replace(&mut self.yard, to.to_string());
         // The window before it had a yard has none to hold.
@@ -1598,6 +1607,7 @@ impl Footplate {
         self.following_stop = held.following_stop.take();
         self.model = held.model.take();
         self.line_filing = held.line_filing;
+        self.pages.sending = held.commenting;
         self.down = held.down.take();
         self.away = held.away;
         self.said = held.said.take();
