@@ -1213,9 +1213,22 @@ pub struct Part {
 }
 
 impl Up {
+    /// What is said of a yard that did not start: what could not be started,
+    /// or that yardr names nothing. Empty where the yard is up.
+    pub fn not_started(&self) -> Vec<String> {
+        if self.up {
+            return Vec::new();
+        }
+        let mut said = self.troubles();
+        if said.is_empty() {
+            said.push("The yard did not start, and yardr did not say why.".to_string());
+        }
+        said
+    }
+
     /// What could not be started, each with the one thing to do, in
     /// yardr's words.
-    pub fn troubles(&self) -> Vec<String> {
+    fn troubles(&self) -> Vec<String> {
         self.parts
             .iter()
             .filter_map(|part| {

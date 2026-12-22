@@ -1434,14 +1434,7 @@ impl FirstRun {
                     this.talk(cx);
                 }
                 Ok(up) if up.up => this.stand(Step::Depot, cx),
-                Ok(up) => {
-                    this.said = Some(match up.troubles() {
-                        troubles if troubles.is_empty() => {
-                            "The yard did not start, and yardr did not say why.".to_string()
-                        }
-                        troubles => troubles.join("\n"),
-                    })
-                }
+                Ok(up) => this.said = Some(up.not_started().join("\n")),
                 Err(why) => this.said = Some(why),
             },
             cx,

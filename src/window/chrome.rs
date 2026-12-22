@@ -7105,13 +7105,7 @@ impl Footplate {
                 }
                 this.switch_busy = None;
                 let said = match up {
-                    Ok(up) if up.up => Vec::new(),
-                    Ok(up) => match up.troubles() {
-                        said if said.is_empty() => {
-                            vec!["The yard did not start, and yardr did not say why.".to_string()]
-                        }
-                        said => said,
-                    },
+                    Ok(up) => up.not_started(),
                     Err(why) => vec![why],
                 };
                 // The screen of a yard that was never read says it beside
@@ -7131,13 +7125,20 @@ impl Footplate {
 
     /// What the last start could not start is said no longer, on the away
     /// screen or over the window: it is started again, or the yard answers.
+    /// Start at Login says before it what its services were refused
+    /// (`set_login`), which is true still and stays.
     fn troubles_healed(&mut self) {
         let said = std::mem::take(&mut self.switch_troubles).join("\n");
-        if let Some(model) = self.model.as_mut()
-            && !said.is_empty()
-            && model.notice.text == said
-        {
-            model.notice = model::Notice::default();
+        let Some(model) = self.model.as_mut().filter(|_| !said.is_empty()) else {
+            return;
+        };
+        let Some(before) = model.notice.text.strip_suffix(&said) else {
+            return;
+        };
+        match before.strip_suffix('\n') {
+            Some(before) => model.notice = model::Notice::sent(before.to_string()),
+            None if before.is_empty() => model.notice = model::Notice::default(),
+            None => {}
         }
     }
 

@@ -471,6 +471,62 @@ fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAp
     assert_eq!(notice(&view, cx), "");
 }
 
+/// Start at Login that was refused a service and left the yard not running says
+/// both, or that yardr did not say why it does not run. Once the yard runs,
+/// only what the service was refused is said still.
+#[cfg(unix)]
+#[gpui::test]
+fn what_start_at_login_was_refused_outlives_what_did_not_start(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("yard.sock");
+    let yard = Yard::start_at(&at);
+    a_yard_of_jo(&yard);
+    let env = Env {
+        socket: at.clone(),
+        ..Env::default()
+    };
+    let (view, cx) = opened_at(env, &dir.path().join("footplate/settings.json"), cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+    let refused =
+        json!([{"part": "daemon", "error": "launchd refused the file", "do": "look at it"}]);
+    let up = |login: &Value, parts: Value| json!({"up": false, "login": login, "parts": parts});
+    standin::answers(&program, "up.1", 0, &up(&json!([]), json!([])));
+    let ended = json!([{"part": "daemon", "running": false, "error": "the daemon ended"}]);
+    standin::answers(&program, "up.2", 0, &up(&refused, ended));
+    view.update(cx, |v, _| v.means = means);
+    wait(cx, "that nothing reads the switch", |cx| settled(&view, cx));
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    yard.stop();
+    wait(cx, "the stopped yard away", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.stopped_while_reconnecting())
+    });
+    let service = "daemon: NOT launchd refused the file look at it";
+    for words in [
+        "The yard did not start, and yardr did not say why.".to_string(),
+        format!("{service}\ndaemon: the daemon ended"),
+    ] {
+        view.update(cx, |v, cx| v.set_login(true, cx));
+        wait(cx, "the start at login said", |cx| {
+            settled(&view, cx) && notice(&view, cx) == words
+        });
+    }
+
+    let yard = Yard::start_at(&at);
+    a_yard_of_jo(&yard);
+    wait(cx, "the yard running", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none())
+    });
+    assert_eq!(notice(&view, cx), service);
+    assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.fault));
+}
+
 /// Esc while a yard is given another name gives that up, as the form's
 /// Cancel does: the name stays, nothing typed waits for the next time, and
 /// the settings stay for the next Esc. A list over them shuts before it.

@@ -513,9 +513,10 @@ impl Footplate {
                             .map(|unit| unit.said())
                             .collect();
                         // It starts a stopped yard as well: what did not
-                        // start is said as Start says it.
+                        // start is said as Start says it, and last, where
+                        // `troubles_healed` takes it off again.
                         if !up.up {
-                            this.switch_troubles = up.troubles();
+                            this.switch_troubles = up.not_started();
                             if this.model.is_some() {
                                 failed.extend(this.switch_troubles.clone());
                             }
