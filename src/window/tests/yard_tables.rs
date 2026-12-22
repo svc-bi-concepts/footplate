@@ -632,6 +632,15 @@ fn a_moment_s_loss_takes_no_page_and_no_change(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(listed(cx), before);
     assert_eq!(agents_of(&view, cx), changed);
+    // A save meanwhile fails in words, and can be made again.
+    click_on(cx, "agents edit save");
+    wait(cx, "that it did not go", |cx| {
+        view.read_with(cx, |v, _| {
+            let draft = v.agents_editing.as_ref().unwrap();
+            !draft.sending && draft.said.is_some()
+        })
+    });
+    assert_eq!(agents_of(&view, cx), changed);
     let yard = fills_the_bands(Yard::start_at(&socket));
     wait(cx, "the yard again", |cx| {
         view.read_with(cx, |v, _| v.down.is_none())
@@ -643,4 +652,124 @@ fn a_moment_s_loss_takes_no_page_and_no_change(cx: &mut TestAppContext) {
     wait(cx, "the save", |_| {
         yard.asked("PutGroupSettings").len() == 1
     });
+
+    // So does a switch: the group stands as it was, and its row says why.
+    yard.stop();
+    wait(cx, "that the yard reconnects", |cx| {
+        view.read_with(cx, |v, _| v.reconnecting())
+    });
+    click_on(cx, "agents group builders switch");
+    wait(cx, "that it was not pulled", |cx| {
+        view.read_with(cx, |v, _| {
+            let failed = v.agents_failed.as_ref();
+            v.agents_pulled.is_none() && failed.is_some_and(|failed| failed.0 == "builders")
+        })
+    });
+}
+
+/// A save whose panel is out of view as the yard answers takes the keys from
+/// nobody: what is being written in a conversation is written on there. What
+/// the yard refused is said where the person is, and stands in the panel.
+#[gpui::test]
+fn a_save_answered_out_of_view_leaves_the_keys_alone(cx: &mut TestAppContext) {
+    for refused in [false, true] {
+        let yard = a_yard_of_bands();
+        let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit limit more");
+        if refused {
+            yard.answer(
+                "PutGroupSettings",
+                r#"{"error":{"code":"error","message":"the group is held"}}"#,
+            );
+        }
+        // The person is in a conversation before the yard has said a word.
+        view.update_in(cx, |v, window, cx| {
+            v.save_group_edit(cx);
+            v.select(Selected::Conversation("yardmaster".into()), window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_input("a letter");
+        assert_eq!(agents_of(&view, cx).0.is_some(), refused);
+        assert_eq!(typed(&view, cx), "a letter", "refused: {refused}");
+        assert_eq!(yard.asked("PutGroupSettings").len(), 1);
+        let said = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone());
+        assert_eq!(said.contains("the group is held"), refused, "{said}");
+    }
+}
+
+/// What stands over an Edit panel has the presses to itself: Go to… and the
+/// shortcuts are opened over it, used and left, and the change is in it still.
+#[gpui::test]
+fn a_press_over_an_edit_panel_is_none_beside_it(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    click_on(cx, "agents group builders menu");
+    click_on(cx, "agents group builders menu edit");
+    click_on(cx, "agents edit limit more");
+    let changed = agents_of(&view, cx);
+    assert!(changed.0.is_some() && changed.1);
+    for (key, pressed) in [("secondary-k", "go field"), ("secondary-/", "keys card")] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(drawn(cx, pressed), "{key}");
+        click_on(cx, pressed);
+        assert_eq!(agents_of(&view, cx).0, changed.0, "{key}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(agents_of(&view, cx), changed, "{key}");
+    }
+    // A place chosen there leaves the page, and the change waits for it.
+    cx.simulate_keystrokes("secondary-k");
+    cx.simulate_input("yardmaster");
+    cx.run_until_parked();
+    click_on(cx, "go chosen");
+    assert!(!agents_open(&view, cx));
+    assert_eq!(agents_of(&view, cx), (changed.0, false));
+    // The group's own row is where a provider's or a route's Show Group goes:
+    // the panel that waited has the keys, and no row under it.
+    view.update(cx, |v, cx| {
+        v.agents_open = true;
+        v.show_group("sonnet-reviewers", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(agents_of(&view, cx), changed);
+    assert_eq!(band_of(&view, cx), None);
+}
+
+/// A panel whose group the yard has no more goes, and says that what was
+/// changed in it was not saved: with no row to hang from it would hold the
+/// page's keys with nothing drawn.
+#[gpui::test]
+fn an_edit_panel_goes_with_its_group(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let said = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
+    };
+    click_on(cx, "agents group builders menu");
+    click_on(cx, "agents group builders menu edit");
+    click_on(cx, "agents edit limit more");
+    click_on(cx, "agents entry providers");
+    assert!(agents_of(&view, cx).0.is_some());
+    // Another read that has it changes nothing.
+    view.update(cx, |v, cx| v.drop_lost_panels(cx));
+    assert!(agents_of(&view, cx).0.is_some() && said(cx).is_empty());
+    let left: Vec<Value> = serde_json::from_str::<Value>(&groups_answer()).unwrap()["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|group| group["name"] != "builders")
+        .cloned()
+        .collect();
+    yard.answer("Groups", &json!({ "result": left }).to_string());
+    view.update(cx, |v, cx| v.change(cx, model::Model::reread_groups));
+    wait(cx, "the groups again", |cx| {
+        agents_of(&view, cx) == (None, false)
+    });
+    assert!(said(cx).starts_with("builders is no group"), "{}", said(cx));
+    click_on(cx, "agents entry groups");
+    cx.simulate_keystrokes("tab");
+    assert!(band_of(&view, cx).is_some(), "the page has no keys");
 }

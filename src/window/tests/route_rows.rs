@@ -503,3 +503,89 @@ fn a_route_half_written_waits_for_its_page(cx: &mut TestAppContext) {
     assert_eq!(editing(&view, cx), None);
     assert!(yard.asked("PutRoute").is_empty());
 }
+
+/// One route's panel stands at a time. Another's Edit Links…, or New Route…,
+/// leads back to the one that waits with a change in it, and says why: it is
+/// never dropped for the other. Once its route is gone from the yard it goes.
+#[gpui::test]
+fn another_route_s_panel_never_drops_the_one_that_waits(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    view.update_in(cx, |v, window, cx| v.edit_route("r-3", window, cx));
+    wait(cx, "the panel", |cx| drawn(cx, "agents route r-3 edit"));
+    click_on(cx, "agents edit else");
+    let links = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.agents_route_editing.as_ref()).map_or(0, |draft| draft.links.len())
+        })
+    };
+    let changed = links(cx);
+    // Add Link opens its list, which a press beside it shuts first.
+    cx.simulate_keystrokes("escape");
+    for other in ["r-11", "new"] {
+        click_on(cx, "agents stage review");
+        wait(cx, "its routes", |cx| drawn(cx, "agents route r-11"));
+        assert!(!drawn(cx, "agents route r-3 edit"), "{other}");
+        view.update_in(cx, |v, window, cx| match other {
+            "new" => v.new_route(window, cx),
+            id => v.edit_route(id, window, cx),
+        });
+        wait(cx, "the panel again", |cx| {
+            drawn(cx, "agents route r-3 edit")
+        });
+        assert_eq!(editing(&view, cx).as_deref(), Some("r-3"), "{other}");
+        assert_eq!(links(cx), changed, "{other}");
+        assert_eq!(
+            said(&view, cx),
+            "finish or cancel this edit first",
+            "{other}"
+        );
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+    }
+
+    click_on(cx, "agents entry groups");
+    let left: Vec<Value> = serde_json::from_str::<Value>(&frame_routes_answer(json!([]))).unwrap()
+        ["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|route| route["id"] != "r-3")
+        .cloned()
+        .collect();
+    yard.answer("Routes", &json!({ "result": left }).to_string());
+    view.update(cx, |v, cx| v.change(cx, model::Model::reread_groups));
+    wait(cx, "the routes again", |cx| editing(&view, cx).is_none());
+    assert!(said(&view, cx).starts_with("the route you were editing in new is gone"));
+    view.update_in(cx, |v, window, cx| v.perform(Id::YardNewRoute, window, cx));
+    wait(cx, "a new one", |cx| drawn(cx, "agents route new edit"));
+}
+
+/// As a group's: a route's save that is answered out of view leaves the keys
+/// where they are, and what was refused is said there and in its panel.
+#[gpui::test]
+fn a_route_s_save_answered_out_of_view_leaves_the_keys_alone(cx: &mut TestAppContext) {
+    for refused in [false, true] {
+        let yard = a_yard_of_routes();
+        let (view, cx) = on_routing(&yard, cx);
+        view.update_in(cx, |v, window, cx| v.edit_route("r-3", window, cx));
+        wait(cx, "the panel", |cx| drawn(cx, "agents route r-3 edit"));
+        click_on(cx, "agents edit end nothing");
+        if refused {
+            yard.answer(
+                "PutRoute",
+                r#"{"error":{"code":"error","message":"the route is held"}}"#,
+            );
+        }
+        view.update_in(cx, |v, window, cx| {
+            v.save_route_edit(cx);
+            v.select(Selected::Conversation("yardmaster".into()), window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_input("a letter");
+        assert_eq!(yard.asked("PutRoute").len(), 1);
+        assert_eq!(typed(&view, cx), "a letter", "refused: {refused}");
+        assert_eq!(editing(&view, cx).is_some(), refused);
+        let said = said(&view, cx);
+        assert_eq!(said.contains("the route is held"), refused, "{said}");
+    }
+}

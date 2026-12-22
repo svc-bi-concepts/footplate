@@ -56,6 +56,10 @@ pub(crate) const DELETE_KEY: &str = "secondary-backspace";
 /// The key that opens New Route…, which the key hint bar names.
 pub(crate) const NEW_KEY: &str = "n";
 
+/// What is said where another route's panel stands with a change in it and
+/// is shown in place of the one asked for.
+const FINISH_FIRST: &str = "finish or cancel this edit first";
+
 /// What a link's group picker says before a group is picked.
 const NO_GROUP: &str = "Choose Group";
 
@@ -578,6 +582,9 @@ impl Footplate {
 
     /// Edit Links… on a route: its panel floats under its band's ⋯.
     pub(crate) fn edit_route(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting_route_shown(Some(id), cx) {
+            return;
+        }
         if let Some((route, stage)) = self.shown_route(id) {
             self.open_route_panel(Some(route), stage, window, cx);
             // Opened by its key from a row scrolled away: the row comes back.
@@ -591,18 +598,35 @@ impl Footplate {
         if self.yard_entry() != YardEntry::Routing {
             return;
         }
-        // One that waits with changes in it keeps its words: it is shown.
-        if self.route_edit_changed(cx)
-            && let Some(draft) = self.agents_route_editing.as_ref()
-        {
-            self.agents_stage = Some(draft.stage.clone());
-            self.agents_group_scroll_to = draft.id().map(str::to_string);
-            cx.notify();
+        if self.waiting_route_shown(None, cx) {
             return;
         }
         if let Some(stage) = self.routing_stage() {
             self.open_route_panel(None, stage, window, cx);
         }
+    }
+
+    /// The panel that holds a change is shown at its stage in place of the
+    /// one `asked` for, a route's or none for a new one: one stands at a
+    /// time, and nothing typed is dropped for another's opening. It says so
+    /// where it is not the one asked for. Whether there was one.
+    fn waiting_route_shown(&mut self, asked: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if !self.route_edit_changed(cx) {
+            return false;
+        }
+        let Some(draft) = self.agents_route_editing.as_ref() else {
+            return false;
+        };
+        let (stage, id) = (draft.stage.clone(), draft.id().map(str::to_string));
+        if id.as_deref() != asked {
+            self.notice(FINISH_FIRST.to_string(), cx);
+        }
+        self.agents_stage = Some(stage);
+        self.agents_row_to = true;
+        self.agents_band = None;
+        self.agents_group_scroll_to = id;
+        cx.notify();
+        true
     }
 
     /// Whether a route's panel is in view: one stands open, and so does its
@@ -682,6 +706,15 @@ impl Footplate {
             }
         }
         cx.notify();
+    }
+
+    /// The panel goes though nobody pressed anything: the yard answered
+    /// (`agents.rs`'s `let_group_edit_go`).
+    pub(crate) fn let_route_edit_go(&mut self, cx: &mut Context<Self>) {
+        match self.route_panel_shown() {
+            true => self.shut_route_edit(None, cx),
+            false => self.agents_route_editing = None,
+        }
     }
 
     /// Whether the focus stands in one of the route panel's fields: the
@@ -890,11 +923,20 @@ impl Footplate {
                         this.agents_route_saved = undo_call(op, &change).map(|_| (op, change));
                         this.route_toast(op, cx);
                         if mine {
-                            this.shut_route_edit(None, cx);
+                            this.let_route_edit_go(cx);
                         }
                     }
                     Err(err) => {
                         let said = route_failed_words(&err);
+                        // As a group's save that did not go is said.
+                        if !(mine && this.route_panel_shown()) {
+                            let (words, refused) = &said;
+                            let words = match refused {
+                                true => format!("the route was not saved: {words}"),
+                                false => format!("the route may not have changed: {words}"),
+                            };
+                            this.notice_in(session, words, cx);
+                        }
                         if mine && let Some(draft) = this.agents_route_editing.as_mut() {
                             draft.sending = false;
                             draft.said = Some(said);

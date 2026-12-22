@@ -5198,6 +5198,7 @@ impl Footplate {
                             // reads as the save left it.
                             if session == this.session {
                                 this.drop_stale_undo();
+                                this.drop_lost_panels(cx);
                                 #[cfg(debug_assertions)]
                                 {
                                     this.shot_group_edit(cx);
@@ -5221,6 +5222,7 @@ impl Footplate {
                             // while the routes read as it left them.
                             if session == this.session {
                                 this.drop_stale_route_undo();
+                                this.drop_lost_panels(cx);
                                 #[cfg(debug_assertions)]
                                 {
                                     this.shot_group_prompt(cx);

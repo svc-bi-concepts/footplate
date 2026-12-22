@@ -90,6 +90,8 @@ const NO_ROUTES: &str = "This yard has no default routes yet.";
 
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
+/// What became of a change whose group or route the yard no longer has.
+const NOT_SAVED: &str = "your change was not saved";
 
 /// The runner of a group whose sessions an agent runs in: the groups the
 /// Agent Groups entry lists. A script's (`exec`), a person's (`manual`) and
@@ -1687,6 +1689,71 @@ impl Footplate {
         };
     }
 
+    /// The keys act on the row `name` of the page that was come to, which
+    /// comes in view; not where an Edit panel waited on that page, which has
+    /// the keys and whose own row does.
+    fn arrive_at(&mut self, name: Option<String>) {
+        if !self.group_panel_shown() && !self.route_panel_shown() {
+            self.agents_group_scroll_to = name.clone();
+            self.agents_band = name;
+        }
+    }
+
+    /// The yard was read again: an Edit panel whose group, route or stage it
+    /// no longer has is let go of, as there is no row for it to hang from and
+    /// nothing to save it to. It would hold its page's keys with nothing
+    /// drawn. What was changed in it is said not to be saved.
+    pub(crate) fn drop_lost_panels(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let group = (self.agents_editing.as_ref())
+            .filter(|draft| {
+                let read = model.groups();
+                let there = |group: &Group| group.name == draft.group && agent_group(group);
+                !draft.sending && read.is_some_and(|groups| !groups.iter().any(there))
+            })
+            .map(|draft| draft.group.clone());
+        let route = (self.agents_route_editing.as_ref())
+            .filter(|draft| {
+                let there = |routes: &[&Route]| {
+                    (draft.id()).is_none_or(|id| routes.iter().any(|route| route.id == id))
+                };
+                let read = model.routes().is_some() && model.groups().is_some();
+                !draft.sending
+                    && read
+                    && !(routed(model).iter())
+                        .any(|(stage, routes)| *stage == draft.stage && there(routes))
+            })
+            .map(|draft| match draft.read {
+                Some(_) => format!("the route you were editing in {} is gone", draft.stage),
+                None => format!("{} has no routes any more", draft.stage),
+            });
+        if let Some(name) = group {
+            if self.group_edit_changed(cx) {
+                let gone = format!("{name} is no group of this yard any more");
+                self.notice(format!("{gone}: {NOT_SAVED}"), cx);
+            }
+            self.let_group_edit_go(cx);
+        }
+        if let Some(gone) = route {
+            if self.route_edit_changed(cx) {
+                self.notice(format!("{gone}: {NOT_SAVED}"), cx);
+            }
+            self.let_route_edit_go(cx);
+        }
+    }
+
+    /// The Edit panel goes though nobody pressed anything: the yard answered.
+    /// In view it leaves the keys to its page; one that waits holds none, and
+    /// the person has them elsewhere, in a letter perhaps.
+    fn let_group_edit_go(&mut self, cx: &mut Context<Self>) {
+        match self.group_panel_shown() {
+            true => self.shut_group_edit(None, cx),
+            false => self.agents_editing = None,
+        }
+    }
+
     /// Whether a group's Edit panel is in view: one stands open, and so does
     /// its page. One that was left with changes in it waits there.
     pub(crate) fn group_panel_shown(&self) -> bool {
@@ -1708,6 +1775,12 @@ impl Footplate {
         let wide = window.viewport_size().width;
         let pane = pane_width_at(AGENTS_LIST, wide, window.rem_size().into());
         at.x < wide - px(pane) && (self.group_edit_changed(cx) || self.route_edit_changed(cx))
+    }
+
+    /// Whether something stands over the Edit panel in view, Go to… or the
+    /// shortcuts: a press is its own then, and shuts no panel under it.
+    fn over_panel(&self) -> bool {
+        self.covered() || self.app_menu.is_open() || self.show_keys || self.about.is_some()
     }
 
     /// Whether the Agent groups entry stands in the view: its keys walk its
@@ -1833,11 +1906,10 @@ impl Footplate {
     /// and scrolled into view: Show its groups on a provider and Show its
     /// group on a route.
     pub(crate) fn show_group(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.next_act();
         self.agents_entry = YardEntry::Groups;
         self.agents_row_to = true;
-        self.agents_band = Some(name.to_string());
-        self.agents_group_scroll_to = Some(name.to_string());
+        self.leave_page(cx);
+        self.arrive_at(Some(name.to_string()));
         cx.notify();
     }
 
@@ -1863,12 +1935,12 @@ impl Footplate {
         }
         self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
         self.agents_row_to = true;
+        self.leave_page(cx);
         let names = self.walked_names(self.yard_entry());
-        self.agents_band = match by < 0 {
+        self.arrive_at(match by < 0 {
             false => names.first().cloned(),
             true => names.last().cloned(),
-        };
-        self.agents_group_scroll_to = self.agents_band.clone();
+        });
         cx.notify();
     }
 
@@ -2432,11 +2504,20 @@ impl Footplate {
                         };
                         this.say_in(session, saved, cx);
                         if mine {
-                            this.shut_group_edit(None, cx);
+                            this.let_group_edit_go(cx);
                         }
                     }
                     Err(err) => {
                         let (words, refused) = save_failed_words(&err);
+                        // The panel says it at its foot. Where it is not in
+                        // view the person is told where they are.
+                        if !(mine && this.group_panel_shown()) {
+                            let said = match refused {
+                                true => format!("{group} was not saved: {words}"),
+                                false => format!("{group}: {words}"),
+                            };
+                            this.notice_in(session, said, cx);
+                        }
                         if mine && let Some(draft) = this.agents_editing.as_mut() {
                             draft.sending = false;
                             draft.said = Some((words, refused));
@@ -3858,6 +3939,7 @@ pub(crate) fn edit_shell(
                 // list still stands.
                 if this.group_list_open(cx).is_none()
                     && this.route_list_open(cx).is_none()
+                    && !this.over_panel()
                     && !this.press_leaves_page(event.position, window, cx)
                 {
                     cancel_act(this, None, cx);
