@@ -3183,10 +3183,12 @@ impl Footplate {
     /// tall card has it below the fold: nothing is typed where no one sees
     /// it. Decide alone has its cards in a pane of their own.
     fn show_words_field(&self, window: &Window, cx: &mut Context<Self>) {
-        if self.mode() == Mode::Decisions {
+        let open = self.model.as_ref().and_then(|m| m.selected());
+        if matches!(open, Some(Selected::Decided(_, _))) {
+            self.show_dealt_row();
+        } else if self.mode() == Mode::Decisions {
             self.show_card_foot(window, cx);
         }
-        self.show_dealt_row();
     }
 
     /// The same for a card under Put Aside or Answered, which pins no row:
