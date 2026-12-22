@@ -6,7 +6,7 @@
 //! ([`Footplate::acts_rest`]), and so does a field under one that kept the
 //! focus ([`Footplate::field_rests`]).
 
-use gpui::{App, Context, Div, KeyContext, Keystroke, Window, prelude::*};
+use gpui::{App, Context, Div, Focusable, KeyContext, Keystroke, Window, prelude::*};
 
 use super::add_yard::in_dialog;
 use super::keys::{CONTEXT, KEYS_CONTEXT, SWITCH_CONTEXT};
@@ -260,6 +260,17 @@ impl Footplate {
             super::Pick6, super::Pick7, super::Pick8, super::Pick9,
             super::Approve, super::Decline, super::Dismiss, super::DismissAll,
             super::AskAbout, super::Expand, super::FocusWords, super::OpenMenu,
+        );
+        macro_rules! beside {
+            ($root:expr => $($act:ty),* $(,)?) => {
+                $root$(.capture_action(cx.listener(|this, _: &$act, window, cx| {
+                    if !this.talk_answers(window, cx) {
+                        cx.stop_propagation();
+                    }
+                })))*
+            };
+        }
+        let root = beside!(root =>
             super::NextInline, super::PreviousInline, super::keys::InlineAction,
         );
         let root = only!(root, [None, Some(Switcher)] => super::Decide);
@@ -289,6 +300,23 @@ impl Footplate {
             super::PageComments, super::PageFiles, super::PageOpenAsked,
             super::PageDismissAsked, super::PageReload,
         )
+    }
+
+    /// Whether the cards of a conversation or a bead's page have their keys:
+    /// with nothing over them, and in the conversation beside Build, once it
+    /// has the keys, under Build's forms and sheets, which stand over the line
+    /// alone. Its question is answered or left first: Return is no card's.
+    fn talk_answers(&self, window: &Window, cx: &App) -> bool {
+        match self.layer_over() {
+            None => true,
+            Some(
+                Layer::BuildPlus | Layer::BuildRename | Layer::BuildEditor | Layer::BuildCards,
+            ) => {
+                self.line.focus_handle(cx).is_focused(window)
+                    || self.inline_focused(window, cx).is_some()
+            }
+            Some(_) => false,
+        }
     }
 
     /// Whether a key is no field's or control's under the layer on top, and

@@ -1341,3 +1341,63 @@ fn a_chord_of_the_system_s_passes_a_field_that_rests(cx: &mut TestAppContext) {
         assert_eq!(over(&view, cx), None);
     }
 }
+
+/// Build's forms and its sheets stand beside the yardmaster's conversation,
+/// not over it: a card there is answered with its keys as in the conversation
+/// alone, once it has them. The question before a stage is deleted is left
+/// first, by the press on the card itself.
+#[gpui::test]
+fn a_card_beside_build_keeps_its_keys(cx: &mut TestAppContext) {
+    let line = panel_line(&numbered("the check", 12)).to_string();
+    let yard = Yard::start();
+    a_yard_with(&yard, Card::Options, (&panel_flows(), &line));
+    mails(&yard, &["bead-a ask 4 waits for you"]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (view, cx) = at_the_card(&yard, &file, Card::Options, cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    view.update(cx, |v, _| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+    });
+    let with = Stands { dir, means };
+    view.update_in(cx, |v, window, cx| {
+        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
+        v.select(flow, window, cx);
+        v.set_flow_view(model::FlowView::Build, cx);
+    });
+    wait(cx, "the card beside it", |cx| {
+        drawn(cx, "build plus 1") && drawn(cx, "inline card bead-a 4")
+    });
+    for layer in layers_from(Under::Build, &view, cx) {
+        stand(layer, &with, &view, cx);
+        cx.run_until_parked();
+        assert_eq!(over(&view, cx), Some(layer));
+        let asks = layer == Layer::BuildDelete;
+        if asks {
+            click_on(cx, "composer");
+        }
+        let still = (!asks).then_some(layer);
+        // The line of the conversation has the keys, and the card is walked to.
+        view.update_in(cx, |v, window, cx| {
+            window.focus(&v.line.focus_handle(cx), cx)
+        });
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        assert_eq!(over(&view, cx), still);
+        for (key, option) in [("2", 2), ("1", 1)] {
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                chosen_of(&view, cx, "bead-a", 4),
+                option,
+                "beside {layer:?}"
+            );
+        }
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        if !asks {
+            assert_eq!(leave_it(layer, &view, cx), None);
+        }
+        assert_eq!(over(&view, cx), None);
+    }
+    assert!(yard.asked("AnswerAsk").is_empty());
+}
