@@ -33,7 +33,7 @@ pub(super) fn press_at(cx: &mut VisualTestContext, at: Point<Pixels>, count: usi
 
 /// `key` held and let go, as a control that has the keys is pressed by it:
 /// its press is the letting go, which `simulate_keystrokes` leaves out.
-fn press_key(cx: &mut VisualTestContext, key: &'static str) {
+pub(super) fn press_key(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = gpui::Keystroke::parse(key).unwrap();
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),

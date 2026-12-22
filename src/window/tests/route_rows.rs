@@ -2,7 +2,7 @@
 
 use super::colours::fills;
 use super::menus_at::{a_yard_of_bands, on_the_page};
-use super::yard_tables::press_at;
+use super::yard_tables::{press_at, press_key};
 use super::*;
 use crate::model::{NoticeAct, Undo};
 use crate::window::route_edit::RouteFault;
@@ -333,4 +333,65 @@ fn a_yard_with_no_route_says_so(cx: &mut TestAppContext) {
     let (_, cx) = on_the_page(&yard, "routing", "agents routes none", cx);
     assert!(!drawn(cx, "agents routes") && !drawn(cx, "agents quiet"));
     assert!(!drawn(cx, "agents head stage") && drawn(cx, "agents title"));
+}
+
+/// A link taken out of the chain takes its own mark with it, and the keys
+/// stay the panel's: Esc shuts it and Return saves what it holds.
+#[gpui::test]
+fn the_keys_stay_after_a_link_is_removed(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    let open = |cx: &mut VisualTestContext| {
+        click_on(cx, "agents route r-7 menu");
+        click_on(cx, "agents route r-7 menu edit");
+        assert_eq!(editing(&view, cx).as_deref(), Some("r-7"));
+    };
+    // Out of the link's own field, whose condition had the keys.
+    open(cx);
+    click_on(cx, "agents edit link 2 when");
+    click_on(cx, "agents edit link 2 remove");
+    assert!(!drawn(cx, "agents edit link 2"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(editing(&view, cx), None);
+
+    // By the keys, on the mark itself: it is the only control whose Return
+    // takes a link out.
+    open(cx);
+    for _ in 0..24 {
+        cx.simulate_keystrokes("tab");
+        press_key(cx, "enter");
+        if !drawn(cx, "agents edit link 2") {
+            break;
+        }
+        if view.read_with(cx, |v, cx| v.route_list_open(cx).is_some()) {
+            cx.simulate_keystrokes("escape");
+        }
+    }
+    assert!(!drawn(cx, "agents edit link 2"));
+    assert_eq!(editing(&view, cx).as_deref(), Some("r-7"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(editing(&view, cx), None);
+    assert!(yard.asked("PutRoute").is_empty());
+
+    open(cx);
+    click_on(cx, "agents edit link 2 when");
+    click_on(cx, "agents edit link 2 remove");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(yard.asked("PutRoute").len(), 1);
+    wait(cx, "saved", |cx| editing(&view, cx).is_none());
+}
+
+/// A press on the end of the chain leaves Return the panel's Save.
+#[gpui::test]
+fn return_saves_after_a_press_on_the_chain_s_end(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents route r-7 menu");
+    click_on(cx, "agents route r-7 menu edit");
+    click_on(cx, "agents edit end nothing");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(yard.asked("PutRoute").len(), 1);
+    wait(cx, "saved", |cx| editing(&view, cx).is_none());
 }

@@ -776,14 +776,19 @@ impl Footplate {
     }
 
     /// A link's remove mark: it goes, but for the first while it is the
-    /// only one, since a route takes its beads to a group.
-    fn remove_link(&mut self, at: usize, cx: &mut Context<Self>) {
+    /// only one, since a route takes its beads to a group. Keys that were in
+    /// it, or on its mark, are the window's again, so that Esc and Return
+    /// still answer; another field of the panel keeps them.
+    fn remove_link(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.agents_route_editing.as_mut()
             && draft.links.len() > 1
             && at < draft.links.len()
         {
             draft.links.remove(at);
             draft.open_asked = None;
+            if !self.route_field_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
             cx.notify();
         }
     }
@@ -1287,7 +1292,9 @@ impl Footplate {
                         )),
                         palette,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove_link(at, cx)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.remove_link(at, window, cx)),
+                    )
                 }));
             let control = div()
                 .flex()
