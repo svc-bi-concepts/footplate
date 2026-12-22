@@ -8,35 +8,31 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
     relative, rems, rgba,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup, ButtonRounded},
+    Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
     tooltip::Tooltip,
 };
 
 use super::Footplate;
-use super::ask::section_head;
 use super::metrics::{
-    BACKLOG_TITLES, BOARD_BEAD, BOARD_EXPECTED, BOARD_LINE, BOARD_PLATFORM, BOARD_REMARK, FLOW_ID,
-    LINE_COLUMN, LINE_HEAD, QUIET_NAME, ROW_MARK, TRACK_STATION, flow_strip_overflows, grown,
-    panel_head_chip_fits,
+    BOARD_BEAD, BOARD_EXPECTED, BOARD_LINE, BOARD_PLATFORM, BOARD_REMARK, FLOW_ID, LINE_COLUMN,
+    QUIET_NAME, grown, panel_head_chip_fits,
 };
 use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
-use super::panel::{
-    buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
-};
+use super::panel::{lines_too_old, panel_card, panel_stage_name, waits_head};
 use super::screen::screen_control;
-use super::ui::{fold_chevron, kit_link, outcome_glyph, text_measured};
+use super::ui::{
+    Choice, Picker, fold_chevron, kit_link, outcome_glyph, select as kit_select, text_measured,
+};
 use super::words::{
-    bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
-    headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, moving_tip, next_stage,
-    on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
-    station_node, waiting_words, waits_for_seat, with_beads_words, worker_words, your_turn_tip,
+    bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, headcode_color,
+    lamp_dot, landed_age, line_counts, moving_tip, next_stage, on_you_words, panel_beads, plural,
+    remark_color, stage_group_words, station_node, waits_for_seat, worker_words, your_turn_tip,
 };
-use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
-use crate::model::{
-    self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, stage_age, you_first,
-};
+use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowStage};
+use crate::model::{self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, you_first};
 use crate::select;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
@@ -65,37 +61,42 @@ fn lines_waits_words(
     }
 }
 
-/// One head stat's words: the numeral semibold in `strong`, and the rest
-/// of its words after it in `quiet`: the text colour and the quiet one,
-/// rust for both where the stat waits on the reader, faint for both where
-/// it takes no press.
-fn stat_words(words: String, strong: gpui::Rgba, quiet: gpui::Rgba) -> Vec<Div> {
-    let (count, rest) = match words.split_once(' ') {
-        Some((count, rest)) => (count.to_string(), rest.to_string()),
-        None => (words, String::new()),
-    };
-    let mut shown = vec![
-        div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(strong)
-            .child(count),
-    ];
-    if !rest.is_empty() {
-        shown.push(div().text_color(quiet).child(rest));
+const ALL_STATUSES: &str = "All statuses";
+
+const FILTERS: [OverviewFilter; 4] = [
+    OverviewFilter::Moving,
+    OverviewFilter::YourTurn,
+    OverviewFilter::Held,
+    OverviewFilter::Late,
+];
+
+pub(super) fn depot_kind(depot: &FlowDepot) -> Option<(IconName, &'static str)> {
+    match depot.kind.as_str() {
+        "git" => Some((IconName::GitBranch, "Git repository")),
+        "dir" => Some((IconName::Folder, "Directory")),
+        _ => None,
     }
-    shown
+}
+
+/// The selected depot and its sidebar tooltip share the same counts.
+/// A flow's source is independent of the kind of depot it serves.
+pub(super) fn depot_summary(depot: &FlowDepot) -> (Option<IconName>, String) {
+    let lines = plural(depot.flows.len(), "", "line", "lines");
+    let counts = format!("{lines} · {} in transit", depot.travelling);
+    match depot_kind(depot) {
+        Some((icon, kind)) => (Some(icon), format!("{kind} · {counts}")),
+        None => (None, counts),
+    }
 }
 
 /// What one row of Lines' column holds, in the shape every list's row has:
 /// the lamp's room at its left (a dot where it has a state), its name at
 /// the label size with a count or state word at its right, in `right`'s
-/// colour, and a quiet line under the name.
+/// colour.
 fn lines_row(
     lamp: Option<AnyElement>,
     name: String,
     right: (String, gpui::Rgba),
-    sub: Option<String>,
-    palette: Palette,
 ) -> [AnyElement; 2] {
     let (right, color) = right;
     [
@@ -133,13 +134,6 @@ fn lines_row(
                             .child(right),
                     ),
             )
-            .children(sub.map(|sub| {
-                div()
-                    .truncate()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(sub)
-            }))
             .into_any_element(),
     ]
 }
@@ -152,8 +146,7 @@ impl Footplate {
         });
     }
 
-    /// The arrivals head's toggle sets which view stands: the
-    /// departures board where true, the panel where false.
+    /// Leave the legacy board when navigating back from a screenshot state.
     pub(crate) fn set_departures(&mut self, departures: bool, cx: &mut Context<Self>) {
         self.change(cx, |m| {
             m.set_departures(departures);
@@ -161,31 +154,15 @@ impl Footplate {
         });
     }
 
-    /// A head pill on the Overview picks what the panel keeps; `None`
-    /// brings every flow back.
+    /// A new filter starts at the first matching line.
     pub(crate) fn set_overview_filter(
         &mut self,
         filter: Option<OverviewFilter>,
         cx: &mut Context<Self>,
     ) {
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| {
             m.set_overview_filter(filter);
-            Vec::new()
-        });
-    }
-
-    /// The flow list's empty fold sets whether its empty stages stand
-    /// unfolded under it.
-    pub(crate) fn toggle_empty_stages(
-        &mut self,
-        depot: &str,
-        name: &str,
-        flow_type: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let (depot, name, flow_type) = (depot.to_string(), name.to_string(), flow_type.to_string());
-        self.change(cx, |m| {
-            m.toggle_empty_stages(&depot, &name, &flow_type);
             Vec::new()
         });
     }
@@ -212,10 +189,7 @@ impl Footplate {
         });
     }
 
-    /// The timetable's list: the arrivals row with the yard-wide
-    /// travelling total, then the depots with beads — each active depot
-    /// with its flows nested under it, No flow while beads travel with
-    /// none — and the quiet depots folded under Quiet depots.
+    /// Only the active depot shows its lines. Idle depots share a disclosure.
     pub(crate) fn list_timetable(
         &self,
         model: &Model,
@@ -224,21 +198,31 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut body = self.list_body();
-        // The whole yard's two views stand first, under no head: Depots heads
-        // the rest.
-        body = body.child(self.arrivals_tree_row(model, palette, cx));
-        body = body.child(self.eta_tree_row(model, palette, cx));
         let active: Vec<&FlowDepot> = model
             .depots()
             .iter()
             .filter(|depot| depot.travelling > 0)
             .collect();
-        if !active.is_empty() || !model.unassigned().is_empty() {
-            let rows = active.len() + usize::from(!model.unassigned().is_empty());
-            body = body.child(section_head("Depots", with_beads_words(rows), palette));
-        }
-        // Each depot one row; the open one with its flows under it.
+        let heading = || {
+            div()
+                .px_3()
+                .pt_3()
+                .pb_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(rems(TYPE_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.faint)
+        };
+        let mut body = self
+            .list_body()
+            .child(
+                heading()
+                    .debug_selector(|| "section Depots".to_string())
+                    .child("Depots"),
+            )
+            .child(self.arrivals_tree_row(model, palette, cx));
         for depot in active {
             body = body.child(self.depot_tree_row(model, depot, palette, cx));
             body = body.children(self.open_depot_flows(model, depot, palette, cx));
@@ -250,29 +234,19 @@ impl Footplate {
         if !quiet.is_empty() {
             let open = model.quiet_expanded();
             body = body.child(
-                div()
+                heading()
                     .id("quiet")
                     .debug_selector(|| "quiet".to_string())
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
                     .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(rems(TYPE_META))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.faint)
                     .hover(|style| style.text_color(palette.text))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_quiet(cx)))
-                    .child("Quiet depots")
+                    .child(div().flex_none().child(fold_chevron(open, palette.faint)))
+                    .child(div().flex_1().child("Quiet depots"))
                     .child(
                         div()
                             .font_weight(FontWeight::NORMAL)
                             .child(quiet.len().to_string()),
-                    )
-                    .child(div().flex_1())
-                    .child(div().flex_none().child(fold_chevron(open, palette.faint))),
+                    ),
             );
             if open {
                 for row in quiet {
@@ -303,7 +277,7 @@ impl Footplate {
             .mx_1()
             .my_0p5()
             .px_2()
-            .py_1p5()
+            .py_1()
             .rounded_md()
             .flex()
             .items_start()
@@ -311,19 +285,15 @@ impl Footplate {
             .border_1()
             .border_color(rgba(0x00000000))
             .when(open, |el| el.bg(palette.open))
-            .when(!open, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .when(!open, |el| el.hover(|style| style.bg(palette.hover)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
     }
 
-    /// Whether the depot's tree row stands open: its board, one of its
-    /// flows, or a travelling bead opened from its board.
-    fn depot_open(model: &Model, depot: &str) -> bool {
-        let back = Selected::Line(depot.to_string());
-        model.selected() == Some(&back)
-            || matches!(model.selected(), Some(Selected::Flow(name, _, _)) if name == depot)
-            || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back
+    /// Highlight the parent only when viewing the depot itself.
+    fn depot_selected(model: &Model, depot: &str) -> bool {
+        let row = Selected::Line(depot.to_owned());
+        model.selected() == Some(&row)
+            || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == row
     }
 
     /// A flow's name, disambiguated where its depot serves that name
@@ -354,8 +324,7 @@ impl Footplate {
         ))
     }
 
-    /// The Overview row of the list: every depot's moving flows as tracks,
-    /// with the yard-wide travelling total at its right. It stands open for
+    /// The All depots row stays selected for
     /// a travelling bead opened from it too, which has no row of its own.
     /// (Its selector stays `row arrivals`, the selection it opens.)
     pub(crate) fn arrivals_tree_row(
@@ -364,11 +333,6 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let travelling = model.travelling();
-        let right = match travelling {
-            0 => "none".to_string(),
-            travelling => travelling.to_string(),
-        };
         self.tree_row(
             "row arrivals".to_string(),
             Selected::Arrivals,
@@ -379,43 +343,12 @@ impl Footplate {
         .on_click(cx.listener(|this, _, _, cx| this.set_departures(false, cx)))
         .children(lines_row(
             None,
-            "Overview".to_string(),
-            (right, palette.faint),
-            Some("every depot's flows".to_string()),
-            palette,
+            "All depots".to_string(),
+            (model.travelling().to_string(), palette.faint),
         ))
     }
 
-    /// The Arrivals row of the list: the beads in transit by when each is
-    /// expected, the board the Overview's selection shows with its flag set.
-    pub(crate) fn eta_tree_row(
-        &self,
-        model: &Model,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        self.tree_row(
-            "row arrivals board".to_string(),
-            Selected::Arrivals,
-            model.arrivals_row().selected && model.departures(),
-            palette,
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.set_departures(true, cx)))
-        .children(lines_row(
-            None,
-            "Arrivals".to_string(),
-            (String::new(), palette.faint),
-            Some("when each bead is expected".to_string()),
-            palette,
-        ))
-    }
-
-    /// One depot's tree row: its lamp, its name, and at the right how
-    /// many wait on the reader in rust, else its travelling total; under
-    /// it its transit with its moving and quiet flows. It opens the
-    /// depot's board, and stands open for its flows too, which the pane
-    /// opens.
+    /// The count always means in transit. The dot and tooltip convey status.
     pub(crate) fn depot_tree_row(
         &self,
         model: &Model,
@@ -424,38 +357,31 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let on_you = model.depot_on_you(&depot.name);
-        let right = match on_you {
-            0 => (depot.travelling.to_string(), palette.faint),
-            _ => (on_you_words(on_you), palette.text_accent),
-        };
-        let mut sub = format!("{} in transit", depot.travelling);
-        if let Some(flows) = moving_quiet_words(
-            Model::moving_flows(depot).len(),
-            Model::quiet_flows(depot).len(),
-        ) {
-            sub.push_str(&format!(" · {flows}"));
-        }
+        let total = depot.travelling;
         let on_you_beads = model.on_you_beads();
         let me = model.me();
         let waiting_too_old = model.waiting_too_old();
-        let lamp = lamp_dot(
-            depot_lamp(depot, &on_you_beads, me, waiting_too_old),
-            format!("row lamp {}", depot.name),
-            palette,
-        );
+        let state = depot_lamp(depot, &on_you_beads, me, waiting_too_old);
+        let (_, mut tip) = depot_summary(depot);
+        if state == "fault" {
+            tip.push_str(" · Failed or stalled work");
+        }
+        if on_you > 0 {
+            tip.push_str(&format!(" · {}", on_you_words(on_you)));
+        }
+        let lamp = lamp_dot(state, format!("row lamp {}", depot.name), palette);
         self.tree_row(
             format!("row {}", depot.name),
             Selected::Line(depot.name.clone()),
-            Self::depot_open(model, &depot.name),
+            Self::depot_selected(model, &depot.name),
             palette,
             cx,
         )
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .children(lines_row(
             lamp.map(IntoElement::into_any_element),
             depot.name.clone(),
-            right,
-            Some(sub),
-            palette,
+            (total.to_string(), palette.faint),
         ))
     }
     /// The No flow row: the beads that travel with no flow, with how
@@ -478,16 +404,10 @@ impl Footplate {
             None,
             model::NO_FLOW.to_string(),
             (travelling.to_string(), palette.faint),
-            Some("beads moving with no stages".to_string()),
-            palette,
         ))
     }
 
-    /// The flows of the depot that stands open (its page, one of its
-    /// flows or a bead opened from them), each a row
-    /// under its own, indented: the moving ones first, then the quiet ones.
-    /// A depot not open has none under it, so the list stays one row a
-    /// depot while the open one shows its lines.
+    /// The selected depot lists its active lines first and quiet lines last.
     pub(super) fn open_depot_flows(
         &self,
         model: &Model,
@@ -495,10 +415,10 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !Self::depot_open(model, &depot.name) {
+        if !model.depot_expanded(&depot.name) {
             return Vec::new();
         }
-        Model::moving_flows(depot)
+        let children = Model::moving_flows(depot)
             .into_iter()
             .map(|flow| (flow, false))
             .chain(
@@ -509,16 +429,22 @@ impl Footplate {
             .map(|(flow, quiet)| {
                 self.flow_tree_row(model, depot, flow, quiet, palette, cx)
                     .into_any_element()
-            })
-            .collect()
+            });
+        vec![
+            div()
+                .ml_4()
+                .border_l_1()
+                .border_color(palette.strong)
+                .flex_none()
+                .flex()
+                .flex_col()
+                .children(children)
+                .into_any_element(),
+        ]
     }
 
-    /// One flow's row under its open depot's, in the shape of every list
-    /// row: its lamp (none on a quiet flow), its name, and at its right how
-    /// many wait on the reader in rust where any do, else what is worked,
-    /// else its travelling total, a quiet flow's backlog instead. It opens
-    /// the flow's list, and stands open while the flow or a bead opened
-    /// from it does.
+    /// Child counts use the same units as their depot. Idle lines show
+    /// backlog separately.
     fn flow_tree_row(
         &self,
         model: &Model,
@@ -528,28 +454,15 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let on_you = model.flow_on_you(&depot.name, &flow.name, &flow.flow_type);
-        let on_you_beads = model.on_you_beads();
-        let counts = line_counts(flow, &on_you_beads, model.me(), model.waiting_too_old());
         let label = Self::flow_label(depot, flow);
-        let right = match (quiet, on_you, counts.working) {
-            (_, on_you, _) if on_you > 0 => (on_you.to_string(), palette.text_accent),
-            (_, _, working) if working > 0 => (format!("{working} working"), palette.faint),
-            (true, _, _) => match counts.backlog {
-                0 => ("quiet".to_string(), palette.faint),
-                backlog => (format!("{backlog} backlog"), palette.faint),
-            },
-            (false, _, _) => (Model::flow_travelling(flow).to_string(), palette.faint),
+        let right = if quiet {
+            match model::backlog_count(flow) {
+                0 => String::new(),
+                n => format!("{n} backlog"),
+            }
+        } else {
+            Model::flow_travelling(flow).to_string()
         };
-        let lamp = (!quiet)
-            .then(|| {
-                lamp_dot(
-                    counts.lamp,
-                    format!("flow lamp {} {label}", depot.name),
-                    palette,
-                )
-            })
-            .flatten();
         let back = Selected::Flow(
             depot.name.clone(),
             flow.name.clone(),
@@ -560,17 +473,26 @@ impl Footplate {
         let selector = format!("flow row {} {label}", depot.name);
         self.tree_row(selector, back, open, palette, cx)
             .pl(px(SUB_ROW_INDENT))
-            .children(lines_row(
-                lamp.map(IntoElement::into_any_element),
-                label,
-                right,
-                None,
-                palette,
-            ))
+            .when(quiet && !open, |el| el.text_color(palette.faint))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .ml_2()
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(right),
+            )
     }
 
-    /// One quiet depot's tree row under the Quiet depots head: its name
-    /// with its backlog where any waits, else that nothing is in transit.
+    /// A quiet depot's row shows a backlog count only when nonzero.
     /// It opens the depot's board.
     pub(crate) fn quiet_tree_row(
         &self,
@@ -579,24 +501,20 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let (_, tip) = depot_summary(depot);
         let sub = match Model::depot_backlog(depot) {
-            0 => "nothing in transit".to_string(),
+            0 => String::new(),
             backlog => format!("{backlog} backlog"),
         };
         self.tree_row(
             format!("row {}", depot.name),
             Selected::Line(depot.name.clone()),
-            Self::depot_open(model, &depot.name),
+            Self::depot_selected(model, &depot.name),
             palette,
             cx,
         )
-        .children(lines_row(
-            None,
-            depot.name.clone(),
-            (String::new(), palette.faint),
-            Some(sub),
-            palette,
-        ))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .children(lines_row(None, depot.name.clone(), (sub, palette.faint)))
     }
     /// One row of the departures board: the expected arrival in
     /// mono, the bead's title with its headcode faint after it, the
@@ -732,29 +650,26 @@ impl Footplate {
     }
 
     /// What the arrivals pane's tooltip says, in one line.
-    pub(crate) const ARRIVALS_TIP: &str =
-        "overview: every depot's flows, with the beads travelling them";
+    pub(crate) const ARRIVALS_TIP: &str = "Lines across all depots";
 
     /// What the Arrivals board's tooltip says, in one line.
     pub(crate) const ETA_TIP: &str = "arrivals: the beads in transit by when each is expected";
 
-    /// The arrivals pane: the panel of tracks, or the departures
-    /// board under the head's toggle. The head carries the travelling
-    /// words, the panel's summary where it stands, and the toggle.
+    /// Render Overview or the dedicated ETA screenshot.
     pub(crate) fn talk_arrivals(
         &self,
         model: &Model,
         pane_width: f32,
-        rem: f32,
+        window: &Window,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let head = self.arrivals_head(model, palette, cx);
+        let head = self.arrivals_head(model, palette);
         let body = match model.departures() {
             true => self.departures_board(model, palette, cx).into_any_element(),
             false => self
-                .panel(model, pane_width, rem, palette, cx)
+                .panel(model, pane_width, window, palette, cx)
                 .into_any_element(),
         };
         pane.children(self.reconnect_strip(palette))
@@ -762,184 +677,175 @@ impl Footplate {
             .child(body)
     }
 
-    /// The arrivals pane's head: the title with the Panel/Departures
-    /// toggle at its right, the travelling words under it, and the
-    /// head's stats where it stands on the panel. The stats stand
-    /// full-width under the title's row, wrapping where they cannot
-    /// hold one line down to the floor.
+    /// Keep the picker and totals on the same row when they fit.
     pub(crate) fn arrivals_head(
         &self,
         model: &Model,
         palette: Palette,
-        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let travelling = model.travelling();
-        // The view names itself: the tracks of every depot, or the board of
-        // when each bead is expected.
-        let (title, tip, sub) = match model.departures() {
-            false => (
-                "Overview",
-                Self::ARRIVALS_TIP,
-                match travelling {
-                    0 => "none in transit".to_string(),
-                    travelling => format!("{travelling} in transit across all flows"),
-                },
-            ),
-            true => (
-                "Arrivals",
-                Self::ETA_TIP,
-                match travelling {
-                    0 => "none in transit".to_string(),
-                    travelling => format!("{travelling} in transit, by when each is expected"),
-                },
-            ),
+        let (title, tip) = if model.departures() {
+            ("Arrivals", Self::ETA_TIP)
+        } else {
+            ("Lines", Self::ARRIVALS_TIP)
         };
         div()
             .px_4()
-            .py_2p5()
+            .py_2()
+            .min_h(px(52.))
+            .flex_none()
             .border_b_1()
             .border_color(palette.line)
             .flex()
-            .flex_col()
-            .gap_2()
-            // The title with the choice of how the arrivals show beside it,
-            // and the count under both: the choice reads as the view's own,
-            // not as a control of the window's.
+            .items_center()
+            .flex_wrap()
+            .gap_3()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("arrivals head")
-                                    .debug_selector(|| "arrivals head".to_string())
-                                    .text_size(rems(TYPE_TITLE))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                                    .child(title),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(sub),
-                    ),
+                    .id("arrivals head")
+                    .debug_selector(|| "arrivals head".to_string())
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                    .child(title),
             )
-            .children(self.panel_stats(model, palette, cx))
+            .when_some(
+                self.lines_picker.as_ref().filter(|_| !model.departures()),
+                |el, picker| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "lines filter".to_string())
+                            .flex_none()
+                            .w(rems(12.))
+                            .child(kit_select(picker).placeholder(ALL_STATUSES)),
+                    )
+                },
+            )
+            .child(div().flex_1())
+            .when(!model.departures(), |el| {
+                el.child(self.panel_stats(model, palette))
+            })
     }
 
-    /// The head's stats over the panel, as the phone's five: in transit,
-    /// moving, your turn, held and late, each a pill that narrows the
-    /// panel in place to the flows with a matching bead. In transit is
-    /// every flow, picked where no filter is on; a press on the picked
-    /// pill brings every flow back. A pill at none is faint and takes no
-    /// press, unless it is the picked one, so a filter is never on
-    /// unseen. No pill opens anything: Decide stays the place to act.
-    /// Never on the departures board, whose banner counts the waits.
-    pub(crate) fn panel_stats(
-        &self,
-        model: &Model,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        if model.departures() {
-            return None;
-        }
+    /// The same Select as Work. Menu counts are beads, even when several
+    /// sit on one line. Keep the current option available after a refresh.
+    pub(super) fn sync_lines_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref().filter(|model| {
+            !self.home_open
+                && !self.sheet_open()
+                && !model.departures()
+                && model.selected() == Some(&Selected::Arrivals)
+        }) else {
+            self.lines_picker = None;
+            return;
+        };
         let stats = model.overview_stats();
         let picked = model.overview_filter();
-        let split = model.working_split();
-        let pills: [(&'static str, Option<OverviewFilter>, usize, Option<String>); 5] = [
-            ("stat transit", None, stats.in_transit, None),
-            (
-                "stat moving",
-                Some(OverviewFilter::Moving),
-                stats.moving,
-                moving_tip(stats.moving, &split),
-            ),
-            (
-                "stat turn",
-                Some(OverviewFilter::YourTurn),
-                stats.your_turn,
-                match stats.your_turn {
-                    0 => None,
-                    _ => your_turn_tip(model.waiting_too_old(), stats.to_decide, stats.to_move),
-                },
-            ),
-            ("stat held", Some(OverviewFilter::Held), stats.held, None),
-            ("stat late", Some(OverviewFilter::Late), stats.late, None),
+        let mut items = vec![
+            Choice::new(ALL_STATUSES, ALL_STATUSES, "option all")
+                .note(stats.in_transit.to_string()),
         ];
+        for filter in FILTERS {
+            let count = match filter {
+                OverviewFilter::Moving => stats.moving,
+                OverviewFilter::YourTurn => stats.your_turn,
+                OverviewFilter::Held => stats.held,
+                OverviewFilter::Late => stats.late,
+            };
+            if count > 0 || picked == Some(filter) {
+                items.push(
+                    Choice::new(
+                        filter.label(),
+                        filter.label(),
+                        format!("option {}", filter.label()),
+                    )
+                    .note(count.to_string()),
+                );
+            }
+        }
+        if items.len() == 1 {
+            self.lines_picker = None;
+            return;
+        }
+        let make = |searchable, window: &mut Window, cx: &mut Context<Self>| {
+            Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.set_overview_filter(FILTERS.into_iter().find(|f| f.label() == value), cx);
+                },
+                window,
+                cx,
+            )
+        };
+        let mut picker = self
+            .lines_picker
+            .take()
+            .unwrap_or_else(|| make(false, window, cx));
+        picker.sync(
+            items,
+            picked.map_or(ALL_STATUSES, OverviewFilter::label),
+            make,
+            window,
+            cx,
+        );
+        self.lines_picker = Some(picker);
+    }
+
+    fn panel_stats(&self, model: &Model, palette: Palette) -> impl IntoElement + use<> {
+        let stats = model.overview_stats();
         let mut row = div()
             .debug_selector(|| "panel stats".to_string())
             .flex()
-            .flex_row()
-            .flex_wrap()
             .items_center()
-            .gap_1p5();
-        for (id, filter, count, tip) in pills {
-            let words = match filter {
-                None => format!("{count} in transit"),
-                Some(filter) => format!("{count} {}", filter.words()),
-            };
-            let is_picked = picked == filter;
-            let live = count > 0 || is_picked;
-            let you = filter == Some(OverviewFilter::YourTurn) && count > 0;
-            let (strong, quiet) = match (live, you) {
-                (false, _) => (palette.faint, palette.faint),
-                (true, true) => (palette.text_accent, palette.text_accent),
-                (true, false) => (palette.text, palette.faint),
-            };
-            let mut pill = Button::new(id)
-                .outline()
-                .small()
-                .rounded(ButtonRounded::Large)
-                .gap_1p5()
-                .debug_selector(move || id.to_string())
-                // Unpicked pills stand on the ground in a hairline, so
-                // that the picked one's fill and stronger edge read: the
-                // kit's outline fill is the hover colour already.
-                .map(|el| match is_picked {
-                    true => el.bg(palette.hover).border_color(palette.strong),
-                    false => el.bg(palette.ground).border_color(palette.line),
-                })
-                .when(you, |el| el.border_color(palette.accent))
-                .children(stat_words(words, strong, quiet))
-                .when(filter == Some(OverviewFilter::Moving) && count > 0, |el| {
-                    el.children(lamp_dot("moving", "stat moving dot".to_string(), palette))
-                })
-                .when_some(tip, |el, tip| el.tooltip(tip));
-            pill = match live {
-                true => pill.on_click(cx.listener(move |this, _, _, cx| {
-                    let to = match is_picked {
-                        true => None,
-                        false => filter,
-                    };
-                    this.set_overview_filter(to, cx)
-                })),
-                false => pill.disabled(true),
-            };
-            // The picked pill says so to a test as well as to the eye.
+            .flex_wrap()
+            .gap_2()
+            .min_w_0()
+            .max_w_full()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint);
+        for (id, count, words, tip) in [
+            ("stat transit", stats.in_transit, "in transit", None),
+            (
+                "stat moving",
+                stats.moving,
+                "working",
+                moving_tip(stats.moving, &model.working_split()),
+            ),
+            (
+                "stat turn",
+                stats.your_turn,
+                "waiting on you",
+                your_turn_tip(model.waiting_too_old(), stats.to_decide, stats.to_move),
+            ),
+            ("stat held", stats.held, "held", None),
+            ("stat late", stats.late, "late", None),
+        ] {
+            if count == 0 && id != "stat transit" {
+                continue;
+            }
             row = row.child(
                 div()
+                    .id(id)
+                    .debug_selector(move || id.to_string())
                     .flex_none()
-                    .when(is_picked, |el| {
-                        el.debug_selector(move || format!("{id} picked"))
-                    })
-                    .child(pill),
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .when(id != "stat transit", |el| el.child("·"))
+                    .child(
+                        div()
+                            .when(id == "stat turn", |el| el.text_color(palette.text_accent))
+                            .child(format!("{count} {words}")),
+                    )
+                    .when_some(tip, |el, tip| {
+                        el.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    }),
             );
         }
-        Some(row)
+        row
     }
 
-    /// The departures board under the toggle: the served rows flat
+    /// The legacy departures board shows the served rows flat
     /// in the served arrival order under their column head, with the
     /// waits banner and the cap's honest line.
     pub(crate) fn departures_board(
@@ -1018,17 +924,13 @@ impl Footplate {
             .child(cell("Remark", BOARD_REMARK))
     }
 
-    /// The arrivals panel: the legend, then one section per depot
-    /// with beads in transit — each moving flow a track of stations
-    /// with its beads' chips on them, each quiet flow one line of its
-    /// path — and the beads with no flow in their own section. The
-    /// panel scrolls down over the sections; a track scrolls sideways
-    /// past the pane's edge.
+    /// Overview keeps active tracks first, followed by the paths of all
+    /// idle flows, including those in depots with nothing in transit.
     pub(crate) fn panel(
         &self,
         model: &Model,
         pane_width: f32,
-        rem: f32,
+        window: &Window,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1046,7 +948,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4();
-        // A head pill's filter keeps the depots with a matching flow or
+        // The Overview filter keeps the depots with a matching flow or
         // Elsewhere bead, and any depot whose flows could not be read, so
         // that an unreadable depot is never hidden by it.
         let filter = model.overview_filter();
@@ -1067,10 +969,7 @@ impl Footplate {
                 continue;
             }
             matched |= matches;
-            if empty {
-                empty = false;
-                body = body.child(self.panel_legend(palette));
-            }
+            empty = false;
             body = body.child(self.panel_depot(
                 model,
                 depot,
@@ -1078,7 +977,7 @@ impl Footplate {
                 filter,
                 mono.clone(),
                 pane_width,
-                rem,
+                window,
                 palette,
                 cx,
             ));
@@ -1090,6 +989,26 @@ impl Footplate {
             matched = true;
             body = body.child(self.panel_loose(model, palette, cx));
         }
+        if filter.is_none() {
+            let quiet: Vec<_> = model
+                .depots()
+                .iter()
+                .flat_map(|depot| {
+                    Model::quiet_flows(depot)
+                        .into_iter()
+                        .map(move |flow| (depot, flow))
+                })
+                .collect();
+            if !quiet.is_empty() {
+                empty = false;
+                body = body.child(self.panel_quiet_flows(
+                    quiet,
+                    model.quiet_lines_open(),
+                    palette,
+                    cx,
+                ));
+            }
+        }
         match filter {
             // Nothing the filter keeps: the phone's words, so that a filter
             // is never on unseen.
@@ -1098,7 +1017,7 @@ impl Footplate {
                     div()
                         .debug_selector(|| "panel filtered empty".to_string())
                         .text_color(palette.faint)
-                        .child(format!("Nothing {}.", filter.words())),
+                        .child(format!("No beads {}.", filter.words())),
                 );
             }
             _ if empty => {
@@ -1112,54 +1031,7 @@ impl Footplate {
         body
     }
 
-    /// What the tracks' nodes say, each with its word: a crew stage, a
-    /// people stage, crew working, waiting on the reader, the end of
-    /// the flow.
-    pub(crate) fn panel_legend(&self, palette: Palette) -> impl IntoElement + use<> {
-        let mut legend = div()
-            .debug_selector(|| "panel legend".to_string())
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_x_4()
-            .gap_y_1();
-        for (node, words) in [
-            ("crew", "crew stage"),
-            ("people", "people stage"),
-            ("work", "crew working"),
-            ("you", "waiting on you"),
-            ("end", "end of the flow"),
-        ] {
-            legend = legend.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .child(Self::panel_node(node, palette))
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(words),
-                    ),
-            );
-        }
-        legend
-    }
-
-    /// One depot's section on the panel: its head with its transit and
-    /// its flows, its error where its flows could not be read, one
-    /// track per moving flow in the served order, its quiet flows as
-    /// one-liners, and its Elsewhere beads' line where beads stand in
-    /// no stage of its flows. The head opens the depot's page; on that page
-    /// (`headed` false) the section stands with no head, and its Elsewhere
-    /// beads stand each as a card. The rows never shrink: squeezed, their
-    /// cards would spill over the next row, so the panel scrolls instead.
-    /// With the Overview's `filter` on, only the tracks with a matching
-    /// bead stand, whole, with no quiet flows, and the Elsewhere line only
-    /// where one of its beads matches; the error line stands whatever.
+    /// A depot's own page also shows full tracks for its idle flows.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn panel_depot(
         &self,
@@ -1169,18 +1041,10 @@ impl Footplate {
         filter: Option<OverviewFilter>,
         mono: Option<SharedString>,
         pane_width: f32,
-        rem: f32,
+        window: &Window,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mut sub = match depot.travelling {
-            0 => "nothing in transit".to_string(),
-            travelling => format!("{travelling} in transit"),
-        };
-        let flows = flow_words(depot.flows.len());
-        if !flows.is_empty() {
-            sub.push_str(&format!(" · {flows}"));
-        }
         let to = Selected::Line(depot.name.clone());
         // The depot's own page has its head already: the section there is
         // its flows alone.
@@ -1199,28 +1063,21 @@ impl Footplate {
                         })
                         .flex()
                         .flex_row()
-                        .items_baseline()
+                        .items_center()
+                        .h(px(36.))
                         .gap_2()
                         .cursor_pointer()
-                        .hover(|style| style.bg(palette.hover))
+                        .hover(|style| style.text_color(palette.link))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select(to.clone(), window, cx)
                         }))
                         .child(
                             div()
-                                .text_size(rems(TYPE_SECTION))
+                                .text_size(rems(super::home::SECTION_TITLE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(depot.name.clone()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child(sub),
-                        ),
+                        .child(super::ui::count_chip(depot.travelling, palette)),
                 )
             });
         if !depot.error.is_empty() {
@@ -1235,20 +1092,14 @@ impl Footplate {
             .into_iter()
             .filter(|flow| filter.is_none_or(|filter| model.flow_matches(flow, filter)))
         {
-            section = section.child(self.panel_track(
-                model,
-                depot,
-                flow,
-                mono.clone(),
-                pane_width,
-                rem,
-                palette,
-                cx,
-            ));
+            section = section
+                .child(self.panel_track(model, depot, flow, pane_width, window, palette, cx));
         }
-        let quiet = Model::quiet_flows(depot);
-        if !quiet.is_empty() && filter.is_none() {
-            section = section.child(self.panel_quiet_flows(depot, quiet, palette, cx));
+        if !headed {
+            for flow in Model::quiet_flows(depot) {
+                section = section
+                    .child(self.panel_track(model, depot, flow, pane_width, window, palette, cx));
+            }
         }
         // Its beads in no stage of its flows: one line that opens the depot
         // on the Overview, and on the depot's own page each a card.
@@ -1256,69 +1107,469 @@ impl Footplate {
             && filter.is_none_or(|filter| model.any_matches(&depot.elsewhere, filter))
         {
             section = section.child(match headed {
-                true => self.panel_elsewhere(depot, palette, cx).into_any_element(),
+                true => self
+                    .panel_elsewhere(model, depot, palette, cx)
+                    .into_any_element(),
                 false => self
-                    .elsewhere_column(depot, &chrono::Utc::now(), mono.clone(), palette, cx)
+                    .elsewhere_column(depot, mono.clone(), palette, cx)
                     .into_any_element(),
             });
         }
         section
     }
 
-    /// One moving flow's track, a card of its own: its head above a
-    /// station per stage but the backlog's, left to right in travel
-    /// order, with the beads' chips on their stations. The head opens
-    /// the flow's list; the card reads rust-edged where any of its
-    /// beads waits on the reader.
+    /// Several stages can be working at once.
+    /// Size all labels first. On a long track keep the occupied stations named,
+    /// then their neighbours, and keep every count within reach on narrow panes.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn panel_track(
+    fn panel_track(
         &self,
         model: &Model,
         depot: &FlowDepot,
         flow: &Flow,
-        mono: Option<SharedString>,
         pane_width: f32,
-        rem: f32,
-        palette: Palette,
+        window: &Window,
+        p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let rem = f32::from(window.rem_size());
+        let available = (pane_width - 4. * rem - 2.).max(1.);
         let on_you = model.flow_on_you(&depot.name, &flow.name, &flow.flow_type);
         let selector = format!("{} {}", depot.name, Self::flow_label(depot, flow));
-        let mut stations = div()
-            .id(Self::flow_element_id("panel stations", depot, flow))
-            .flex()
-            .flex_row()
+        panel_card(p)
+            .px_4()
+            .gap_2()
+            .id(Self::flow_element_id("panel track", depot, flow))
+            .debug_selector(move || format!("panel track {selector}"))
+            .child(self.panel_track_head(depot, flow, on_you, pane_width, rem, p, cx))
+            .child(self.stage_track(model, depot, flow, available, window, p, cx))
+    }
+
+    /// The same stations and wrapping rules on the overview, depot and line.
+    /// Only a single line includes its backlog, outside the transit count.
+    #[allow(clippy::too_many_arguments)]
+    fn stage_track(
+        &self,
+        model: &Model,
+        depot: &FlowDepot,
+        flow: &Flow,
+        available: f32,
+        window: &Window,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let rem = f32::from(window.rem_size());
+        let mut track = div()
             .w_full()
             .min_w_0()
-            .overflow_x_scroll();
-        let stages: Vec<&FlowStage> = flow
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_2();
+        let single = matches!(model.selected(), Some(Selected::Flow(..)));
+        let stages: Vec<_> = flow
             .stages
             .iter()
-            .filter(|stage| stage.stage != "backlog")
+            .filter(|s| single || s.stage != "backlog")
             .collect();
-        let last = stages.len().saturating_sub(1);
-        for (at, stage) in stages.iter().enumerate() {
-            stations = stations.child(self.panel_station(
-                model,
-                depot,
-                flow,
-                stage,
-                at == 0,
-                at == last,
-                mono.clone(),
-                palette,
-                cx,
-            ));
-        }
-        panel_card(palette)
-            .id(Self::flow_element_id("panel track", depot, flow))
-            .debug_selector({
-                let selector = selector.clone();
-                move || format!("panel track {selector}")
+        let asked = model.on_you_beads();
+        let measure = |text: &str| {
+            super::home::text_width(window, text, TYPE_META, FontWeight::MEDIUM).ceil()
+        };
+        let filter = model
+            .overview_filter()
+            .filter(|_| model.selected() == Some(&Selected::Arrivals));
+        let counts: Vec<_> = stages
+            .iter()
+            .map(|stage| {
+                let total = stage.beads.len();
+                let n = filter.map_or(0, |f| {
+                    stage
+                        .beads
+                        .iter()
+                        .filter(|b| model::bead_matches_in(b, f, &asked))
+                        .count()
+                });
+                let label = if n > 0 && n < total {
+                    format!("{n} of {total}")
+                } else {
+                    total.to_string()
+                };
+                (n, label)
             })
-            .when(on_you > 0, |el| el.border_color(palette.accent))
-            .child(self.panel_track_head(depot, flow, on_you, pane_width, rem, palette, cx))
-            .child(stations)
+            .collect();
+        let widths: Vec<_> = stages
+            .iter()
+            .enumerate()
+            .map(|(i, stage)| {
+                let occupied = !stage.beads.is_empty();
+                let neighbour = stages[i.saturating_sub(1)..=(i + 1).min(stages.len() - 1)]
+                    .iter()
+                    .any(|s| !s.beads.is_empty());
+                let priority = if occupied {
+                    0
+                } else if neighbour {
+                    1
+                } else {
+                    2
+                };
+                let count = if occupied {
+                    (measure(&counts[i].1) + rem * 0.75).max(24.) + 4.
+                } else {
+                    0.
+                };
+                (priority, count, measure(&stage.stage) + rem * 0.375 + 2.)
+            })
+            .collect();
+        let size = |i: usize, level: usize| {
+            let (priority, count, label) = widths[i];
+            12. + count + if priority <= level { label } else { 0. }
+        };
+        let fits = |level, spacing| {
+            (0..stages.len()).map(|i| size(i, level)).sum::<f32>()
+                + stages.len().saturating_sub(1) as f32 * spacing
+                <= available
+        };
+        let level = if widths.iter().all(|(priority, _, _)| *priority == 2)
+            || fits(2, 16.)
+            || !fits(0, 16.)
+        {
+            2
+        } else if fits(1, 16.) {
+            1
+        } else {
+            0
+        };
+        let gap = if fits(level, 28.) { 7. } else { 4. };
+        let mut at = 0;
+        while at < stages.len() {
+            let mut row = div().w_full().min_w_0().flex().items_center().gap(px(gap));
+            let mut used = 0.;
+            let mut end = at;
+            while end < stages.len() {
+                let width = size(end, level);
+                if end > at && used + 16. + width > available {
+                    break;
+                }
+                used += width + if end > at { 16. } else { 0. };
+                end += 1;
+            }
+            // Avoid an orphan stop on the last row when a pair fits.
+            if end + 1 == stages.len()
+                && end - at >= 3
+                && size(end, level) + size(end - 1, level) + 16. <= available
+            {
+                end -= 1;
+            }
+            for i in at..end {
+                let stage = stages[i];
+                if i > at {
+                    row = row.child(div().flex_1().min_w(px(4.)).h(px(1.)).bg(p.strong));
+                }
+                row = row.child(self.panel_station(
+                    model,
+                    depot,
+                    flow,
+                    stage,
+                    &counts[i],
+                    widths[i].0 <= level || end == at + 1,
+                    &asked,
+                    p,
+                    cx,
+                ));
+            }
+            track = track.child(row);
+            at = end;
+        }
+        track
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn panel_station(
+        &self,
+        model: &Model,
+        depot: &FlowDepot,
+        flow: &Flow,
+        stage: &FlowStage,
+        count: &(usize, String),
+        named: bool,
+        asked: &HashSet<&str>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selector = format!(
+            "{} {} {}",
+            depot.name,
+            Self::flow_label(depot, flow),
+            stage.stage
+        );
+        let key = SharedString::from(format!(
+            "{:?}",
+            (&depot.name, &flow.name, &flow.flow_type, &stage.stage)
+        ));
+        let node = station_node(stage, asked, model.me(), model.waiting_too_old());
+        let filter = model
+            .overview_filter()
+            .filter(|_| model.selected() == Some(&Selected::Arrivals));
+        let working = stage.beads.iter().filter(|b| b.working).count();
+        let total = stage.beads.len();
+        let open = self.context.as_ref().is_some_and(|open| {
+            open.stands_on(&depot.name, &flow.name, &flow.flow_type, &stage.stage)
+        });
+        let dot_id = format!("panel node {selector} {node}");
+        let label_id = format!("panel label {selector}");
+        let press_id = format!("panel station {selector} open");
+        let color = if open {
+            p.link
+        } else if total > 0 {
+            p.text
+        } else {
+            p.faint
+        };
+        let active = working > 0 || matches!(node, "you" | "fault");
+        let mark = match node {
+            "fault" => p.warn,
+            "you" => p.accent,
+            _ if working > 0 => p.ok,
+            _ => p.faint,
+        };
+        let dot = div()
+            .debug_selector(move || dot_id.clone())
+            .flex_none()
+            .size(px(if active { 10. } else { 7. }))
+            .rounded_full()
+            .border_1()
+            .border_color(mark)
+            .when(total > 0, |e| e.bg(mark))
+            .when(active, |e| {
+                e.relative().child(
+                    div()
+                        .absolute()
+                        .left(px(-5.))
+                        .top(px(-5.))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(mark)
+                        .opacity(0.14),
+                )
+            });
+        let (d, f, t, s) = (
+            depot.name.clone(),
+            flow.name.clone(),
+            flow.flow_type.clone(),
+            stage.stage.clone(),
+        );
+        let tip = if stage.terminal {
+            format!("{s} · End of flow")
+        } else if stage.group.is_empty() {
+            format!("{s} · Stage details")
+        } else {
+            format!("{s} · {}", stage_group_words(stage))
+        };
+        let show = move |this: &mut Footplate,
+                         _: &gpui::ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            this.open_station(d.clone(), f.clone(), t.clone(), s.clone(), cx)
+        };
+        let label = div()
+            .id(SharedString::from(format!("stage-{key}")))
+            .debug_selector(move || press_id.clone())
+            .flex()
+            .items_center()
+            .min_w_0()
+            .min_h(px(28.))
+            .gap_1p5()
+            .text_size(rems(TYPE_META))
+            .text_color(color)
+            .cursor_pointer()
+            .hover(|style| style.text_color(p.link))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .on_click(cx.listener(show.clone()))
+            .child(dot)
+            .when(named, |e| {
+                e.child(
+                    div()
+                        .debug_selector(move || label_id.clone())
+                        .min_w_0()
+                        .truncate()
+                        .when(total > 0, |el| el.font_weight(FontWeight::MEDIUM))
+                        .child(panel_stage_name(&stage.stage, false)),
+                )
+            });
+        let mut station = div()
+            .debug_selector(move || format!("panel station {selector}"))
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(label);
+        if total > 0 {
+            let stage_name = stage.stage.clone();
+            let count_id = format!(
+                "panel count {} {} {}",
+                depot.name,
+                Self::flow_label(depot, flow),
+                stage_name
+            );
+            let held = stage
+                .beads
+                .iter()
+                .filter(|b| !b.working && model::is_held(&b.remark))
+                .count();
+            let mut summary = stage_name;
+            for (n, label) in [
+                (working, "working"),
+                (total - working - held, "waiting"),
+                (held, "held"),
+            ] {
+                if n > 0 {
+                    summary.push_str(&format!(" · {n} {label}"));
+                }
+            }
+            let (matching, count_text) = count;
+            let matches = *matching > 0;
+            if matches && let Some(f @ (OverviewFilter::Late | OverviewFilter::YourTurn)) = filter {
+                summary.push_str(&format!(" · {matching} {}", f.words()));
+            }
+            let trigger = Button::new(SharedString::from(format!("count-{key}")))
+                .debug_selector(move || count_id.clone())
+                .ghost()
+                .small()
+                .min_w(px(24.))
+                .px_1p5()
+                .bg(p.open)
+                .text_color(if matches { p.link } else { p.faint })
+                .when(matches, |el| el.border_1().border_color(p.link))
+                .accessibility_label(summary.clone())
+                .tooltip(summary)
+                .on_click(cx.listener(show))
+                .child(div().text_size(rems(TYPE_META)).child(count_text.clone()));
+            station = station.child(trigger);
+        }
+        station
+    }
+
+    /// The drawer scrolls the whole list, including on narrow windows.
+    pub(super) fn station_beads(
+        &self,
+        model: &Model,
+        stage: &FlowStage,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut list = div().flex().flex_col().px_2().py_2().text_color(p.text);
+        if stage.beads.is_empty() {
+            return list.child(
+                div()
+                    .p_2()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(p.faint)
+                    .child("No beads at this stage."),
+            );
+        }
+        let on_you = model.on_you_beads();
+        let asked = &on_you;
+        if !stage.group.is_empty() {
+            list = list.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(rems(TYPE_META))
+                    .text_color(p.faint)
+                    .child(stage_group_words(stage)),
+            );
+        }
+        let now = self.dashboard.now();
+        let mut beads = panel_beads(&stage.beads, asked, model.me(), model.waiting_too_old());
+        if let Some(filter) = model
+            .overview_filter()
+            .filter(|_| model.selected() == Some(&Selected::Arrivals))
+        {
+            beads.sort_by_key(|b| !model::bead_matches_in(b, filter, asked));
+        }
+        for bead in beads {
+            let id = bead.bead.clone();
+            let age = model::waits(&bead.entered_stage_at, &now);
+            let selector = format!("panel bead {id}");
+            let you = chip_you(bead, model.me(), asked, model.waiting_too_old());
+            let mut status = if bead.working {
+                if bead.worker.is_empty() {
+                    "Working".into()
+                } else {
+                    model::worker_session(&bead.worker).to_string()
+                }
+            } else if you {
+                "Your turn".into()
+            } else if !bead.remark.is_empty() {
+                bead.remark.clone()
+            } else if waits_for_seat(bead, stage) {
+                "Waiting for a seat".into()
+            } else {
+                "Waiting".into()
+            };
+            if (you || bead.working) && model::is_late(&bead.remark) {
+                status.push_str(&format!(" · {}", bead.remark));
+            }
+            let ink = headcode_color(bead.working, &bead.remark, &bead.tone, p);
+            let tint = if you {
+                p.text_accent
+            } else if ink == p.warn {
+                p.warn
+            } else {
+                p.faint
+            };
+            let mark = if bead.working || you || tint == p.warn {
+                div()
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(if bead.working { p.ok } else { tint })
+            } else {
+                super::home::queued_mark(p)
+            };
+            let title = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(bead.title.clone()),
+                )
+                .when(!age.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .text_size(rems(TYPE_META))
+                            .text_color(p.faint)
+                            .child(age),
+                    )
+                });
+            let identity = super::home::bead_identity(&id, p, cx)
+                .text_size(rems(TYPE_META))
+                .text_color(p.faint)
+                .child("·")
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(if bead.working { p.text } else { tint })
+                        .child(status),
+                );
+            let content = super::home::bead_lines(title, identity).py_2();
+            list = list.child(
+                super::home::compact_bead_row(mark, content, p)
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .cursor_pointer()
+                    .hover(|el| el.text_color(p.link))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_line_bead(id.clone(), window, cx);
+                    })),
+            );
+        }
+        list
     }
 
     /// One track's head above its stations: the flow's name with its
@@ -1339,28 +1590,45 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let chip = match flow.flow_type.is_empty() {
-            false => format!("type {}", flow.flow_type),
-            true => model::source_words(&flow.source),
+        let chip = if flow.flow_type.is_empty() {
+            model::source_words(&flow.source)
+        } else {
+            flow.flow_type.clone()
         };
-        let (status, tone) = flow_status(flow, on_you);
-        let color = match tone {
-            "you" => palette.text_accent,
-            "working" => palette.ok,
-            _ => palette.text,
+        let (mut status, tone) = flow_status(flow, on_you);
+        let color = if tone == "you" {
+            palette.text_accent
+        } else {
+            palette.faint
         };
         let counts = line_counts(flow, &HashSet::new(), "", false);
-        let backlog = format!("· {} backlog", counts.backlog);
-        // The name identifies where the chip classifies: where showing the
-        // chip leaves the name narrower than both itself and four readable
-        // chars with an ellipsis, the chip yields.
+        if counts.waiting == 0 && counts.working == 0 && counts.held == 0 && tone != "you" {
+            status = "Quiet".to_string();
+        } else if counts.waiting > 0
+            && (counts.working > 0 || counts.held > 0)
+            && tone != "you"
+            && pane_width > 32. * rem
+        {
+            status.push_str(&format!(" · {} waiting", counts.waiting));
+        }
+        // Keep held and backlog counts muted even beside a personal wait.
+        let mut secondary = String::new();
+        if counts.held > 0 && tone != "held" && pane_width > 32. * rem {
+            secondary.push_str(&format!("· {} held", counts.held));
+        }
+        if counts.backlog > 0 {
+            if !secondary.is_empty() {
+                secondary.push(' ');
+            }
+            secondary.push_str(&format!("· {} backlog", counts.backlog));
+        }
         let show_chip = panel_head_chip_fits(
             pane_width,
             rem,
             flow.name.chars().count(),
             chip.chars().count(),
             status.chars().count(),
-            backlog.chars().count(),
+            secondary.chars().count(),
         );
         let selector = format!("{} {}", depot.name, Self::flow_label(depot, flow));
         let to = Selected::Flow(
@@ -1379,11 +1647,11 @@ impl Footplate {
             .min_w_0()
             .flex()
             .flex_row()
-            .items_baseline()
+            .items_center()
             .gap_2()
-            .pb_3()
+            .min_h(px(24.))
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
+            .hover(|style| style.text_color(palette.link))
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
             .child(
                 div()
@@ -1391,11 +1659,10 @@ impl Footplate {
                         let name_selector = name_selector.clone();
                         move || name_selector.clone()
                     })
-                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .overflow_hidden()
-                    .text_size(rems(TYPE_LABEL))
+                    .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::MEDIUM)
                     .child(text_measured(&name_selector, flow.name.clone())),
             )
@@ -1407,372 +1674,84 @@ impl Footplate {
                             move || format!("panel head {selector} chip")
                         })
                         .flex_none()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(palette.line)
-                        .px_1()
-                        .text_size(rems(TYPE_CODE))
+                        .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
-                        .child({
-                            let mut chip = div().child(chip);
-                            if let Some(mono) = select::mono(cx) {
-                                chip = chip.font_family(mono);
-                            }
-                            chip
-                        }),
+                        .child(format!("·  {chip}")),
                 )
             })
+            .child(div().flex_1())
             .child(
                 div()
                     .debug_selector({
                         let selector = selector.clone();
                         move || format!("panel head {selector} status")
                     })
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_size(rems(TYPE_META))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .child(status),
             )
-            .child(
-                div()
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("panel head {selector} backlog")
-                    })
-                    .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(backlog),
-            )
-    }
-
-    /// One stage's station on the track: the node on the track's line
-    /// with its name under it, and the beads' chips under that. The
-    /// line runs through the node row, stopping at the track's ends;
-    /// the stations share the card's width down to their narrowest,
-    /// past which the track scrolls. A press on the node or the name
-    /// opens the stage's context drawer; the chips keep their own taps.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn panel_station(
-        &self,
-        model: &Model,
-        depot: &FlowDepot,
-        flow: &Flow,
-        stage: &FlowStage,
-        first: bool,
-        last: bool,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let lit = !stage.beads.is_empty();
-        let selector = format!("{} {}", depot.name, Self::flow_label(depot, flow));
-        let open = self.context.as_ref().is_some_and(|open| {
-            open.stands_on(&depot.name, &flow.name, &flow.flow_type, &stage.stage)
-        });
-        let (press_depot, press_flow, press_type, press_stage) = (
-            depot.name.clone(),
-            flow.name.clone(),
-            flow.flow_type.clone(),
-            stage.stage.clone(),
-        );
-        let press_selector = format!("panel station {selector} {}", stage.stage);
-        let on_you = model.on_you_beads();
-        let me = model.me();
-        let waiting_too_old = model.waiting_too_old();
-        let node = station_node(stage, &on_you, me, waiting_too_old);
-        // The node and the name stand in the press that opens the
-        // stage's context drawer; the chips stand past it, with their
-        // own taps.
-        let press = div()
-            .id(SharedString::from(format!("{press_selector} open")))
-            .debug_selector({
-                let press_selector = press_selector.clone();
-                move || format!("{press_selector} open")
-            })
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1p5()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_context(
-                    press_depot.clone(),
-                    press_flow.clone(),
-                    press_type.clone(),
-                    press_stage.clone(),
-                    cx,
-                )
-            }))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(div().h(px(2.)).flex_1().rounded_full().bg(match first {
-                        true => rgba(0x00000000),
-                        false => palette.strong,
-                    }))
-                    .child(Self::panel_node(node, palette).debug_selector({
-                        let (selector, stage, node) =
-                            (selector.clone(), stage.stage.clone(), node.to_string());
-                        move || format!("panel node {selector} {stage} {node}")
-                    }))
-                    .child(div().h(px(2.)).flex_1().rounded_full().bg(match last {
-                        true => rgba(0x00000000),
-                        false => palette.strong,
-                    })),
-            )
-            .child(
-                div()
-                    .debug_selector({
-                        let (selector, stage) = (selector.clone(), stage.stage.clone());
-                        move || format!("panel label {selector} {stage}")
-                    })
-                    .text_size(rems(TYPE_META))
-                    .text_color(match lit || open {
-                        true => palette.text,
-                        false => palette.faint,
-                    })
-                    .when(lit || open, |el| el.font_weight(FontWeight::MEDIUM))
-                    .text_center()
-                    .child(panel_stage_name(&stage.stage, false)),
-            );
-        // The stations share the card's width down to their narrowest,
-        // past which the track scrolls: `grown`'s width, inlined, since
-        // a station is no column of its own.
-        let station = div()
-            .debug_selector({
-                let (selector, stage) = (selector.clone(), stage.stage.clone());
-                move || format!("panel station {selector} {stage}")
-            })
-            .flex_1()
-            .w(rems(TRACK_STATION / 16.))
-            .min_w(px(TRACK_STATION))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1p5()
-            .child(press);
-        // Full width, so the chips wrap where the station ends and
-        // nowhere sooner: a row that hugs its content wraps early.
-        let mut chips = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .justify_center()
-            .gap_1();
-        match panel_beads(&stage.beads, &on_you, me, waiting_too_old).as_slice() {
-            [] => {}
-            [one] => {
-                chips = chips.child(self.panel_chip(
-                    one,
-                    &on_you,
-                    me,
-                    waiting_too_old,
-                    mono,
-                    palette,
-                    cx,
-                ));
-            }
-            [one, two] => {
-                chips = chips.child(self.panel_chip(
-                    one,
-                    &on_you,
-                    me,
-                    waiting_too_old,
-                    mono.clone(),
-                    palette,
-                    cx,
-                ));
-                chips = chips.child(self.panel_chip(
-                    two,
-                    &on_you,
-                    me,
-                    waiting_too_old,
-                    mono,
-                    palette,
-                    cx,
-                ));
-            }
-            [one, hidden @ ..] => {
-                chips = chips.child(self.panel_chip(
-                    one,
-                    &on_you,
-                    me,
-                    waiting_too_old,
-                    mono,
-                    palette,
-                    cx,
-                ));
-                chips = chips.child(
+            .when(!secondary.is_empty(), |el| {
+                el.child(
                     div()
                         .debug_selector({
-                            let (selector, stage) = (selector.clone(), stage.stage.clone());
-                            move || format!("panel more {selector} {stage}")
+                            let selector = selector.clone();
+                            move || format!("panel head {selector} backlog")
                         })
-                        .h(px(20.))
-                        .px_1p5()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(palette.strong)
-                        .bg(palette.ground)
-                        .text_size(rems(TYPE_CODE))
-                        .text_color(palette.text)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(format!("+{}", hidden.len())),
-                );
-            }
-        }
-        station.child(chips)
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(secondary),
+                )
+            })
     }
 
-    /// A station's node: the plain crew dot, the hollow people ring,
-    /// the working ring, the rust fill waiting on the reader, or the
-    /// end square. The rings are one dot inside another, since the kit
-    /// draws no border widths of its own.
-    fn panel_node(node: &str, palette: Palette) -> gpui::Div {
-        let dot = |fill: gpui::Rgba| {
-            div()
-                .size(px(14.))
-                .rounded_full()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(fill)
-        };
-        match node {
-            "people" => dot(palette.faint).child(
-                div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .flex_none()
-                    .bg(palette.raised),
-            ),
-            "work" => dot(palette.ok).child(
-                div()
-                    .size(px(8.))
-                    .rounded_full()
-                    .flex_none()
-                    .bg(palette.raised),
-            ),
-            "you" => dot(palette.accent),
-            "end" => div()
-                .size(px(14.))
-                .rounded_sm()
-                .flex_none()
-                .bg(palette.faint),
-            _ => dot(palette.strong),
-        }
-    }
-
-    /// One bead's chip on its station: the short handle in mono,
-    /// opening the bead. A bead waiting on the reader reads rust
-    /// filled; a worked bead reads semibold; a held or stalled bead
-    /// reads red on the plain chip. Hovering a worked chip says which
-    /// session works it, with its group, kind and model.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn panel_chip(
+    /// One compact row per idle flow. A depot can serve several flows
+    /// of the same name, so the target includes the flow type.
+    fn panel_quiet_flows(
         &self,
-        bead: &FlowBead,
-        asked: &HashSet<&str>,
-        me: &str,
-        waiting_too_old: bool,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sel = Selected::Bead(bead.bead.clone());
-        let name = bead.bead.clone();
-        let tip = worker_words(bead).map(|(tip, _)| tip);
-        let you = chip_you(bead, me, asked, waiting_too_old);
-        let color = match you {
-            true => palette.on_accent,
-            false => headcode_color(
-                bead.working,
-                &bead.remark,
-                &bead.tone,
-                &bead.held_by,
-                me,
-                palette,
-            ),
-        };
-        let mut text = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_size(rems(TYPE_CODE))
-            .text_color(color)
-            .when(bead.working, |el| el.font_weight(FontWeight::SEMIBOLD))
-            .child(short_bead(&bead.bead));
-        if let Some(mono) = mono {
-            text = text.font_family(mono);
-        }
-        div()
-            .id(SharedString::from(format!("panel chip {name}")))
-            .debug_selector({
-                let name = name.clone();
-                move || format!("panel chip {name}")
-            })
-            .h(px(20.))
-            .px_1p5()
-            .rounded_full()
-            .border_1()
-            .border_color(match you {
-                true => palette.accent,
-                false => palette.strong,
-            })
-            .bg(match you {
-                true => palette.accent,
-                false => palette.ground,
-            })
-            .flex()
-            .flex_row()
-            .items_center()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .when_some(tip, |el, tip| {
-                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(text)
-    }
-
-    /// The depot's quiet flows as one line each: the name, the path
-    /// of its stages, and its backlog. Each opens the flow's list. The
-    /// path and name end in gpui's `truncate()` ellipsis at their widths.
-    pub(crate) fn panel_quiet_flows(
-        &self,
-        depot: &FlowDepot,
-        quiet: Vec<&Flow>,
+        quiet: Vec<(&FlowDepot, &Flow)>,
+        open: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut rows = div()
-            .debug_selector({
-                let depot = depot.name.clone();
-                move || format!("panel quiet flows {depot}")
-            })
+            .debug_selector(|| "panel quiet flows".to_string())
+            .items_start()
             .w_full()
             .min_w_0()
             .flex_none()
             .flex()
             .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
-            .overflow_hidden();
-        for (at, flow) in quiet.iter().enumerate() {
+            .child(
+                Button::new("quiet lines")
+                    .debug_selector(|| "quiet lines".to_string())
+                    .ghost()
+                    .small()
+                    .gap_2()
+                    .text_color(palette.faint)
+                    .child(fold_chevron(open, palette.faint))
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_LABEL))
+                            .child(format!("Quiet lines  {}", quiet.len())),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.change(cx, |m| {
+                            m.toggle_quiet_lines();
+                            Vec::new()
+                        })
+                    })),
+            );
+        if !open {
+            return rows;
+        }
+        for (at, (depot, flow)) in quiet.into_iter().enumerate() {
             let label = Self::flow_label(depot, flow);
             let path = flow_path(flow);
-            let backlog = format!("{} backlog", model::backlog_count(flow));
+            let backlog = model::backlog_count(flow);
             let path_selector = format!("panel quiet {} {label} path", depot.name);
             let to = Selected::Flow(
                 depot.name.clone(),
@@ -1782,12 +1761,14 @@ impl Footplate {
             rows = rows.child(
                 div()
                     .id(Self::flow_element_id("panel quiet", depot, flow))
+                    .w_full()
                     .debug_selector({
                         let (depot, label) = (depot.name.clone(), label.clone());
                         move || format!("panel quiet {depot} {label}")
                     })
-                    .px_3()
+                    .px_1()
                     .py_2()
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .items_baseline()
@@ -1799,14 +1780,14 @@ impl Footplate {
                         cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)),
                     )
                     .child(
-                        grown(QUIET_NAME)
-                            .flex_none()
+                        div()
+                            .w(relative(0.36))
+                            .max_w(rems(20.))
                             .min_w_0()
                             .truncate()
                             .overflow_hidden()
-                            .text_size(rems(TYPE_META))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label),
+                            .text_size(rems(TYPE_LABEL))
+                            .child(format!("{}  /  {label}", depot.name)),
                     )
                     .child(
                         div()
@@ -1822,13 +1803,15 @@ impl Footplate {
                             .text_color(palette.faint)
                             .child(text_measured(&path_selector, path)),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(backlog),
-                    ),
+                    .when(backlog > 0, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(format!("{backlog} backlog")),
+                        )
+                    }),
             );
         }
         rows
@@ -1840,6 +1823,7 @@ impl Footplate {
     /// the depot counts would stand nowhere on the panel.
     pub(crate) fn panel_elsewhere(
         &self,
+        model: &Model,
         depot: &FlowDepot,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1885,13 +1869,25 @@ impl Footplate {
                     .truncate()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
-                    .child(match depot.elsewhere.len() {
-                        1 => "1 bead stands in no stage of these flows".to_string(),
-                        elsewhere => {
-                            format!("{elsewhere} beads stand in no stage of these flows")
-                        }
-                    }),
+                    .child(Self::outside_stage_words(model, &depot.elsewhere)),
             )
+    }
+
+    fn outside_stage_words(model: &Model, beads: &[FlowBead]) -> String {
+        let total = beads.len();
+        if let Some(filter) = model.overview_filter() {
+            let asked = model.on_you_beads();
+            let n = beads
+                .iter()
+                .filter(|b| model::bead_matches_in(b, filter, &asked))
+                .count();
+            format!("{n} of {total} {}", filter.words())
+        } else {
+            match total {
+                1 => "1 bead outside the stages".to_string(),
+                _ => format!("{total} beads outside the stages"),
+            }
+        }
     }
 
     /// The beads travelling with no flow: their own section at the
@@ -1905,14 +1901,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let travelling = model.unassigned().len();
-        let words = match travelling {
-            1 => "1 bead is moving with no flow, so it has no stage to show.".to_string(),
-            travelling => {
-                format!(
-                    "{travelling} beads are moving with no flow, so they have no stages to show."
-                )
-            }
-        };
+        let words = Self::outside_stage_words(model, model.unassigned());
         div()
             .flex()
             .flex_col()
@@ -2014,18 +2003,14 @@ impl Footplate {
         banner
     }
 
-    /// One depot's page: its head, then its flows as the Overview draws
-    /// them, for this depot alone (its moving flows as tracks with their
-    /// beads on their stations, its quiet ones a line each, its beads in no
-    /// stage of them under Elsewhere), so that a depot, quiet or moving,
-    /// reads as the one picture the Overview is. A flow's head opens its
-    /// list; a bead's chip its details.
+    /// A depot opens every configured track, even when idle. Elsewhere
+    /// contains the beads that don't belong to any of its stages.
     pub(crate) fn talk_flow(
         &self,
         model: &Model,
         line: &str,
         pane_width: f32,
-        rem: f32,
+        window: &Window,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2037,31 +2022,56 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child("The depot is gone.");
         };
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
+        let (icon, summary) = depot_summary(depot);
+        let identity = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
+            .gap_1()
             .child(
                 div()
                     .debug_selector({
                         let line = line.to_string();
                         move || format!("flow head {line}")
                     })
+                    .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .min_w_0()
+                    .truncate()
                     .child(line.to_string()),
             )
-            .child(div().text_sm().text_color(palette.faint).child(format!(
-                        "{} · {}",
-                        model
-                            .line_rows()
-                            .iter()
-                            .find(|row| row.name == line)
-                            .map(|row| row.line.clone())
-                            .unwrap_or_default(),
-                        flow_words(depot.flows.len())
-                    )));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .when_some(icon, |row, icon| {
+                        row.child(Icon::new(icon).xsmall().flex_shrink_0())
+                    })
+                    .child(div().min_w_0().child(summary)),
+            );
+        let head = div()
+            .px_4()
+            .py_2()
+            .flex_none()
+            .border_b_1()
+            .border_color(palette.line)
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(identity)
+            .child(self.depot_button(palette, cx));
+        let rem = f32::from(window.rem_size());
+        let beside = super::metrics::context_beside(window.viewport_size().width, rem);
+        let drawer = self.depot_drawer(depot, beside, palette, cx);
+        let pane_width = if beside && drawer.is_some() {
+            pane_width - super::metrics::CONTEXT_WIDTH * (rem / 16.).max(1.)
+        } else {
+            pane_width
+        };
         let mono = select::mono(cx);
         let mut list = div()
             .id("flow")
@@ -2079,21 +2089,26 @@ impl Footplate {
         // meant for the flows' columns would scroll the list as well.
         list.style().restrict_scroll_to_axis = Some(true);
         list = list.child(self.panel_depot(
-            model, depot, false, None, mono, pane_width, rem, palette, cx,
+            model, depot, false, None, mono, pane_width, window, palette, cx,
         ));
         if depot.flows.is_empty() && depot.elsewhere.is_empty() {
             list = list.child(div().text_color(palette.faint).child("None in transit."));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .flex()
+            .child(
+                pane.children(self.reconnect_strip(palette))
+                    .child(head)
+                    .child(list),
+            )
+            .children(drawer)
     }
 
-    /// One flow's pane, opened from the tree: its crumbs with the
-    /// List/Board toggle, then its list — the stages' strip, the
-    /// grouping line, and its beads grouped by stage with the empty
-    /// stages folded — or its board under the toggle, the depot board's
-    /// columns for this flow alone.
+    /// A single line opens on its stage track and grouped bead list.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn talk_flow_list(
         &self,
@@ -2102,21 +2117,30 @@ impl Footplate {
         name: &str,
         flow_type: &str,
         pane_width: f32,
-        rem: f32,
+        window: &Window,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let Some(flow) = model.flow(depot, name, flow_type) else {
+        let rem = f32::from(window.rem_size());
+        let (Some(data), Some(flow)) = (model.depot(depot), model.flow(depot, name, flow_type))
+        else {
             return pane
                 .items_center()
                 .justify_center()
                 .text_color(palette.faint)
                 .child("The flow is gone.");
         };
-        let head = self.flow_list_head(model, depot, flow, palette, cx);
+        let pane = pane
+            .children(self.reconnect_strip(palette))
+            .child(self.flow_list_head(model, data, flow, palette, cx));
+        if model.building() {
+            return pane.child(
+                self.flow_build(model, depot, name, flow_type, pane_width, rem, palette, cx),
+            );
+        }
         let mono = select::mono(cx);
-        let now = chrono::Utc::now();
+        let now = self.dashboard.now().to_utc();
         let mut list = div()
             .id("flow list")
             .flex_1()
@@ -2125,72 +2149,81 @@ impl Footplate {
             .track_scroll(&self.decision)
             .flex()
             .flex_col();
-        match model.flow_view() {
-            // Build is its own body: a track that scrolls both ways.
-            FlowView::Build => {}
-            FlowView::Board => {
-                list = list.child(
-                    div()
-                        .p_4()
-                        .flex()
-                        .flex_col()
-                        .child(self.flow_section(model, flow, &now, mono, palette, cx)),
-                );
+        let line = flow.name.clone();
+        list = list.child(
+            div()
+                .debug_selector(move || format!("flow strip {line}"))
+                .flex_none()
+                .px_4()
+                .py_3()
+                .border_b_1()
+                .border_color(palette.line)
+                .child(self.stage_track(
+                    model,
+                    data,
+                    flow,
+                    (pane_width - 2. * rem).max(1.),
+                    window,
+                    palette,
+                    cx,
+                )),
+        );
+        let mut empty = true;
+        for stage in &flow.stages {
+            if stage.beads.is_empty() && !Model::flow_has_landings_at(flow, &stage.stage) {
+                continue;
             }
-            FlowView::List => {
-                list = list
-                    .child(self.flow_strip(model, depot, flow, pane_width, rem, palette, cx))
-                    .child(
-                        div()
-                            .px_4()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(palette.line)
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child("Grouped by stage · moving a bead goes through a Decide card"),
-                    );
-                for stage in &flow.stages {
-                    list = list.child(self.flow_group(
-                        model,
-                        depot,
-                        flow,
-                        stage,
-                        &now,
-                        mono.clone(),
-                        palette,
-                        cx,
-                    ));
-                }
-                list = list.child(self.flow_empty_fold(model, depot, flow, palette, cx));
-            }
+            empty = false;
+            list = list.child(self.flow_group(
+                model,
+                depot,
+                flow,
+                stage,
+                &now,
+                mono.clone(),
+                palette,
+                cx,
+            ));
         }
-        let body = match model.flow_view() {
-            FlowView::Build => {
-                self.flow_build(model, depot, name, flow_type, pane_width, rem, palette, cx)
-            }
-            FlowView::Board | FlowView::List => list.into_any_element(),
-        };
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        if empty {
+            list = list.child(
+                div()
+                    .p_4()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("No beads on this line."),
+            );
+        }
+        pane.child(list)
     }
 
-    /// The flow pane's head: the depot with the flow under it and the
-    /// flow's source, with the List/Board/Build segmented at the right. The
-    /// depot opens the depot's board. Under Build the depot is a picker in
-    /// the crumbs' place, over the depots that have a flow to draw.
+    /// Build keeps its depot picker and pending edits in the same header.
     pub(crate) fn flow_list_head(
         &self,
         model: &Model,
-        depot: &str,
+        data: &FlowDepot,
         flow: &Flow,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = model.flow_view();
+        let depot = data.name.as_str();
         let to = Selected::Line(depot.to_string());
-        let building = view == FlowView::Build;
+        let building = model.building();
+        let working = flow
+            .stages
+            .iter()
+            .find(|s| s.beads.iter().any(|b| b.working))
+            .map(|stage| super::build::BuildPick {
+                depot: depot.into(),
+                flow: flow.name.clone(),
+                flow_type: flow.flow_type.clone(),
+                stage: stage.stage.clone(),
+            });
+        let (key, label, next) = if building {
+            ("exit line edit", "Exit edit mode", FlowView::List)
+        } else {
+            ("edit line", "Edit line", FlowView::Build)
+        };
         div()
             .px_4()
             .py_2p5()
@@ -2201,34 +2234,59 @@ impl Footplate {
             .flex_wrap()
             .items_center()
             .gap_2()
-            // The picker holds its width, so that the segmented stands under
-            // it where the pane is too narrow for both.
             .when(building, |el| {
                 el.child(self.build_depot_picker(depot))
                     .child(div().flex_1())
-                    // What Build holds unsaved, with Undo and Save, stands
-                    // beside the views so that they do not move with it.
-                    .child(self.build_changes(model, depot, palette, cx))
+                    .when(model.changes_count(depot) != (0, 0), |el| {
+                        el.child(self.build_changes(model, depot, palette, cx))
+                    })
+                    .when(model.can_write(model::YARDMASTER), |el| {
+                        let label = if model.beside() {
+                            "Hide chat"
+                        } else {
+                            "Ask Yardmaster"
+                        };
+                        el.child(
+                            Button::new("build chat")
+                                .debug_selector(|| "build chat".into())
+                                .ghost()
+                                .small()
+                                .icon(IconName::MessageCircle)
+                                .text_color(palette.faint)
+                                .label(label)
+                                .tooltip(format!("{label}  ·  Alt+Y"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_build_chat(window, cx)
+                                })),
+                        )
+                    })
             })
             .when(!building, |el| {
                 el.child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(rems(10.))
                         .flex()
                         .flex_row()
-                        .flex_wrap()
                         .items_baseline()
                         .gap_1p5()
                         .child(
-                            kit_link(
-                                format!("flow depot {depot} {}", flow.name),
-                                depot.to_string(),
-                            )
-                            .text_size(rems(TYPE_BODY))
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| this.select(to.clone(), window, cx),
-                            )),
+                            div()
+                                .id("line depot")
+                                .debug_selector({
+                                    let key = format!("flow depot {depot} {}", flow.name);
+                                    move || key.clone()
+                                })
+                                .min_w_0()
+                                .truncate()
+                                .text_color(palette.faint)
+                                .text_size(rems(TYPE_TITLE))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(palette.text))
+                                .child(depot.to_owned())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select(to.clone(), window, cx)
+                                })),
                         )
                         .child(
                             div()
@@ -2242,233 +2300,44 @@ impl Footplate {
                                     let (depot, flow) = (depot.to_string(), flow.name.clone());
                                     move || format!("flow head {depot} {flow}")
                                 })
-                                .text_size(rems(TYPE_BODY))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(TYPE_TITLE))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(flow.name.clone()),
-                        )
-                        .when(!flow.source.is_empty(), |el| {
-                            let mut source = div()
-                                .debug_selector({
-                                    let (depot, flow) = (depot.to_string(), flow.name.clone());
-                                    move || format!("flow source {depot} {flow}")
-                                })
-                                .text_size(rems(TYPE_CODE))
-                                .text_color(palette.faint)
-                                .child(model::source_words(&flow.source));
-                            if let Some(mono) = select::mono(cx) {
-                                source = source.font_family(mono);
-                            }
-                            el.child(source)
-                        }),
-                )
-            })
-            .child(div().flex_none().child(
-                ButtonGroup::new("flow view").outline().small().children(
-                    FlowView::ALL.into_iter().map(|to| {
-                        let word = to.label();
-                        Button::new(SharedString::from(format!("flow {}", word.to_lowercase())))
-                            .label(word)
-                            .selected(to == view)
-                            .tab_stop(false)
-                            .debug_selector(move || format!("flow {}", word.to_lowercase()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_flow_view(to, cx)))
-                    }),
-                ),
-            ))
-    }
-
-    /// The flow's stages as a strip: each but the backlog's a knot on
-    /// the track with its name, the stages with beads named with their
-    /// count, the landed end with its served landing rows. It scrolls
-    /// sideways past the pane's edge, where the track runs on a tie with
-    /// a › stands at the edge to say so. A press on a knot opens the
-    /// stage's context drawer, as a press on a panel station does.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn flow_strip(
-        &self,
-        model: &Model,
-        depot: &str,
-        flow: &Flow,
-        pane_width: f32,
-        rem: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let on_you = model.on_you_beads();
-        let me = model.me();
-        let waiting_too_old = model.waiting_too_old();
-        let mut strip = div()
-            .id("flow stations")
-            .debug_selector({
-                let flow = flow.name.clone();
-                move || format!("flow strip {flow}")
-            })
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .overflow_x_scroll()
-            .px_4()
-            .py_3();
-        let mut labels: Vec<usize> = Vec::new();
-        let stages: Vec<&FlowStage> = flow
-            .stages
-            .iter()
-            .filter(|stage| stage.stage != "backlog")
-            .collect();
-        for (at, stage) in stages.iter().enumerate() {
-            if at > 0 {
-                strip = strip.child(
-                    div()
-                        .w(px(20.))
-                        .h(px(2.))
-                        .mx_1p5()
-                        .flex_none()
-                        .bg(palette.strong),
-                );
-            }
-            let mut label = stage.stage.clone();
-            let mut on = false;
-            if !stage.beads.is_empty() {
-                label.push_str(&format!(" · {}", stage.beads.len()));
-                on = true;
-            }
-            if Self::flow_has_landings_at(flow, &stage.stage) {
-                on = true;
-            }
-            labels.push(label.chars().count());
-            let knot = match station_node(stage, &on_you, me, waiting_too_old) {
-                "end" => div()
-                    .size(px(10.))
-                    .rounded_sm()
-                    .flex_none()
-                    .bg(palette.faint),
-                "you" => div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .flex_none()
-                    .bg(palette.accent),
-                "work" => div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .flex_none()
-                    .border_1()
-                    .border_color(palette.ok),
-                "people" if stage.human => div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .flex_none()
-                    .border_1()
-                    .border_color(palette.faint),
-                _ => div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .flex_none()
-                    .bg(palette.strong),
-            };
-            let knot_open = self.context.as_ref().is_some_and(|open| {
-                open.stands_on(depot, &flow.name, &flow.flow_type, &stage.stage)
-            });
-            let (knot_depot, knot_flow, knot_type, knot_stage) = (
-                depot.to_string(),
-                flow.name.clone(),
-                flow.flow_type.clone(),
-                stage.stage.clone(),
-            );
-            let knot_selector = format!("flow knot {} {}", flow.name, stage.stage);
-            strip = strip.child(
-                div()
-                    .id(SharedString::from(knot_selector.clone()))
-                    .debug_selector({
-                        let knot_selector = knot_selector.clone();
-                        move || knot_selector.clone()
-                    })
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_context(
-                            knot_depot.clone(),
-                            knot_flow.clone(),
-                            knot_type.clone(),
-                            knot_stage.clone(),
-                            cx,
-                        )
-                    }))
-                    .child(knot)
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(match on || knot_open {
-                                true => palette.text,
-                                false => palette.faint,
-                            })
-                            .when(on || knot_open, |el| el.font_weight(FontWeight::MEDIUM))
-                            .child(label),
-                    ),
-            );
-        }
-        let marks = flow_strip_overflows(pane_width, rem, &labels);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(strip)
-            .when(marks, |el| {
-                el.child(
-                    div()
-                        .debug_selector({
-                            let flow = flow.name.clone();
-                            move || format!("flow strip more {flow}")
-                        })
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .pl_2()
-                        .pr_4()
-                        .child(div().w(px(20.)).h(px(2.)).flex_none().bg(palette.strong))
-                        .child(
-                            div()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child("›"),
+                                .child(Self::flow_label(data, flow)),
                         ),
                 )
             })
+            .when(building || model.is_operator(), |el| {
+                el.child(
+                    Button::new(key)
+                        .label(label)
+                        .small()
+                        .ghost()
+                        .text_color(palette.faint)
+                        .debug_selector(move || key.to_owned())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            // Start with the active stage when both panes fit. A stage
+                            // already inspected or a pending edit takes precedence.
+                            if next == FlowView::Build
+                                && this.build_pick.is_none()
+                                && this.build_plus.is_none()
+                                && super::metrics::build_rail(
+                                    f32::from(window.viewport_size().width) - super::metrics::RAIL,
+                                    f32::from(window.rem_size()),
+                                )
+                                .is_some()
+                            {
+                                this.build_pick = working.clone();
+                            }
+                            this.set_flow_view(next, cx)
+                        })),
+                )
+            })
     }
 
-    /// Whether the flow's served landings stand under the stage. They
-    /// all entered merged, so they stand under the stage of that name
-    /// where the flow has one, else under its first terminal stage.
-    fn flow_has_landings_at(flow: &Flow, stage: &str) -> bool {
-        let under = flow
-            .stages
-            .iter()
-            .find(|candidate| candidate.stage == "merged")
-            .or_else(|| flow.stages.iter().find(|candidate| candidate.terminal))
-            .map(|candidate| candidate.stage.as_str());
-        under == Some(stage) && !flow.landings.is_empty()
-    }
-
-    /// One stage's group in the flow's list: its head with its count
-    /// and its group words, then one row per bead — the backlog's with
-    /// where each stands next, the landed end's with what landed under
-    /// it. Nothing where the stage stands empty: the empty fold names
-    /// those. A press on the head folds the group to the head alone, with its
-    /// mark, name, count and words as they were and its chevron turned to
-    /// the right, so that a long backlog does not push the stages after it
-    /// out of sight; a second press stands the rows again. The model keeps
-    /// the fold (`Model::stage_folded`), not the beads: one that arrives in
-    /// a folded stage does not open it, and the head's count and lamp say
-    /// it came.
+    /// Fold the rows together, leaving the stage count and capacity visible.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_group(
         &self,
@@ -2481,47 +2350,13 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let has_landings = Self::flow_has_landings_at(flow, &stage.stage);
-        if stage.beads.is_empty() && !has_landings {
-            return div().into_any_element();
-        }
-        let words = match stage.stage.as_str() {
-            "backlog" => format!("{} · {}", stage.beads.len(), stage_group_words(stage)),
-            _ if stage.terminal => {
-                let mut parts = Vec::new();
-                if !stage.beads.is_empty() {
-                    parts.push(bead_words(stage.beads.len()));
-                }
-                parts.push("the end of the flow".to_string());
-                parts.join(" · ")
-            }
-            _ => format!("{} · {}", stage.beads.len(), stage_group_words(stage)),
-        };
+        let has_landings = Model::flow_has_landings_at(flow, &stage.stage);
+        let count = stage.beads.len() + if has_landings { flow.landings.len() } else { 0 };
         let stage_name = stage.stage.clone();
-        let group_words = words;
-        let mark: AnyElement = match stage.stage.as_str() {
-            "backlog" => div()
-                .size(px(10.))
-                .rounded_full()
-                .flex_none()
-                .border_1()
-                .border_color(palette.faint)
-                .into_any_element(),
-            _ if stage.terminal => {
-                outcome_glyph(model::Outcome::Approved, ROW_MARK, palette.ok).into_any_element()
-            }
-            _ => lamp_dot(
-                stage_state(
-                    stage,
-                    &model.on_you_beads(),
-                    model.me(),
-                    model.waiting_too_old(),
-                ),
-                format!("flow lamp {} {}", flow.name, stage.stage),
-                palette,
-            )
-            .map(|dot| dot.into_any_element())
-            .unwrap_or_else(|| div().size(px(8.)).flex_none().into_any_element()),
+        let group_words = if stage.terminal || has_landings {
+            String::new()
+        } else {
+            stage_group_words(stage)
         };
         let folded = model.stage_folded(depot, &flow.name, &flow.flow_type, &stage.stage);
         let (depot_name, flow_name, flow_type, stage_key) = (
@@ -2530,7 +2365,7 @@ impl Footplate {
             flow.flow_type.clone(),
             stage.stage.clone(),
         );
-        let mut group = div().flex().flex_col().child(
+        let mut group = div().flex_none().flex().flex_col().pt_2().child(
             div()
                 .id(SharedString::from(format!(
                     "flow group {} {}",
@@ -2542,22 +2377,28 @@ impl Footplate {
                 })
                 .px_4()
                 .py_2()
-                .bg(palette.side)
-                .border_b_1()
-                .border_color(palette.line)
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2p5()
+                .gap_2()
                 .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
+                .hover(|style| style.text_color(palette.link))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_stage_fold(&depot_name, &flow_name, &flow_type, &stage_key, cx)
                 }))
-                .child(mark)
                 .child(
                     div()
-                        .text_size(rems(TYPE_SECTION))
+                        .debug_selector({
+                            let (flow, stage) = (flow.name.clone(), stage.stage.clone());
+                            move || format!("flow group chevron {flow} {stage}")
+                        })
+                        .flex_none()
+                        .w(px(14.))
+                        .child(fold_chevron(!folded, palette.faint)),
+                )
+                .child(
+                    div()
+                        .text_size(rems(TYPE_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .min_w_0()
                         .max_w(relative(0.5))
@@ -2566,11 +2407,20 @@ impl Footplate {
                         .child(stage_name),
                 )
                 .child(
+                    super::ui::count_chip(count, palette)
+                        .flex_none()
+                        .debug_selector({
+                            let key =
+                                format!("flow group count {} {} {count}", flow.name, stage.stage);
+                            move || key.clone()
+                        }),
+                )
+                .child(
                     div()
                         .debug_selector({
                             let (flow, stage, words) =
                                 (flow.name.clone(), stage.stage.clone(), group_words.clone());
-                            move || format!("flow group words {flow} {stage} {words}")
+                            move || format!("flow group words {flow} {stage} {count} · {words}")
                         })
                         .flex_1()
                         .min_w_0()
@@ -2579,37 +2429,32 @@ impl Footplate {
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(group_words),
-                )
-                // The chevron stands at the head's right end, so that the
-                // mark, the name and the words stand where they did.
-                .child(
-                    div()
-                        .debug_selector({
-                            let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                            move || format!("flow group chevron {flow} {stage}")
-                        })
-                        .flex_none()
-                        .child(fold_chevron(!folded, palette.faint)),
                 ),
         );
         if folded {
             return group.into_any_element();
         }
-        for bead in &stage.beads {
-            group = group.child(self.flow_bead_row(
-                model,
-                flow,
-                stage,
-                bead,
-                now,
-                mono.clone(),
-                palette,
-                cx,
-            ));
+        let inset = |row: gpui::Stateful<Div>, i: usize| {
+            row.mx_4()
+                .when(i > 0, |row| row.border_t_1().border_color(palette.line))
+        };
+        for (i, bead) in stage.beads.iter().enumerate() {
+            let row = self.flow_bead_row(model, flow, stage, bead, now, mono.clone(), palette, cx);
+            group = group.child(inset(row, i));
         }
         if has_landings {
-            for landing in &flow.landings {
-                group = group.child(self.flow_landing_row(landing, now, mono.clone(), palette, cx));
+            for (i, landing) in flow.landings.iter().enumerate() {
+                let row = self.line_item(
+                    &landing.bead,
+                    &landing.title,
+                    landed_age(&model::waits(&landing.landed_at, now)),
+                    outcome_glyph(model::Outcome::Approved, 14., palette.faint).into_any_element(),
+                    true,
+                    mono.clone(),
+                    palette,
+                    cx,
+                );
+                group = group.child(inset(row, stage.beads.len() + i));
             }
         }
         group.into_any_element()
@@ -2617,8 +2462,8 @@ impl Footplate {
 
     /// One bead's row in its stage's group: its mark, its short id, its
     /// title, and at the right who works it with how long it has stood
-    /// — the backlog's with the stage past it instead. A click opens
-    /// the bead whole.
+    /// — the backlog's with the stage past it instead. A click previews
+    /// the bead in the sidebar.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_bead_row(
         &self,
@@ -2630,9 +2475,8 @@ impl Footplate {
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sel = Selected::Bead(bead.bead.clone());
-        let name = bead.bead.clone();
+    ) -> gpui::Stateful<Div> {
+        let name = &bead.bead;
         let meta = match stage.stage.as_str() {
             "backlog" => next_stage(flow)
                 .map(|next| format!("→ {next}"))
@@ -2657,8 +2501,6 @@ impl Footplate {
                 parts.join(" · ")
             }
         };
-        let title_selector = format!("flow row {name} title");
-        let meta_selector = format!("flow row {name} meta");
         let mark: AnyElement = match stage.stage.as_str() {
             "backlog" => div()
                 .size(px(10.))
@@ -2683,33 +2525,65 @@ impl Footplate {
             }
             _ => div().size(px(8.)).flex_none().into_any_element(),
         };
+        self.line_item(name, &bead.title, meta, mark, false, mono, palette, cx)
+    }
+
+    /// Keep the mark, short ID, title and status aligned across all stages.
+    #[allow(clippy::too_many_arguments)]
+    fn line_item(
+        &self,
+        name: &str,
+        title: &str,
+        meta: String,
+        mark: AnyElement,
+        landed: bool,
+        mono: Option<SharedString>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let id_to_open = name.to_owned();
+        let selector = if landed {
+            format!("flow landed {name}")
+        } else {
+            format!("flow row {name}")
+        };
+        let title_selector = format!("{selector} title");
+        let meta_selector = format!("{selector} meta");
         let mut id = grown(FLOW_ID)
             .flex_none()
             .truncate()
             .text_size(rems(TYPE_CODE))
             .text_color(palette.faint)
-            .child(short_bead(&bead.bead));
+            .child(short_bead(name));
         if let Some(mono) = mono {
             id = id.font_family(mono);
         }
         div()
-            .id(SharedString::from(format!("flow row {name}")))
-            .debug_selector({
-                let name = name.clone();
-                move || format!("flow row {name}")
-            })
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
             .h(px(40.))
-            .px_4()
-            .border_b_1()
-            .border_color(palette.line)
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
-            .gap_3()
+            .gap_2()
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(mark)
+            .when(self.drawer.as_deref() == Some(name), |row| {
+                row.text_color(palette.link)
+            })
+            .hover(|style| style.text_color(palette.link))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle_bead_sidebar(&id_to_open, window, cx)
+            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(mark),
+            )
             .child(id)
             .child(
                 div()
@@ -2722,7 +2596,7 @@ impl Footplate {
                     .truncate()
                     .overflow_hidden()
                     .text_size(rems(TYPE_BODY))
-                    .child(text_measured(&title_selector, bead.title.clone())),
+                    .child(text_measured(&title_selector, title.to_owned())),
             )
             .child(
                 div()
@@ -2740,205 +2614,18 @@ impl Footplate {
             )
     }
 
-    /// One bead that landed under the flow's landed end: its mark, its
-    /// short id, its title, and how long ago it landed. A click opens
-    /// the bead whole, as a card's click does; the Bead call serves
-    /// closed beads.
-    pub(crate) fn flow_landing_row(
-        &self,
-        landing: &FlowLanding,
-        now: &chrono::DateTime<chrono::Utc>,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let name = landing.bead.clone();
-        let sel = Selected::Bead(landing.bead.clone());
-        let meta = landed_age(&model::waits(&landing.landed_at, now));
-        let mut id = grown(FLOW_ID)
-            .flex_none()
-            .truncate()
-            .text_size(rems(TYPE_CODE))
-            .text_color(palette.faint)
-            .child(short_bead(&landing.bead));
-        if let Some(mono) = mono {
-            id = id.font_family(mono);
-        }
-        div()
-            .id(SharedString::from(format!("flow landed {name}")))
-            .debug_selector({
-                let name = name.clone();
-                move || format!("flow landed {name}")
-            })
-            .h(px(40.))
-            .px_4()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(outcome_glyph(
-                model::Outcome::Approved,
-                ROW_MARK,
-                palette.ok,
-            ))
-            .child(id)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .text_size(rems(TYPE_BODY))
-                    .child(landing.title.clone()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(relative(0.45))
-                    .truncate()
-                    .overflow_hidden()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(meta),
-            )
-    }
-
-    /// The flow's empty stages folded to one row: their count with
-    /// their names, unfolding to a head each. Nothing where every
-    /// stage holds a bead or a landing.
-    pub(crate) fn flow_empty_fold(
-        &self,
-        model: &Model,
-        depot: &str,
-        flow: &Flow,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let empty: Vec<&FlowStage> = flow
-            .stages
-            .iter()
-            .filter(|stage| {
-                stage.beads.is_empty() && !Self::flow_has_landings_at(flow, &stage.stage)
-            })
-            .collect();
-        if empty.is_empty() {
-            return div().into_any_element();
-        }
-        let open = model.empty_stages_expanded(depot, &flow.name, &flow.flow_type);
-        let (depot_name, flow_name, flow_type) =
-            (depot.to_string(), flow.name.clone(), flow.flow_type.clone());
-        let count = match empty.len() {
-            1 => "1 empty stage".to_string(),
-            empty => format!("{empty} empty stages"),
-        };
-        let names = empty
-            .iter()
-            .map(|stage| stage.stage.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let mut fold = div().flex().flex_col().child(
-            div()
-                .id(SharedString::from(format!(
-                    "flow empty {depot} {}",
-                    flow.name
-                )))
-                .debug_selector({
-                    let (depot, flow) = (depot.to_string(), flow.name.clone());
-                    move || format!("flow empty {depot} {flow}")
-                })
-                .w_full()
-                .px_4()
-                .py_2()
-                .bg(palette.side)
-                .border_b_1()
-                .border_color(palette.line)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2p5()
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_empty_stages(&depot_name, &flow_name, &flow_type, cx)
-                }))
-                .child(fold_chevron(open, palette.faint))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .text_size(rems(TYPE_SECTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(count),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(names),
-                ),
-        );
-        if open {
-            for stage in empty {
-                fold = fold.child(
-                    div()
-                        .debug_selector({
-                            let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                            move || format!("flow empty stage {flow} {stage}")
-                        })
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2p5()
-                        .child(div().size(px(10.)).flex_none())
-                        .child(
-                            div()
-                                .text_size(rems(TYPE_SECTION))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .min_w_0()
-                                .truncate()
-                                .overflow_hidden()
-                                .child(stage.stage.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child("empty"),
-                        ),
-                );
-            }
-        }
-        fold.into_any_element()
-    }
-
     /// The line's Elsewhere column: its head with its count, then its
     /// beads as cards, under the flows.
     pub(crate) fn elsewhere_column(
         &self,
         depot: &FlowDepot,
-        now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut column = grown(LINE_COLUMN).flex_none().flex().flex_col();
         for bead in &depot.elsewhere {
-            column = column.child(self.bead_card(bead, None, now, mono.clone(), palette, cx));
+            column = column.child(self.elsewhere_card(bead, mono.clone(), palette, cx));
         }
         div()
             .flex()
@@ -2967,435 +2654,23 @@ impl Footplate {
             .child(column)
     }
 
-    /// One flow's section: the flow name with its type where typed and
-    /// its source, then its stages in travel order as columns — the
-    /// panel's track straightened — scrolling sideways past the pane's
-    /// edge. The columns never fold: only the List's groups do
-    /// (`flow_group`).
-    pub(crate) fn flow_section(
-        &self,
-        model: &Model,
-        flow: &Flow,
-        now: &chrono::DateTime<chrono::Utc>,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let on_you = model.on_you_beads();
-        let mut columns = div()
-            .id(SharedString::from(format!("columns {}", flow.name)))
-            .overflow_x_scroll()
-            .flex()
-            .flex_row();
-        // The columns take horizontal moves alone and leave the
-        // vertical ones to the list, for the same reason as the list.
-        columns.style().restrict_scroll_to_axis = Some(true);
-        for stage in &flow.stages {
-            columns = columns.child(match stage.stage.as_str() {
-                "backlog" => self
-                    .backlog_column(
-                        flow,
-                        stage,
-                        &on_you,
-                        model.me(),
-                        model.waiting_too_old(),
-                        palette,
-                        cx,
-                    )
-                    .into_any_element(),
-                _ => self
-                    .stage_column(
-                        flow,
-                        stage,
-                        &on_you,
-                        model.me(),
-                        model.waiting_too_old(),
-                        now,
-                        mono.clone(),
-                        palette,
-                        cx,
-                    )
-                    .into_any_element(),
-            });
-        }
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .debug_selector({
-                                let flow = flow.name.clone();
-                                move || format!("flow {flow}")
-                            })
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(flow.name.clone()),
-                    )
-                    .child(div().text_xs().text_color(palette.faint).child(
-                        match flow.flow_type.is_empty() {
-                            true => model::source_words(&flow.source),
-                            false => {
-                                format!(
-                                    "{} · {}",
-                                    flow.flow_type,
-                                    model::source_words(&flow.source)
-                                )
-                            }
-                        },
-                    )),
-            )
-            .child(columns)
-    }
-
-    /// One stage's column: its name with the group words under it and
-    /// the track as the head's rule, then one card per bead. The
-    /// terminal stage reads terminal with the buffer stop, and lists
-    /// under it what landed there in the trailing 24 hours; an empty
-    /// stage says nothing stands here.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn stage_column(
-        &self,
-        flow: &Flow,
-        stage: &FlowStage,
-        on_you: &HashSet<&str>,
-        me: &str,
-        waiting_too_old: bool,
-        now: &chrono::DateTime<chrono::Utc>,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let lamp = stage_lamp(stage, on_you, me, waiting_too_old);
-        let mut column = grown(LINE_COLUMN)
-            .debug_selector({
-                let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                move || format!("column {flow} {stage}")
-            })
-            .flex_none()
-            .border_l_1()
-            .border_color(palette.line)
-            .px_2()
-            .flex()
-            .flex_col()
-            .child(
-                div().flex().flex_col().pb_1().child(
-                    // The name over two group lines, bottom-aligned:
-                    // the rules stand level across columns.
-                    div()
-                        .min_h(rems(LINE_HEAD))
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .children(lamp_dot(
-                                    lamp,
-                                    format!("column {} {} lamp", flow.name, stage.stage),
-                                    palette,
-                                ))
-                                .child(
-                                    div()
-                                        .debug_selector({
-                                            let (flow, stage) =
-                                                (flow.name.clone(), stage.stage.clone());
-                                            move || format!("column {flow} {stage} head")
-                                        })
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(stage.stage.clone()),
-                                ),
-                        )
-                        .child(match stage.terminal {
-                            true => div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(palette.faint)
-                                .child("terminal")
-                                .child(buffer_stop(
-                                    format!("column {} {} stop", flow.name, stage.stage),
-                                    palette,
-                                ))
-                                .into_any_element(),
-                            false => div()
-                                .debug_selector({
-                                    let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                                    move || format!("column {flow} {stage} group")
-                                })
-                                .text_xs()
-                                .text_color(palette.faint)
-                                .child(stage_group_words(stage))
-                                .into_any_element(),
-                        }),
-                ),
-            )
-            .child(column_rule(lamp, stage.human, palette).debug_selector({
-                let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                move || format!("column {flow} {stage} rule")
-            }));
-        // What landed stands under the landed station alone — the
-        // stage the list stands it under — and any other column
-        // draws the stages' beads and nothing else.
-        let landings = match Self::flow_has_landings_at(flow, &stage.stage) {
-            true => flow.landings.as_slice(),
-            false => &[],
-        };
-        if stage.beads.is_empty() && landings.is_empty() {
-            column = column.child(
-                div()
-                    .debug_selector({
-                        let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                        move || format!("column {flow} {stage} empty")
-                    })
-                    .pt_2()
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child("nothing here"),
-            );
-        }
-        for bead in &stage.beads {
-            column =
-                column.child(self.bead_card(bead, Some(stage), now, mono.clone(), palette, cx));
-        }
-        for landing in landings {
-            column = column.child(self.landing_row(flow, stage, landing, now, palette, cx));
-        }
-        column
-    }
-
-    /// One bead that landed under the flow's landed station: its title
-    /// with its headcode and how long ago it landed faint under it, in
-    /// the served order, newest first. A tap opens the bead whole, as a
-    /// card's tap does; the Bead call serves closed beads. Scoped to
-    /// its column, as the column's own selectors are.
-    pub(crate) fn landing_row(
-        &self,
-        flow: &Flow,
-        stage: &FlowStage,
-        landing: &FlowLanding,
-        now: &chrono::DateTime<chrono::Utc>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let bead = landing.bead.clone();
-        let sel = Selected::Bead(landing.bead.clone());
-        let scope = format!("{} {} {bead}", flow.name, stage.stage);
-        let meta = [
-            short_bead(&landing.bead),
-            landed_age(&model::waits(&landing.landed_at, now)),
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        div()
-            .id(SharedString::from(format!("landing {scope}")))
-            .debug_selector({
-                let scope = scope.clone();
-                move || format!("landing {scope}")
-            })
-            .pt_2()
-            .flex()
-            .flex_col()
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(
-                div()
-                    .debug_selector({
-                        let scope = scope.clone();
-                        move || format!("landing title {scope}")
-                    })
-                    .truncate()
-                    .text_sm()
-                    .child(landing.title.clone()),
-            )
-            .child(
-                div()
-                    .debug_selector({
-                        let scope = scope.clone();
-                        move || format!("landing meta {scope}")
-                    })
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child(meta),
-            )
-    }
-
-    /// One flow's backlog column: its name with the group words under
-    /// it and the track as the head's rule, then its count with the
-    /// first titles as plain rows and "+N more" past them. A title's
-    /// click opens its bead.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn backlog_column(
-        &self,
-        flow: &Flow,
-        stage: &FlowStage,
-        on_you: &HashSet<&str>,
-        me: &str,
-        waiting_too_old: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let lamp = stage_lamp(stage, on_you, me, waiting_too_old);
-        let mut column = grown(LINE_COLUMN)
-            .debug_selector({
-                let flow = flow.name.clone();
-                move || format!("column {flow} backlog")
-            })
-            .flex_none()
-            .border_l_1()
-            .border_color(palette.line)
-            .px_2()
-            .flex()
-            .flex_col()
-            .child(
-                div().flex().flex_col().pb_1().child(
-                    // The name over two group lines, bottom-aligned:
-                    // the rules stand level across columns.
-                    div()
-                        .min_h(rems(LINE_HEAD))
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .children(lamp_dot(
-                                    lamp,
-                                    format!("column {} backlog lamp", flow.name),
-                                    palette,
-                                ))
-                                .child(
-                                    div()
-                                        .debug_selector({
-                                            let flow = flow.name.clone();
-                                            move || format!("column {flow} backlog head")
-                                        })
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(stage.stage.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .debug_selector({
-                                    let flow = flow.name.clone();
-                                    move || format!("column {flow} backlog group")
-                                })
-                                .text_xs()
-                                .text_color(palette.faint)
-                                .child(stage_group_words(stage)),
-                        ),
-                ),
-            )
-            .child(column_rule(lamp, stage.human, palette).debug_selector({
-                let flow = flow.name.clone();
-                move || format!("column {flow} backlog rule")
-            }))
-            .child(
-                div()
-                    .debug_selector({
-                        let flow = flow.name.clone();
-                        move || format!("column {flow} backlog count")
-                    })
-                    .pt_2()
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child(waiting_words(stage.beads.len())),
-            );
-        for bead in stage.beads.iter().take(BACKLOG_TITLES) {
-            let sel = Selected::Bead(bead.bead.clone());
-            let title = bead.bead.clone();
-            column =
-                column.child(
-                    div()
-                        .id(SharedString::from(format!("backlog title {title}")))
-                        .debug_selector({
-                            let title = title.clone();
-                            move || format!("backlog title {title}")
-                        })
-                        .truncate()
-                        .text_xs()
-                        .py_0p5()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(sel.clone(), window, cx)
-                        }))
-                        .child(bead.title.clone()),
-                );
-        }
-        let rest = stage.beads.len().saturating_sub(BACKLOG_TITLES);
-        if rest > 0 {
-            column = column.child(
-                div()
-                    .debug_selector({
-                        let flow = flow.name.clone();
-                        move || format!("backlog more {flow}")
-                    })
-                    .pt_1()
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child(format!("+{rest} more")),
-            );
-        }
-        column
-    }
-
-    /// One bead's card in a stage column or the Elsewhere column: the
-    /// headcode and the title, then who works it, how long it has stood
-    /// at its stage and that it waits for a seat, each where it holds,
-    /// the expected arrival in mono, and the remark in its tone.
-    /// `stage` names where it stands; Elsewhere's cards stand in none,
-    /// and read `elsewhere card` for the tests where a stage's reads
-    /// `card`. A click opens the bead's details, and hovering a worked
-    /// card says which session works it, with its group, kind and model.
-    pub(crate) fn bead_card(
+    /// A bead outside the stages of this depot's flows.
+    fn elsewhere_card(
         &self,
         row: &FlowBead,
-        stage: Option<&FlowStage>,
-        now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let which = match stage {
-            Some(_) => "card",
-            None => "elsewhere card",
-        };
+        let which = "elsewhere card";
         let bead = row.bead.clone();
-        let sel = Selected::Bead(row.bead.clone());
+        let id_to_open = row.bead.clone();
         let tip = worker_words(row).map(|(tip, _)| tip);
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
         let color = remark_color(&row.remark, &row.tone, &row.held_by, me, palette);
         let mut meta = Vec::new();
         if !row.worker.is_empty() {
             meta.push(format!("worked by {}", row.worker));
-        }
-        if let Some(stage) = stage
-            && !row.entered_stage_at.is_empty()
-            && let Some(age) = stage_age(&row.entered_stage_at, &stage.stage, now)
-        {
-            meta.push(age);
-        }
-        if stage.is_some_and(|stage| waits_for_seat(row, stage)) {
-            meta.push("waits for a seat".to_string());
         }
         let mut card = div()
             .id(SharedString::from(format!("{which} {bead}")))
@@ -3413,7 +2688,9 @@ impl Footplate {
             .flex_col()
             .gap_1()
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_line_bead(id_to_open.clone(), window, cx)
+            }))
             .when_some(tip, |el, tip| {
                 el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             });

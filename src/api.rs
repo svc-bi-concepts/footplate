@@ -631,6 +631,9 @@ pub struct FlowStage {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FlowBead {
     pub bead: String,
+    /// The bead's own type, independent of the flow's routing filters.
+    #[serde(default, rename = "type")]
+    pub bead_type: String,
     #[serde(default)]
     pub title: String,
     /// The expected arrival as the yard prints it: the usual range, one
@@ -718,6 +721,10 @@ pub struct LineFlow {
     /// on a yard from before the field (yardr-449y).
     #[serde(default)]
     pub shadows: Option<LineShadow>,
+    /// Optional comparison side, read at shadows.source. Older yards only
+    /// report whether a stage file differs.
+    #[serde(default, deserialize_with = "or_default")]
+    pub repository_stages: Vec<LineStage>,
     /// Beads stranded in this flow at stages it no longer has.
     #[serde(default, deserialize_with = "or_default")]
     pub warnings: Vec<String>,
@@ -2815,9 +2822,40 @@ pub struct PageRow {
     pub host: Option<String>,
 }
 
+/// A recorded transition. Only moves still in the event log are served.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct StageMove {
+    pub from: String,
+    pub to: String,
+    pub at: String,
+    pub outcome: String,
+    pub instead_of: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BeadNow {
+    pub session: Option<BeadSession>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BeadSession {
+    pub group: String,
+    pub kind: String,
+    pub model: String,
+    pub state: String,
+    pub started_at: String,
+}
+
 /// One bead whole: body, stage, labels, notes and its asks.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Bead {
+    #[serde(default, deserialize_with = "or_default")]
+    pub moves: Vec<StageMove>,
+    #[serde(default)]
+    pub now: Option<BeadNow>,
     #[serde(default)]
     pub id: String,
     #[serde(default)]

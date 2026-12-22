@@ -19,7 +19,7 @@ use super::Footplate;
 use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::metrics::{PAGE_GUTTER, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, WIDE_WIDTH};
 use super::providers::{PANE_HEAD, pill};
 use super::ui::{fold_chevron, keys_hint};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
@@ -37,14 +37,10 @@ use std::collections::BTreeSet;
 const BAND_CLOSED: f32 = 44.;
 /// The gap between two of those bands.
 const BAND_GAP: f32 = 6.;
-/// The open card's widest: past it, lines grow too long to read.
-const DECIDE_CARD_MAX: f32 = 1120.;
 /// The notes Activity shows under a card before "Show all".
 const ACTIVITY_SHOWN: usize = 3;
 /// Parked beads in the column before the remaining rows fold behind a link.
 const PARKED_FOLD: usize = 5;
-/// The pane's sides, the bands' inset from its edges.
-const PANE_SIDE: f32 = 24.;
 /// The pane's scroll thumb's width.
 const THUMB: f32 = 4.;
 
@@ -670,7 +666,7 @@ impl Footplate {
             .flex()
             .items_center()
             .gap_2()
-            .px_6()
+            .px(rems(PAGE_GUTTER))
             .border_b_1()
             .border_color(palette.line)
             .child(
@@ -687,7 +683,7 @@ impl Footplate {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.decision)
-            .px(px(PANE_SIDE))
+            .px(rems(PAGE_GUTTER))
             .py_4()
             .flex()
             .flex_col()
@@ -885,7 +881,7 @@ impl Footplate {
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .bg(palette.hover)
             .border_1()
             .border_b_0()
@@ -906,8 +902,8 @@ impl Footplate {
             div()
                 .absolute()
                 .bottom_0()
-                .left(px(PANE_SIDE))
-                .right(px(PANE_SIDE))
+                .left(rems(PAGE_GUTTER))
+                .right(rems(PAGE_GUTTER))
                 .flex()
                 .justify_center()
                 .child(pinned),
@@ -1211,7 +1207,7 @@ impl Footplate {
                 move || format!("decide open {key}")
             })
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .bg(palette.hover)
             .border_color(palette.strong)
             .px_4()
@@ -1277,7 +1273,7 @@ impl Footplate {
         let mut out = div()
             .debug_selector(|| "decide activity".to_string())
             .w_full()
-            .max_w(px(DECIDE_CARD_MAX))
+            .max_w(px(WIDE_WIDTH))
             .pt_6()
             .px_4()
             .flex()
@@ -1553,10 +1549,11 @@ impl Footplate {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.decision)
-            .px(px(PANE_SIDE))
+            .px(rems(PAGE_GUTTER))
             .py_4()
             .flex()
             .flex_col()
+            .items_center()
             .gap(px(BAND_GAP));
         if asks.is_empty() {
             bands = bands.child(
@@ -1577,6 +1574,7 @@ impl Footplate {
             let outcome = model::outcome_of(ask).word().to_string();
             bands = bands.child(
                 band_shell(format!("decide done {key}"), Tone::Quiet, palette)
+                    .max_w(px(WIDE_WIDTH))
                     .id(SharedString::from(format!("decide done {key}")))
                     .h(px(BAND_CLOSED))
                     .flex_row()
@@ -1639,7 +1637,7 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_6()
+                    .px(rems(PAGE_GUTTER))
                     .border_b_1()
                     .border_color(palette.line)
                     .child(

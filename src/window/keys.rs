@@ -405,6 +405,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("?".into(), "this list".into()),
         ],
         KeysView::Build => vec![
+            ("alt+y".into(), "open or close Yardmaster chat".into()),
+            ("alt+s".into(), "show or hide line source details".into()),
             (
                 "enter".into(),
                 "in the yardmaster's line, sends the draft as one mail".into(),
@@ -430,6 +432,20 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
     // leaves the list, the settings shut the drawer as they open, and
     // the away screen stands in place of the reading pane it shuts from.
     if drawer {
+        rows.push((
+            "alt+1 · alt+2 · alt+3".into(),
+            "bead description, activity or details".into(),
+        ));
+        rows.push(("alt+c".into(), "copy the bead ID".into()));
+        rows.push(("alt+y".into(), "draft a question for the yardmaster".into()));
+        rows.push((
+            "alt+w".into(),
+            "watch the worker’s terminal when available".into(),
+        ));
+        rows.push((
+            "alt+enter".into(),
+            "expand the bead or return to the sidebar".into(),
+        ));
         match view {
             KeysView::Conversation
             | KeysView::Grants

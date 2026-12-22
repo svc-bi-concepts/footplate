@@ -34,8 +34,8 @@ use super::ask::ask_preview_head;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CARD,
-    RADIUS_CONTROL, READING_WIDTH, drawer_fits,
+    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, PAGE_GUTTER,
+    RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
@@ -96,10 +96,6 @@ pub(crate) fn composer_words(
         (Thread::Pane, _) => format!("Write to {with}"),
     }
 }
-
-/// The words under the column's head, which say what the conversation is
-/// for there: the drawing's, in the quiet colour.
-pub(crate) const COLUMN_ABOUT: &str = "changes this line from plain words";
 
 /// How often a voice session that stands looks at itself: the state words it
 /// draws from the speaker's queue, the minutes it counts, and whether it has
@@ -1301,15 +1297,41 @@ impl Footplate {
     /// pane, which stays as it was, or full width where the window holds
     /// no drawer beside it.
     pub(crate) fn open_bead(&mut self, bead: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !drawer_fits(window.viewport_size().width, f32::from(self.settings.rem())) {
+        if !self.home_open
+            && !drawer_fits(window.viewport_size().width, f32::from(self.settings.rem()))
+        {
             return self.select(Selected::Bead(bead), window, cx);
         }
+        self.show_bead_sidebar(bead, window, cx);
+    }
+
+    /// Work and the line list always preview first, even when the sidebar
+    /// needs to float over a narrow pane.
+    pub(super) fn toggle_bead_sidebar(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drawer.as_deref() == Some(id) {
+            self.drawer = None;
+            cx.notify();
+            return;
+        }
+        self.show_bead_sidebar(id.to_owned(), window, cx);
+    }
+
+    fn show_bead_sidebar(&mut self, bead: String, window: &mut Window, cx: &mut Context<Self>) {
         // Another bead than the one the drawer shows starts at its top;
         // the same one stays where it stood. One right-side panel shows:
         // the context drawer shuts with it.
         if self.drawer.as_ref() != Some(&bead) {
-            self.drawer_scroll.scroll_to_item(0);
+            self.reset_inspector();
         }
+        if self.home_open || self.line_list_open() {
+            window.focus(&self.focus, cx);
+        }
+        self.depot_panel = None;
         self.drawer = Some(bead.clone());
         self.context = None;
         self.change(cx, |m| {
@@ -2716,7 +2738,7 @@ impl Footplate {
     ) -> AnyElement {
         #[cfg(test)]
         self.mail_items_made.set(self.mail_items_made.get() + 1);
-        let item = div().w_full().px_3();
+        let item = div().w_full().px(rems(PAGE_GUTTER));
         let Some(model) = self.model.as_ref() else {
             return item.into_any_element();
         };
@@ -2794,7 +2816,8 @@ impl Footplate {
         };
         let about = model.about();
         let head = div()
-            .p_3()
+            .py_3()
+            .px(rems(PAGE_GUTTER))
             .border_b_1()
             .border_color(palette.line)
             .flex()
@@ -2861,7 +2884,7 @@ impl Footplate {
                     .debug_selector(|| "column about".to_string())
                     .text_sm()
                     .text_color(palette.faint)
-                    .child(COLUMN_ABOUT)
+                    .child(self.build_on().trim_start_matches("Build · ").to_owned())
             }))
             .children(about.into_iter().enumerate().map(|(i, line)| {
                 // The first says who that is; what follows keeps mail from
@@ -2887,7 +2910,7 @@ impl Footplate {
                 .id("conversation")
                 .flex_1()
                 .min_h_0()
-                .px_3()
+                .px(rems(PAGE_GUTTER))
                 .py_4()
                 .flex()
                 .flex_col()
@@ -2969,7 +2992,7 @@ impl Footplate {
                     )
                     .into_any_element(),
             )
-            .px_3()
+            .px(rems(PAGE_GUTTER))
         });
         pane.key_context(super::keys::THREAD_CONTEXT)
             .on_action(cx.listener(|this, _: &super::NextInline, window, cx| {
@@ -2991,7 +3014,7 @@ impl Footplate {
                 // on the outer one so the frame meets the column's edges,
                 // and where the pane is narrower than the reading width the
                 // frame keeps today's margins.
-                self.clear_of_toast(div().mx_3()).child(
+                self.clear_of_toast(div().mx(rems(PAGE_GUTTER))).child(
                     div().max_w(px(READING_WIDTH)).mx_auto().child(
                         div()
                             .debug_selector(|| "composer".to_string())
@@ -3108,126 +3131,177 @@ impl Footplate {
             .flow_bead(&detail.bead)
             .and_then(|(found, _)| worker_words(found).map(|(_, line)| line));
         let screen = model.screen_for_bead(&detail.bead);
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        kit_link("bead back".to_string(), back_name).on_click(cx.listener(
-                            move |this, _, window, cx| this.select(back.clone(), window, cx),
-                        )),
-                    )
-                    .children(url.map(|url| {
-                        let open = self.means.open.clone();
-                        let bead = detail.bead.clone();
-                        kit_link(format!("bead open {bead}"), "Open")
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                    })),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead title {bead}")
-                    })
-                    .child(detail.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead sub {bead}")
-                    })
-                    .child(sub),
-            )
-            .children(worked.map(|line| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    // The line wraps where the drawer's 320 px have no
-                    // room for it, and Screen keeps its width beside it.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead worker {bead}")
-                            })
-                            .child(line),
-                    )
-                    .children(screen.clone().map(|session| {
-                        screen_control(session, format!("bead screen {}", detail.bead), palette, cx)
-                    }))
-            }))
-            .children(
-                route
-                    .as_ref()
-                    .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
-            )
-            .children((!detail.expected.is_empty()).then(|| {
-                let remark = remark_color(
-                    &detail.remark,
-                    &detail.tone,
-                    &detail.held_by,
-                    model.me(),
-                    palette,
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_sm()
-                    .child(
-                        div()
-                            .text_color(palette.faint)
-                            .child(format!("arrives {}", detail.expected)),
-                    )
-                    .children((!detail.remark.is_empty()).then(|| {
-                        div()
-                            .text_color(remark)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead remark {bead}")
-                            })
-                            .child(format!("· {}", detail.remark))
-                    }))
-            }))
-            .children((!detail.labels.is_empty()).then(|| {
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead labels {bead}")
-                    })
-                    .child(detail.labels.join(" · "))
-            }));
-        let mut list = div()
+        let sidebar = !moves;
+        let head = if sidebar {
+            self.inspector_head(model, &detail, palette, None, cx)
+        } else {
+            div()
+                .py_3()
+                .px(rems(PAGE_GUTTER))
+                .border_b_1()
+                .border_color(palette.line)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            kit_link("bead back".to_string(), back_name).on_click(cx.listener(
+                                move |this, _, window, cx| this.select(back.clone(), window, cx),
+                            )),
+                        )
+                        .children(url.map(|url| {
+                            let open = self.means.open.clone();
+                            let bead = detail.bead.clone();
+                            kit_link(format!("bead open {bead}"), "Open")
+                                .on_click(move |_, _, cx| (open)(&url, cx))
+                        })),
+                )
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead title {bead}")
+                        })
+                        .child(detail.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead sub {bead}")
+                        })
+                        .child(sub),
+                )
+                .children(worked.map(|line| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        // The line wraps where the drawer's 320 px have no
+                        // room for it, and Screen keeps its width beside it.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(palette.faint)
+                                .debug_selector({
+                                    let bead = detail.bead.clone();
+                                    move || format!("bead worker {bead}")
+                                })
+                                .child(line),
+                        )
+                        .children(screen.clone().map(|session| {
+                            screen_control(
+                                session,
+                                format!("bead screen {}", detail.bead),
+                                palette,
+                                cx,
+                            )
+                        }))
+                }))
+                .children(
+                    route
+                        .as_ref()
+                        .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
+                )
+                .children((!detail.expected.is_empty()).then(|| {
+                    let remark = remark_color(
+                        &detail.remark,
+                        &detail.tone,
+                        &detail.held_by,
+                        model.me(),
+                        palette,
+                    );
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_sm()
+                        .child(
+                            div()
+                                .text_color(palette.faint)
+                                .child(format!("arrives {}", detail.expected)),
+                        )
+                        .children((!detail.remark.is_empty()).then(|| {
+                            div()
+                                .text_color(remark)
+                                .debug_selector({
+                                    let bead = detail.bead.clone();
+                                    move || format!("bead remark {bead}")
+                                })
+                                .child(format!("· {}", detail.remark))
+                        }))
+                }))
+                .children((!detail.labels.is_empty()).then(|| {
+                    div()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .debug_selector({
+                            let bead = detail.bead.clone();
+                            move || format!("bead labels {bead}")
+                        })
+                        .child(detail.labels.join(" · "))
+                }))
+        };
+        let scroll = if sidebar {
+            self.inspector.side.scroll(scroll)
+        } else {
+            scroll
+        };
+        let list = div()
             .id("bead")
+            .debug_selector(|| "bead content".to_owned())
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(scroll)
-            .p_4()
+            .py_4()
+            .px(rems(PAGE_GUTTER))
             .flex()
             .flex_col()
             .gap_4();
+        if sidebar && let Some(content) = self.inspector_tab_content(model, &detail, palette, cx) {
+            return pane
+                .children(self.reconnect_strip(palette))
+                .child(head)
+                .child(list.child(content));
+        }
+        let mut list = self.bead_document(list, model, &detail, moves, palette, cx);
+        // The moves are the card's own, from the same read: where the yard
+        // parks the bead for the person there is no other trigger, and the
+        // line of a yard without the read stands in their place, never
+        // beside them.
+        if moves {
+            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
+                list = list.child(self.moves_block(&waiting, palette, cx));
+            } else if model.stage_help(&detail.bead) {
+                list = list.child(self.stage_help_line(&detail.bead, palette));
+            }
+        }
+        pane.children(self.reconnect_strip(palette))
+            .child(head)
+            .child(list)
+    }
+
+    // Keep the same questions and selectable Markdown wherever a bead opens.
+    pub(super) fn bead_document(
+        &self,
+        mut list: gpui::Stateful<Div>,
+        model: &Model,
+        detail: &ArrivalDetail,
+        moves: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let viewer_asks = model.bead_open_asks(&detail.bead);
         if !viewer_asks.is_empty() {
             let mut asks = div().flex().flex_col().gap_2().debug_selector({
@@ -3300,6 +3374,7 @@ impl Footplate {
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.drawer = None;
+                                    this.bead_full = false;
                                     this.select(Selected::Decision(bead_click.clone()), window, cx);
                                     this.select_ask(bead_click.clone(), ask_seq, cx);
                                 },
@@ -3320,27 +3395,40 @@ impl Footplate {
                     .child(ask_words(detail.open_asks)),
             );
         }
-        list = list.child(self.bead_body(
-            select::key(("bead", &detail.bead)),
-            &detail,
-            model.crew_note(&detail.bead),
-            palette,
-            cx,
-        ));
-        // The moves are the card's own, from the same read: where the yard
-        // parks the bead for the person there is no other trigger, and the
-        // line of a yard without the read stands in their place, never
-        // beside them.
-        if moves {
-            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
-                list = list.child(self.moves_block(&waiting, palette, cx));
-            } else if model.stage_help(&detail.bead) {
-                list = list.child(self.stage_help_line(&detail.bead, palette));
+        if !moves {
+            if detail.body.trim().is_empty() {
+                list = list.child(div().text_color(palette.faint).child("No description."));
+            } else {
+                list = list.child(
+                    div()
+                        .flex_none()
+                        .min_w_0()
+                        .when(!self.bead_full, |el| {
+                            el.text_size(rems(crate::theme::TYPE_BODY))
+                        })
+                        .line_height(rems(1.375))
+                        .child(select::text(
+                            expanded_text_key(
+                                select::key(("bead", &detail.bead)),
+                                "body",
+                                0,
+                                &detail.body,
+                            ),
+                            detail.body.clone(),
+                            &self.selection,
+                        )),
+                );
             }
+        } else {
+            list = list.child(self.bead_body(
+                select::key(("bead", &detail.bead)),
+                detail,
+                model.crew_note(&detail.bead),
+                palette,
+                cx,
+            ));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        list
     }
 
     /// One arrival's bead whole: the newest crew member's note in one

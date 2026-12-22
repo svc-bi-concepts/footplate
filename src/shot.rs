@@ -347,6 +347,7 @@ pub const STATES: &[&str] = &[
     "settings-catalog-down",
     "lines-board",
     "lines-context",
+    "lines-overview",
     "lines-served",
     "build-rest",
     "build-depots",
@@ -2511,6 +2512,11 @@ pub(crate) fn view_refused() -> bool {
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
+    let overview = state == "lines-overview";
+    let state = if overview { "lines-context" } else { state };
+    if state == "lines-context" {
+        crate::window::home::serve_beads(yard);
+    }
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
@@ -5684,8 +5690,12 @@ fn populate(yard: &Yard, state: &str) {
         }})));
         let served = match state {
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
+            "lines-context" => crate::window::home::sample_flows(),
             _ => served,
         };
+        if state == "lines-context" {
+            crate::window::home::serve_lines(yard, &served, !overview);
+        }
         if state == "lines-flow" {
             // A wagon opens the real drawer. Give each one its own answer.
             let flows: crate::api::Flows =
@@ -5802,13 +5812,19 @@ fn populate(yard: &Yard, state: &str) {
                 "2026-10-10T10:05:00Z",
             ),
         ] {
+            // The shared Work and Lines sample has its own routes.
+            let (depot, stage, remark) = match (state, bead) {
+                ("lines-context", "footplate-p512") => ("footplate", "decide", "waits for jo"),
+                ("lines-context", "yd-zulu") => ("yardr", "Approval", remark),
+                _ => ("yardr", stage, remark),
+            };
             yard.answer_for(
                 "Bead",
                 "bead",
                 bead,
                 &json!({"result": {
                     "id": bead, "title": title, "stage": stage,
-                    "depot": "yardr", "body": remark,
+                    "depot": depot, "status": "open", "body": remark,
                     "asks": [{
                         "ask": ask, "to": "jo", "asker": "yardmaster",
                         "since": since, "question": question, "state": "open"
@@ -8068,20 +8084,10 @@ mod tests {
                         );
                     }
                     let stages = &line.flows[0].stages;
-                    let open = std::collections::HashSet::new();
-                    // The pane at 1200 holds seven stops at the least step
-                    // (metrics' `build_fits_its_stops_to_the_pane`).
-                    let stops = crate::model::build_stops(stages, 7, &open);
-                    let (exits, ways) = crate::model::build_routes(stages, &stops);
+                    let (exits, ways) = crate::model::build_routes(stages);
                     match *state {
                         "build-twelve" => {
                             assert_eq!(stages.len(), 12, "{state}");
-                            assert_eq!(stops.len(), 7, "{state}");
-                            assert_eq!(
-                                crate::model::build_runs(stages),
-                                vec![0..2, 3..8],
-                                "{state}"
-                            );
                             assert_eq!(exits.len(), 2, "{state}");
                             assert_eq!(
                                 ways.iter()
@@ -8093,7 +8099,6 @@ mod tests {
                         }
                         _ => {
                             assert_eq!(stages.len(), 5, "{state}");
-                            assert_eq!(stops.len(), 5, "{state}");
                             assert_eq!(exits.len(), 1, "{state}");
                             assert_eq!(ways.len(), 1, "{state}");
                             assert_eq!(ways[0].words, "changes: back to new", "{state}");
@@ -8148,6 +8153,22 @@ mod tests {
                                 // What the editor's shot types over the file.
                                 assert_ne!(build_review_edited(), file.text, "{state}");
                             }
+                        }
+                    }
+                }
+                "lines-overview" => {
+                    for depot in &loaded.flows.depots {
+                        let line = yard.client().line(&depot.name).unwrap();
+                        assert_eq!(line.flows.len(), depot.flows.len());
+                        for (detail, track) in line.flows.iter().zip(&depot.flows) {
+                            assert_eq!(detail.name, track.name);
+                            assert!(
+                                detail
+                                    .stages
+                                    .iter()
+                                    .map(|s| &s.stage)
+                                    .eq(track.stages.iter().map(|s| &s.stage))
+                            );
                         }
                     }
                 }

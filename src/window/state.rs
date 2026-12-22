@@ -142,10 +142,10 @@ pub(crate) struct Place {
     /// Which arrivals view stood: the departures board where true, the
     /// panel where false, as the head's toggle sets it.
     pub(crate) departures: bool,
-    /// Which flow view stood, as the head's segmented sets it.
+    /// Whether the line editor was open.
     pub(crate) flow_view: FlowView,
-    /// The flows whose empty stages stood unfolded in their list.
-    pub(crate) empty_open: HashSet<(String, String, String)>,
+    /// Lines whose completed work was expanded.
+    pub(crate) expanded_landings: HashSet<(String, String, String)>,
     /// The stage groups that stood folded to their heads in a flow's list.
     pub(crate) folded_stages: HashSet<(String, String, String, String)>,
     /// The history's chip and the folded rows standing open, as the

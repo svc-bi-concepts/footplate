@@ -52,6 +52,18 @@ pub struct Yardr {
     pub actor: Option<String>,
 }
 
+/// Registration returned by a local yard's `depot show --json`.
+#[derive(Debug, Deserialize)]
+pub struct DepotInfo {
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub test: String,
+}
+
 /// What a command of yardr came to: its exit status, and the one JSON
 /// value it printed.
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +345,17 @@ impl Yardr {
         }
         serde_json::from_value(ran.json)
             .map_err(|err| format!("yardr bdp status answered what footplate cannot read ({err})."))
+    }
+
+    /// Read one registration using the same home as the local yard switch.
+    pub fn depot_info(&self, name: &str) -> Result<DepotInfo, String> {
+        let value = self.run(&["depot", "show"], &[name])?.done("depot show")?;
+        let info: DepotInfo = serde_json::from_value(value)
+            .map_err(|err| format!("Could not read depot settings ({err})."))?;
+        if info.name != name {
+            return Err("The yard returned a different depot.".into());
+        }
+        Ok(info)
     }
 
     /// Makes `dir` a depot called `name` and sets it up from the yard's
@@ -1938,6 +1961,42 @@ mod tests {
             path: OsString::from("/usr/bin:/bin"),
             actor: None,
         }
+    }
+
+    #[test]
+    fn lines_depot_info_reads_the_selected_home_and_optional_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let yardr = yardr(dir.path());
+        standin::answers(
+            &yardr.program,
+            "depot-show",
+            0,
+            &json!({
+                "name":"docs", "kind":"dir", "path":"/home/jo/My docs"
+            }),
+        );
+        let got = yardr.depot_info("docs").unwrap();
+        assert_eq!(got.path, "/home/jo/My docs");
+        assert!(got.test.is_empty() && got.base.is_empty());
+        assert_eq!(
+            standin::calls(&yardr.program),
+            [format!(
+                "[depot] [show] [--json] [--home] [{}] [--] [docs]",
+                yardr.home.as_ref().unwrap().display()
+            )]
+        );
+        assert!(yardr.depot_info("other").is_err());
+        standin::answers(
+            &yardr.program,
+            "depot-show",
+            0,
+            &json!({
+                "name":"web", "kind":"git", "path":"/web", "base":"origin/main", "test":"make test"
+            }),
+        );
+        let got = yardr.depot_info("web").unwrap();
+        assert_eq!(got.base, "origin/main");
+        assert_eq!(got.test, "make test");
     }
 
     /// Doctor's rows come from its JSON, and the PATH of what is started

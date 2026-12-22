@@ -1,5 +1,4 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
-use super::metrics::DRAWER_WIDTH;
 use super::{
     Footplate,
     agents::key_bar_fitted,
@@ -384,7 +383,7 @@ fn reveal(right: f32, width: f32, drawer: f32) -> f32 {
 impl Footplate {
     fn view_drawer_width(&self) -> f32 {
         if self.drawer.is_some() {
-            DRAWER_WIDTH.max(DRAWER_WIDTH / 16. * f32::from(self.settings.rem()))
+            self.inspector.width
         } else {
             0.
         }

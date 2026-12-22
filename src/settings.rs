@@ -372,6 +372,9 @@ impl Section {
 pub struct Settings {
     /// The size of the window's text, in pixels.
     pub text: u8,
+    /// Preferred bead drawer width in logical pixels, before limiting it to this window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_width: Option<u16>,
     pub look: Look,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
@@ -476,6 +479,7 @@ fn nobody_chose(yards: &[Yard]) -> bool {
 #[serde(default)]
 struct Kept {
     text: u8,
+    bead_width: Option<u16>,
     look: Look,
     yards: Vec<Yard>,
     open: String,
@@ -500,6 +504,7 @@ impl Default for Kept {
     fn default() -> Self {
         Kept {
             text: TEXT,
+            bead_width: None,
             look: Look::Auto,
             yards: Vec::new(),
             open: String::new(),
@@ -583,6 +588,7 @@ impl From<Kept> for Settings {
         Settings {
             yards,
             text: kept.text,
+            bead_width: kept.bead_width.map(|width| width.clamp(320, 600)),
             look: kept.look,
             open,
             modes: kept.modes,
@@ -690,6 +696,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             text: TEXT,
+            bead_width: None,
             look: Look::Auto,
             yards: vec![Yard::near(HERE, "")],
             open: String::new(),
@@ -1341,6 +1348,26 @@ pub fn file() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bead_width_round_trips_and_limits_are_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for (width, expected) in [
+            (None, None),
+            (Some(220), Some(320)),
+            (Some(493), Some(493)),
+            (Some(800), Some(600)),
+        ] {
+            Settings {
+                bead_width: width,
+                ..Settings::default()
+            }
+            .write(&file)
+            .unwrap();
+            assert_eq!(Settings::read(&file).bead_width, expected);
+        }
+    }
 
     #[test]
     fn what_is_written_is_read_back() {

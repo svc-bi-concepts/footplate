@@ -52,9 +52,9 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL,
-    RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
-    pane_width,
+    HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, PAGE_GUTTER, RAIL, RAIL_LABEL, RAIL_TILE,
+    READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
+    build_pane, list_cap, pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
@@ -1032,7 +1032,10 @@ impl Footplate {
         // context drawer shuts with it: its stage is a stage of the
         // yard that is left.
         self.react_hover = None;
+        self.depot_panel = None;
         self.drawer = None;
+        self.inspector.line_return = None;
+        self.bead_full = false;
         self.context = None;
         let words = std::mem::take(&mut self.ask_words);
         if !words.is_empty() {
@@ -1098,10 +1101,15 @@ impl Footplate {
         self.ask_texts.clear();
         // An open editor names a stage file or a prompt of the yard that is
         // left.
+        self.build_return = None;
+        self.build_pick = None;
+        self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.build_cmd = None;
         self.build_plus = None;
         self.build_cards = None;
         self.stage_edit = None;
+        self.source_details = None;
+        self.build_destination = None;
         self.stage_copy = None;
         self.stage_saved = None;
         self.flows_copied.clear();
@@ -1157,12 +1165,12 @@ impl Footplate {
             kept.row(mode),
             kept.decided_expanded,
             kept.quiet_expanded,
-            kept.departures,
+            false,
             kept.flow_view,
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
-        model.show_empty_open(&kept.empty_open);
+        model.show_expanded_landings(&kept.expanded_landings);
         model.fold_stages(&kept.folded_stages);
         model.set_decided_chip(kept.decided_chip);
         model.show_folds(&kept.decided_folds);
@@ -1414,7 +1422,7 @@ impl Footplate {
                         },
                         kept.decided_expanded,
                         kept.quiet_expanded,
-                        kept.departures,
+                        false,
                         kept.flow_view,
                     ),
                 };
@@ -1424,6 +1432,7 @@ impl Footplate {
                 effects.extend(model.seed());
                 // And the providers, as of a held yard.
                 effects.extend(model.ask_agents());
+                model.show_expanded_landings(&kept.expanded_landings);
                 model.fold_stages(&kept.folded_stages);
                 #[cfg(all(debug_assertions, unix))]
                 if fresh && crate::shot::view_refused() {
@@ -1462,7 +1471,7 @@ impl Footplate {
                 if fresh && shot_departures() {
                     model.set_departures(true);
                 }
-                // The filtered panel shots pick their head pill before
+                // The filtered panel shots set the selector before
                 // the shot, as a press on it would.
                 #[cfg(debug_assertions)]
                 if fresh && let Some(filter) = shot_overview_filter() {
@@ -2266,6 +2275,7 @@ impl Footplate {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
+        let line_preview = self.drawer.is_some() && self.line_list_open();
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -2285,6 +2295,9 @@ impl Footplate {
                 .update(cx, |selection, cx| selection.clear(cx));
         }
         let after_sel = model.selected().cloned();
+        if line_preview && (before_sel != after_sel || model.flow_view() != FlowView::List) {
+            self.drawer = None;
+        }
         let after_row = Self::line_row(model);
         if let (Some(Selected::Conversation(name)), Some(Selected::Decision(_))) =
             (&before_sel, &after_sel)
@@ -2299,6 +2312,10 @@ impl Footplate {
             _ => false,
         };
         if before_sel != after_sel {
+            if self.inspector.line_return.take().is_some() {
+                self.bead_full = false;
+            }
+            self.depot_panel = None;
             // Another row is open than the one the yard was left on.
             self.returning = None;
             // A bead open full width shuts the drawer: one bead view
@@ -2766,9 +2783,11 @@ impl Footplate {
         kept.texts = model.map(|m| m.texts().clone()).unwrap_or_default();
         kept.decided_expanded = model.is_some_and(Model::decided_expanded);
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
-        kept.departures = model.is_some_and(Model::departures);
+        kept.departures = false;
         kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
-        kept.empty_open = model.map(|m| m.empty_open().clone()).unwrap_or_default();
+        kept.expanded_landings = model
+            .map(|m| m.expanded_landings().clone())
+            .unwrap_or_default();
         kept.folded_stages = model.map(|m| m.folded_stages().clone()).unwrap_or_default();
         kept.decided_chip = model.and_then(|m| m.decided_chip());
         kept.decided_folds = model.map(|m| m.decided_folds().clone()).unwrap_or_default();
@@ -2951,7 +2970,24 @@ impl Footplate {
         if self.sheet_open() {
             return None;
         }
-        match self.model.as_ref()?.selected() {
+        if self.inspected_bead().is_some() {
+            return Some(self.inspector.scroll(self.bead_full, &self.drawer_scroll));
+        }
+        let model = self.model.as_ref()?;
+        match model.selected() {
+            Some(Selected::Flow(depot, flow, kind))
+                if model.building()
+                    && self.build_cards.is_none()
+                    && self.stage_edit.is_none()
+                    && !self.build_pick.as_ref().is_some_and(|pick| {
+                        (&pick.depot, &pick.flow, &pick.flow_type) == (depot, flow, kind)
+                    })
+                    && !self.build_plus.as_ref().is_some_and(|plus| {
+                        (&plus.depot, &plus.flow, &plus.flow_type) == (depot, flow, kind)
+                    }) =>
+            {
+                Some(&self.build_scroll)
+            }
             Some(Selected::Yard) => Some(&self.conversation),
             Some(
                 Selected::Decision(_)
@@ -2976,7 +3012,7 @@ impl Footplate {
     /// lines, so the eye keeps its place; at an end the view stops.
     pub(crate) fn page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let line = window.line_height();
-        if self.keys_move_mail(window, cx) {
+        if self.drawer.is_none() && self.keys_move_mail(window, cx) {
             let step = (self.mail.viewport_bounds().size.height - line - line).max(px(0.));
             self.mail.scroll_by(if down { step } else { px(0.) - step });
             // The reader chose a place since the yard was opened.
@@ -4849,8 +4885,7 @@ impl Footplate {
     }
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel.plugin.is_some()
-            && let Selected::Line(name) = &sel
+        if let Selected::Line(name) | Selected::Flow(name, ..) = &sel
             && self.model.as_ref().is_some_and(|m| {
                 !m.quiet_expanded() && m.depot(name).is_some_and(|d| d.travelling == 0)
             })
@@ -5191,11 +5226,29 @@ impl Footplate {
             cx.notify();
             return;
         }
+        if self.stage_copy.is_some() && self.model.as_ref().is_some_and(|m| m.building()) {
+            self.cancel_copy_flow(window, cx);
+            return;
+        }
+        if self.source_details.take().is_some() && self.model.as_ref().is_some_and(|m| m.building())
+        {
+            cx.notify();
+            return;
+        }
         // Esc shuts the bead drawer: the focus is in it or the reading
         // pane from here on, past the overlays, the away fields, the
         // decline and the filter above, and ahead of the card's own
         // leavings below.
-        if self.drawer.take().is_some() {
+        if self.inspector.line_return.is_some() && !self.home_open {
+            return self.return_to_line(window, cx);
+        }
+        if self.bead_full && self.drawer.is_some() {
+            self.bead_full = false;
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
+        if self.depot_panel.take().is_some() || self.drawer.take().is_some() {
             cx.notify();
             return;
         }
@@ -5212,6 +5265,17 @@ impl Footplate {
                 window.focus(&card.focus, cx);
             }
             return cx.notify();
+        }
+        // Fields, menus and the proposal review own Escape first.
+        if !self.home_open
+            && self.model.as_ref().is_some_and(Model::building)
+            && self.stage_edit.is_none()
+            && self.stage_copy.is_none()
+            && !self.build_depot_open(cx)
+            && !self.line.focus_handle(cx).is_focused(window)
+        {
+            window.focus(&self.focus, cx);
+            return self.set_flow_view(FlowView::List, cx);
         }
         // A history list has no waiting card under the pointer. Escape
         // returns to the waiting cards; it must not act on the hidden row.
@@ -5285,6 +5349,7 @@ impl Footplate {
         // stands in place of the reading pane it stands beside. The
         // context drawer shuts with it, here and in the model.
         self.react_hover = None;
+        self.depot_panel = None;
         self.drawer = None;
         self.shut_context(cx);
         // A card under a sheet is not in view, and neither is its field:
@@ -6726,6 +6791,7 @@ impl Footplate {
             .min_w_0()
             .h_full()
             .flex()
+            .px(rems(PAGE_GUTTER))
             .justify_center()
             .bg(palette.side)
             .child(
@@ -6733,7 +6799,7 @@ impl Footplate {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .max_w(rems(56.))
+                    .max_w(px(READING_WIDTH))
                     .flex()
                     .flex_col()
                     .bg(palette.ground)
@@ -7137,6 +7203,9 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap_1();
         let mut keys = keys_for(view, self.drawer.is_some());
+        if matches!(view, KeysView::Timetable) {
+            self.depot_hints(&mut keys);
+        }
         if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
         {
             keys.splice(0..0, super::keys::inline_keys());
@@ -7407,6 +7476,7 @@ impl Footplate {
         &self,
         palette: Palette,
         top: f32,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // The modes answer where a yard's rows are there to show.
@@ -7458,7 +7528,9 @@ impl Footplate {
             .yard(&self.yard)
             .map(|yard| yard.title())
             .unwrap_or_else(|| self.yard.clone());
+        let running = self.running_on_rail();
         let tip = match self.env.yard.is_some() {
+            false if running => format!("{shown} · Yard running · Switch yards ({SECONDARY}+y)"),
             true => shown,
             false => format!("{shown} — switch yards ({SECONDARY}+y)"),
         };
@@ -7482,7 +7554,22 @@ impl Footplate {
                     )
                 })
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child(letters),
+                .relative()
+                .child(letters)
+                .when(running, |chip| {
+                    chip.child(
+                        div()
+                            .debug_selector(|| "yard running".to_string())
+                            .absolute()
+                            .bottom(px(-2.))
+                            .right(px(-2.))
+                            .size(px(12.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(palette.side)
+                            .bg(palette.ok),
+                    )
+                }),
         );
         let mut tiles = div()
             .id("rail modes")
@@ -7493,14 +7580,55 @@ impl Footplate {
             .flex_col()
             .items_center()
             .overflow_y_scroll();
+        let active = self.home_open && !self.sheet_open();
+        tiles = tiles.child(
+            div()
+                .id("home")
+                .flex_none()
+                .w(px(RAIL_TILE))
+                .rounded_md()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .when(!compact, |el| el.py_1().gap_1().mt_2())
+                .when(compact, |el| el.mt(px(2.)).gap(px(1.)))
+                .cursor_pointer()
+                .when(active, |e| e.bg(palette.open))
+                .hover(|s| s.bg(palette.open))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.inspector.line_return.is_some() {
+                        this.return_to_line(window, cx);
+                    }
+                    this.shut_sheets();
+                    this.drawer = None;
+                    this.bead_full = false;
+                    this.depot_panel = None;
+                    this.home_open = true;
+                    cx.notify();
+                }))
+                .child(super::ui::work_glyph(if active {
+                    palette.text
+                } else {
+                    palette.faint
+                }))
+                .child(
+                    div()
+                        .text_size(px(RAIL_LABEL))
+                        .when(compact, |el| el.line_height(px(13.)))
+                        .text_color(if active { palette.text } else { palette.faint })
+                        .child("Work"),
+                ),
+        );
         for (n, m) in self.plugin_rail().into_iter().enumerate() {
             let hover = m.clone();
             let click = m.clone();
             let name = m.name().to_owned();
-            let open = match m {
-                View::Mode(mode) => self.tile_lit(mode),
-                View::Plugin(_) => live && self.rail_view() == m && !self.sheet_open(),
-            };
+            let open = !active
+                && match m {
+                    View::Mode(mode) => self.tile_lit(mode),
+                    View::Plugin(_) => live && self.rail_view() == m && !self.sheet_open(),
+                };
             // The open tile reads in the text colour on the open
             // ground: the accent is kept for what waits on the person
             // reading, and the open mode is not that.
@@ -7557,10 +7685,13 @@ impl Footplate {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .py_1()
-                    .gap_1()
-                    .when(n == 0, |el| el.mt_2())
-                    .when(n > 0, |el| el.mt_1())
+                    .when(!compact, |el| {
+                        el.py_1()
+                            .gap_1()
+                            .when(n == 0, |el| el.mt_2())
+                            .when(n > 0, |el| el.mt_1())
+                    })
+                    .when(compact, |el| el.mt(px(2.)).gap(px(1.)))
                     .when(open, |el| el.bg(palette.open))
                     .when(live, |el| {
                         let entity = cx.entity();
@@ -7575,7 +7706,13 @@ impl Footplate {
                                 });
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_view(click.clone(), window, cx)
+                                if this.home_open {
+                                    this.drawer = None;
+                                    this.bead_full = false;
+                                }
+                                this.home_open = false;
+                                this.show_view(click.clone(), window, cx);
+                                cx.notify()
                             }))
                     })
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -7588,6 +7725,7 @@ impl Footplate {
                             .text_center()
                             .whitespace_nowrap()
                             .text_size(px(RAIL_LABEL))
+                            .when(compact, |el| el.line_height(px(13.)))
                             .text_color(color)
                             .child(m.label().to_owned()),
                     )
@@ -7791,7 +7929,7 @@ impl Footplate {
             // yardmaster's conversation where the window has the room for
             // it, to the pane where it has not.
             Mode::Timetable if model.building() => self
-                .list_building(model, palette, top, cx)
+                .list_building(model, palette, top, window, cx)
                 .into_any_element(),
             Mode::Timetable => self
                 .list_timetable(model, palette, top, window, cx)
@@ -7808,6 +7946,7 @@ impl Footplate {
         model: &Model,
         palette: Palette,
         top: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         if !model.beside() {
@@ -7816,7 +7955,8 @@ impl Footplate {
         let thread = self
             .talk_conversation(model, model::YARDMASTER, Thread::Column, palette, cx)
             .into_any_element();
-        self.column_of(grown(BUILD_COLUMN), thread, palette, top, cx)
+        let width = build_column(window.viewport_size().width, f32::from(window.rem_size()));
+        self.column_of(div().w(px(width)), thread, palette, top, cx)
             .debug_selector(|| "build column".to_string())
     }
 
@@ -8168,29 +8308,27 @@ impl Footplate {
         if matches!(self.rail_view(), View::Plugin(_)) {
             return self.view_pane(model, palette, cx).into_any_element();
         }
+        let track_width = || {
+            let size = window.viewport_size().width;
+            let rem = f32::from(window.rem_size());
+            let mut width = pane_width(size, rem);
+            if self.drawer.is_some() && !self.line_sidebar_overlays(window) {
+                width -= self.inspector.width;
+            } else if self.context.is_some() && super::metrics::context_beside(size, rem) {
+                width -= super::metrics::CONTEXT_WIDTH * (rem / 16.).max(1.);
+            }
+            width
+        };
         match model.selected() {
             Some(Selected::Conversation(with)) => self
                 .talk_conversation(model, with, Thread::Pane, palette, cx)
                 .into_any_element(),
             Some(Selected::Yard) => self.talk_yard(model, palette, cx).into_any_element(),
             Some(Selected::Arrivals) => self
-                .talk_arrivals(
-                    model,
-                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                )
+                .talk_arrivals(model, track_width(), window, palette, cx)
                 .into_any_element(),
             Some(Selected::Line(line)) => self
-                .talk_flow(
-                    model,
-                    line,
-                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                )
+                .talk_flow(model, line, track_width(), window, palette, cx)
                 .into_any_element(),
             Some(Selected::Flow(depot, name, flow_type)) => self
                 .talk_flow_list(
@@ -8198,15 +8336,31 @@ impl Footplate {
                     depot,
                     name,
                     flow_type,
-                    Self::flow_pane(model, window),
-                    f32::from(window.rem_size()),
+                    if model.flow_view() == FlowView::Build {
+                        Self::flow_pane(model, window)
+                    } else {
+                        track_width()
+                    },
+                    window,
                     palette,
                     cx,
                 )
                 .into_any_element(),
             Some(Selected::NoLine) => self.talk_no_line(model, palette, cx).into_any_element(),
-            Some(Selected::Bead(bead)) => self
-                .talk_bead(model, bead, &self.decision, true, palette, cx)
+            Some(Selected::Bead(bead)) => div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(px(READING_WIDTH) + window.rem_size() * (2. * PAGE_GUTTER))
+                        .child(self.talk_bead(model, bead, &self.decision, true, palette, cx)),
+                )
                 .into_any_element(),
             Some(Selected::Decision(_) | Selected::Waiting(_)) => self
                 .talk_decide(model, window, palette, cx)
@@ -8281,12 +8435,14 @@ impl Footplate {
         &self,
         model: &Model,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let bead = self.drawer.clone()?;
-        let full = bead.clone();
         Some(
-            grown(DRAWER_WIDTH)
+            div()
+                .w(px(self.inspector.width))
+                .relative()
                 .flex_none()
                 .h_full()
                 .flex()
@@ -8294,48 +8450,12 @@ impl Footplate {
                 .bg(palette.side)
                 .border_l_1()
                 .border_color(palette.line)
+                .when(self.line_sidebar_overlays(window), |panel| {
+                    panel.absolute().top_0().right_0().occlude()
+                })
                 .id("drawer")
                 .debug_selector(|| "drawer".to_string())
-                .child(
-                    div()
-                        .flex_none()
-                        .p_3()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(bead.clone()),
-                        )
-                        .child(
-                            Button::new("drawer open")
-                                .outline()
-                                .label("Open")
-                                .debug_selector(|| "drawer open".to_string())
-                                .text_color(palette.text_accent)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select(Selected::Bead(full.clone()), window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("drawer close")
-                                .ghost()
-                                .small()
-                                .label("×")
-                                .debug_selector(|| "drawer close".to_string())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.drawer = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
+                .child(self.inspector_toolbar(&bead, palette, cx))
                 // The bead fills what the head and the hint leave: its pane
                 // is full height, so it stands in a wrapper that flexes.
                 .child(div().flex_1().min_h_0().child(self.talk_bead(
@@ -8356,7 +8476,8 @@ impl Footplate {
                         .justify_end()
                         .text_xs()
                         .child(keys_hint("keys hint drawer", cx)),
-                ),
+                )
+                .child(self.inspector_grip(palette, cx)),
         )
     }
 }
@@ -8535,6 +8656,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-departures")
         | Ok("lines-arrivals")
         | Ok("lines-context")
+        | Ok("lines-overview")
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
@@ -8593,7 +8715,7 @@ fn shot_departures() -> bool {
     )
 }
 
-/// The head pill a filtered panel shot picks before the shot: moving for
+/// The filter a panel shot picks before the shot: moving for
 /// lines-panel-moving, your turn for lines-panel-turn. A debug build's
 /// alone.
 #[cfg(debug_assertions)]

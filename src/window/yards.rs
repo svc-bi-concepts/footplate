@@ -1700,12 +1700,23 @@ impl Footplate {
             false => help.to_string(),
         }
     }
+    /// A healthy local yard needs only a mark on the rail. Keep recovery
+    /// actions in the open whenever the connection or installation needs help.
+    pub(super) fn running_on_rail(&self) -> bool {
+        self.first_run.is_none()
+            && self.model.is_some()
+            && self.down.is_none()
+            && self.switch_busy.is_none()
+            && self.switch_question.is_none()
+            && (self.switch_program.is_some() || self.switch_note.is_none())
+            && matches!(self.switch_for(), SwitchFor::Near(_))
+    }
     /// The status row at each mode's list head. A yard at an address has
     /// none: its processes are elsewhere. "Start at login" is a switch of
     /// the Yard view, with the faint line for what came of a switch beside
     /// it there.
     pub(crate) fn switch_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.first_run.is_some() {
+        if self.first_run.is_some() || (self.running_on_rail() && !self.agents_shown()) {
             return Vec::new();
         }
         match self.switch_for() {
@@ -1826,7 +1837,12 @@ impl Footplate {
                 "switch start" => {
                     button.on_click(cx.listener(|this, _, _, cx| this.start_yard(cx)))
                 }
-                "switch stop" => button.on_click(cx.listener(|this, _, _, cx| this.stop_yard(cx))),
+                "switch stop" => button.on_click(cx.listener(|this, _, window, cx| {
+                    if this.switching.is_some() {
+                        this.toggle_switcher(window, cx);
+                    }
+                    this.stop_yard(cx);
+                })),
                 _ => button.on_click(cx.listener(|this, _, _, cx| this.install_yardr(cx))),
             });
         }
@@ -1850,6 +1866,16 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut list = div().flex().flex_col().flex_none().py_1();
+        if self.running_on_rail() && !self.agents_shown() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(self.switch_state(palette, cx)),
+            );
+        }
         for (place, yard) in self.settings.yards.iter().enumerate() {
             let name = yard.name.clone();
             let open = name == self.yard;

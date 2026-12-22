@@ -13,11 +13,36 @@ use gpui_kit::component::{
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    tab::Tab,
 };
 
 use super::Footplate;
 use crate::model::Outcome;
 use crate::theme::{Palette, TYPE_META};
+
+/// Counts keep the same type, ink and surface in headings and tabs.
+pub(super) fn count_chip(count: usize, p: Palette) -> Div {
+    div()
+        .text_size(rems(TYPE_META))
+        .text_color(p.faint)
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .bg(p.open)
+        .child(count.to_string())
+}
+
+/// Keep unknown counts distinct from a known zero. TabBar handles the
+/// gap and alignment of the suffix, even when the label grows.
+pub(super) fn counted_tab(label: &'static str, count: Option<usize>, p: Palette) -> Tab {
+    Tab::new().label(label).when_some(count, |tab, n| {
+        tab.suffix(
+            count_chip(n, p)
+                .px_1p5()
+                .debug_selector(move || format!("{label} tab count {n}")),
+        )
+    })
+}
 
 /// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
@@ -431,6 +456,22 @@ pub(crate) fn keys_row(
 /// at the row mark's size, in the head's own colour. A character would
 /// draw on one desktop and stand in for a missing glyph on the next.
 pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
+    chevron(if open { Chevron::Down } else { Chevron::Right }, color)
+}
+
+/// A note's control names the next action, so its arrow points in the
+/// direction the text will move.
+pub(super) fn note_chevron(expanded: bool, color: Rgba) -> impl IntoElement {
+    chevron(if expanded { Chevron::Up } else { Chevron::Down }, color)
+}
+
+enum Chevron {
+    Right,
+    Down,
+    Up,
+}
+
+fn chevron(direction: Chevron, color: Rgba) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -442,18 +483,14 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
                 )
             };
             let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            match open {
-                true => {
-                    path.move_to(at(3.5, 6.));
-                    path.line_to(at(8., 10.5));
-                    path.line_to(at(12.5, 6.));
-                }
-                false => {
-                    path.move_to(at(6., 3.5));
-                    path.line_to(at(10.5, 8.));
-                    path.line_to(at(6., 12.5));
-                }
-            }
+            let points = match direction {
+                Chevron::Right => [at(6., 3.5), at(10.5, 8.), at(6., 12.5)],
+                Chevron::Down => [at(3.5, 6.), at(8., 10.5), at(12.5, 6.)],
+                Chevron::Up => [at(3.5, 10.), at(8., 5.5), at(12.5, 10.)],
+            };
+            path.move_to(points[0]);
+            path.line_to(points[1]);
+            path.line_to(points[2]);
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
             }
@@ -1021,6 +1058,29 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
         }
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
+        }
+    })
+}
+
+/// A ribbed shipping container on a flat wagon.
+pub(super) fn work_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, w| {
+        let mut path = gpui::PathBuilder::stroke(px(1.85 * s));
+        glyph_poly(
+            &mut path,
+            o,
+            s,
+            &[(3., 15.), (3., 3.), (21., 3.), (21., 15.)],
+        );
+        for x in [7.5, 12., 16.5] {
+            glyph_line(&mut path, o, s, x, 6., x, 12.);
+        }
+        glyph_line(&mut path, o, s, 1., 15., 23., 15.);
+        for x in [6.5, 17.5] {
+            glyph_circle(&mut path, o, s, x, 18., 2.25);
+        }
+        if let Ok(path) = path.build() {
+            w.paint_path(path, color);
         }
     })
 }
