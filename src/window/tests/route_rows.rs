@@ -324,6 +324,60 @@ fn a_walk_brings_the_route_in_view(cx: &mut TestAppContext) {
     }
 }
 
+/// Delete Route… asked of a route that was scrolled away brings its row back,
+/// in the smallest window too, and its question hangs from that row; Return on
+/// one brings it back the same way.
+#[gpui::test]
+fn a_question_about_a_route_stands_at_its_row(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    cx.run_until_parked();
+    let to_top = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.agents_routes_scroll.set_offset(gpui::Point::default());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (pane, row) = (
+            bounds_of(cx, "agents pane"),
+            bounds_of(cx, "agents route r-7"),
+        );
+        assert!(row.top() >= pane.bottom(), "{row:?} {pane:?}");
+    };
+    let within = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let (pane, row) = (
+            bounds_of(cx, "agents pane"),
+            bounds_of(cx, "agents route r-7"),
+        );
+        assert!(
+            pane.top() <= row.top() && row.bottom() <= pane.bottom(),
+            "{row:?} {pane:?}"
+        );
+    };
+    for _ in 1..=7 {
+        cx.simulate_keystrokes("down");
+    }
+    to_top(cx);
+    cx.simulate_keystrokes("secondary-backspace");
+    within(cx);
+    let (question, menu) = (
+        bounds_of(cx, "agents route r-7 confirm"),
+        bounds_of(cx, "agents route r-7 menu"),
+    );
+    assert!(
+        (question.top() - menu.bottom()).abs() < px(16.)
+            || (menu.top() - question.bottom()).abs() < px(16.),
+        "{question:?} {menu:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    to_top(cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(editing(&view, cx).as_deref(), Some("r-7"));
+    within(cx);
+}
+
 /// A yard with no default route says so in the middle of the page, under the
 /// page's own title.
 #[gpui::test]

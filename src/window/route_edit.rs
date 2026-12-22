@@ -20,7 +20,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::{
     CONFIRM_TALL, EDIT_KEY, EDIT_TALL, EditShell, Question, UNDO_KEY, WHY_TALL, confirm_popover,
-    edit_line, edit_lines, edit_shell, form, routed, shown_stage,
+    edit_line, edit_lines, edit_shell, form, routed, shown_stage, takes_words,
 };
 use super::commands::{self, Id};
 use super::keys::{MAC, Row, row, spell};
@@ -36,9 +36,14 @@ use crate::model::{Model, Notice, NoticeAct, Undo};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META};
 
-/// What the Delete Route… popover asks.
-pub(crate) const DELETE_QUESTION: &str =
-    "Delete this route? Beads it takes go to the next route that matches.";
+/// What the Delete Route… popover asks: which route goes, by what it takes,
+/// since the popover may stand over another's row in a low window.
+pub(crate) fn delete_question(route: &Route) -> String {
+    format!(
+        "Delete the route that takes {}? Beads it takes go to the next route that matches.",
+        takes_words(route)
+    )
+}
 
 /// What the Edit panel's foot says over Save on a route: every change of a
 /// route moves where the stage's beads go and what they cost, so each is
@@ -554,6 +559,8 @@ impl Footplate {
     pub(crate) fn edit_route(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((route, stage)) = self.shown_route(id) {
             self.open_route_panel(Some(route), stage, window, cx);
+            // Opened by its key from a row scrolled away: the row comes back.
+            self.agents_group_scroll_to = Some(id.to_string());
         }
     }
 
@@ -865,6 +872,9 @@ impl Footplate {
         }
         self.next_act();
         self.agents_route_confirm = Some(id.to_string());
+        // The question stands at its route's row, which its key and the menu
+        // bar reach scrolled away.
+        self.agents_group_scroll_to = Some(id.to_string());
         cx.notify();
     }
 
@@ -1087,11 +1097,12 @@ impl Footplate {
     ) -> Option<Div> {
         let spot = format!("agents route {id} edit");
         if self.agents_route_confirm.as_deref() == Some(id) {
+            let (route, _) = self.shown_route(id)?;
             let deleted = id.to_string();
             return Some(confirm_popover(
                 Question::new(
                     format!("agents route {id} confirm"),
-                    DELETE_QUESTION.to_string(),
+                    delete_question(&route),
                     self.panel_spots.hang(&spot, CONFIRM_TALL),
                 ),
                 "delete",
@@ -1426,6 +1437,19 @@ mod tests {
         assert!(!refused);
         assert!(words.contains("may or may not have saved"));
         assert!(words.contains("the routes are read again"));
+    }
+
+    /// The question before a route goes names the route by what it takes.
+    #[test]
+    fn a_delete_names_the_route_it_deletes() {
+        assert_eq!(
+            delete_question(&route("r7", "builders", "", &[])),
+            "Delete the route that takes label difficulty:3? Beads it takes go to the next \
+             route that matches."
+        );
+        let mut plain = route("r9", "builders", "", &[]);
+        plain.label = None;
+        assert!(delete_question(&plain).starts_with("Delete the route that takes a plain task?"));
     }
 
     /// The panel reads a chain up to its `wait`, and writes it back with the
