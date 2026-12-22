@@ -191,12 +191,12 @@ fn the_switcher_s_rows_are_high_enough_to_press(cx: &mut TestAppContext) {
     assert_eq!(bounds_of(cx, "switcher").size.width, px(320.));
 }
 
-/// A yard whose processes run with nothing at its socket is starting, not
-/// stopped: the screen says so in its title and nowhere the other, and
-/// Start, which repairs a start that hangs, is its one act.
+/// A yard whose processes run with nothing at its socket does not answer: no
+/// start is underway that a wait would end, and it is not stopped. The screen
+/// says that in its title, and Start, which repairs it, is its first act.
 #[cfg(unix)]
 #[gpui::test]
-fn a_half_started_yard_is_starting_and_not_stopped(cx: &mut TestAppContext) {
+fn a_half_started_yard_does_not_answer_and_offers_start(cx: &mut TestAppContext) {
     use crate::setup::standin;
 
     let dir = tempfile::tempdir().unwrap();
@@ -210,7 +210,7 @@ fn a_half_started_yard_is_starting_and_not_stopped(cx: &mut TestAppContext) {
         settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
     });
     view.read_with(cx, |v, _| {
-        assert_eq!(v.away_as(), yards::AwayAs::Starting);
+        assert_eq!(v.away_as(), yards::AwayAs::Silent);
         // The telling stands as it was sent.
         let why = v.down.clone().unwrap();
         assert_eq!(v.away_lead(&why), Some(why));

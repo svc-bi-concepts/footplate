@@ -2307,7 +2307,8 @@ impl Footplate {
     pub(crate) fn away_as(&self) -> AwayAs {
         let tried = self.unreached.contains_key(&self.yard);
         match self.switch_now() {
-            SwitchState::Starting | SwitchState::HalfStarted => AwayAs::Starting,
+            SwitchState::Starting => AwayAs::Starting,
+            SwitchState::HalfStarted => AwayAs::Silent,
             SwitchState::Stopping => AwayAs::Stopping,
             _ if self.away == Away::Trying && !tried => AwayAs::Looking,
             _ if self.yard_is_stopped() => AwayAs::Stopped,
@@ -2323,7 +2324,9 @@ impl Footplate {
         match self.away_as() {
             AwayAs::Looking | AwayAs::Stopped => None,
             AwayAs::NoneMade => Some(NONE_MADE.to_string()),
-            AwayAs::Starting | AwayAs::Stopping | AwayAs::Away => Some(why.to_string()),
+            AwayAs::Starting | AwayAs::Stopping | AwayAs::Silent | AwayAs::Away => {
+                Some(why.to_string())
+            }
         }
     }
     /// Enter for the away screen's details: where no yard was made and no
@@ -2891,6 +2894,9 @@ pub(crate) enum AwayAs {
     Starting,
     Stopping,
     Stopped,
+    /// Its processes run and nothing answers at its socket: a start or a stop
+    /// that did not end.
+    Silent,
     /// Nothing answers at this run's own socket, and no yard was made there.
     NoneMade,
     /// Any other yard that is not reached.
@@ -2908,6 +2914,7 @@ pub(crate) fn away_title(about: AwayAs, yard: &str) -> String {
         AwayAs::Starting => format!("{yard} is starting"),
         AwayAs::Stopping => format!("{yard} is stopping"),
         AwayAs::Stopped => format!("{yard} is stopped"),
+        AwayAs::Silent => format!("{yard} does not answer"),
         AwayAs::NoneMade => "No yard has been made here yet".to_string(),
         AwayAs::Away => format!("{yard} is away"),
     }
@@ -2967,7 +2974,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
             fix("Try Now", "away try", FixAct::TryNow),
         ),
         SwitchState::Starting => said("Starting\u{2026}", rests, None),
-        SwitchState::HalfStarted => said("Starting\u{2026}", rests, start()),
+        SwitchState::HalfStarted => said("Not answering", rests, start()),
         SwitchState::Stopping => said("Stopping\u{2026}", rests, None),
         SwitchState::Installing => said("Installing yardr\u{2026}", rests, None),
         SwitchState::Stopped => said("Stopped", rests, start()),
@@ -3216,6 +3223,7 @@ mod tests {
                 AwayAs::Starting,
                 AwayAs::Stopping,
                 AwayAs::Stopped,
+                AwayAs::Silent,
                 AwayAs::NoneMade,
                 AwayAs::Away,
             ]
@@ -3228,6 +3236,7 @@ mod tests {
                 "shop is starting",
                 "shop is stopping",
                 "shop is stopped",
+                "shop does not answer",
                 "No yard has been made here yet",
                 "shop is away",
             ]
@@ -3247,7 +3256,7 @@ mod tests {
         for (state, words, act) in [
             (SwitchState::Running, "Running", Some(Stop)),
             (SwitchState::Starting, "Starting\u{2026}", None),
-            (SwitchState::HalfStarted, "Starting\u{2026}", Some(Start)),
+            (SwitchState::HalfStarted, "Not answering", Some(Start)),
             (SwitchState::Stopping, "Stopping\u{2026}", None),
             (SwitchState::Installing, "Installing yardr\u{2026}", None),
             (SwitchState::Stopped, "Stopped", Some(Start)),
