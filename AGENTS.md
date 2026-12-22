@@ -77,15 +77,15 @@ The window, its state and the yard:
     (`listen`), which is what dims its item; the ones heard with the window
     behind another or its yard away are `EVERYWHERE`. `take_back` is ⌘Z: in
     the Yard view its last change of a group or a route, and everywhere else,
-    People & Access with it, a standing toast's Undo, Build's last write, or
-    the last answer opened again. `undo_stands` names for the Edit menu what
-    it would reverse, which that answer is not. What stands over the panes
-    takes the commands from what is under it (`covered`). `sync_app_menus`
-    tells the system the window's title and a Mac its menus, each only when it
-    changed.
+    People & Access with it, a standing toast's Undo, Build's last write where
+    Build shows, or the last answer opened again. `undo_stands` names for the
+    Edit menu what it would reverse, which that answer is not. What stands
+    over the panes takes the commands from what is under it (`covered`).
+    `sync_app_menus` tells the system the window's title and a Mac its menus,
+    each only when it changed.
   - `src/window/add_yard.rs`: what is asked for a yard, as the kit's `Dialog`
-    over the window (`yard_dialog`): adding one, pairing this device with one
-    again and signing in to one again. `Adding` says which, and a `YardForm`
+    over the window (`yard_dialog`): adding one, and pairing this device with
+    one of the list or signing in to it. `Adding` says which, and a `YardForm`
     its fields and its button; another name for a yard is typed in its own row
     of the settings (`in_dialog`). `open_add_yard` is every Add Yard…: the
     File menu's, the switcher's, the settings' and the away screen's. The ways
@@ -94,8 +94,8 @@ The window, its state and the yard:
     never do, nor outlive the dialog (`leave_adding`). `ask_yard` is the one
     door to it, and `sync_adding` keeps the keys in it whatever opens under it
     and gives them back once it has shut. A press outside shuts nothing. A
-    refusal is said at the fields, or in a toast where they were left
-    meanwhile (`yard_refused`). What the fields send is `yards.rs`'s.
+    refusal is said at the fields or, once they have been left, where the
+    person is by then. What the fields send is `yards.rs`'s.
   - `src/window/agents.rs`: the rail's Yard tile and the view it opens (the
     Agents view of the code, whose names and selectors keep the word), and the
     pieces its pages and the window's floats share. The view stands in the
@@ -371,9 +371,9 @@ The window, its state and the yard:
     press elsewhere does and nothing of its own (`go_to`): an ask's opens its
     card and answers nothing. The Return that went is dead until it is let go
     (`hold_return`, `return_released`), since a system repeats a held key and
-    the next one would answer that card. The sheet goes with whatever it stood
-    over (`sync_go_to`), gives the keys back to what had them, and opens over
-    nothing that asks for an answer (`can` in `acts.rs`).
+    the next one would answer that card. The sheet shuts when what it stood
+    over is left (`sync_go_to`), gives the keys back to what had them, and
+    opens over nothing that asks for an answer (`can` in `acts.rs`).
   - `src/window/group_prompt.rs`: a group's prompt edited from the Agent
     Groups page: Edit Prompt… in a row's ⋯ menu (`edit_group_prompt`), or in
     the group's Edit panel, which keeps what was changed in it and stands
@@ -413,7 +413,7 @@ The window, its state and the yard:
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
     from left to right with the rail first, but for the first run, which fills
     the window; `key_context`, the context the keys answer in, by what is open
-    and where the focus is, asking first of what floats; and `layers`, what
+    and where the focus is, the first arm that holds; and `layers`, what
     stands over the place, the later over the earlier. The dialogs stand in a
     layer of the kit's.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
@@ -623,13 +623,15 @@ The window, its state and the yard:
     `follow_copy` moves the picks, the drawer, Build and the editor to the
     copies. A refused copy writes nothing; a save refused after it leaves the
     editor over the copy, which is read again before another try
-    (`stage_line_read`). A yard whose reads tell of no copy (no `shadows`,
-    yardr-449y) is told by the answers the window holds
+    (`stage_line_read`). Where a yard's reads tell of no copy (no `shadows`,
+    yardr-449y) the window keeps the answer to its own copy
     (`Footplate::flows_copied`, let go by `copies_read`), which goes for good
-    with the fallback of `model::line_source`. The drawer's section under the
-    file is `stage_file_source`: the yard's warning of a broken `## Ask`,
-    where a store flow differs from the repository's
-    (`model::line_drift_words`), and the controls.
+    with the fallback of `model::line_source`.
+
+    What stands with a stage file in the drawer and in Build is
+    `stage_file_source`: the yard's warning of a broken `## Ask`, where a
+    store flow differs from the repository's (`model::line_drift_words`), and
+    the controls (Edit or Add Stage File, Restore Prior Text…).
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, `Counts`), how the open yard stands and what mends it
@@ -665,21 +667,21 @@ The window, its state and the yard:
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which the Pages stand last.
-  - `src/window/waiting.rs`: the moves of a parked bead: the block that offers
-    what the yard serves (`moves_block_noting`: `Waiting`'s actions, one
-    button each in a row that wraps, the picked one filled, a long uniform
-    list folded behind Move To…), with the line for their note, and what the
-    moves do: pick, note, make (`make_picked_move`, `MoveBead`), with a
-    refusal and an unanswered call said under them. The note's line stands
-    once it is asked for (`i`, Add a Note), holds words, or is what the picked
-    move needs (`noting_move`): a press on a move that wants words draws the
-    line and makes nothing (`note_move`). The pick and the rows are the
-    model's (`src/model.rs`); a card's note is kept under ask 0, which no ask
-    has. The block ends the page of a bead that has moves
-    (`Model::has_moves`), and stands on Decide's card only where the moves
-    fold or the flow is broken (`waiting_card` answers for both, so the keys
-    and the note are one). On a yard from before the call one line stands in
-    its place (`stage_help_line`, `Model::stage_help`).
+  - `src/window/waiting.rs`: a bead's moves, parked or not, where the yard
+    serves some (`Model::has_moves`): the block that offers them
+    (`moves_block_noting`: one button each in a row that wraps, the picked one
+    filled, a long uniform list folded behind Move To…), with the line for
+    their note, and what the moves do: pick, note, make (`make_picked_move`,
+    `MoveBead`), with a refusal and an unanswered call said under them. The
+    note's line stands once it is asked for (`i`, Add a Note), holds words, or
+    is what the picked move needs (`noting_move`): a press on a move that
+    wants words draws the line and makes nothing (`note_move`). The pick and
+    the rows are the model's (`src/model.rs`); a card's note is kept under ask
+    0, which no ask has. The block ends the bead's page, and stands on
+    Decide's card only where the moves fold or the flow is broken
+    (`waiting_card` answers for both, so the keys and the note are one). On a
+    yard from before the call one line stands in its place (`stage_help_line`,
+    `Model::stage_help`).
   - `src/window/words.rs`: the window's words for its rows (what its heads and
     counts say), and the colours and shapes that say what waits and for whom
     (`lamp_color`, `lamp_shape`).
@@ -687,15 +689,15 @@ The window, its state and the yard:
     in three groups (`grouped`), and the window lists one where a row of it is
     drawn (`listed` over `Facts`): Providers, Agent Groups and Routing where
     the yard answers and serves Providers, Teammates and Grants for the
-    operator's window while it answers, Pair a Phone where it is offered
-    besides (`Model::pair_offered`), Agents & You and Connection for every
-    window, the yard away or not, Telemetry where the yard answers and offers
-    it, Start at Login for a yard of this machine whose system has a service
-    manager. The entry shown is the picked one, else the first listed
-    (`shown`). `yard_head` is the open yard's head over every list column,
-    which opens the switcher, and `yard_lead` its button in a pane's head
-    where no list stands. `yard_view` is the view `layout.rs` stands in the
-    window.
+    operator's window while the yard answers or reconnects, Pair a Phone where
+    it is offered besides (`Model::pair_offered`), Agents & You and Connection
+    for every window, the yard away or not, Telemetry where the yard answers
+    and offers it, Start at Login for a yard of this machine whose system has
+    a service manager. The entry shown is the picked one, else the first
+    listed (`shown`). `yard_head` is the open yard's head over every list
+    column, which opens the switcher, and `yard_lead` its button in a pane's
+    head where no list stands. `yard_view` is the view `layout.rs` stands in
+    the window.
 
     The plain settings pages are here: `agents_you_page` (the operator's style
     and the line about them, read and saved through the yardr of the yard's
@@ -1445,10 +1447,10 @@ Setup, release and tests:
   `keep`); files are one module each, `snake_case.rs`.
 - Tests live in-file (`mod tests`), the window's in `src/window/tests/` as
   well, and run with no yard, no network and no screen: the client against
-  `src/fake.rs`, the window on gpui's test platform. Fixtures live in `src/fixtures/`. Shell tests are
-  `scripts/test-*.sh`, run directly. The gate itself runs `scripts/test-gate.sh`
-  and `scripts/test-view-stage.sh` on a full run, and the latter also for
-  changes to the view flow or its scripts that skip cargo. Ignored tests needing the net or a
+  `src/fake.rs`, the window on gpui's test platform. Fixtures live in
+  `src/fixtures/`. Shell tests are `scripts/test-*.sh`, run directly. The
+  gate itself runs `scripts/test-gate.sh` and `scripts/test-view-stage.sh` on
+  a full run, and the latter also for changes to the view flow or its scripts that skip cargo. Ignored tests needing the net or a
   real yardr say so where they are defined. A test probes no port of its
   machine that it did not open itself: the usual web view and sandbox
   origin are not asked in a test (`rail::reaches`), since the person's own
