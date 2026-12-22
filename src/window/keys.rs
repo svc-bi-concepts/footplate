@@ -427,7 +427,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                     "open what the page asked to, in the browser, a second after it asked",
                 ),
                 ("x", "dismiss what the page asked to open"),
-                ("r", "draw a page that stopped again"),
+                ("r", "draw a page again that stopped or could not be read"),
                 ("escape", "back to what was open"),
             ];
             if view == KeysView::PagesHosted {

@@ -348,3 +348,239 @@ fn mail_behind_a_drawer_s_page_is_told_of(cx: &mut TestAppContext) {
     wait(cx, "the mail", |cx| texts(&view, cx).len() == 3);
     assert_eq!(told.shown(cx).len(), 1);
 }
+
+/// The page `pg-old` as the yard answers it: one version, whose page is
+/// `page`.
+fn old_page(page: &str) -> String {
+    json!({"result": {"id": "pg-old", "title": "Release notes",
+    "stage": "published", "status": "open", "notes": [
+        {"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
+         "at": "2026-11-20T09:30:00Z", "files": [
+            {"hash": page, "type": "text/html; charset=utf-8", "bytes": 2048,
+             "name": "index.html"}
+         ]}
+    ]}})
+    .to_string()
+}
+
+/// What the note box under the page holds.
+fn comment_typed(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| {
+        let field = v.pages.comment.as_ref().expect("the note box stands");
+        field.read(cx).value().to_string()
+    })
+}
+
+/// What is typed under a page is that page's: another page's box does not
+/// hold it, and it stands again as the page comes back.
+#[gpui::test]
+fn a_comment_typed_for_a_page_stays_with_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    yard.answer_for("Bead", "bead", "pg-old", &old_page(&"ef".repeat(32)));
+    yard.answer("AddNote", "{}");
+    let (view, cx, _) = at_pages(&yard, None, cx);
+    click_on(cx, "page comment box");
+    cx.simulate_input("For the summary");
+    click_on(cx, "page row pg-old");
+    wait(cx, "the older page read", |cx| drawn(cx, "page version 1"));
+    assert_eq!(comment_typed(&view, cx), "");
+    click_on(cx, "page comment box");
+    cx.simulate_keystrokes("enter");
+    assert!(yard.asked("AddNote").is_empty());
+    cx.simulate_input("For the notes");
+    click_on(cx, "page row pg-new");
+    wait(cx, "the newer page read", |cx| drawn(cx, "page version 2"));
+    assert_eq!(comment_typed(&view, cx), "For the summary");
+    click_on(cx, "page comment send");
+    wait(cx, "the comment taken", |cx| {
+        comment_typed(&view, cx).is_empty()
+    });
+    let noted = yard.asked("AddNote");
+    assert_eq!(noted.len(), 1);
+    assert_eq!(noted[0]["bead"], "pg-new");
+    assert_eq!(noted[0]["text"], "For the summary");
+    click_on(cx, "page row pg-old");
+    assert_eq!(comment_typed(&view, cx), "For the notes");
+}
+
+/// A comment's answer that comes once another page is shown, or once more
+/// was typed, takes nothing typed since out of the box; the comment that
+/// went is not offered again.
+#[gpui::test]
+fn a_comment_s_answer_takes_no_words_typed_since(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    yard.answer_for("Bead", "bead", "pg-old", &old_page(&"ef".repeat(32)));
+    yard.answer("AddNote", "{}");
+    let (view, cx, _) = at_pages(&yard, None, cx);
+    let write = |words: &'static str| {
+        move |v: &mut Footplate, window: &mut Window, cx: &mut Context<Footplate>| {
+            let field = v.pages.comment.clone().unwrap();
+            field.update(cx, |field, cx| {
+                field.set_value(words.to_string(), window, cx)
+            });
+        }
+    };
+    // Sent on one page, and typed on the other before the answer.
+    view.update_in(cx, |v, window, cx| {
+        write("For the summary")(v, window, cx);
+        v.send_comment(cx);
+        v.open_page("pg-old".into(), cx);
+        v.sync_page_draft(window, cx);
+        write("For the notes")(v, window, cx);
+    });
+    wait(cx, "the comment taken", |cx| {
+        view.read_with(cx, |v, _| !v.pages.sending)
+    });
+    assert_eq!(comment_typed(&view, cx), "For the notes");
+    click_on(cx, "page row pg-new");
+    assert_eq!(comment_typed(&view, cx), "");
+    // Sent, and more typed on the same page before the answer.
+    view.update_in(cx, |v, window, cx| {
+        write("First")(v, window, cx);
+        v.send_comment(cx);
+        write("Second")(v, window, cx);
+    });
+    wait(cx, "the second comment taken", |cx| {
+        view.read_with(cx, |v, _| !v.pages.sending)
+    });
+    assert_eq!(comment_typed(&view, cx), "Second");
+    // One the yard refuses stays, with what the yard said of it, on its own
+    // page and on no other.
+    yard.answer(
+        "AddNote",
+        r#"{"error": {"code": "error", "message": "the page is retired"}}"#,
+    );
+    click_on(cx, "page comment send");
+    wait(cx, "the refusal", |cx| drawn(cx, "page comment said"));
+    assert_eq!(comment_typed(&view, cx), "Second");
+    click_on(cx, "page row pg-old");
+    assert!(!drawn(cx, "page comment said"));
+    assert_eq!(comment_typed(&view, cx), "For the notes");
+    click_on(cx, "page row pg-new");
+    assert!(drawn(cx, "page comment said"));
+    assert_eq!(comment_typed(&view, cx), "Second");
+}
+
+/// A list, a page and a page's file that could not be read each say so with
+/// what the yard said, and the one press that reads them again.
+#[gpui::test]
+fn a_read_that_failed_in_pages_is_made_again_on_a_press(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Conversation", r#"{"result": []}"#);
+    let refused = |why: &str| json!({"error": {"code": "error", "message": why}}).to_string();
+    yard.answer("Pages", &refused("the store is locked"));
+    let page = fetch::sha256(PAGE_HTML);
+    yard.answer_for("Bead", "bead", "pg-new", &refused("the store is locked"));
+    let (view, cx) = opened(&yard, &[], cx);
+    let (web, seen) = proved_web();
+    view.update(cx, |v, _| v.means.web = web);
+    wait(cx, "the yard read", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some() && v.down.is_none())
+    });
+    click_on(cx, "pages tile");
+    wait(cx, "the list refused", |cx| drawn(cx, "pages failed"));
+    assert!(drawn(cx, "pages failed words"));
+    yard.answer("Pages", &page_rows());
+    click_on(cx, "pages again");
+    wait(cx, "the page refused", |cx| drawn(cx, "page failed"));
+    assert!(drawn(cx, "page row pg-new") && !drawn(cx, "pages failed"));
+    let read = page_bead(&page, &fetch::sha256(&png()), &"12".repeat(32), &[]);
+    yard.answer_for("Bead", "bead", "pg-new", &read);
+    click_on(cx, "page again");
+    // The yard has no such file yet: the page says so, and Reload and `r`
+    // each ask once more.
+    wait(cx, "the file refused", |cx| drawn(cx, "page bytes failed"));
+    assert!(view.read_with(cx, |v, _| v.page_broken()));
+    let asked = yard.blobs_asked().iter().filter(|h| **h == page).count();
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.simulate_keystrokes("r");
+    wait(cx, "the file asked for again", |cx| {
+        drawn(cx, "page bytes failed")
+            && yard.blobs_asked().iter().filter(|h| **h == page).count() == asked + 1
+    });
+    yard.blob(&page, PAGE_HTML);
+    click_on(cx, "page reload");
+    wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+    assert_eq!(seen.made.borrow().as_slice(), [PAGE_HTML.to_vec()]);
+    assert!(!view.read_with(cx, |v, _| v.page_broken()));
+}
+
+/// While the place stands it follows the yard: an answer to a comment and a
+/// new page show by themselves, and a new version is offered without taking
+/// away the one being read.
+#[gpui::test]
+fn an_open_pages_follows_the_yard(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx, page) = at_pages(&yard, None, cx);
+    let (image, file) = (fetch::sha256(&png()), "12".repeat(32));
+    let noted = |seq: u64, bead: &str, kind: &str| {
+        json!({"seq": seq, "kind": kind, "actor": "yardmaster", "bead": bead, "data": {}})
+            .to_string()
+    };
+    let more: serde_json::Value =
+        serde_json::from_str(&page_bead(&page, &image, &file, &[(9, "It can now.")])).unwrap();
+    yard.answer_for("Bead", "bead", "pg-new", &more.to_string());
+    yard.emit(&noted(31, "pg-new", "noted"));
+    wait_reread(cx, "the answer", |cx| drawn(cx, "page comment 9"));
+    // A third version: its row stands over the one being read, which stays.
+    let mut third = more.clone();
+    let notes = third["result"]["notes"].as_array_mut().unwrap();
+    let mut version = notes[1].clone();
+    version["seq"] = json!(10);
+    notes.push(version);
+    yard.answer_for("Bead", "bead", "pg-new", &third.to_string());
+    yard.emit(&noted(32, "pg-new", "noted"));
+    wait_reread(cx, "the third version", |cx| drawn(cx, "page pick 3"));
+    assert!(drawn(cx, "page version 2") && !drawn(cx, "page version 3"));
+    click_on(cx, "page pick 3");
+    assert!(drawn(cx, "page version 3"));
+    // A page just published heads the list, and the one shown stays.
+    let mut rows: serde_json::Value = serde_json::from_str(&page_rows()).unwrap();
+    rows["result"].as_array_mut().unwrap().push(json!(
+        {"id": "pg-next", "title": "Landing times", "originator": "jo", "version": 1,
+         "published_at": "2026-12-04T09:30:00Z", "author": "yardmaster"}));
+    yard.answer("Pages", &rows.to_string());
+    yard.emit(&noted(33, "pg-next", "created"));
+    wait_reread(cx, "the new page", |cx| drawn(cx, "page row pg-next"));
+    assert!(bounds_of(cx, "page row pg-next").bottom() <= bounds_of(cx, "page row pg-new").top());
+    assert_eq!(
+        view.read_with(cx, |v, _| v.page_shown()).as_deref(),
+        Some("pg-new")
+    );
+    // What an event asks for and does not get leaves the page that stands.
+    let refused = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
+    yard.answer("Pages", refused);
+    yard.answer_for("Bead", "bead", "pg-new", refused);
+    let asked = yard.asked("Pages").len();
+    yard.emit(&noted(34, "pg-new", "noted"));
+    wait_reread(cx, "the refused reads", |_| {
+        yard.asked("Pages").len() > asked
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "page version 3") && drawn(cx, "page row pg-next"));
+}
+
+/// Which events the place reads again for, and what.
+#[test]
+fn an_event_reads_again_only_what_it_is_of() {
+    use pages::page_news;
+    let shown = Some("pg-new");
+    assert_eq!(page_news("noted", "pg-new", shown, true), (true, true));
+    assert_eq!(page_news("noted", "pg-old", shown, true), (false, true));
+    assert_eq!(page_news("created", "yd-1", shown, false), (false, true));
+    assert_eq!(page_news("noted", "yd-1", shown, false), (false, false));
+    assert_eq!(page_news("crew_status", "", None, false), (false, false));
+    assert_eq!(page_news("created", "", shown, false), (false, false));
+}
+
+/// A page followed at its newest stays where the person reads as a newer
+/// version comes, and nowhere else.
+#[test]
+fn a_new_version_moves_nobody() {
+    use pages::stay_on;
+    assert_eq!(stay_on(None, 2, 3), Some(2));
+    assert_eq!(stay_on(None, 2, 2), None);
+    assert_eq!(stay_on(None, 0, 1), None);
+    assert_eq!(stay_on(Some(1), 2, 3), None);
+}

@@ -39,6 +39,7 @@
 //! files.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -61,7 +62,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::key_bar_fitted;
-use super::chrome::{RAIL_AWAY, rail_tile, row_shell, tile_ink};
+use super::chrome::{RAIL_AWAY, fault_line, rail_tile, read_failed, row_shell, tile_ink};
 use super::keys::{MAC, Row, spell};
 use super::metrics::{
     AGENTS_LIST, LIST_INSET, PANE_SIDE, RADIUS_CARD, RAIL_GLYPH, READING_WIDTH, ROW_TWO,
@@ -75,8 +76,8 @@ use super::ui::{
     set_textarea_value, setting_note, textarea as kit_textarea, tip_of, tip_words, tipped,
     tipped_row,
 };
-use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
-use crate::model::{self, Model};
+use crate::api::{Address, Bead, BeadNote, BlobRef, Event as YardEvent, PageRow};
+use crate::model::{self, Model, READ_INTERVAL};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
 use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
 
@@ -693,6 +694,27 @@ pub(crate) fn comments(page: &Bead) -> Vec<&BeadNote> {
         .collect()
 }
 
+/// Whether an event of the yard, of the kind `kind` about the bead `bead`,
+/// has the sheet read the page `shown` again, and whether the list: what
+/// happens to the page shown changes both, what happens to another page the
+/// sheet knows (`known`) or a bead just made changes the list alone, and
+/// nothing else is the sheet's.
+pub(crate) fn page_news(kind: &str, bead: &str, shown: Option<&str>, known: bool) -> (bool, bool) {
+    if bead.is_empty() {
+        return (false, false);
+    }
+    let here = shown == Some(bead);
+    (here, here || known || kind == "created")
+}
+
+/// The version to stay on as the page is read again with nobody having
+/// asked for its newest: the one shown while the page followed its newest
+/// (`picked` none), where one came since, so that what is being read is not
+/// taken away under the person. None leaves what is picked as it is.
+pub(crate) fn stay_on(picked: Option<usize>, before: usize, after: usize) -> Option<usize> {
+    (picked.is_none() && before > 0 && after > before).then_some(before)
+}
+
 /// Who a page is for, as its head says it: an empty originator reads as the
 /// yard's operator.
 pub(crate) fn for_words(originator: &str) -> String {
@@ -773,10 +795,24 @@ pub(crate) struct Pages {
     pub(crate) view_as: ViewAs,
     /// The note box under the page.
     pub(crate) comment: Option<Entity<TextareaState>>,
+    /// The page whose words the note box holds. The box is one, and what is
+    /// typed is one page's: it is put away and brought back as another page
+    /// comes to show ([`Footplate::sync_page_draft`]).
+    pub(crate) drafted: Option<String>,
+    /// What was typed on each page whose words the box does not hold now,
+    /// for the run of the window.
+    pub(crate) drafts: HashMap<String, String>,
     /// A comment is with the yard: no second goes after it.
     pub(crate) sending: bool,
-    /// Why the last comment did not go, with its words still in the box.
-    pub(crate) said: Option<String>,
+    /// Why the last comment on each page did not go, with its words still
+    /// in that page's box.
+    pub(crate) said: HashMap<String, String>,
+    /// How often the list and a page were asked for, and the ask whose
+    /// answer stands: an older one that answers later says nothing new.
+    pub(crate) list_asked: (u64, u64),
+    pub(crate) page_asked: (u64, u64),
+    /// What the yard's events have the sheet read again.
+    pub(crate) follow: Follow,
     /// The page file shown in the web view, by its hash, as it was read.
     pub(crate) bytes: Option<(String, Bytes)>,
     /// The web view, where one stands: shared with the element that places
@@ -814,6 +850,21 @@ pub(crate) struct Pages {
     /// then the text in progress handed in. A debug build's alone.
     #[cfg(debug_assertions)]
     pub(crate) shot_posed: u8,
+}
+
+/// What the yard's events have the sheet read again while it stands: at
+/// most once in [`READ_INTERVAL`], whatever a burst of them asks.
+#[derive(Default)]
+pub(crate) struct Follow {
+    page: bool,
+    list: bool,
+    /// When the last read an event asked for began.
+    since: Option<Instant>,
+    /// The next one is waited for.
+    waiting: bool,
+    /// The beads made while the sheet stands: one of them is a page once a
+    /// version of it is noted.
+    made: HashSet<String>,
 }
 
 impl Footplate {
@@ -912,30 +963,148 @@ impl Footplate {
         self.pages.comment = Some(comment);
     }
 
+    /// Has the note box hold the words of the page shown, at the start of
+    /// each frame: whatever brought another page to show, what was typed on
+    /// the one before is put away as its own, and what was typed on this one
+    /// stands again.
+    pub(crate) fn sync_page_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.pages.comment.clone() else {
+            return;
+        };
+        let shown = self.page_shown();
+        if self.pages.drafted == shown {
+            return;
+        }
+        let typed = field.read(cx).value().to_string();
+        if let Some(before) = self.pages.drafted.take()
+            && !typed.trim().is_empty()
+        {
+            self.pages.drafts.insert(before, typed);
+        }
+        let words = (shown.as_ref())
+            .and_then(|id| self.pages.drafts.remove(id))
+            .unwrap_or_default();
+        self.pages.drafted = shown;
+        field.update(cx, |field, cx| field.set_value(words, window, cx));
+    }
+
     /// Reads the list again, and the page shown with it.
     pub(crate) fn read_pages(&mut self, cx: &mut Context<Self>) {
         if matches!(self.pages.list, Listed::Failed(_)) {
             self.pages.list = Listed::Asking;
         }
+        // A page's file that could not be read is asked for again too.
+        if matches!(self.pages.bytes, Some((_, Bytes::Failed(_)))) {
+            self.pages.bytes = None;
+        }
+        self.read_list(false, cx);
+        if let Some((id, _)) = self.pages.page.clone() {
+            self.read_page(id, false, cx);
+        }
+    }
+
+    /// Reads the list. `heard` where an event of the yard asked for it and
+    /// not the person: the page being read stays the one shown, though a
+    /// newer one now heads the list, and a read that fails leaves the list
+    /// that stands.
+    fn read_list(&mut self, heard: bool, cx: &mut Context<Self>) {
+        self.pages.list_asked.0 += 1;
+        let asked = self.pages.list_asked.0;
         self.ask(
             cx,
             |client, me| client.pages(me),
-            |this, answer, cx| {
-                this.pages.list = match answer {
+            move |this, answer, cx| {
+                if asked < this.pages.list_asked.1 {
+                    return;
+                }
+                let stands = matches!(this.pages.list, Listed::Rows(_));
+                let list = match answer {
                     Ok(rows) => Listed::Rows(newest_first(rows)),
+                    Err(_) if heard && stands => return,
                     Err(err) => Listed::Failed(err.to_string()),
                 };
+                if heard && let Some(id) = this.page_shown() {
+                    this.pages.picked = Some(id);
+                }
+                this.pages.list_asked.1 = asked;
+                this.pages.list = list;
                 if let Some(id) = this.page_shown() {
                     let stale = this.pages.page.as_ref().is_none_or(|(at, _)| at != &id);
                     if stale {
-                        this.read_page(id, cx);
+                        this.read_page(id, false, cx);
                     }
                 }
                 cx.notify();
             },
         );
-        if let Some((id, _)) = self.pages.page.clone() {
-            self.read_page(id, cx);
+    }
+
+    /// An event of the yard while the sheet stands: what it changes of the
+    /// pages is read again, so that a new page, a new version and an answer
+    /// to a comment show by themselves.
+    pub(crate) fn pages_hear(&mut self, event: &YardEvent, cx: &mut Context<Self>) {
+        if !self.pages_shown() {
+            return;
+        }
+        let bead = event.bead.as_str();
+        let listed = match &self.pages.list {
+            Listed::Rows(rows) => rows.iter().any(|row| row.id == bead),
+            _ => false,
+        };
+        let known = listed || (event.kind == "noted" && self.pages.follow.made.contains(bead));
+        let (page, list) = page_news(&event.kind, bead, self.page_shown().as_deref(), known);
+        if event.kind == "created" && !bead.is_empty() {
+            self.pages.follow.made.insert(bead.to_string());
+        }
+        self.pages_follow(page, list, cx);
+    }
+
+    /// Reads the page shown (`page`) and the list (`list`) again with nobody
+    /// having asked: at once where the last such read began a
+    /// [`READ_INTERVAL`] ago, else once that is over, one read for all that
+    /// was asked meanwhile.
+    pub(crate) fn pages_follow(&mut self, page: bool, list: bool, cx: &mut Context<Self>) {
+        let now = (self.means.now)();
+        let follow = &mut self.pages.follow;
+        follow.page |= page;
+        follow.list |= list;
+        if follow.waiting || !(follow.page || follow.list) {
+            return;
+        }
+        let gone = follow.since.map(|at| now.saturating_duration_since(at));
+        match gone.and_then(|gone| READ_INTERVAL.checked_sub(gone)) {
+            Some(left) if !left.is_zero() => {
+                follow.waiting = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(left).await;
+                    this.update(cx, |this, cx| {
+                        this.pages.follow.waiting = false;
+                        this.pages_followed(cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            _ => self.pages_followed(cx),
+        }
+    }
+
+    /// Makes the reads the events asked for. A sheet shut meanwhile reads
+    /// all of it as it opens again.
+    fn pages_followed(&mut self, cx: &mut Context<Self>) {
+        let (page, list) = (
+            std::mem::take(&mut self.pages.follow.page),
+            std::mem::take(&mut self.pages.follow.list),
+        );
+        if !self.pages_shown() || !(page || list) {
+            return;
+        }
+        self.pages.follow.since = Some((self.means.now)());
+        if list {
+            self.read_list(true, cx);
+        }
+        if page && let Some(id) = self.page_shown() {
+            self.read_page(id, true, cx);
         }
     }
 
@@ -957,33 +1126,45 @@ impl Footplate {
     pub(crate) fn open_page(&mut self, id: String, cx: &mut Context<Self>) {
         if self.pages.picked.as_ref() != Some(&id) {
             self.pages.version = None;
-            self.pages.said = None;
         }
         self.pages.picked = Some(id.clone());
-        self.read_page(id, cx);
+        self.read_page(id, false, cx);
         cx.notify();
     }
 
     /// Reads the page `id` as the window's user may: the yard answers one
-    /// they may not read as missing.
-    fn read_page(&mut self, id: String, cx: &mut Context<Self>) {
+    /// they may not read as missing. `heard` where the person did not ask to
+    /// see it: an event of the yard did, or a comment that went. The version
+    /// being read then stays, though a newer one came, and a read that fails
+    /// leaves the page that stands.
+    fn read_page(&mut self, id: String, heard: bool, cx: &mut Context<Self>) {
         let here = matches!(&self.pages.page, Some((at, Read::Here(_))) if at == &id);
         if !here {
             self.pages.page = Some((id.clone(), Read::Asking));
         }
+        self.pages.page_asked.0 += 1;
+        let number = self.pages.page_asked.0;
         let asked = id.clone();
         self.ask(
             cx,
             move |client, me| client.page(&asked, me),
             move |this, answer, cx| {
-                if this.page_shown().as_ref() != Some(&id) {
+                if this.page_shown().as_ref() != Some(&id) || number < this.pages.page_asked.1 {
                     return;
                 }
+                let before = this.page_read().map(|page| versions(page).len());
                 let read = match answer {
                     Ok(bead) => Read::Here(Box::new(bead)),
                     Err(err) if err.not_found() => Read::Missing,
+                    Err(_) if heard && before.is_some() => return,
                     Err(err) => Read::Failed(err.to_string()),
                 };
+                if let (true, Some(before), Read::Here(page)) = (heard, before, &read)
+                    && let Some(n) = stay_on(this.pages.version, before, versions(page).len())
+                {
+                    this.pages.version = Some(n);
+                }
+                this.pages.page_asked.1 = number;
                 this.pages.page = Some((id, read));
                 this.page_pictures(cx);
                 cx.notify();
@@ -1132,7 +1313,9 @@ impl Footplate {
 
     /// Sends what the note box holds as a comment on the page shown: one
     /// note with no files. The yard takes it to whoever published the page.
-    /// What it refuses stays in the box, with its words under it.
+    /// What it refuses stays in that page's box, with its words under it.
+    /// What it took leaves the box where it still stands there: words typed
+    /// since, on this page or another, stay.
     pub(crate) fn send_comment(&mut self, cx: &mut Context<Self>) {
         let Some(field) = self.pages.comment.clone() else {
             return;
@@ -1145,7 +1328,7 @@ impl Footplate {
             return;
         }
         self.pages.sending = true;
-        self.pages.said = None;
+        self.pages.said.remove(&id);
         let (bead, text) = (id.clone(), words.clone());
         self.ask(
             cx,
@@ -1154,14 +1337,25 @@ impl Footplate {
                 this.pages.sending = false;
                 match answer {
                     Ok(()) => {
-                        if let Some(field) = this.pages.comment.clone() {
-                            set_textarea_value(this.handle, &field, String::new(), cx);
+                        match (this.pages.drafted == Some(id.clone()), &this.pages.comment) {
+                            (true, Some(field)) => {
+                                if field.read(cx).value().trim() == words {
+                                    let field = field.clone();
+                                    set_textarea_value(this.handle, &field, String::new(), cx);
+                                }
+                            }
+                            _ => {
+                                (this.pages.drafts)
+                                    .retain(|at, text| at != &id || text.trim() != words);
+                            }
                         }
                         if this.page_shown().as_ref() == Some(&id) {
-                            this.read_page(id, cx);
+                            this.read_page(id, true, cx);
                         }
                     }
-                    Err(err) => this.pages.said = Some(format!("not sent: {err}")),
+                    Err(err) => {
+                        this.pages.said.insert(id, format!("not sent: {err}"));
+                    }
                 }
                 cx.notify();
             },
@@ -1421,17 +1615,31 @@ impl Footplate {
         }
     }
 
-    /// Whether the page shown stopped, or could not be drawn: it can be
-    /// drawn again.
+    /// Whether the page shown stopped, or could not be drawn or read: it
+    /// can be drawn again.
     pub(crate) fn page_broken(&self) -> bool {
         self.pages.stopped
             || matches!(self.pages.web.borrow().as_ref(), Some(live) if live.view.is_err())
+            || self.page_unread()
+    }
+
+    /// Whether the file of the version shown could not be read.
+    fn page_unread(&self) -> bool {
+        match &self.pages.bytes {
+            Some((at, Bytes::Failed(_))) => {
+                (self.page_file()).is_some_and(|(key, _)| &key.hash == at)
+            }
+            _ => false,
+        }
     }
 
     /// Reload: the page drawn again in a new web view, where it stopped or
-    /// could not be drawn.
+    /// could not be drawn, or its file read again where it could not be.
     pub(crate) fn reload_page(&mut self, cx: &mut Context<Self>) {
         if self.page_broken() {
+            if self.page_unread() {
+                self.pages.bytes = None;
+            }
             self.drop_page_view();
             cx.notify();
         }
@@ -1573,7 +1781,16 @@ impl Footplate {
                 "Reading the pages…".to_string(),
                 palette,
             ))),
-            Listed::Failed(why) => body.child(said(words("pages failed", why.clone(), palette))),
+            Listed::Failed(why) => body.child(said(read_failed(
+                "pages failed",
+                "The pages could not be read.",
+                why,
+                button_bezel("pages again", "Try Again").on_click(cx.listener(|this, _, _, cx| {
+                    this.read_pages(cx);
+                    cx.notify();
+                })),
+                palette,
+            ))),
             Listed::Rows(rows) => {
                 let now = chrono::Local::now();
                 body.children(rows.iter().enumerate().map(|(at, row)| {
@@ -1694,7 +1911,7 @@ impl Footplate {
         let named = (row.map(|row| row.title.clone()))
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| id.clone());
-        let (selector, said) = match read {
+        let said = match read {
             Some(Read::Here(page)) => {
                 return match engine {
                     Engine::Proved(draws) => {
@@ -1705,13 +1922,26 @@ impl Footplate {
                         .child(body(self.page_versions(page, row, &engine, palette, cx))),
                 };
             }
-            Some(Read::Missing) => ("page missing", MISSING.to_string()),
-            Some(Read::Failed(why)) => ("page failed", why.clone()),
-            Some(Read::Asking) | None => ("page asking", "Reading the page…".to_string()),
+            Some(Read::Missing) => words("page missing", MISSING.to_string(), palette),
+            Some(Read::Failed(why)) => read_failed(
+                "page failed",
+                "The page could not be read.",
+                why,
+                button_bezel("page again", "Try Again").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.read_page(id.clone(), false, cx);
+                        cx.notify();
+                    },
+                )),
+                palette,
+            ),
+            Some(Read::Asking) | None => {
+                words("page asking", "Reading the page…".to_string(), palette)
+            }
         };
         frame
             .child(pane_head("page", named, palette))
-            .child(body(words(selector, said, palette)))
+            .child(body(said))
     }
 
     /// Whom a page is for, whether it is shared, and the bead it came from,
@@ -2077,16 +2307,26 @@ impl Footplate {
             )),
             (_, _, _) if self.pages.stopped => place
                 .debug_selector(|| "page stopped".to_string())
-                .child(div().text_size(rems(TYPE_BODY)).child(STOPPED))
+                .child(fault_line("page stopped words", STOPPED, palette))
                 .child(reload()),
             (_, _, _) if made.is_some() => place
-                .child(words("page web failed", made.unwrap_or_default(), palette))
+                .child(fault_line(
+                    "page web failed",
+                    made.unwrap_or_default(),
+                    palette,
+                ))
                 .child(reload()),
             (Some(_), Some(key), Some((at, Bytes::Here(document)))) if at == &key.hash => {
                 self.page_web(key, document.clone(), draws, palette)
             }
             (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
-                place.child(words("page bytes failed", why.clone(), palette))
+                place.child(read_failed(
+                    "page bytes failed",
+                    "The page could not be read.",
+                    why,
+                    reload(),
+                    palette,
+                ))
             }
             _ => place.child(words(
                 "page reading",
@@ -2366,7 +2606,7 @@ impl Footplate {
             keys.push(super::keys::row("o", "open address", MAC));
             keys.push(super::keys::row("x", "dismiss", MAC));
         }
-        if self.pages.stopped {
+        if self.page_broken() {
             keys.push(super::keys::row("r", "reload", MAC));
         }
         div()
@@ -2461,7 +2701,9 @@ impl Footplate {
                         ),
                 )
                 .children(
-                    (self.pages.said.clone()).map(|why| words("page comment said", why, palette)),
+                    (self.pages.drafted.as_ref())
+                        .and_then(|id| self.pages.said.get(id))
+                        .map(|why| words("page comment said", why.clone(), palette)),
                 ),
         )
     }

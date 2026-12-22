@@ -411,6 +411,41 @@ pub(crate) fn fault_line(selector: &str, words: impl Into<SharedString>, palette
         )
 }
 
+/// A read that failed, where what it reads would stand: `what` could not be
+/// read, behind the fault's mark, under it `why` as the yard or the system
+/// said it, whole, and `again`, the button that asks once more. `selector`
+/// names it.
+pub(crate) fn read_failed(
+    selector: &str,
+    what: &'static str,
+    why: &str,
+    again: Button,
+    palette: Palette,
+) -> Div {
+    let named = selector.to_string();
+    div()
+        .debug_selector(move || named)
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_3()
+        .child(
+            div()
+                .w_full()
+                .child(fault_line(&format!("{selector} words"), what, palette))
+                .child(
+                    div()
+                        // In line with the sentence over it, past its mark.
+                        .pl(px(super::metrics::ROW_LAMP + 8.))
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child(why.to_string()),
+                ),
+        )
+        .child(again)
+}
+
 /// A row of the General settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum General {
@@ -2598,6 +2633,11 @@ impl Footplate {
                 self.pictures(cx);
                 self.run(effects, cx);
                 self.schedule_return(cx);
+                // The Pages place, where it stands, missed what the yard
+                // said of its pages meanwhile.
+                if !fresh {
+                    self.pages_follow(true, true, cx);
+                }
                 // What arrived while the yard was away.
                 self.news(cx);
                 // The voice shot taps the Voice button once the yard is
@@ -2654,6 +2694,7 @@ impl Footplate {
                 // The last filing mailed is given the yardmaster's answer
                 // the same way.
                 self.line_hears(&event);
+                self.pages_hear(&event, cx);
                 self.change(cx, |m| m.event(&event))
             }
             Update::Down(why, short) => {

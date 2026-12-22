@@ -2024,6 +2024,7 @@ impl Render for Footplate {
         // The Pages sheet's note box, where a shot opened the sheet with no
         // window at hand.
         self.pages_box(window, cx);
+        self.sync_page_draft(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
