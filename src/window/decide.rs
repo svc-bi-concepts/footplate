@@ -878,7 +878,108 @@ impl Footplate {
             pinned: true,
             next,
             options,
+            unread: self.command_unread(),
         }
+    }
+
+    /// `block`, a part of what a run card's approval runs, measured as it is
+    /// laid out: the first part says where the command starts, and each where
+    /// it ends.
+    pub(crate) fn command_measured(
+        &self,
+        bead: &str,
+        ask: &model::DecisionAsk,
+        first: bool,
+        block: impl IntoElement,
+    ) -> Div {
+        let card = command_card(self.session, bead, ask.ask, ask.follows.len());
+        let at = self.decide_command.clone();
+        div().relative().child(block).child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    let (top, end) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
+                    let top = match at.get().filter(|at| !first && at.card == card) {
+                        Some(before) => before.top,
+                        None => top,
+                    };
+                    at.set(Some(CommandAt { card, top, end }));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
+    /// The open run card, as [`CommandAt::card`] names it.
+    fn open_command(&self, model: &Model) -> Option<u64> {
+        let (bead, ask) = model.current_ask()?;
+        model.run(&bead, ask)?;
+        let follows = self.follows_drawn(&bead, ask);
+        Some(command_card(self.session, &bead, ask, follows))
+    }
+
+    /// Whether the open run card's row stands pinned over a command that has
+    /// not been in view to its end: the asker decides how much stands over
+    /// it, and the card promises that the command is seen before it is
+    /// approved. The row then leads to it (`Footplate::show_command`), and so
+    /// does the key that approves.
+    pub(crate) fn command_unread(&self) -> bool {
+        let Some(model) = self.model.as_ref() else {
+            return false;
+        };
+        let Some(card) = self.open_command(model) else {
+            return false;
+        };
+        !self.commands_read.contains(&card) && self.decide_pinned(model) && !self.command_seen(card)
+    }
+
+    /// Whether the end of the command of `card` stands in the pane now, over
+    /// the pinned foot where there is one, by the last frame's places.
+    fn command_seen(&self, card: u64) -> bool {
+        let Some(at) = self.decide_command.get().filter(|at| at.card == card) else {
+            return false;
+        };
+        let pane = self.decision.bounds();
+        at.end > f32::from(pane.top()) && at.end <= self.command_floor(card) + 0.5
+    }
+
+    /// Where the pane's room for the card ends: at the pinned foot's top, or
+    /// at the pane's own.
+    fn command_floor(&self, card: u64) -> f32 {
+        let bottom = f32::from(self.decision.bounds().bottom());
+        let pinned = (self.model.as_ref()).is_some_and(|model| self.decide_pinned(model));
+        match self
+            .decide_foot_top
+            .get()
+            .filter(|(drawn, _)| *drawn == card)
+        {
+            _ if !pinned => bottom,
+            Some((_, top)) => top,
+            // The frame that draws it says; until then a high one is meant.
+            None => bottom - FOOT_HIGH,
+        }
+    }
+
+    /// Scrolls to what the open card's approval runs: to its start, and from
+    /// there a page at a time while its end is below the foot. What it shows
+    /// is to be read, so the next press is held as on a card that opened by
+    /// itself.
+    pub(crate) fn show_command(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.decide_command.get() else {
+            return;
+        };
+        let top = f32::from(self.decision.bounds().top());
+        let step = command_step(
+            at.top - top,
+            at.end - top,
+            self.command_floor(at.card) - top,
+        );
+        let mut offset = self.decision.offset();
+        offset.y = (offset.y - px(step)).clamp(-self.decision.max_offset().y, px(0.));
+        self.decision.set_offset(offset);
+        self.card_shows(cx);
+        cx.notify();
     }
 
     /// The options of the open card, where it is a question with some, and
@@ -953,6 +1054,11 @@ impl Footplate {
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
+                    // Once seen, a command is not asked to be shown again.
+                    let read = (this.model.as_ref())
+                        .and_then(|m| this.open_command(m))
+                        .filter(|card| this.command_seen(*card));
+                    this.commands_read.extend(read);
                     let now = (this.model.as_ref())
                         .map(|m| this.decide_foot(m, window))
                         .unwrap_or_default();
@@ -1055,6 +1161,16 @@ impl Footplate {
                     .children(options)
                     .child(answers),
             ));
+        let card = self.open_command(model).unwrap_or_default();
+        let top = self.decide_foot_top.clone();
+        let pinned = pinned.child(
+            gpui::canvas(
+                move |bounds, _, _| top.set(Some((card, f32::from(bounds.top())))),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
         // The toast stands clear of the whole foot, its edge with it.
         Some(
             self.clear_of_toast(div())
@@ -1984,7 +2100,46 @@ pub(crate) struct Foot {
     pub next: bool,
     /// The question's first options, while none of the card's own shows.
     pub options: bool,
+    /// The way to the command in Approve's place, while its end has not been
+    /// in view.
+    pub unread: bool,
 }
+
+/// Where a run card's command, with what the yard runs after it, stood in
+/// the window in the last frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CommandAt {
+    /// The card and how many follow-ons it drew ([`command_card`]).
+    pub card: u64,
+    pub top: f32,
+    pub end: f32,
+}
+
+/// A run card by what its approval runs: a follow-on filed since makes it
+/// another, to be read again.
+fn command_card(session: u64, bead: &str, ask: u64, follows: usize) -> u64 {
+    select::key((session, bead, ask, follows))
+}
+
+/// How far Show Command scrolls, from where the command starts and ends and
+/// where the room for the card does, each from the pane's top: to its start
+/// under the pane's inset, or, where that is passed, on by a page with a
+/// line or two of the last one kept, and no further than its end needs.
+fn command_step(top: f32, end: f32, floor: f32) -> f32 {
+    let to_start = top - PANE_SIDE;
+    // Below the pane's top, or scrolled past altogether.
+    if to_start > 1. || end <= 0. {
+        return to_start;
+    }
+    (end + PANE_SIDE - floor).clamp(0., (floor - PAGE_KEPT).max(1.))
+}
+
+/// The height a run card's pinned foot is taken for before it was drawn: its
+/// moves on two lines, the next card's line and what it promises of Enter.
+const FOOT_HIGH: f32 = 160.;
+
+/// What a page of Show Command keeps of the one before it.
+const PAGE_KEPT: f32 = 40.;
 
 /// The most the pinned foot gives a refusal, in rems: four lines of it.
 const REFUSED_HIGH: f32 = 4. * TYPE_BODY * select::LEADING;

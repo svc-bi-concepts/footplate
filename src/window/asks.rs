@@ -797,11 +797,19 @@ impl Footplate {
     /// ([`Footplate::card_held`]), and so is the key that is down. The
     /// person's own ways of opening a card let it go again at once.
     pub(crate) fn card_turns(&mut self, before: Option<(String, u64)>, cx: &mut Context<Self>) {
-        if self.means.card_hold.is_zero() || self.answering() == before {
-            return;
+        if self.answering() != before {
+            self.card_shows(cx);
         }
-        self.card_turned = Some((self.means.now)());
-        self.hold_key(cx);
+    }
+
+    /// The open card shows what was not in view: it is held as one that
+    /// opened by itself, so that the press that asked for it, held or made
+    /// twice, does not approve it.
+    pub(crate) fn card_shows(&mut self, cx: &mut Context<Self>) {
+        if !self.means.card_hold.is_zero() {
+            self.card_turned = Some((self.means.now)());
+            self.hold_key(cx);
+        }
     }
 
     /// Whether the open card takes no answer yet: it opened by itself a
@@ -1240,6 +1248,11 @@ impl Footplate {
         };
         if self.card_held() {
             return;
+        }
+        // Not a command nobody has seen: its key shows it, as the button in
+        // the approval's place does.
+        if self.command_unread() {
+            return self.show_command(cx);
         }
         self.approve_for(bead, ask, cx);
     }
@@ -4118,7 +4131,11 @@ impl Footplate {
         if let Some(secret) = &ask.secret {
             card = card.child(self.secret_lines(&bead_id, ask_seq, secret, palette));
         } else if let Some(run) = &ask.run {
-            card = card.child(self.run_block(&bead_id, ask_seq, run, true, palette, cx));
+            let block = self.run_block(&bead_id, ask_seq, run, true, palette, cx);
+            card = match inline {
+                true => card.child(block),
+                false => card.child(self.command_measured(&bead_id, ask, true, block)),
+            };
         } else if ask.options.is_empty() {
             card = card.child(
                 div()
@@ -4134,7 +4151,11 @@ impl Footplate {
         // options, over the answer row, so that all of what the approval
         // runs is read before it.
         if !ask.follows.is_empty() {
-            card = card.child(self.follows_block(&bead_id, ask_seq, &ask.follows, palette, cx));
+            let block = self.follows_block(&bead_id, ask_seq, &ask.follows, palette, cx);
+            card = card.child(match inline || ask.run.is_none() {
+                true => block,
+                false => self.command_measured(&bead_id, ask, false, block),
+            });
         }
         // What the yard takes if nobody answers, and when: under the
         // options, over the answer row, quiet, since the person answers and
@@ -5172,6 +5193,16 @@ impl Footplate {
                 true,
                 tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
                 click,
+            ))
+        } else if run && !prefix.is_empty() && self.command_unread() {
+            // The pinned row stands over a command that is below the fold:
+            // it leads there, and approves once the command has been in view.
+            Some(card_act(
+                format!("{prefix}show command {at}"),
+                SHOW_COMMAND.to_string(),
+                false,
+                tip_of(SHOW_COMMAND, Some(spell(keys::APPROVE_KEY, MAC))),
+                Some(cx.listener(|this, _, _, cx| this.show_command(cx))),
             ))
         } else if run {
             let click = (sends && self.approving.is_none() && !held && !waiting)
@@ -7137,6 +7168,10 @@ const OPEN_IN_DECIDE: &str = "Open in Decide";
 
 /// What the filled act says once a decline's words were asked for.
 const SEND_DECLINE: &str = "Send Decline";
+
+/// What stands in Approve's place at the pane's foot until the command has
+/// been in view.
+const SHOW_COMMAND: &str = "Show Command";
 
 /// What the line asks for once a decline waits for its words.
 fn why_decline(mac: bool) -> String {

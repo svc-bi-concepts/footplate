@@ -518,9 +518,18 @@ fn what_became_of_an_approval_is_said_at_the_pinned_approve(cx: &mut TestAppCont
         &file,
         cx,
     );
-    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    // Seen whole first, the command is approved from the pinned row.
     let approve = "pinned approve bead-s 7";
-    wait(cx, "the pinned approve", |cx| drawn(cx, approve));
+    cx.simulate_resize(gpui::size(px(1280.), px(4000.)));
+    wait(cx, "the card", |cx| {
+        next_frame(cx);
+        drawn(cx, "approve bead-s 7") && !drawn(cx, "decide pinned")
+    });
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    wait(cx, "the pinned approve", |cx| {
+        next_frame(cx);
+        drawn(cx, approve)
+    });
     let inside = |cx: &mut VisualTestContext, said: &str| {
         let said = bounds_of(cx, said);
         let foot = bounds_of(cx, "decide pinned");
@@ -543,4 +552,76 @@ fn what_became_of_an_approval_is_said_at_the_pinned_approve(cx: &mut TestAppCont
     assert!(inside(cx, "pinned approval unsure bead-s 7"));
     assert!(!drawn(cx, "pinned refused bead-s 7"));
     yard.release_calls("UserAsks");
+}
+
+/// A command longer than the pane is approved from the pinned row only once
+/// its end was in view: until then the row leads to it, by its button and by
+/// the key that approves, first to its start and then a page at a time. Seen
+/// once, it is approved from anywhere in the card.
+#[gpui::test]
+fn a_command_below_the_fold_is_shown_before_it_is_approved(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let told = ["airy's yard was refused 4 mails in the last hour."; 30];
+    a_yard_of_jo(&yard);
+    let args: Vec<String> = (0..400).map(|n| format!("--crew=builder-{n}")).collect();
+    let command = json!(format!("yardr source grant {}", args.join(" ")));
+    let mut queued = queued_run_about("Take more mail from airy?", "", false);
+    queued["run"]["command"] = command.clone();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [queued], "decided": []}}).to_string(),
+    );
+    let mut bead: Value =
+        serde_json::from_str(&bead_run_about("Take more mail from airy?", &told)).unwrap();
+    bead["result"]["asks"][0]["run"]["command"] = command;
+    yard.answer("Bead", &bead.to_string());
+    let at = env_on(&yard, &file);
+    let (view, cx) = opened_on_the_ask(at, &file, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    let (shows, approve) = ("pinned show command bead-s 7", "pinned approve bead-s 7");
+    let foot = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        cx.run_until_parked();
+        bounds_of(cx, "decide pinned").top()
+    };
+    wait(cx, "the pinned row", |cx| drawn(cx, shows));
+    let top = view.read_with(cx, |v, _| v.decision.bounds().top());
+    assert!(bounds_of(cx, "run bead-s 7").top() > foot(cx));
+
+    click_on(cx, shows);
+    foot(cx);
+    let block = bounds_of(cx, "run bead-s 7");
+    assert!(
+        block.top() > top && block.top() < top + px(40.),
+        "{block:?}"
+    );
+    assert!(drawn(cx, shows) && !drawn(cx, approve));
+
+    let mut pages = 0;
+    while drawn(cx, shows) {
+        let before = bounds_of(cx, "run bead-s 7").bottom();
+        cx.simulate_keystrokes("secondary-enter");
+        next_frame(cx);
+        cx.run_until_parked();
+        assert!(bounds_of(cx, "run bead-s 7").bottom() < before);
+        pages += 1;
+        assert!(pages < 40);
+    }
+    assert!(pages > 1, "a page at a time");
+    assert!(yard.asked("ApproveAsk").is_empty());
+
+    // Back at the card's top the row approves, as it was read.
+    next_frame(cx);
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::point(px(0.), px(0.)));
+        cx.notify();
+    });
+    wait(cx, "the pinned approve", |cx| {
+        next_frame(cx);
+        drawn(cx, approve)
+    });
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }

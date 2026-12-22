@@ -557,10 +557,11 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
 }
 
 /// A run ask's card taller than the pane, with hints off: its moves stand
-/// at the pane's foot while its own are below the fold, and what the card
-/// promises of Enter stands under them there, not below the fold with the
-/// card's own line, with hints on too. Scrolled to its end the card has the
-/// one line, under its own moves.
+/// at the pane's foot while its own are below the fold, the way to the
+/// command in Approve's place, and what the card promises of Enter stands
+/// under them there, not below the fold with the card's own line, with hints
+/// on too. The approval's key shows the command and approves nothing. There
+/// the card has the one line, under its own moves, and the key approves.
 #[gpui::test]
 fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -571,15 +572,16 @@ fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut
         opened_on_a_run_ask_about(&yard, "Take more mail from airy?", &told, &file, cx);
     cx.simulate_resize(gpui::size(px(960.), px(640.)));
     wait(cx, "the pinned moves", |cx| {
-        pinned(&view, cx) && drawn(cx, "pinned approve bead-s 7")
+        pinned(&view, cx) && drawn(cx, "pinned show command bead-s 7")
     });
     assert!(drawn(cx, "promise pinned"));
+    assert!(!drawn(cx, "pinned approve bead-s 7"));
 
     hints_set(&view, cx, false);
     wait(cx, "the pinned promise", |cx| drawn(cx, "promise pinned"));
     let promise = bounds_of(cx, "promise pinned");
     let foot = bounds_of(cx, "decide pinned");
-    assert!(promise.top() >= bounds_of(cx, "pinned approve bead-s 7").bottom());
+    assert!(promise.top() >= bounds_of(cx, "pinned show command bead-s 7").bottom());
     assert!(
         promise.bottom() <= foot.bottom() && foot.bottom() <= px(640.),
         "the promise is out of view: {promise:?} {foot:?}"
@@ -589,11 +591,15 @@ fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut
     assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
 
     // The card's own line takes over where its foot comes into view.
-    cx.simulate_keystrokes("pagedown pagedown pagedown pagedown pagedown pagedown");
+    cx.simulate_keystrokes("secondary-enter");
     wait(cx, "the card's own foot", |cx| {
         !pinned(&view, cx) && !drawn(cx, "promise pinned")
     });
+    assert!(bounds_of(cx, "run bead-s 7").top() >= px(0.));
     assert!(bounds_of(cx, "promise card").bottom() <= px(640.));
+    assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
 
 /// A run ask put aside, opened from the history with hints off: the line

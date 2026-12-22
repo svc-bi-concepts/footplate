@@ -788,6 +788,13 @@ pub struct Footplate {
     /// the window: what Decide's pinned foot asks of them
     /// (`decide::Foot`).
     decide_options_top: std::rc::Rc<Cell<Option<f32>>>,
+    /// Where what the open run card's approval runs stood in the last frame,
+    /// and the pinned foot's top with the card it was drawn for.
+    decide_command: std::rc::Rc<Cell<Option<decide::CommandAt>>>,
+    decide_foot_top: std::rc::Rc<Cell<Option<(u64, f32)>>>,
+    /// The run cards whose commands have been in view to their end
+    /// (`Footplate::command_unread`), by [`decide::CommandAt::card`].
+    commands_read: std::collections::HashSet<u64>,
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
@@ -1737,6 +1744,9 @@ impl Footplate {
             toast_timer: None,
             toast_avoid: Default::default(),
             decide_options_top: Default::default(),
+            decide_command: Default::default(),
+            decide_foot_top: Default::default(),
+            commands_read: Default::default(),
             answer_wanted: None,
             filed_from: None,
             card_turned: None,
