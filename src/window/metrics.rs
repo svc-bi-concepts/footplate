@@ -205,9 +205,16 @@ pub(crate) const RAIL_DIALS_GAP: f32 = 5.;
 pub(crate) const RAIL_GLYPH: f32 = 20.;
 
 /// A rail label's size and the line it stands on, in pixels at the usual text
-/// size and drawn in rems.
+/// size, and the size it grows to at the most ([`rail_label`]).
 pub(crate) const RAIL_LABEL: f32 = 11.;
 pub(crate) const RAIL_LABEL_LINE: f32 = 14.;
+pub(crate) const RAIL_LABEL_MAX: f32 = 13.;
+
+/// A rail label's size at `rem`: it goes with the text as long as the rail,
+/// which stays as wide as it is, holds the longest of its words.
+pub(crate) fn rail_label(rem: f32) -> f32 {
+    (RAIL_LABEL / 16. * rem).min(RAIL_LABEL_MAX)
+}
 
 /// The dot a rail tile carries at its glyph's top right where something in it
 /// waits, in pixels.
@@ -861,6 +868,14 @@ mod tests {
         // The top line is one line: the strip that moves the window, the
         // column's head and the pane's.
         assert_eq!(PANE_HEAD, titlebar::HEIGHT);
+    }
+
+    #[test]
+    fn a_rail_label_goes_with_the_text_and_never_leaves_the_rail() {
+        assert_eq!(rail_label(16.), RAIL_LABEL);
+        assert!(rail_label(14.) < RAIL_LABEL);
+        assert!(rail_label(18.) > RAIL_LABEL);
+        assert_eq!(rail_label(16. / 14. * 20.), RAIL_LABEL_MAX);
     }
 
     #[test]

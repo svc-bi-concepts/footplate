@@ -30721,6 +30721,10 @@ yardr.dev
         assert_eq!(typed(&view, cx), "");
         assert_eq!(placeholder(&view, cx), "");
         assert_eq!(bounds_of(cx, "flow build").left(), px(RAIL));
+        // The column named the yard: without it the line still stands under
+        // the yard's name, which opens another.
+        let (chip, pane) = (bounds_of(cx, "yard chip"), bounds_of(cx, "flow build"));
+        assert!(chip.left() == px(RAIL) && chip.bottom() <= pane.top());
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());

@@ -352,13 +352,11 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        // Where no list stands, the pane names the yard itself, but for
-        // Build's, whose line has the whole of a window too narrow for the
-        // column beside it: there only what is news of the yard stands over
-        // it.
-        let building = model.building();
-        let list =
-            (self.list_stands() || building).then(|| self.list(model, palette, top, window, cx));
+        // Where no list stands, the pane names the yard itself: Build's too,
+        // in a window too narrow for the column beside it, so that what is
+        // saved there is never saved in a yard nothing names.
+        let stands = self.list_stands();
+        let list = stands.then(|| self.list(model, palette, top, window, cx));
         // The picture of the shared pieces stands them where the pane is.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("pieces") {
@@ -366,21 +364,9 @@ impl Footplate {
             return list.into_iter().chain([pieces]).collect();
         }
         let talk = self.talk(model, palette, window, cx).into_any_element();
-        let talk = match (self.list_stands(), building) {
-            (true, _) => talk,
-            (false, true) => match self.status_row(palette, cx) {
-                Some(row) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(row)
-                    .child(div().flex_1().min_h_0().flex().child(talk))
-                    .into_any_element(),
-                None => talk,
-            },
-            (false, false) => {
+        let talk = match stands {
+            true => talk,
+            false => {
                 let body = div().flex_1().min_h_0().flex().child(talk);
                 self.under_yard_head("list band", body, top, palette, cx)
             }

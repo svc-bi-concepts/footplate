@@ -281,6 +281,15 @@ fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
         assert!(view.update(cx, |v, _| v.sheet_open()), "{tile}");
         let lit = [palette.open.into()];
         assert_eq!(fills(cx, fill), lit, "{tile}, chosen and pointed at");
+        // And under a press, which darkens it and never lets go of it. The
+        // pointer leaves the tile before the button is up: no click.
+        let (at, none) = (bounds_of(cx, tile).center(), gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, none);
+        let pressed = [crate::theme::veiled(palette.pressed, palette.open).into()];
+        assert_eq!(fills(cx, fill), pressed, "{tile}, chosen and pressed");
+        let off = gpui::point(px(400.), px(400.));
+        cx.simulate_mouse_move(off, MouseButton::Left, none);
+        cx.simulate_mouse_up(off, MouseButton::Left, none);
         cx.simulate_mouse_move(
             gpui::point(px(400.), px(400.)),
             None,

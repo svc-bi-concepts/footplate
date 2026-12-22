@@ -157,3 +157,22 @@ fn a_tile_with_nothing_behind_it_takes_no_press(cx: &mut TestAppContext) {
         assert!(!view.read_with(cx, |v, _| v.sheet_open()), "{tile}");
     }
 }
+
+/// Where the head runs across a whole pane, as over the settings, the yard's
+/// name is a button as wide as a list column and the rest of the line is
+/// none: a click on a window's empty top opens nothing.
+#[gpui::test]
+fn the_empty_rest_of_the_top_line_is_no_button(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    click_on(cx, "settings");
+    let (band, chip) = (bounds_of(cx, "settings band"), bounds_of(cx, "yard chip"));
+    assert!(chip.left() == band.left() && chip.size.width <= px(metrics::BUILD_COLUMN));
+    let rest = gpui::point(band.right() - px(40.), band.center().y);
+    cx.simulate_click(rest, gpui::Modifiers::default());
+    assert!(switching(&view, cx).is_none());
+    click_on(cx, "yard chip");
+    assert!(switching(&view, cx).is_some());
+}

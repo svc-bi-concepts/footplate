@@ -53,9 +53,9 @@ use super::firstrun::{Ended, FirstRun};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
     BUILD_COLUMN, DRAWER_WIDTH, LIST, LIST_INSET, MAIL_NEAR_TOP, RADIUS_CONTROL, RAIL, RAIL_DOT,
-    RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP,
-    RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_TWO, VOICE_LABEL, build_column_fits, build_pane, grown,
-    list_cap, list_shown, pane_width,
+    RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP,
+    ROW_ONE, ROW_TWO, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap, list_shown,
+    pane_width, rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -178,7 +178,13 @@ pub(crate) fn rail_tile(
         .when(lit, |el| el.bg(palette.open))
         .when(live, |el| {
             el.group_hover(group.clone(), |el| el.bg(palette.under_pointer(lit)))
-                .group_active(group.clone(), |el| el.bg(palette.pressed))
+                .group_active(group.clone(), |el| {
+                    // A lit tile keeps its fill under the press too.
+                    el.bg(match lit {
+                        true => veiled(palette.pressed, palette.open),
+                        false => palette.pressed,
+                    })
+                })
         })
         .child(
             div()
@@ -197,13 +203,17 @@ pub(crate) fn rail_tile(
                 })),
         )
         .child(
-            div()
-                .debug_selector(move || label_selector.clone())
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(rems(RAIL_LABEL / 16.))
-                .text_color(tile_ink(live, palette))
-                .child(label.to_owned()),
+            // The rail's width is the label's, not the fill's: a view of a
+            // longer name yet is cut here, and whole in the tip.
+            div().flex_none().w(px(RAIL)).flex().justify_center().child(
+                div()
+                    .debug_selector(move || label_selector.clone())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .text_color(tile_ink(live, palette))
+                    .child(label.to_owned()),
+            ),
         );
     let tile = div()
         .id(SharedString::from(id.to_string()))
@@ -8214,6 +8224,7 @@ impl Footplate {
             .flex_col()
             .pb(px(RAIL_PAD_FOOT))
             .bg(palette.side)
+            .text_size(px(rail_label(self.settings.rem().into())))
             .line_height(rems(RAIL_LABEL_LINE / 16.))
             .child(
                 band(top, palette)

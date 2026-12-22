@@ -32,7 +32,8 @@ use super::agents::{
 };
 use super::keys::{MAC, spell};
 use super::metrics::{
-    AGENTS_LIST, BUILD_COLUMN, HEAD_INSET, HEAD_TRAIL, ROW_LAMP, ROW_LAMP_GAP, pane_width_at,
+    AGENTS_LIST, BUILD_COLUMN, HEAD_INSET, HEAD_TRAIL, ROW_LAMP, ROW_LAMP_GAP, build_column,
+    pane_width_at,
 };
 use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
 use super::state::SwitchFor;
@@ -611,12 +612,18 @@ impl Footplate {
     }
 
     /// The head every list column starts with, on the window's top line
-    /// (`top` pixels): the open yard's button ([`Footplate::yard_button`]).
+    /// (`top` pixels): the open yard's button ([`Footplate::yard_button`]),
+    /// as wide as the widest column, so that where the head runs across a
+    /// whole pane the rest of the line is no button.
     pub(crate) fn yard_head(&self, top: f32, palette: Palette, cx: &mut Context<Self>) -> Div {
         band(top, palette)
             .debug_selector(|| "list band".to_string())
             .flex()
-            .child(self.yard_button(palette, cx).flex_1())
+            .child(
+                self.yard_button(palette, cx)
+                    .flex_1()
+                    .max_w(px(build_column(self.settings.rem().into()))),
+            )
     }
 
     /// The open yard's button where no list column stands to name it, for a
