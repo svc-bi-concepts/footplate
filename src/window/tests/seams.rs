@@ -63,11 +63,7 @@ fn build_stands_as_it_was_when_the_yard_is_found_again(cx: &mut TestAppContext) 
     let yard = start();
     let (view, cx) = watched(&dir, cx);
     to_build(&view, cx);
-    view.update(cx, |v, cx| {
-        v.switch_program = Some(program.clone());
-        v.switch_path = Some("/usr/bin:/bin".into());
-        cx.notify();
-    });
+    with_yardr(&view, &program, cx);
     wait(cx, "the plus", |cx| drawn(cx, "build plus 1"));
     view.update_in(cx, |v, window, cx| {
         assert!(v.model.as_ref().unwrap().beside());
@@ -153,8 +149,160 @@ fn the_context_drawer_stands_when_the_yard_is_found_again(cx: &mut TestAppContex
     assert!(view.read_with(cx, |v, _| v.context.is_none()));
 }
 
-/// Opens Build on yardr's default flow, once its line is drawn.
+/// The keys do something again as soon as what had them is gone: Esc leaves a
+/// group's prompt with nothing typed, and the next one the panel it was
+/// opened from, and the one after that the Yard view.
+#[gpui::test]
+fn esc_goes_on_after_a_prompt_s_editor_is_shut(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &stage_file_flows());
+    let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+    yard.answer_for("Line", "depot", "yardr", &line);
+    yard.answer("Providers", &providers_answer(""));
+    yard.answer("Groups", &groups_answer());
+    yard.answer("Routes", &routes_answer());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    wait(cx, "the reads", |cx| {
+        groups_of(&view, cx).is_some()
+            && routes_of(&view, cx).is_some()
+            && view.read_with(cx, |v, _| !v.model.as_ref().unwrap().depots().is_empty())
+    });
+    click_on(cx, "agents tile");
+    click_on(cx, "agents entry groups");
+    wait(cx, "the groups", |cx| {
+        drawn(cx, "agents group builders menu")
+    });
+    click_on(cx, "agents group builders menu");
+    click_on(cx, "agents group builders menu edit");
+    wait(cx, "the panel", |cx| drawn(cx, "agents edit save"));
+    click_on(cx, "agents edit prompt text");
+    wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the panel again", |cx| drawn(cx, "agents edit save"));
+    assert!(window_has_keys(&view, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "agents edit save"));
+    assert!(view.read_with(cx, |v, _| v.agents_shown()));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.agents_shown()));
+}
+
+/// A drawer closed with its button while its editor has the keys leaves them
+/// to the window: Go to… opens at its key, with no click first.
+#[gpui::test]
+fn go_to_opens_after_the_drawer_is_closed_on_its_editor(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer(
+        "Line",
+        &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    wait(cx, "the yardmaster", |cx| {
+        drawn(cx, "talk context yardmaster")
+    });
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the role", |cx| drawn(cx, "context role file"));
+    click_on(cx, "context edit");
+    wait(cx, "the editor", |cx| drawn(cx, "context role editor"));
+    cx.update(|window, cx| assert!(view.read(cx).stage_field_focused(window, cx)));
+    click_on(cx, "context close");
+    assert!(!drawn(cx, "context drawer"));
+    cx.simulate_keystrokes("secondary-k");
+    assert!(drawn(cx, "go to"));
+}
+
+/// The View menu's List, chosen with a stage half named in Build, takes the
+/// form's field from under the keys: Go to… opens at its key all the same.
+// The "+" is the local operator's, whose yardr is a stand-in script.
 #[cfg(unix)]
+#[gpui::test]
+fn go_to_opens_after_list_is_chosen_from_build_s_form(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = crate::setup::standin::make(dir.path());
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer("Line", &panel_line(&numbered("the check", 12)).to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_build(&view, cx);
+    with_yardr(&view, &program, cx);
+    wait(cx, "the plus", |cx| drawn(cx, "build plus 1"));
+    click_on(cx, "build plus 1");
+    cx.simulate_input("check");
+    assert!(drawn(cx, "build naming field"));
+    view.update(cx, |v, cx| v.set_flow_view(FlowView::List, cx));
+    assert!(!drawn(cx, "build naming field"));
+    cx.simulate_keystrokes("secondary-k");
+    assert!(drawn(cx, "go to"));
+}
+
+/// A yard that is away when it is chosen is typed to as soon as it answers:
+/// the line has the keys then, though it was not drawn while the yard was
+/// away.
+// Names the socket: a yard started at its path once the window waits for it.
+#[cfg(unix)]
+#[gpui::test]
+fn a_yard_chosen_while_it_is_away_is_typed_to_when_it_answers(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let near = Yard::start_at(&dir.path().join("yard.sock"));
+    a_yard_of_jo(&near);
+    let away = dir.path().join("second.sock");
+    let file = dir.path().join("footplate/settings.json");
+    Settings::default()
+        .with_yard(
+            None,
+            settings::Yard::near("second home", away.to_str().unwrap()),
+            Some(&file),
+        )
+        .unwrap()
+        .write(&file)
+        .unwrap();
+    let env = Env {
+        socket: dir.path().join("yard.sock"),
+        ..Env::default()
+    };
+    let (view, cx) = watching_at(env, &file, cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "that the yard is away", |cx| {
+        view.read_with(cx, |v, _| v.model.is_none() && v.down.is_some())
+    });
+    assert!(!drawn(cx, "talk context yardmaster"));
+    assert!(line_focused(&view, cx));
+    let second = Yard::start_at(&away);
+    a_second_yard_of_jo(&second);
+    wait(cx, "the second home's yard", |cx| {
+        texts(&view, cx) == ["From the second home."]
+    });
+    assert!(line_focused(&view, cx));
+    cx.simulate_input("Hello");
+    assert_eq!(typed(&view, cx), "Hello");
+}
+
+/// Whether the window itself has the keys, and no field or line of it.
+fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| view.read(cx).focus.is_focused(window))
+}
+
+/// Has the window reach the local operator's yardr at `program`.
+#[cfg(unix)]
+fn with_yardr(view: &Entity<Footplate>, program: &std::path::Path, cx: &mut VisualTestContext) {
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.to_path_buf());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
+}
+
+/// Opens Build on yardr's default flow, once its line is drawn.
 fn to_build(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     to_timetable(view, cx);

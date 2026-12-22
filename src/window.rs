@@ -1507,6 +1507,13 @@ impl Footplate {
         // drawn again.
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
+        // What had the keys is drawn no longer: an editor shut with its field
+        // in use, or a view that went from under it. The window has them, or
+        // no key but the application's would do anything until a click.
+        // Something stands for the line where the yard is away
+        // ([`Footplate::away_place`]), so that it keeps them there.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         // The settings and the rest of what answers in every state are the
         // application's to hear, as quit is.
         Self::hear_everywhere(window, cx);

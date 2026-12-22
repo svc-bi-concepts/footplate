@@ -338,14 +338,17 @@ fn a_twin_stands_only_where_its_key_acts(cx: &mut TestAppContext) {
     for id in on {
         assert!(can(&view, cx, id), "{id:?} on the card");
     }
-    // While words are typed the letters are the line's.
-    view.update_in(cx, |v, window, cx| {
-        window.focus(&v.line.focus_handle(cx), cx);
-    });
+    // While words are typed the letters are the line's: a run's card has one
+    // for why it is declined.
+    cx.simulate_keystrokes("d");
+    cx.run_until_parked();
+    assert!(line_focused(&view, cx));
     for id in on {
         assert!(!can(&view, cx, id), "{id:?} while a line has the keys");
     }
-    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!line_focused(&view, cx));
     assert!(can(&view, cx, Id::CardApprove));
     // Nothing is approved under what stands over the card.
     cx.simulate_keystrokes("secondary-y");

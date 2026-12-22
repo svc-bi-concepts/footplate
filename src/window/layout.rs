@@ -260,7 +260,16 @@ impl Footplate {
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
         let view = self.pages_view(palette, top, window, cx);
-        [rail].into_iter().chain(view).collect()
+        // A page that had the keys keeps them while another of its versions is
+        // read, or once it stopped, and is not drawn then: something has to
+        // stand for it, as for the line below. The page itself comes after
+        // it, and where it is drawn the keys are its own.
+        let page = (self.pages.focus.as_ref()).filter(|focus| focus.is_focused(window));
+        let held = page.map(|page| {
+            let held = div().absolute().size_0().track_focus(page);
+            held.into_any_element()
+        });
+        held.into_iter().chain([rail]).chain(view).collect()
     }
 
     /// The screen of a yard that is away, which says `why`, under the yard's
