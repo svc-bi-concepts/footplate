@@ -855,7 +855,7 @@ The list is made from the `Line` read of every depot the yard serves, which
 the editor asks for once as it opens, with no polling (Cancel and Edit again
 asks again). A depot's own role file's is made from that depot's line alone,
 which the window holds, so it stands at once and asks for no other. Until the
-answers are in it says `reading where this is used…`. Depots whose lines could
+answers are in it says `Reading where this is used…`. Depots whose lines could
 not be read are named under the list with why, those with one reason on one
 line (`docs, web: not read (store busy)`), while the rest still show. A group
 that serves a stage only behind another rule's first group, in a depot where
@@ -1625,7 +1625,7 @@ Agent Groups and Routing they walk the rows first. A press on a row there
 chooses it, and the keys and the **Yard** menu act on the row chosen. A right
 press on the row, its ⋯ and `.` open the same menu.
 
-What was read stands while the yard is asked again, with "asking the yard"
+What was read stands while the yard is asked again, with "Asking the yard"
 over it. A read that fails says so in plain words and leaves what was there. A
 panel with a change in it waits for you while you look at another page of the
 view. A yard too old for a page says which yardr it needs.
@@ -2004,8 +2004,8 @@ With voice on, the composer's button in an open conversation is Voice while
 the line is empty, and a press starts a session with whom you are talking.
 While a session stands it is Stop, whatever the line holds: it ends the
 session without sending what you typed, which stays in the line. Quiet words
-beside the button say what is going on (`starting…`, `Listening`, `yardmaster
-is working`, `speaking`), a quiet line over the mail, at your side of it,
+beside the button say what is going on (`Starting…`, `Listening`, `yardmaster
+is working`, `Speaking`), a quiet line over the mail, at your side of it,
 shows what you have said that no request has taken yet (a pause does not clear
 it; a long one shows its last words), and the head's right counts the minutes
 and what they have cost at OpenAI's rate, $0.05 a minute.
