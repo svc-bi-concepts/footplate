@@ -42,6 +42,73 @@ fn return_sends_the_option_picked_before_the_yard_went_away(cx: &mut TestAppCont
     );
 }
 
+/// The yard goes away under Build, with a new stage half named and words for
+/// the yardmaster beside it: found again, Build stands as it was, and the
+/// form and the words with it.
+// Names the socket: a yard stopped and started again at its path. The "+" is
+// the local operator's, whose yardr is a stand-in script.
+#[cfg(unix)]
+#[gpui::test]
+fn build_stands_as_it_was_when_the_yard_is_found_again(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer("Line", &panel_line(&numbered("the check", 12)).to_string());
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    to_build(&view, cx);
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
+    wait(cx, "the plus", |cx| drawn(cx, "build plus 1"));
+    view.update_in(cx, |v, window, cx| {
+        assert!(v.model.as_ref().unwrap().beside());
+        window.focus(&v.line.focus_handle(cx), cx);
+    });
+    cx.simulate_input("Make it two");
+    click_on(cx, "build plus 1");
+    cx.simulate_input("check");
+    let stands = |cx: &mut VisualTestContext| {
+        assert!(drawn(cx, "build naming field"));
+        assert_eq!(typed(&view, cx), "Make it two");
+        view.read_with(cx, |v, cx| {
+            assert!(v.model.as_ref().unwrap().beside());
+            let form = v.build_plus.as_ref().unwrap();
+            assert_eq!(form.field.read(cx).value().as_ref(), "check");
+        });
+    };
+    stands(cx);
+    let yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the line read again", |cx| {
+        drawn(cx, "build stage review")
+    });
+    stands(cx);
+    // Once: what the row reads as it opens is all that is asked.
+    assert_eq!(yard.asked("Line").len(), 1);
+}
+
+/// Opens Build on yardr's default flow, once its line is drawn.
+#[cfg(unix)]
+fn to_build(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    to_timetable(view, cx);
+    view.update_in(cx, |v, window, cx| {
+        let flow = Selected::Flow("yardr".into(), "default".into(), String::new());
+        v.select(flow, window, cx)
+    });
+    wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+    click_on(cx, "flow build");
+    wait(cx, "the line", |cx| drawn(cx, "build stage new"));
+}
+
 /// The window on the yard at `yard.sock` in `dir`, which is tried again after
 /// a breath where it went away.
 #[cfg(unix)]

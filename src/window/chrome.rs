@@ -1768,7 +1768,9 @@ impl Footplate {
                 let grants_notice = state.grants_notice.take();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
-                let open = self.model.as_ref().and_then(|m| m.selected().cloned());
+                // The row the line is typed in, which beside Build is the
+                // yardmaster's conversation and not the open flow.
+                let open = self.model.as_ref().and_then(Self::line_row);
                 let fresh = self.model.is_none();
                 // The yard was opened: in its remembered mode, on the row
                 // that mode was left on, where that is still there. A

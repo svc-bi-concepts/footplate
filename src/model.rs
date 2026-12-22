@@ -3127,6 +3127,7 @@ impl Model {
     /// The model of a state just read. `selected` is what was open before
     /// the yard was lost, if any: it stays open when its row is still
     /// there. Else the mode's own default is.
+    #[cfg(test)]
     pub fn new(state: State, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
         Self::new_returning(
             state,
@@ -3152,18 +3153,24 @@ impl Model {
         departures: bool,
         flow_view: FlowView,
     ) -> (Model, Vec<Effect>) {
-        let mut m = Self::of(
+        Self::of(
             state,
             decided_expanded,
             quiet_expanded,
             departures,
             flow_view,
-        );
-        m.mode = mode;
-        m.selected = m.row_in(mode, selected);
-        m.opened();
-        let effects = m.open();
-        (m, effects)
+        )
+        .opened_in(mode, selected)
+    }
+
+    /// The model with its row open in `mode`: `selected` where it is there,
+    /// and what opening it asks for.
+    fn opened_in(mut self, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
+        self.mode = mode;
+        self.selected = self.row_in(mode, selected);
+        self.opened();
+        let effects = self.open();
+        (self, effects)
     }
 
     /// The model of a state just read of a yard the window does not show:
@@ -3343,11 +3350,29 @@ impl Model {
         if !whole {
             state.asks.decided = Some(self.decided.clone());
         }
+        // The view stands as it stood: a flow in Build stays in Build, with
+        // the yardmaster's conversation beside it, and in Board in Board.
+        // But the folded "Decided" is shut again: until its history is read,
+        // it stands for the open card alone.
+        let mut found = match self.aside {
+            true => Model::new_aside(state),
+            false => Self::of(
+                state,
+                false,
+                self.quiet_expanded,
+                self.departures,
+                self.flow_view,
+            ),
+        };
+        found.room = self.room;
+        // The counts carry on before a row opens and reads, so that a late
+        // answer to the model that is gone is known as older than this one's.
+        found.line_generation = self.line_generation;
         // Of a yard the window does not show, no row is open afterwards
         // either.
         let (mut m, mut effects) = match self.aside {
-            true => (Model::new_aside(state), Vec::new()),
-            false => Model::new(state, mode, self.selected.clone()),
+            true => (found, Vec::new()),
+            false => found.opened_in(mode, self.selected.clone()),
         };
         m.seeded = seeded;
         m.notice = self.notice.clone();
@@ -3362,6 +3387,13 @@ impl Model {
         // The stage groups of a flow's list the person folded stay folded: a
         // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
+        // So with what they unfolded, and with the history's chip.
+        m.empty_open = self.empty_open.clone();
+        m.expanded = self.expanded.clone();
+        m.texts = self.texts.clone();
+        m.unfolded = self.unfolded.clone();
+        m.decided_folds = self.decided_folds.clone();
+        m.decided_chip = self.decided_chip;
         m.carry_picks(self);
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -18213,6 +18245,67 @@ mod tests {
         assert_eq!(effects, [page("yardmaster", 0)]);
         assert!(m.rows()[1].selected);
         assert!(!m.rows()[0].selected);
+    }
+
+    /// A flow's pane stands in the view it was in when the yard is found
+    /// again: in Build with the yardmaster's conversation beside it, and the
+    /// line read once, by a call whose answer the model takes. So do the
+    /// board of a flow, the departures, and what was folded and unfolded.
+    #[test]
+    fn a_flow_s_view_stands_through_a_yard_lost_and_found() {
+        let flow = || Selected::Flow("yardr".into(), "default".into(), String::new());
+        let state = || State {
+            operator: "jo".into(),
+            flows: flow_view(),
+            ..yard(&[])
+        };
+        let lines = |effects: &[Effect]| {
+            (effects.iter())
+                .filter_map(|effect| match effect {
+                    Effect::Line { depot, generation } => Some((depot.clone(), *generation)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = || Line {
+            depot: "yardr".into(),
+            ..Default::default()
+        };
+        let (mut m, _) = Model::new(state(), Mode::Timetable, None);
+        m.set_room(true);
+        m.select(flow());
+        let asked = lines(&m.set_flow_view(FlowView::Build));
+        assert_eq!(asked, [("yardr".to_string(), 1)]);
+        let (mut found, effects) = m.resumed(state(), Mode::Timetable);
+        assert!(found.building() && found.beside());
+        assert_eq!(lines(&effects), [("yardr".to_string(), 2)]);
+        assert!(effects.contains(&page("yardmaster", 0)));
+        // The answer to the model that is gone is not this one's.
+        found.line_read("yardr", 1, line());
+        assert!(found.line_read_for("yardr").is_none());
+        found.line_read("yardr", 2, line());
+        assert!(found.line_read_for("yardr").is_some());
+
+        found.set_flow_view(FlowView::Board);
+        found.set_departures(true);
+        found.toggle_quiet();
+        let empty = HashSet::from([("yardr".to_string(), "default".to_string(), String::new())]);
+        found.show_empty_open(&empty);
+        let card = HashSet::from([("bead-a".to_string(), 3)]);
+        found.expand(&card);
+        found.show_texts(&card);
+        found.show_folds(&card);
+        found.set_decided_chip(Some(Outcome::Words));
+        found.toggle_fold("plan");
+        let (found, effects) = found.resumed(state(), Mode::Timetable);
+        assert_eq!(found.flow_view(), FlowView::Board);
+        assert_eq!(lines(&effects), []);
+        assert!(found.departures() && found.quiet_expanded());
+        assert_eq!(found.empty_open(), &empty);
+        assert_eq!((found.expanded(), found.texts()), (&card, &card));
+        assert_eq!(found.decided_folds(), &card);
+        assert_eq!(found.decided_chip(), Some(Outcome::Words));
+        assert!(found.unfolded("plan"));
     }
 
     /// The yardmaster's conversation stands beside a flow's pane while Build
