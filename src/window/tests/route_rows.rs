@@ -590,3 +590,91 @@ fn a_route_s_save_answered_out_of_view_leaves_the_keys_alone(cx: &mut TestAppCon
         assert_eq!(said.contains("the route is held"), refused, "{said}");
     }
 }
+
+/// A route's links half edited wait too: Edit Links… on another stage's route
+/// goes back to them, and so does a second press there, until they are left
+/// by Cancel. Once their route is gone nothing is left to go back to.
+#[gpui::test]
+fn a_route_half_edited_waits_for_another_s_edit(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    let condition = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let draft = v.agents_route_editing.as_ref().expect("the panel");
+            draft.links[0].when.read(cx).value().to_string()
+        })
+    };
+    let edit = |id: &str, cx: &mut VisualTestContext| {
+        click_on(cx, &format!("agents route {id} menu"));
+        click_on(cx, &format!("agents route {id} menu edit"));
+        cx.run_until_parked();
+    };
+    let half_edited = |cx: &mut VisualTestContext| {
+        edit("r-3", cx);
+        wait(cx, "the panel", |cx| drawn(cx, "agents route r-3 edit"));
+        view.update_in(cx, |v, window, cx| {
+            let draft = v.agents_route_editing.as_ref().unwrap();
+            let field = draft.links[0].when.clone();
+            field.update(cx, |field, cx| field.set_value("5h<50", window, cx));
+            window.focus(&field.focus_handle(cx), cx);
+        });
+        click_on(cx, "agents stage review");
+        wait(cx, "the other stage", |cx| drawn(cx, "agents route r-11"));
+        assert!(!drawn(cx, "agents route r-3 edit"));
+    };
+    half_edited(cx);
+    edit("r-11", cx);
+    wait(cx, "the panel again", |cx| {
+        drawn(cx, "agents route r-3 edit")
+    });
+    assert_eq!(editing(&view, cx).as_deref(), Some("r-3"));
+    assert_eq!(condition(cx), "5h<50");
+    assert!(!drawn(cx, "agents route r-11 menu list"));
+    click_on(cx, "agents edit cancel");
+    assert_eq!(editing(&view, cx), None);
+
+    // Its route is deleted by another while it waits.
+    let mut routes: Value = serde_json::from_str(&frame_routes_answer(json!([]))).unwrap();
+    let rows = routes["result"].as_array_mut().unwrap();
+    rows.retain(|route| route["id"] != "r-3");
+    let without = routes.to_string();
+    let deleted = |seq: u64, cx: &mut VisualTestContext| {
+        yard.answer("Routes", &without);
+        let event = json!({"seq": seq, "kind": "route_removed", "actor": "hal", "data": {}});
+        yard.emit(&event.to_string());
+        wait_reread(cx, "the routes", |cx| {
+            view.read_with(cx, |v, _| {
+                let routes = v.model.as_ref().unwrap().routes().unwrap();
+                routes.iter().all(|route| route.id != "r-3")
+            })
+        });
+    };
+    half_edited(cx);
+    deleted(31, cx);
+    edit("r-11", cx);
+    assert_eq!(editing(&view, cx).as_deref(), Some("r-11"));
+    assert!(drawn(cx, "agents route r-11 edit"));
+    click_on(cx, "agents edit cancel");
+
+    // Or while it stands: New Route… opens at its key.
+    yard.answer("Routes", &frame_routes_answer(json!([])));
+    let event = json!({"seq": 32, "kind": "route_added", "actor": "hal", "data": {}});
+    yard.emit(&event.to_string());
+    wait_reread(cx, "the route again", |cx| {
+        view.read_with(cx, |v, _| {
+            let routes = v.model.as_ref().unwrap().routes().unwrap();
+            routes.iter().any(|route| route.id == "r-3")
+        })
+    });
+    click_on(cx, "agents stage new");
+    half_edited(cx);
+    click_on(cx, "agents stage new");
+    wait(cx, "the panel again", |cx| {
+        drawn(cx, "agents route r-3 edit")
+    });
+    deleted(33, cx);
+    cx.simulate_keystrokes("n");
+    wait(cx, "New Route…", |cx| drawn(cx, "agents route new edit"));
+    assert_eq!(condition(cx), "");
+    assert!(yard.asked("PutRoute").is_empty());
+}
