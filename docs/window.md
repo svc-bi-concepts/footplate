@@ -1442,8 +1442,9 @@ one, stopping at either end.
 Either way the comments stand under it, oldest first, and a box to write one
 in: Enter or **Comment** sends it as a note on the page, with no files, which
 the yard takes to whoever published it. What you type there is kept with its
-page while you look at another. What the yard refuses stays in that page's
-box, with its words under it, and where you have gone on the notice says it.
+page while you look at another, or have another yard open. What the yard
+refuses stays in that page's box, with its words under it, and where you have
+gone on the notice says it, for a yard you left once you are back there.
 
 ### A page drawn in the window, on a Mac
 
@@ -1899,8 +1900,10 @@ source, who it is given to (a crew member or a group, and as whom), when it
 was granted and by whom, and what makes it weighty. A call the yard serves no
 kind for counts as an update, which is weighty. Under each stands the `yardr
 source revoke` command that takes it back, with a button to copy it; the page
-changes nothing itself. A hosted yard serves the list on its own machine
-alone, and the page says so with the command that reads it there.
+changes nothing itself. A list that could not be read says so, with why, and
+not that there are none; the rows read before stay, and it is read again by
+itself. A hosted yard serves the list on its own machine alone, and the page
+says so with the command that reads it there.
 
 ### Pair a Phone
 
@@ -1950,7 +1953,9 @@ Whether the yard of this machine, and herdr's server with it, starts when you
 log in: one switch, off and on. The two share one service with every yard on
 the machine. Where the yard is stopped, turning it on starts it at once too,
 which the line under the switch says first ([Starting and stopping the
-yard](yards.md#starting-and-stopping-the-yard)).
+yard](yards.md#starting-and-stopping-the-yard)). What the switch came to is
+said in a notice, or under the switch where the window has not read the yard,
+until you press it again or open another yard.
 
 ### What the view asks the yard
 
@@ -1991,14 +1996,16 @@ for the next start.
   Again…** for a yard at an address (**Pair Device…** where this device has no
   token of it), **Sign In Again…** for a hosted one, **Rename…** and, last and
   in red, **Remove…**. The first two open [their dialog](#adding-a-yard), and
-  a new name is typed in the row itself. A yard you are a member of has its
-  pairing in the row and not in the menu. Remove… asks first, at the row, and
-  says what goes with it: this device's token and sign-in, so that coming back
-  needs them again, and what you wrote for the yard and did not send, on a
-  card too. The yard itself stays as it is. Opening anything else, over the
-  settings or in their place, closes the question and removes nothing. A yard
-  that is not reached says why on a line of its own. **Add Yard…** adds one.
-  No row has a setting of the yard: those are in the [Yard](#yard) view.
+  a new name is typed in the row itself, where `esc` gives it up and leaves
+  the settings open. A yard you are a member of has its pairing in the row and
+  not in the menu. Remove… asks first, at the row, and says what goes with it:
+  this device's token and sign-in, so that coming back needs them again, and
+  what you wrote for the yard and did not send: a draft, words on a card, a
+  comment on a page, a stage file or a prompt half edited. The yard itself
+  stays as it is. Opening anything else, over the settings or in their place,
+  closes the question and removes nothing. A yard that is not reached says why
+  on a line of its own. **Add Yard…** adds one. No row has a setting of the
+  yard: those are in the [Yard](#yard) view.
 - **Voice** and **Plugins** (below).
 
 They are kept in one file footplate writes on every change:
@@ -2036,6 +2043,8 @@ Enter does what the filled button says, and what the yard refuses stands under
 the fields. A press outside shuts nothing; `esc` and **Cancel** leave it.
 While a pairing or a sign-in is on its way Cancel reads **Close**: it leaves
 the dialog and recalls nothing, so the yard still opens where it comes to one.
+Until then Add Yard…, Pair Again…, Sign In Again…, Rename… and Remove… bring
+the dialog back, and so does opening another yard while one is being paired.
 What it came to is said in the settings' Yards while they show, on the screen
 of a yard that is away where it went wrong, and else in a notice.
 
@@ -2161,9 +2170,9 @@ like an answer, and what it sends, said plainly under them: "Sends your
 message, the footplate version and this system (OS), and your email if you add
 it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either
 field, or **Send**, sends it, and `shift+enter` breaks the message's line; Tab
-moves between the fields, and `esc`, **Cancel** or a press outside the form
-shuts it, and what was typed goes with it. A message is required, and the
-email is not.
+moves between the fields. `esc` or **Cancel** shuts it, and what was typed
+goes with it; a press outside the form shuts it only while nothing is typed,
+or once it is sent. A message is required, and the email is not.
 
 A message goes as one answer to yardr's PostHog survey "footplate feedback":
 a `survey sent` event, one POST to `https://eu.i.posthog.com/i/v0/e/` with

@@ -365,18 +365,21 @@ reached, whether it is the open one, and what waits in it, with **Open** and a
 ⋯ menu holding **Pair Again…** for a yard at an address, **Sign In Again…**
 for a hosted one, **Rename…** and **Remove…**. A file that names none has one:
 `this machine`, the yard at this run's socket. A rename keeps the yard's
-reach, its files and what was written for it. Remove… asks first, and takes
-this device's token and sign-in for the yard and what was written for it with
-it; the yard itself stays as it is. **Add Yard…**, under the rows and
-[everywhere else](window.md#adding-a-yard), adds one. **On This Machine**
-takes a name and a socket path, for another home's yard (`<its
-home>/.yardr/yard.sock`), and needs no pairing; this run's socket stands in
-the field to begin with. That socket is trusted as that yard: footplate
-accepts what it says and sends there what you type for that entry, including
-secret answers. It uses no token for a socket. Drafts, ask words and approvals
-stay with their entry, so material typed for another yard does not go there.
-**At an Address** pairs directly with a yard: it takes a name, the address and
-a code. The yard's operator opens a pairing for the device and reads you both:
+reach, its files and what was written for it; `esc` in the new name gives it
+up. Remove… asks first, and takes this device's token and sign-in for the yard
+and what was written for it with it; the yard itself stays as it is. While a
+pairing or a sign-in is on its way, Pair Again…, Sign In Again…, Rename… and
+Remove… bring its dialog back, and during a pairing so does Open on another
+yard. **Add Yard…**, under the rows and [everywhere
+else](window.md#adding-a-yard), adds one. **On This Machine** takes a name and
+a socket path, for another home's yard (`<its home>/.yardr/yard.sock`), and
+needs no pairing; this run's socket stands in the field to begin with. That
+socket is trusted as that yard: footplate accepts what it says and sends there
+what you type for that entry, including secret answers. It uses no token for a
+socket. Drafts, ask words and approvals stay with their entry, so material
+typed for another yard does not go there. **At an Address** pairs directly
+with a yard: it takes a name, the address and a code. The yard's operator
+opens a pairing for the device and reads you both:
 
     yardr user device pair <user> <device> --url https://mac.example.net
 
@@ -425,13 +428,17 @@ changes nothing of the others, and one that is away is asked again every few
 seconds by itself. The yard that was open is the one the next start opens.
 
 What you wrote and did not send stays with the yard it was written for: the
-line's text, what is attached, and the words typed on a card are kept for each
-yard and are there again when it is open, and none of it can be sent from
-another yard. Decide opens on what waits there. A session's screen, a picture
-shown whole and an invitation not filed yet close with the yard they are of. A
-mail that is on its way when you switch goes to the yard it was written in; if
-that yard refuses it, it is back in that yard's draft and the open one says
-so. Nothing typed of a secret is kept across a switch.
+line's text, what is attached, the words typed on a card, the comments typed
+on pages, and the open editor of a stage file or a prompt with what is typed
+in it are kept for each yard and are there again when it is open, and none of
+it can be sent from another yard. Decide opens on what waits there. A
+session's screen, a picture shown whole and an invitation not filed yet close
+with the yard they are of. A mail that is on its way when you switch goes to
+the yard it was written in; if that yard refuses it, it is back in that yard's
+draft and the open one says so. A comment or a save of an editor on its way
+goes to its own yard too, once. That yard's notice says, when you are back,
+why it was not taken, or for a save that it was; what was not taken is still
+where you typed it. Nothing typed of a secret is kept across a switch.
 
 **Where they are kept.** The yards are in the settings file (`yards`, each
 with its `name` and its `socket`, or its `address` and `token_file`; `open`
@@ -971,10 +978,12 @@ its right, which run `yardr down` and `yardr up`: `Running`, `Stopped`, and
 between them `Starting…` and `Stopping…`. Where its processes run and it says
 nothing, the row is `Not answering`, with **Start**. In the other views the
 row stands only where there is something to say, so a yard that runs has none
-there. Where a start could not start something, the row says that in yardr's
-words, with Start to try again. Both are safe to repeat, as `up` and `down`
-are. Where the home holds no yard the row says `No yard`, and the first screen
-offers setting one up. Reading the state starts nothing.
+there. Where yardr refuses a start, or it leaves a part not running, the row
+of the stopped yard says so in yardr's words, with Start to try again. While
+the yard is reconnecting a notice over the window says it, and goes when Start
+is pressed again or the yard answers. Both are safe to repeat, as `up` and
+`down` are. Where the home holds no yard the row says `No yard`, and the first
+screen offers setting one up. Reading the state starts nothing.
 
 Stop… first asks `down` without its yes-flag, which stops nothing on a yard
 with agents and answers what it would stop. The window asks then, "Stop the
@@ -983,10 +992,13 @@ count, and that what they have not committed stays in their worktrees while
 the turn they are in is lost. **Stop Them** runs `down` again with the flag;
 **Leave Running**, or `esc`, stops nothing. With no agent, Stop… stops at once
 and asks nothing. The question comes only while you are still at Stop when
-yardr has answered. Where you went elsewhere meanwhile, opened something over
-the view or are typing in one of its fields, nothing is stopped and you are
-left where you are. A quiet line under that yard's Stop says so, `Not stopped:
-Stop… asks first`, until you have seen it and left the view.
+yardr has answered, or have touched nothing since you chose it. Where you
+chose it from a menu with a panel of the view open, the question stands over
+the panel, which waits under it with what you typed; Keyboard Shortcuts and
+About shut. Where you went elsewhere meanwhile, opened something over the view
+or are typing in one of its fields, nothing is stopped and you are left where
+you are. A quiet line under that yard's Stop says so, `Not stopped: Stop… asks
+first`, until you have seen it and left the view.
 
 **Start at Login**, in the Yard view where the open yard is one of this
 machine, has the yard start when you log in. Switching it on installs the
@@ -1000,7 +1012,9 @@ it again while the yard runs, so the yard runs on. A yard at an address has no
 such page: its processes are elsewhere. Nor has a system yardr says has no
 service manager to write to, nor Windows. The page stays while the yard is
 stopped or away, so a stopped yard can be set to start at login, and started
-with it.
+with it. What the switch came to stands under it there, until it is pressed
+again or another yard is opened, and in a notice where the window has the
+yard's rows. A part that did not start with it is said as Start says it.
 
 Every one of these calls names the open yard's home: its socket minus
 `yard.sock` as `--home`. This run's yard, whose socket is empty, takes no
