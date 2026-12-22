@@ -2501,7 +2501,17 @@ fn on_a_default<'a>(
     several: bool,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
-    let at = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    on_a_default_in(yard, several, chrono::Duration::hours(2), cx)
+}
+
+/// [`on_a_default`], where the yard takes the default `after` this long.
+fn on_a_default_in<'a>(
+    yard: &Yard,
+    several: bool,
+    after: chrono::Duration,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let at = (chrono::Utc::now() + after).to_rfc3339();
     a_yard_of_jo(yard);
     let queue = json!({"result": {"open": [
         {"bead": "bead-d", "bead_title": "The links", "topic": "", "ask": 7,
@@ -2524,6 +2534,39 @@ fn on_a_default<'a>(
     wait(cx, "the card", |cx| drawn(cx, "default line bead-d 7"));
     view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
     (view, cx)
+}
+
+/// In the smallest window at the largest text the column's heads keep their
+/// chevrons in it, and a row whose day and time leave no room beside its
+/// question has them under it: neither is cut by the column's edge.
+#[gpui::test]
+fn the_column_cuts_no_time_at_the_largest_text(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_default_in(&yard, false, chrono::Duration::days(3), cx);
+    let ends = |cx: &mut VisualTestContext| {
+        let column = bounds_of(cx, "list band");
+        let (head, end) = (
+            bounds_of(cx, "decide row bead-d 7 head"),
+            bounds_of(cx, "decide row bead-d 7 end"),
+        );
+        assert!(end.right() <= column.right(), "{end:?} {column:?}");
+        assert!(head.right() <= column.right(), "{head:?} {column:?}");
+        assert!(head.size.width >= px(60.), "{head:?}");
+        let chevron = bounds_of(cx, "decide defaulting chevron true");
+        assert!(chevron.right() <= column.right(), "{chevron:?} {column:?}");
+        end.top() >= head.bottom()
+    };
+    assert!(!ends(cx), "there is room beside the question");
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    view.update(cx, |v, cx| {
+        let set = Settings {
+            text: settings::TEXT_MAX,
+            ..v.settings.clone()
+        };
+        v.set(set, cx)
+    });
+    cx.run_until_parked();
+    assert!(ends(cx), "the day and the time stand beside the question");
 }
 
 /// A pick that never reached the yard stands with the words written for it,

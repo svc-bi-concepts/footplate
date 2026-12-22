@@ -57,6 +57,11 @@ fn the_away_screen_scrolls_in_a_low_window(cx: &mut TestAppContext) {
     });
     let (screen, title) = (bounds_of(cx, "away"), bounds_of(cx, "away why"));
     assert!(title.top() >= screen.top(), "{title:?} {screen:?}");
+    // Its lines are broken inside the window, and none runs out of it.
+    for at in ["away", "away column", "away lead"] {
+        let right = bounds_of(cx, at).right();
+        assert!(right <= px(WINDOW_MIN), "{at} ends at {right:?}");
+    }
     let over = view.read_with(cx, |v, _| v.away_scroll.max_offset().y);
     assert!(over > px(0.), "the away screen does not scroll: {over:?}");
     view.update(cx, |v, cx| {

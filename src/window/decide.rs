@@ -193,6 +193,9 @@ const DEFAULTING: &str = "Will Take Their Default";
 const TAKEN: &str = "Taken by Default";
 /// The head over the beads parked for the person's move.
 const PARKED: &str = "Parked";
+/// The least of a quiet row's head that is read beside what stands at the
+/// row's end, in rems: with less room than this the end goes under it.
+const QUIET_HEAD_MIN: f32 = 5.;
 /// What the column says at its top while no card stands in it.
 const NOTHING: &str = "Nothing waits for you.";
 
@@ -221,7 +224,7 @@ fn decide_head(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.faint)
         .hover(|style| style.text_color(palette.text))
-        .child(title)
+        .child(div().min_w_0().truncate().child(title))
         .children(count.map(|n| {
             div()
                 .debug_selector(move || format!("{id} count"))
@@ -239,7 +242,8 @@ fn decide_head(
 
 /// A row of one of the column's quiet groups, in the shape of the card rows
 /// over it with the lamp's room left empty: its head with `end` at its right,
-/// and `line` under it, quiet. `id` is its element id and debug selector.
+/// and `line` under it, quiet. Where the column has no room for both, `end`
+/// stands under the head. `id` is its element id and debug selector.
 fn quiet_row(
     id: String,
     head: String,
@@ -248,6 +252,7 @@ fn quiet_row(
     chosen: bool,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
+    let head_id = format!("{id} head");
     let end_id = format!("{id} end");
     let line_id = format!("{id} line");
     row_shell(id, chosen, palette)
@@ -263,14 +268,23 @@ fn quiet_row(
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_baseline()
-                        .gap_2()
+                        .gap_x_2()
                         .text_size(rems(TYPE_LABEL))
-                        .child(div().flex_1().min_w_0().truncate().child(head))
+                        .child(
+                            div()
+                                .debug_selector(move || head_id.clone())
+                                .flex_1()
+                                .min_w(rems(QUIET_HEAD_MIN))
+                                .truncate()
+                                .child(head),
+                        )
                         .child(
                             div()
                                 .debug_selector(move || end_id.clone())
                                 .flex_none()
+                                .max_w_full()
                                 .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
                                 .child(end),

@@ -42,6 +42,8 @@ pub(crate) fn section_head(
         .child(
             div()
                 .debug_selector(move || format!("section {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .child(
@@ -80,6 +82,8 @@ pub(crate) fn fold_head(
         .child(
             div()
                 .debug_selector(move || format!("section {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .child(
@@ -120,6 +124,8 @@ pub(crate) fn group_head(
         .child(
             div()
                 .debug_selector(move || format!("group {code}"))
+                .min_w_0()
+                .truncate()
                 .child(title),
         )
         .children(count.map(|n| {

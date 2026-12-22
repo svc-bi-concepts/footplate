@@ -1293,6 +1293,7 @@ pub(crate) fn scrolls(body: impl IntoElement, handle: &ScrollHandle) -> Div {
     div()
         .relative()
         .flex_1()
+        .min_w_0()
         .min_h_0()
         .flex()
         .flex_col()
