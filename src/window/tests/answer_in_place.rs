@@ -1011,3 +1011,46 @@ fn a_card_that_is_being_declined_answers_nothing_on_a_page(cx: &mut TestAppConte
                 "words": "not mine to take", "actor": "jo"})]
     });
 }
+
+/// The words of an answer that Decide sent come back while the same question's
+/// card is open on its bead's page: they are in that card's field, before what
+/// was typed there since, and go with the next answer from it.
+#[gpui::test]
+fn words_decide_sent_come_back_to_the_card_that_is_open(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    click_on(cx, "inline open bead-a 4");
+    wait(cx, "the card", |cx| drawn(cx, "decline bead-a 4"));
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error": {"code": "away", "message": "the yard is away"}}"#,
+    );
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("because");
+    // The page is open, with the card's field on it, before the refusal is
+    // heard: no turn is between the send and that.
+    view.update_in(cx, |v, window, cx| v.decide(window, cx));
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Bead("bead-a".into()), window, cx)
+    });
+    assert!(drawn_untick(cx, "words bead-a 4"));
+    view.update_in(cx, |v, window, cx| {
+        let field = (v.inline_cards[&("bead-a".to_string(), 4)].words.clone()).unwrap();
+        assert_eq!(field.read(cx).value(), "");
+        field.update(cx, |field, cx| field.set_value("of Friday", window, cx));
+    });
+    wait(cx, "why it did not go", |cx| {
+        refused_of(&view, cx, "bead-a", 4) == "not answered: the yard is away"
+    });
+    cx.run_until_parked();
+    assert_eq!(words_on(&view, 4, cx), "because of Friday");
+    yard.answer("AnswerAsk", "{}");
+    click_on(cx, "send bead-a 4");
+    wait(cx, "the answer", |_| yard.asked("AnswerAsk").len() == 2);
+    assert_eq!(
+        yard.asked("AnswerAsk")[1]["words"],
+        json!("because of Friday")
+    );
+}

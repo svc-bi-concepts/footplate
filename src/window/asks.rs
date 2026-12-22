@@ -335,17 +335,13 @@ impl Footplate {
                 card.number = None;
             }
             if words {
-                card.words.get_or_insert_with(|| {
+                let field = card.words.get_or_insert_with(|| {
                     let field = cx.new(|cx| {
                         TextareaState::new(window, cx)
                             .auto_grow(1, 8)
                             .submit_on_enter(true)
                             .placeholder("Words with the pick")
                     });
-                    // What was typed for the ask before, here or in Decide.
-                    if let Some(kept) = self.ask_words.remove(&at) {
-                        field.update(cx, |field, cx| field.set_value(kept, window, cx));
-                    }
                     let (bead, ask) = at.clone();
                     cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
                         match event {
@@ -360,6 +356,16 @@ impl Footplate {
                     .detach();
                     field
                 });
+                // What was typed for the ask before, here or in Decide, and
+                // what Decide sent that the yard has not taken: kept out of
+                // view, the pick would go again from here without it.
+                let kept = self.ask_words.remove(&at).unwrap_or_default();
+                if !kept.is_empty() {
+                    field.update(cx, |field, cx| {
+                        let all = draft::rejoin(kept, field.value().to_string());
+                        field.set_value(all, window, cx)
+                    });
+                }
             }
             // Typed here while the decline was with the yard, which has not
             // taken it: it waits after the decline's words, with the keys on
