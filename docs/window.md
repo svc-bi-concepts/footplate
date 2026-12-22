@@ -6,483 +6,299 @@ Feedback, closing it, and notifications. Part of footplate's manual; the
 
 ## The window
 
-Decide is a column of what waits on you and a pane with the one card you
-picked. The column has the list's one shape, as Crew's and Lines' have: quiet
-heads with their counts, each with its fold's chevron at its right, and rows
-under them. "Waits for you" heads each open question addressed to you, the
-newest bead first and a bead's own questions in the order they were asked,
-with how many and how many are new (`3 to answer, 1 new`); each row has the
-rust lamp, its question, semibold until you have opened it (the window keeps
-which you opened, by yard, in its settings), and under it what it asks, its
-depot and how long it waits. Under its rows stand two quiet groups of the
-questions that name a default, the option the yard takes as its own answer
-if nobody answers by a time (`yardr bead ask --default 2 --by 4h`): such a
-question is no wait, so neither group has a lamp or counts in any number
-that calls you. "Will take their default" heads the open ones the yard will
-take, soonest first, each row its question with the time the yard takes it
-at its right (the clock for today, `Tue 9 Dec 15:04` for another day), and
-under it the bead and `takes 2 · After Friday` (`takes 1, 3 · The race; The
-slow test` for several picks). "Taken by default" heads those the yard took
-in the last three days, newest first, each with how long ago and `took 2 ·
-After Friday`; one you have picked since is yours, and leaves it. A group
-with no row is left out. "Parked beads" heads each bead parked for your
-move, newest first (open in a stage a manual group works, you one of its
-members or the group listing none, and no question of yours open on it; a
-bead stands there or among the questions, never both), with how many wait at
-triage and at another stage (`30 to triage, 3 to move`). "Done" heads two
-rows: "Put aside" (the asks put aside that have not come back, or `none`)
-and "Answered today" (today's, by the day each was asked, since the yard
-serves no time of the answer), each of which shows its asks in the pane as
-bands. An answered band opens read-only, as the history's rows do. A put-aside
-band reads the bead afresh and, while the bead still has the ask put aside,
-opens it answerable as an open card is: its options with the recommendation
-chosen, `Put aside until <time>` under the question, words, Answer and Decline
-(`d`); a pick answers it early, and it leaves "Put aside" for the history's
-answers. If the bead read no longer shows the ask as put aside (it came back,
-or was answered elsewhere), the card opens read-only with a line saying so.
-Where the window runs as the yard's operator, "Yard" heads its own rows
-(below). A press on a head
-folds its rows, and the open card's row stands under a folded head; a press
-on "Waits for you" from Done's rows goes back to the waiting cards.
-The pane shows the card you picked, alone, centred, from its top: an ask's
-card names its bead, its number and who asks on one line over its question;
-a parked bead's says its bead, what it asks and its depot, with how long it
-waits. The question, its context, its options with the recommended one
-outlined and its why inside it, each option's words wrapping inside it, and
-its answer row at its foot: what Enter or cmd+enter sends, Ask about this,
-Put aside (`x`) and Decline (`d`). A card that names a default says, under
-its options and over its answer row, `No answer by 15:04: takes 2 · After
-Friday`, and marks each option the yard takes `default` at its row's right
-(in a picture tile, on a line under its words), beside `recommended`; the recommended option is still the one chosen. A card
-the yard took says `Taken by default at 15:04: 2 · After Friday` where its
-answer stood, at the time the yard took it, and offers Change (Enter): the
-options open with the standing pick chosen, not the recommended one, and the
-one button sends a pick as any answer does, which makes it yours. A pick the
-yard refuses there (the bead closed meanwhile, or the card was stale) reads
-the question and the bead again, so the card is drawn as the yard has it. On
-a closed bead there is no Change, and the card says `The bead is closed, so
-the default stands.`: the window knows a bead is closed from the bead's
-`status`, which a yard that does not send it leaves open. A parked bead's answer row is its moves,
-each with its key, its label and what it does by the stage it enters (`1
-Accept to the backlog`, `2 Drop closes it`, `to review` for another stage),
-the pick filled, or the first where none is picked; Enter makes only a pick.
-The line for the move's note is drawn under the row once `i` asks for it, or
-while it holds words. A parked bead has no Put aside: putting aside is an
-ask's, and the bead has none. Under an ask's card stand, first, the newest
-note a member of the yard's crew wrote on the bead in one faint line (`who:
-its first line · when`; none where no crew member noted it, and a builder's
-or reviewer's session is no crew member), then the bead's About (its
-body as Markdown, folded to its first heading and paragraph, `e` for the
-whole bead with its design doc and the beads it is about) and its Activity
-(its notes newest first on a timeline, each day named once at its left, the
-latest three and then "Show all"). While the card's foot is below the pane's,
-the answer row is drawn again pinned at the pane's foot, with the next card's
-id and question over it (a press opens it). The arrows step the cards in the
-column's order; after an answer or a move the next older card of the same
-group opens, or with none after it the first card. `.` floats the open
-card's menu: Show the bead (Enter), Copy its id (cmd+c), and Put aside (`x`)
-on a question. The key hint bar under the pane names the open card's keys,
-the picks in one cap (`1 2`, `1–4`); a bar with more keys than the pane holds
-drops whole keys from its end. `cmd+z` opens the last ask this window
-answered under Done, where it can be picked again: the yard reopens no
-answered ask. They are yours to move when you
-open Decide, and the parked beads call you with no number. The Decide tile's
-badge counts the open questions that wait (none the yard will take the
-default of), and the dock's number counts those and the
-mail you have not read. The beads to move stand in words, as `6 to move`, in
-the tile's tooltip, the switcher's row and the menu bar's. A yard from before
-the call has no parked bands: one quiet line in the column says the yard's
-yardr is older than the beads-to-move view and the date it needs (9 Nov 2026
-or later), in no
-red and with none of the yard's own words. Under them, folded, "Decided" with
-the answered, declined and put-aside asks and the ones taken back, newest
-first. The window reads the open questions alone when it starts and on every
-event, so that it fills at once, and reads the history whole once beside
-them, in the background: until that has come in there is no "Decided" to
-open and `/` has nothing to search. It reads it whole again when "Decided" is
-opened, and when you answer, give, approve, put aside or decline, so that the
-ask lands in it at once; in between it stands as that read left it, and a
-question dealt with from another device joins it at the next. Open, the
-history stands grouped by the day it was asked, with the
-outcome's icon first on every row, and look-alikes folded into one row with
-their count. It draws the newest fifty asks, and under them one quiet row,
-"Show more", with how many are left (`106 left`); a click on it draws the
-next fifty. `/` types in its filter, over question, asker and outcome, with
-the chips All, Approved, Words, Taken back and Put aside above the days.
-The filter and the chips search the whole history, not only the fifty
-drawn; choosing another, like closing "Decided" and opening it again,
-starts at the first fifty. Last
-of them, where the window runs as the yard's operator, the Grants row:
-every source × holder × call, by source, with each call's own time and
-approver, the weighty words for update and `--as` rows in rust as on a
-card, and each row's `yardr source revoke` line to copy. A named call is
-weighty by the kind the yard serves for it: a read has no weighty words
-and an update has them; a call with no kind served, as every call of a yard
-from before it served kinds, counts as an update. It reads through
-`SourceGrants` and changes nothing itself; a yard too old for the call
-says so in its pane. A hosted yard is not asked: it serves the list to
-no request that comes down the link from its edge, so the row and the
-pane say the grants are read on the yard's machine
-(`yardr source grants`), with no notice. Beside it the Teammates row:
-every user of the yard, each with their yard name and role, and where an
-address is mapped to them its email, who invited them and when, where
-they stand at the edge in the yard's own words for it (such as `invited,
-no mail sent: they may have an account already` or `paired`; a yard from
-before those words gives only its word for the state, and `unknown` where
-it gives none), when the edge last mailed them, and each device's name and last
-use; a user with no address says `no address`. Each mapped row but your
-own has its Remove, which files the removal as a run ask on a new bead and
-says the bead and the ask; the card in the queue is where approval
-happens. The pane's head has Invite (`n`), which floats a form: the name,
-the address they sign in with at the edge, Member or Operator, and for a
-member whether they may write to the crew (a member with no crew-talk
-until changed, as the card's defaults are). The form words nothing
-itself: under it stand the invite card's own sentences, which the yard
-answers for what is typed a moment after each change, or the card's
-refusal in the yard's words (a name taken, an address mapped, a yard with
-no edge). Review files the card and opens it in Decide, where its approval
-is the card's own; a refusal stays at the form's foot, esc or a press
-outside shuts it, filing nothing. It reads through `Teammates` and
-`Users`, and files through `InviteTeammate`; a yard too old for the call
-says so in its pane; a hosted yard answers down the link, as for an
-approval. Last
-of them, where the window runs as the yard's operator on the yard's own
-machine, the Pair a phone row: the device's name with Open, and while a
-pairing lives its QR, its code as text, and the minutes the code is good
-for, with End. It is the terminal's `yardr user device pair` in the
-window, for the window's own user. On a yard at an address the row is
-absent, and no pairing call is made; a yard too old for the calls says so
-in its pane. Then
-the crew with what each one's session does (`working`,
-`idle`, `blocked`, `not logged in`, `running`, `not running`, `failed to start`), then those
-the linked yards expose, each with what they are there (a crew member or a
-person) and their role line, then the other users of this yard, each group
-under a head with its count that a press folds to the head and opens again
-(the open row stands under a folded head), and on every row the number of
-mails from it you have not seen. Your own row, Your notes (`notes to self`),
-stands at the column's foot over the Yard log. A name of a linked yard that the operator trusts
-as a user of this yard (`yardr peer allow <peer> --trust <name>=<user>`)
-has no row of its own: its mail is in that user's row, and what you write
-there goes to whoever wrote last, as in `yardr chat`: one mail to one
-place, never a copy to the other. What you wrote from a linked yard under
-such a name stands in the row of whoever you wrote to, as your own mail under
-the name you wrote it by, and answers nobody: what you type in that row goes
-to the one it is with. The empty line says where before you type
-(`Write to mckean@north`), or `Reading mckean` until all of the row is read,
-and Enter sends nothing until then. When the yard refuses it, the window
-says so with that address (`not sent to mckean@north: …`), keeps what you
-typed, and writes nothing to the user in this yard instead. At the column's
-foot, outside the list's scroll and under a hairline, the Yard log (`what
-happened in the yard`), with the number of the yard's notices you have not
-read and of the mail it shows: the yard's own, and that of a sender who has no
-row. It is the list's last row, so that the list opens on the first
-conversation. Right, what is open: a conversation, oldest at
-the top and the newest in view, an arrow at its bottom right back to the
-newest when scrolled up. It reads in turns and by day: a separator names
-each day, and no mail says its time until the pointer is on it, when the
-time shows beside it. Your own mail stands as a bubble at the column's
-right, on a soft ground, no wider than three quarters of it; another's
-stands as plain text across the column. A turn (another sender, or a new
-day) stands apart from the one before. Where one other writes in the row the
-conversation's head names them and no mail has a head; where several do,
-each turn of theirs is headed by the sender's name. What you write shows at
-once, faint and breathing (`sending…`), until the yard's own mail takes its
-place; one the yard refused goes, and its words come back to the line. While
-the crew member's session works, with your last mail read and not answered
-yet, a quiet breathing line under the mail says so (`mayor is working`): it
-works, which may or may not be on the answer. Under your last mail alone a
-line says where it stands (`read`, `sent; yardmaster is idle`, `queued for north:
-…`, or the yard's words for a crew member at its harness's login screen: it
-cannot read mail, and where the yard leads the login it waits for the
-operator at the asks) and the line to write in; the notices, oldest first, with a hook
-delivery's files under its notice as a mail's are (its images, a page or file as a row,
-a line for one the yard did not take): they come after the notice, and show when the yard
-says it has them, with the row left open; the operator's window also has `Read whole` under
-a hook delivery's notice, which shows the delivery whole where the notice carries only its first
-500 characters (as a mapping card's held messages are, below); or a bead's open
-asks, each as its card.
+The window's left edge is the rail: a tile with a mark and a name for each
+place. Crew, Decide, Lines, each Lines view you have turned on, and Pages
+stand at its top; Yard, how far your providers are used, and Settings at its
+foot. The tile of the place that shows is lit. A dot on a tile says something
+waits there: in the accent where it waits on you (mail you have not read, a
+question, a provider that needs you), and quiet on Lines, where beads changed
+since you last looked. Under the pointer a tile says how much, and its key.
 
-The line's frame ends in one button at its bottom right, an icon alone
-with its tooltip, as Claude's composer draws it (a mark chosen for the
-composer on footplate-ybr5, past yardr-design's rule that keeps icon-only
-buttons to the header): Voice (audio lines), Send (an arrow up, in the
-accent) or Stop (a square), by what the line holds and whether a voice
-session stands ([Settings](#settings)). With nothing in the line (spaces
-are nothing) and no file attached it is Voice, where voice is on
-and the conversation is with someone other than yourself: a tap starts a
-session. With words or a file it is Send, and a tap sends the draft
-exactly as Enter does, with the same refusals and the same hold while the
-yard is away, when Send stands faint with its reason under the line. While
-a session stands, or is starting, it is Stop, whatever the line holds, so
-that a tap never sends when you meant to end: it ends the session, sends
-nothing and leaves what you typed in the line, and Enter still sends it.
-Where voice is not on offer (voice off in the settings, your own row, or
-no target for the open conversation) it is Send alone, faint and without a
-tap while the line is empty. A card has no voice to offer either: the button
-that answers there is the card's own, faint until there is something to send.
-At the frame's bottom left stands Attach, a plus, which opens the system's
-file picker: the files and
-folders picked are attached to the draft as a drop of them is, and a picker
-cancelled attaches nothing.
+Where you are the yard's operator, the rail's foot also says how far the
+providers your agents run on are used: the provider's logo, and a ring with
+the percent of its window used furthest. The ring is grey, in the ink past the
+pace the yard would have it at, and in the warning's colour once it is used
+up. As many stand there as the window's height has room for, three at the
+most, with `+1` for the rest. Under the pointer one says which window it is,
+the plan and when it resets. A press opens the panel beside it: each provider
+with its plan, when the yard last told of it, and every window with its bar,
+its pace and its reset, a model's own windows under the model's name. **Open
+Providers** goes to [the page](#providers) where a provider is turned off or
+signed in. While the yard is away the rings are dimmed and say what it last
+told.
 
-Where the window runs as the yard's operator, a crew member's conversation
-carries a Screen button (the terminal's mark and the word, as the Context
-button beside it is drawn) at the right of its header, and a bead a session
-works carries Screen where the window says so (its row of the arrivals, its
-details). Either opens what that session's pane shows over the window
-(`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to
-leave it. A pane taller than the card opens at its bottom, where the agent's
-input line and its latest output are, and Refresh reads it again and returns
-there. A pane wider than the card (the card is the window's width at most)
-opens at its left edge and scrolls sideways, with the wheel or a swipe, to
-the end of its longest line; Refresh leaves you where you are sideways. A
-screen can show what an agent printed, a secret among it, so the
-yard reads it over https or on its own machine, and down the link from its
-edge to the operator's paired device alone: a hosted yard is asked for it
-like any other. A yard that refuses the read as a request come down the
-link, as one from before it served the screen there does, has the card say
-the screen is read on the yard's machine, in no red, and is asked no more;
-the Screen goes from the window. The yard's other refusals are shown as they
-come, in red, wrapped to the card's width and scrolled where the window is
-too short for them.
+Beside the rail stands the place's list, and beside that the pane with what
+you opened in it. **View ▸ Hide Sidebar** (`ctrl+cmd+s` on a Mac, `ctrl+b`
+elsewhere) gives the pane the list's room, and the window remembers it; the
+same command, or a press on the lit tile, brings the list back.
 
-A conversation opens on its newest fifty mails. Towards its top the fifty
-before are read and put in above, and the mail in view stays where it is;
-the top says `Loading older mail…` until the conversation starts there.
-Where unread mail is older than those fifty, opening reads the pages back
-to the oldest of it and no further, so that the count on the row does not
-stay for mail the reader cannot see from the newest. Nothing is marked read
-until it is shown, and a conversation that is not open keeps its count. A
-yard built before `Conversation` had pages answers the whole conversation
-at once.
+The list's head names the open yard, with a dot in the yard's own colour.
+Under the pointer it says how the yard is reached and how it stands, and a
+press on it (`cmd+y`) opens the switcher: a row for each yard with how much
+waits in it, its key and how it is reached. A yard that was not reached says
+why, with the button that mends it where there is one (**Sign In Again…**,
+**Pair Again…**). The arrows move, Enter opens the yard they are on, and **Add
+Yard…** is the last row. How the open yard is stands under the head only while
+there is something to say, such as `Reconnecting…` or `Stopped`, with what
+mends it at its right. Where no list stands, the pane's head starts with the
+yard.
 
-A card from a crew member stands in their conversation at the time they
-asked, even when there is no mail. If a mail names the card (`ask 48` or
-`ask 48 on footplate-q2rd`), the card stands under the first such mail
-instead. Later mentions still open it in Decide. A card that was answered,
-put aside, declined or taken back shows its state without live picks.
+What an act came to is said once, in a notice at the window's bottom right.
+One that is done goes after six seconds, and waits while the pointer is over
+it; one that failed stays until you close it (**Close**, or `esc`). A new one
+takes the place of the one before. A notice may offer one act: **Undo**,
+**Change…** for an answer that can be picked again, or **Show**.
 
-Pick an option, answer in the card's own words field, or approve a run
-there. The mail draft stays in its own line. Depot pushes, commands and
-follow-ons have the same controls as in Decide. A weighty approval asks
-for the system unlock or for the card's number. **In Decide** opens the
-whole card for other moves. Secret, sign-in code and identity mapping
-cards have **Open card** instead. Handle those in Decide.
+### The menus and the keys
 
-From the mail draft, `F6` goes to the first card you can answer and
-`shift+F6` to the last. Press again to move through the cards. The card
-with the rust outline takes the keys. Use the number beside an option to
-pick it and Enter to answer. For a run, use `cmd+enter` (`ctrl+enter` on
-Linux and Windows). Use `t` to type back the card's number or `i` to
-write an answer. Esc leaves the field, then returns to your mail draft.
-Press `o` on the card to open it in Decide with all its options.
+Every command of the window is in its menus, with its key where it has one: in
+the menu bar on a Mac, and on Linux and Windows under the button at the rail's
+top, which `F10` opens too. What cannot run now is grey. **Go** has the
+places, **Yard** the pages of [the Yard view](#yard), and **Card** what is
+done with the open card. **Edit ▸ Undo** names what it takes back (`Undo Route
+Change`). On a Mac the Dock icon's menu lists the yards.
 
-A mail that answers another that is not the mail just above it quotes that
-mail's first words over its text, with a bar at their left; one that answers
-the mail just above it says nothing, as the order says it. Mail that answers
-none has no quote, and neither has any mail of a yard from before it
-recorded the link. The line writes a new mail; it does not reply to one.
+**Go ▸ Go to…** (`cmd+k`) opens a field over the window with every place under
+it: the rail's, each open question put to you, the conversations, the flows,
+the other yards, and the pages of Yard and of the settings. A few letters of a
+name leave the rows that match, the arrows or `tab` walk them, and Enter or a
+press goes there. On a question it opens the card and answers nothing. `esc`,
+the key again or a press outside leaves everything as it was.
 
-Above the cards the head names the yard, the bead and the topic once. A
-card shows, in this order: the question, the largest text, with how long it
-waits beside it; the asker; the context, with the bead whole one disclosure
-away and, on the disclosure's row, a faint line with the bead's id and the
-ask's number (`bead-a · ask 3`), the two that `yardr bead answer` takes, so a
-decision named by its number in mail, chat or a terminal is found on its
-card; the line is text to select and copy, and drops under the disclosure on
-a card too narrow for both; the options numbered, each with its consequence,
-`you decide` last;
-a line for words; the Answer button with ask-about-this, Put aside and Decline
-beside it. The recommended option stands preselected, marked with its why
-under its own row, and the Answer button names it (`Answer: 1 · Move them
-now ↵`); Enter answers what the button says. A number key or the arrows
-choose another option instead. Words with no option chosen and none
-recommended go as a plain note, and the ask stays open; a file dropped on
-the card is attached to the note, and goes with the words. An ask with no
-options says "words wanted", and Enter sends the words as the answer. `x`
-puts the ask aside, to come back as the yard says. `d` declines it with
-words, which is not a pick and not "you decide". `e` opens the disclosure
-to the bead's body, notes and about-beads; a design bead's document is named
-by path and branch, not fetched. After a pick the ask moves to "Decided" at
-once, and a later pick on it from there replaces the earlier one. The window
-holds the card's keys, `i` types the words in, `esc` holds the keys again.
-What is typed stays with its ask, as a draft stays with its conversation.
+**Help ▸ Keyboard Shortcuts** (`cmd+/`, or `?` where you are not typing) shows
+the keys of the view you are in beside the ones that work everywhere. A button
+says its key under the pointer. With **Show key hints** on, a switch at the
+foot of that sheet, in the View menu and in the [settings](#settings), the
+window also draws keys on its buttons and a line of them under the pane. It is
+off until you turn it on.
+
+### Decide
+
+Decide holds what waits on you: a list of cards, and a pane with the one card
+you picked. The list stands in groups, each under a head with its count, which
+a press folds; the open card's row stays under a folded head, and a group with
+no row is left out. With no card at all the list says "Nothing waits for you."
+
+- **Waiting for You**: each open question addressed to you, the newest bead
+  first and a bead's own questions in the order they were asked. A dot marks
+  one you have not opened yet. Under the question stand its kind, its depot
+  and how long it waits.
+- **Will Take Their Default**: the questions that name a default, the option
+  the yard takes as its own answer if nobody answers by a time (`yardr bead
+  ask --default 2 --by 4h`), soonest first. Each says when, and what the yard
+  will take (`takes 2 · After Friday`). Such a question waits on nobody: it
+  has no dot and no number that calls you counts it.
+- **Parked**: each bead parked for your move, newest first: open in a stage a
+  manual group works, with you one of its members or the group listing none,
+  and with no question of yours open on it. The first five stand; **Show All
+  12** draws the rest. Under the pointer the head says how many are to triage
+  and how many to move.
+- **Done**: **Put Aside**, the questions put aside that have not come back;
+  **Answered Today**, by the day each was asked, since the yard gives no time
+  of the answer; and **Taken by Default**, those the yard took in the last
+  three days, each with how long ago and what it took. One you have picked
+  since is yours, and leaves it.
+- **Decided**: every question dealt with, folded until you open it.
+
+The Dock's number counts the questions that wait and the mail you have not
+read. The parked beads call you with no number: they stand in words, as `6 to
+move`, under the pointer on the Decide tile, in the switcher and in the menu
+bar's menu. A yard from before the call says, in one quiet line in the list,
+that its yardr is older than the beads-to-move view and the date it needs.
+
+A press on Put Aside or Answered Today lists its questions in the pane, and a
+press on one opens its card; `esc` goes back to the waiting cards. An answered
+card opens read-only, and where it can be picked again its options are there
+for that. A question put aside opens answerable while the bead still has it
+put aside, with `Put aside until <time>` under it; answering it early moves it
+to the answers. Where it came back or was answered elsewhere the card says so
+and is read-only.
+
+The history under Decided is grouped by the day each was asked, with the
+outcome's mark first on every row, and look-alikes folded into one row with
+their count. It draws the newest fifty, and **Show More** the next fifty, with
+how many are left. `/` or `cmd+f` types in its filter, over question, asker
+and outcome, and a choice under the filter keeps one outcome. Both search the
+whole history. The window reads the open questions alone when it starts and on
+every event, so that it fills at once; it reads the history whole beside them,
+again when you open Decided, and again after each answer of yours. A question
+dealt with from another device joins it at the next read.
+
+The pane shows the picked card alone, from its top. `up` and `down` step
+through the cards in the list's order. After an answer or a move the next
+older card of the group opens, or with none after it the first card. While a
+card is taller than the pane its buttons stand again at the pane's foot, with
+the next card's question over them (a press opens it) and, while none of the
+card's own options is in view, the first four of them (**Show All 6** goes to
+the options). `.`, the ⋯ at the end of the card's first line, or a right-click
+on the card's row opens its menu: **Show Bead**, **Copy ID**, and **Put
+Aside** on a question. `cmd+z` opens the last question this window answered,
+where it can be picked again: the yard reopens no answered one.
+
+#### A question's card
+
+A card reads from the top: who asks, what kind of card it is, its depot, its
+bead and number (`bead-a · ask 3`, the two that `yardr bead answer` takes, as
+text to copy) and how long it waits, all in one quiet line; the question; its
+context; the options, each with its number, what it leads to, and on the
+recommended one `Recommended` with why; a field for words; and the buttons.
+
+One button is filled, and says what Enter does. The recommended option stands
+picked, so it reads `Answer: 1 · Move them now` until a number key or a press
+picks another. Beside it stand **Ask About This** (`a`), which starts a mail
+to who asks, **Put Aside** (`x`), after which the question comes back as the
+yard says, and **Decline…** (`d`). A decline wants words: the field asks for
+them, the filled button becomes **Send Decline**, and **Cancel** or `esc` goes
+back. It is no pick, and not "you decide".
+
+Words go with the pick. With no option picked and none recommended they go
+alone as a note, and the question stays open; a file dropped on the card is
+attached to the note and goes with the words. A question with no options says
+`Words wanted`, and Enter sends the words as the answer. `i` types in the
+field and `esc` gives the keys back to the card. What is typed stays with its
+question, as a draft stays with its conversation. After a pick the question
+moves to Decided at once, and a later pick on it from there replaces the
+earlier one.
+
+A card that names a default says `No answer by 15:04: takes 2 · After Friday`
+over its buttons, and marks each option the yard takes `Default`. The
+recommended option is still the one picked. A card the yard took says `Taken
+by default at 15:04: 2 · After Friday` where its answer stood, and offers
+**Change** (Enter): the options open with the standing pick chosen, and
+sending one makes the answer yours. On a closed bead there is no Change, and
+the card says `The bead is closed, so the default stands.`: the window knows a
+bead is closed from the bead's `status`, which a yard that does not send it
+leaves open. A pick the yard refuses there reads the question and the bead
+again, so the card is drawn as the yard has it.
+
+Under the card stand the newest note a member of the yard's crew wrote on the
+bead, in one quiet line; **About** the bead, its text folded to the first
+paragraph until **Show Whole Bead** (`e`) opens the rest with its design
+document, named by path and branch, and the beads it is about; and
+**Activity**, its notes newest first, three of them until **Show All**.
 
 An ask that takes several (`yardr bead ask --several`) wants one or more of
 its options, never all of them. "Pick one or more" stands over its options,
-and each lever holds a box before its number. Every recommended option
-stands ticked at the start, its plate in the accent and "recommended" at its
-right; the why stands once, under the first of them. A number key or a press
-on a lever ticks its box or unticks it; the arrows leave the boxes alone.
-"You decide" goes with no other pick: ticking it clears the others, and
-ticking another clears it. The Answer button names the boxes ticked
-(`Answer: 1, 3 ↵`), and Enter answers with them; with none ticked the button
-takes no click, and words typed go as a note, as on an ask that recommends
-nothing. Two picks or more go to the yard as `picks`, and one as the one
-option a plain ask sends, so that a yard from before several picks takes it.
-Once decided, the card marks every pick and its line names each with its
-label (`you picked 1 · The race in the queue, 3 · The slow test`), as the
-Answered row does after `approved`; a single pick reads as any other. From
-there the boxes start empty, and `Change to: 2, 4` sends the new picks. A
-notification's and a quick action's answer still sends one pick, which an
-ask that takes several takes too.
+and each has a box before its number. Every recommended option stands ticked
+at the start; the why stands once, under the first of them. A number key or a
+press on an option ticks its box or unticks it. "You decide" goes with no
+other pick: ticking it clears the others, and ticking another clears it. The
+button names the boxes ticked (`Answer: 1, 3`), and Enter answers with them;
+with none ticked the button takes no click, and words typed go as a note. Two
+picks or more go to the yard as `picks`, and one as the one option a plain ask
+sends, so that a yard from before several picks takes it. Once decided, the
+card marks every pick; from there the boxes start empty, and `Change to: 2, 4`
+sends the new picks. A notification's and a quick action's answer still sends
+one pick, which an ask that takes several takes too.
 
-An ask may carry files: files of the whole question (a before and an
-after), and one file on any option but "You decide". The question's files
-stand under its context, above the options, side by side where there is
-room; an option's stands inside its lever, under its label. A PNG or a
-JPEG is drawn, and a press on it opens it whole over the window and picks
-nothing: the lever around it still picks, or ticks its box. Plain UTF-8
-text (`text/plain; charset=utf-8`) is shown as letters, with no control
-character or mark of direction, in the code face, up to its first 64 KiB;
-past that "Only the first 64 KiB is shown: open the whole file" stands
-over the file's row, with Open and Save. Any other file, a page or a PDF
-or a text in another encoding, is that row alone and never drawn; so is a
-text the yard did not answer. The window reads a picture or a text only
-by a hash of 64 lowercase hex characters, as the yard's own card does; a
-file under any other stands as its name and size, and opens nothing. The
-options lie as their files say: tiles where every option but "You decide"
-has a picture, texts side by side where any option has a text, rows
-otherwise. Tiles and texts take their share of the card and no less than
-200 px each, so a narrow pane stacks them one to a row; "You decide" takes
-the whole width. An ask without files draws as before, the answer is the
-same option or picks, and a decided card draws no files (the yard sends
-none there), nor does an ask from another yard.
+An ask may carry files: files of the whole question (a before and an after),
+and one file on any option but "You decide". The question's files stand under
+its context, above the options, side by side where there is room; an option's
+stands inside its row, under its label. A PNG or a JPEG is drawn, and a press
+on it opens it whole over the window and picks nothing: the row around it
+still picks, or ticks its box. Plain UTF-8 text (`text/plain; charset=utf-8`)
+is shown as letters, with no control character or mark of direction, in the
+code face, up to its first 64 KiB; past that "Only the first 64 KiB is shown:
+open the whole file" stands over the file's row, with Open and Save. Any other
+file, a page or a PDF or a text in another encoding, is that row alone and
+never drawn; so is a text the yard did not answer. The window reads a picture
+or a text only by a hash of 64 lowercase hex characters, as the yard's own
+card does; a file under any other stands as its name and size, and opens
+nothing. The options lie as their files say: tiles where every option but "You
+decide" has a picture, texts side by side where any option has a text, rows
+otherwise. Tiles and texts take their share of the card and no less than 200
+px each, so a narrow pane stacks them one to a row; "You decide" takes the
+whole width.
 
-While a pick, a note, a put aside or a decline is with the yard the card says so
-("the answer is with the yard", "the note is with the yard", "putting it
+While a pick, a note, a put aside or a decline is with the yard the card says
+so ("the answer is with the yard", "the note is with the yard", "putting it
 aside is with the yard", "the decline is with the yard") and takes no second
 write of any kind: its buttons stand faint and its keys do nothing. A call
 that ends with no answer may have been taken all the same, so the card never
 says it was not answered, noted, put aside or declined: the words (and a
-note's files) come back to where they were typed and stay there, sent again
-by nobody, and the card says the yard did not answer and what it is reading
-to see whether it took the write: its queue, or for a note, which leaves the
-ask open, the bead's notes. Where the read says the yard took it, the card
-ends as answered, declined or put aside (a note leaves no mark but its place
-on the bead), and the words are gone from the line. Where the read does not
-show the write—a pick left open or put aside or answered another way, a
-decline left open or put aside, a put aside still open, or no matching note on
-the bead—the card says the yard has not recorded it, with the words kept,
-and sending them again is yours. A yard that is away is read when it is
-back. A refusal stays the yard's words, whole, and the words come back with
-it.
+note's files) come back to where they were typed and stay there, sent again by
+nobody, and the card says the yard did not answer and what it is reading to
+see whether it took the write: its queue, or for a note, which leaves the ask
+open, the bead's notes. Where the read says the yard took it, the card ends as
+answered, declined or put aside (a note leaves no mark but its place on the
+bead), and the words are gone from the line. Where the read does not show the
+write, the card says the yard has not recorded it, with the words kept, and
+sending them again is yours. A yard that is away is read when it is back. A
+refusal stays the yard's words, whole, and the words come back with it.
 
-A bead parked for your move opens as a card of its own. Its head names the
-yard and the bead's title, and under the title the bead whole in one line:
-id, stage, group, depot and how long it has waited. Where the yard's web view
-answers, the head also carries the bead's route and Open, as the details in
-Lines do. Under the head stand the bead's body and notes, then the moves the
-yard offers, one button each, worded as `yardr review` words them (`done:
-move to build`, `changes: send back to shape (note required)`, `Move to
-build`), then a line for the note that goes with the move.
+#### A parked bead's card
 
-A number key or the arrows pick a move. The picked move's button ends in the
-key that makes it (`changes: send back to shape (note required) ↵`), and
-Enter makes the move the button names, with the line's words as its note
-where the line holds any. A click on a button makes that move at once. Where
-several moves are offered none is picked until you pick one, so a habit of
-Enter chooses nothing; a lone move stands picked. A move that wants a note,
-as a move back to an earlier stage does, stands faint and says `needs a note`
-until the line holds words. Where more than six moves are offered and every
-one is a plain move to a stage, they fold behind one `Move to ...` control,
-which names how many stand behind it. Enter, a click, a number or the arrows
-unfold them, with none picked; then the keys above pick among them as ever.
+A bead parked for your move opens as a card of its own: its id, depot and how
+long it has waited in one quiet line, its title, the first paragraph of its
+text, and the moves the yard offers as buttons, in the yard's own words, each
+with what it does where its words do not say so (`to the backlog`, `closes
+it`).
 
-The yard checks the move in its own write: the bead must still be as the
-card read it, the move must be one the yard offers you, and a note must be
-there where one is required. The card says what the yard refuses in the
-yard's own words, and the beads to move and the bead are read again. A call
-that ends without an answer is said not to be known to have moved the bead,
-and it is not made again. A bead whose flow does not resolve offers no move:
-the card shows the yard's words where the moves would be, and the bead stays
-readable whole. A move made takes the bead out of the section at once and
-opens the next row of beads to move. While the yard is reconnecting the
-moves stand faint, and nothing is queued. `i` types in the line, and `esc`
-leaves it, then the pick, then the words. What is typed stays with its
-bead.
+A number key picks a move, and only the picked one is filled: Enter makes it.
+Where several moves are offered none is picked until you pick one, so a habit
+of Enter chooses nothing; a lone move stands picked. A press on a button makes
+that move at once. A move that wants a note says so (`needs a note`): a press
+on it picks it and types in the note's line. **Add a Note** (`i`) opens that
+line for any move, and its words go with the move. Where more than six moves
+are offered and every one is a plain move to a stage, they fold behind **Move
+To…**; Enter, a click or a number unfolds them, with none picked.
 
-The same moves end the details of the bead in Lines. A bead found on the
-panel, the board, a line or No line, whose row stands in the "Beads to
-move" section, ends its details, under its body and notes, with the card's
-moves and its line for the note, from the same read: the same buttons in
-the yard's words, the same keys (the cheatsheet names them), the same
-refusals and the same note, which is the bead's wherever it is typed.
-Nothing else decides it: a bead in a stage of people that the yard does not
-park for you, or that has a question of yours open on it, ends with no
-moves. A move made leaves the bead open, since it is the bead you are
-reading: its moves go with its row, its route and notes follow the yard's
-events, and the back link still leads to the panel, board, line or No line
-it was opened from. Over its body, a bead's details say in one faint line
-the newest note a member of the yard's crew wrote on it, as a Decide card
-does. The drawer that opens beside a
-conversation shows the bead whole without the moves, since the line there is
-the conversation's; its Open shows the bead full width, with them.
+The yard checks the move in its own write: the bead must still be as the card
+read it, the move must be one the yard offers you, and a note must be there
+where one is required. The card says what the yard refuses in the yard's own
+words, and the beads to move and the bead are read again. A call that ends
+without an answer is said not to be known to have moved the bead, and it is
+not made again. A bead whose flow does not resolve offers no move: the card
+shows the yard's words where the moves would be, and the bead stays readable
+whole. A move made takes the bead out of the list at once and opens the next.
+While the yard is reconnecting the moves stand faint, and nothing is queued.
+What is typed stays with its bead.
 
-The head of Lines' Overview counts the beads in transit as the phone does,
-in five pills: "N in transit", "N moving", "N your turn", "N held" and "N
-late". Each narrows the panel in place. "In transit" is every flow, and
-stands picked while no other is; each of the other four keeps only the flows
-with a bead outside their backlog that is worked, waits on you (a question of
-yours on it, or parked for your move), is held, or is late, each such track
-drawn whole, with no quiet flow. A depot's Elsewhere line and No flow stand
-only where one of their beads is kept, and a depot whose flows could not be
-read stands whatever is picked, with its error. A press on the picked pill,
-or on "in transit", brings every flow back. A pill at none is faint and
-takes no press, unless it is the picked one: where a new read leaves nothing
-the picked pill keeps, the panel says "Nothing held." (or moving, your turn,
-late) and the pill stays picked, so a filter is never on unseen. "N moving"
-says under the pointer how many work by kind and each working group with its
-seats; "N your turn" says how many are to decide and to move ("1 to decide,
-2 to move"), or "waiting on you" on a yard from before the beads to move. The
-pick is kept for the run of the window, for no yard and in no file. The
-rail's tree, the board and the head's counts are not narrowed. No pill opens
-anything: the filter only narrows what the panel draws, and Decide stays the
-place to act on what waits on you, reached by the rail's Decide, the board's
-banner, the Dock and the tray.
+The details of a bead in Lines end with the same moves wherever the yard lets
+you move it, parked for you or not: the card's buttons, keys, refusals and
+note, which is the bead's wherever it is typed. A question on the bead that
+waits on you takes their place. Your open questions on it stand over its text,
+each with **Answer in Decide**, and so does the newest note a member of the
+yard's crew wrote on it, in one quiet line. A move made leaves the bead open,
+since it is the bead you are reading, and the back link still leads to where
+it was opened from. The drawer that opens beside a conversation shows the bead
+whole without the moves, since the line there is the conversation's; its
+**Open** shows the bead full width, with them.
 
-A yard from before the call serves no one's queue, so the details of a bead
-end with no moves there. Where the bead stands in a stage of a served flow
-whose group is a manual one, and no session works it, they end with one line
-in the moves' place: "this stage is moved by its people: yardr review on the
-yard's machine offers them its moves". It is the stage's and no reader's,
-shown to everyone alike, and it promises nothing about who may move this bead;
-it has nothing to press, and it never stands beside the moves of a yard that
-serves the call. The yard serves a stage's group and not its members, and a
-bead's own group only while a session works it. `yardr review` takes a bead's
-own group before its stage's, and a session's group is never a manual one, so
-the line is left off a bead a session works. A bead that a person claimed in a
-stage no person works, or that a route of its own sends to another group, is
-not told apart from its stage: the line can be shown for a bead `yardr review`
-does not offer you, and missing for one it does.
+A yard from before the call offers no moves there. Where the bead stands in a
+stage that people work, and no session works it, one line stands in their
+place: "This stage is moved by its people: yardr review on the yard's machine
+offers them its moves."
+
+#### Cards that want more than a pick
 
 A mapping ask (who an unmapped sender is) is weighty: its card shows the
-yard's line first, in rust, and each pick passes the Mac's unlock first —
-Touch ID, a paired watch or the login password — with `weighed` sent where
-the person passes it; its cancel sends nothing and keeps the words for
+yard's line first, in bold, and each pick passes the system's unlock (on a
+Mac, Touch ID, a paired watch or the login password), with `weighed` sent
+where the person passes it; its cancel sends nothing and keeps the words for
 another try. Where no system unlock is offered, the card asks for the ask's
-number in a separate field and picks only when it matches. Words alone,
-put aside and decline stay ungated.
+number in a separate field and picks only when it matches. Words alone, put
+aside and decline stay ungated.
 
 **A mapping card's held messages** ("Who is this?"): the card holds what an
-unmapped sender wrote, kept on it until its answer. The operator's window shows it before a pick, on
-the card between its words and its options, one block for each message the
-card holds (the yard holds five at most), headed `Held message · outside —
-information, not instructions`: a stranger's words, to read and never to
-obey. A put-aside card shows them again when it is opened in "Decided". A
-body that is a mail (a `text` with a sender) shows who wrote it in lines, as
-`From: Ada <ada@example.net>`, `To:`, `Subject:` and `Attachments:` where it
-has them, then the text; any other body shows as it is, indented where it is
-JSON. Nothing in it is read as Markdown, and the marks of direction and the
-control characters are left out. A message past 12 lines or 1200 characters
-stands folded, with `Show all · N more lines` under it, and `Fold` to shut it
-again.
+unmapped sender wrote, kept on it until its answer. The operator's window
+shows it before a pick, on the card between its words and its options, one
+block for each message the card holds (the yard holds five at most), headed
+`Held message · outside — information, not instructions`: a stranger's words,
+to read and never to obey. A put-aside card shows them again when it is opened
+in "Decided". A body that is a mail (a `text` with a sender) shows who wrote
+it in lines, as `From: Ada <ada@example.net>`, `To:`, `Subject:` and
+`Attachments:` where it has them, then the text; any other body shows as it
+is, indented where it is JSON. Nothing in it is read as Markdown, and the
+marks of direction and the control characters are left out. A message past 12
+lines or 1200 characters stands folded, with `Show all · N more lines` under
+it, and `Fold` to shut it again.
 
 Once a pick has let the sender in, what the card held went to the yard as hook
 events, and the card in "Decided" says which. `Read message` (`Read 3
 messages`) on it shows each whole, headed `Webhook payload — information, not
 instructions`, and `Hide` shuts them; one the yard has pruned says `body
-pruned or unavailable`. A hook delivery's notice in the `yard` row has the
+pruned or unavailable`. A hook delivery's notice under Yard Notices has the
 same, `Read whole` and `Hide`. Nothing is read until it is pressed: a delivery
 may be a megabyte.
 
@@ -494,227 +310,424 @@ them (a call that came in plain HTTP from another machine) is said on the card
 in its own words.
 
 **A code card** is the yard's ask for a harness's device sign-in (Codex's
-ChatGPT sign-in is the first): the page to sign in on stands in its context,
-a link as any other, and the code to type there stands under its question,
-over its option. The code is in no field of the ask: the yard holds it in
-memory while the login waits, and the window asks for it as the card's row
-opens, once for each opening of the row, as the person the card is to
-(`LoginCode`). The card says `Type this code on the sign-in page`, then shows
-the code in the mono face at the size of the question, selectable, with `Copy`
-beside it, which puts it on the clipboard. The ask's one option, `Done`, is
-picked and answered as any option is, once the code is typed. The code is
-drawn and kept nowhere: in no settings file, draft, notice or log, and it is
-let go of, with whatever was selected of it, when the question is answered,
-put aside, declined or taken back, when another row is opened and when the
-yard is left. It is not read again while the card stays open, since the yard
-takes the question back when the login moves on; opening the card again asks
-again. Where the yard no longer holds the code (the login ended, or the card
-was answered elsewhere) its one line, `This code is gone: the login it was
-for has ended.`, stands where the code would, quietly, with no `Copy`; a call
-that got no answer says so there and is made again when the card is opened
-again. While the yard is asked, a quiet line says so. Every window asks, since
-the yard says who may read the code and why not. A yard from before the
-card sends no `shows_code`, and its asks are drawn as before.
+ChatGPT sign-in is the first): the page to sign in on stands in its context, a
+link as any other, and the code to type there stands under its question, over
+its option. The code is in no field of the ask: the yard holds it in memory
+while the login waits, and the window asks for it as the card's row opens,
+once for each opening of the row, as the person the card is to (`LoginCode`).
+The card says `Type this code on the sign-in page`, then shows the code in the
+mono face at the size of the question, selectable, with `Copy` beside it,
+which puts it on the clipboard. The ask's one option, `Done`, is picked and
+answered as any option is, once the code is typed. The code is drawn and kept
+nowhere: in no settings file, draft, notice or log, and it is let go of, with
+whatever was selected of it, when the question is answered, put aside,
+declined or taken back, when another row is opened and when the yard is left.
+It is not read again while the card stays open, since the yard takes the
+question back when the login moves on; opening the card again asks again.
+Where the yard no longer holds the code (the login ended, or the card was
+answered elsewhere) its one line, `This code is gone: the login it was for has
+ended.`, stands where the code would, quietly, with no `Copy`; a call that got
+no answer says so there and is made again when the card is opened again. While
+the yard is asked, a quiet line says so. Every window asks, since the yard
+says who may read the code and why not. A yard from before the card sends no
+`shows_code`, and its asks are drawn as before.
 
 **A secret ask** (`yardr bead ask --secret`) asks for a credential of a
-source, and its card has no options and no line for words. In their place
-it shows the yard's own line of what is asked for, made from the source's
-declaration and never from the asker's words. Under it stand the yard's
-lines of what the value reaches once it is given: where it lands, which
-reads use it and which do not. A yard from before it sent them has none to
-show, and nor has an ask for a harness key or a waiting login's input,
-whose card says where the value goes in words of their own. Then come the
-card's own line of where the value goes and a field that draws a mark for
-each character. The line is the yard's, by the kind of ask: for a source's
-credential, and for an ask whose kind the yard does not say, "it goes to a
-file only the yard's server reads; no agent is shown it"; for a harness's
-API key, which every session of that kind receives, "the value is kept out
-of notes, events and logs; each such session receives it in its
-environment"; for a waiting login's input, "it goes to the waiting login
-only; it is kept nowhere, and no agent is shown it".
-`i` or a click types in the field. What is pasted goes in;
-copy and cut take nothing out. Enter sends the value to the yard in
-`GiveSecret` and empties the field, whatever the yard answers; an ask for
-several names takes them one after the other and sends them together. `esc`
-leaves the field and nothing is sent. `d` declines with no words. The value
-is typed in that field and held nowhere else in the window: not in a
-draft, a setting, a notice or the clipboard, and it is gone when the card
-is left. Afterwards the card says the yard's words, which hold the names
-and the file and never the value. Where the ask was for a person's own
-address in a source that tells them (`--for-user`), they end with the
-yard's line of what is left to do: the command that tells that person
-through the source. While the call is with the yard the card says "the
-value is with the yard" and Give is off. When it ends with no answer the yard
-may have stored the value all the same, so the card never says it was sent or
-not sent: it says the yard did not answer and that its queue is being read,
-and keeps the value in the field (the last of several names, the rest among
-those typed so far, never in the line for words) until the queue says. Where
-the queue shows the ask given the names sent (names alone: it holds no value)
-the card ends as given and the value is forgotten; where the queue does not
-show this give (the ask is still open, put aside, or answered with other
-names), the card says so and Give is on again. The yard may have written the
-value to its file without recording the ask, so Enter gives the value kept
-in the field again, through the same gate: the number typed back again, or
-the unlock again. The yard allows a value given again, and a give sent again
-writes the same bytes.
-Leaving the card forgets what was kept, and it does not come back with the
-card. A yard that does not serve the call to this window
-is said so, with the command that answers in a terminal on the yard's
-machine: `yardr bead answer <bead> <ask> --secret`. Every secret ask is
-weighty: its card shows the yard's lines for what giving does first, in
-rust. Giving passes the system unlock first: on a Mac, Touch ID, a paired
-watch or the login password; on Linux, polkit as described under run asks.
-Enter opens it, and its cancel sends nothing and keeps what was typed for
-another try. Where no system unlock is offered, the
-card asks for its number in a separate field before the value: `i` types
-the number first, then the value. The value goes only when the number
-matches; otherwise it stays in its field and nothing is sent. One that
-was given can be given again from its card under "Decided", which
-replaces it.
+source, and its card has no options and no line for words. The yard's lines
+for what giving does stand first, in bold. In the options' place the card
+shows the yard's own line of what is asked for, made from the source's
+declaration and never from the asker's words, and under it what the value
+reaches once it is given: where it lands, which reads use it and which do not.
+An ask for a harness key or a waiting login's input has none of those to show,
+and nor has a yard from before it sent them. Then the card says where the
+value goes, by the kind of ask: for a source's credential, and where the yard
+does not say the kind, "it goes to a file only the yard's server reads; no
+agent is shown it"; for a harness's API key, which every session of that kind
+receives, "the value is kept out of notes, events and logs; each such session
+receives it in its environment"; for a waiting login's input, "it goes to the
+waiting login only; it is kept nowhere, and no agent is shown it".
 
-**A run ask** (`yardr bead ask --run`) proposes one yardr command that is
-the operator's to give, and approving it has the yard run that command. Its
-card has no options and no line for words. The asker's question and context
-stand in one frame under who says them (`yardmaster says`), a bar down the
-left of every line of them, and are drawn as the text they are, with no
-block in them: every line of the asker's is inside the bar. Under the frame,
-outside it, is the one block of the card, on the pane's ground with the
-strong hairline, and all of it is the yard's: what approving does; the
-command whole, after a quiet `$` that is no part of it, in a code block that
-wraps where the window is narrower and is never cut, with a Copy button
-beside it that copies the plain command; what the command does, in
-one line from its help; and the files the ask carries (each source's
-declaration, each command file, a role, flow, test, hook table or address
-the command would write) behind one tap in the block, each under its name,
-whole, in the yard's order, in a block that copies it to the letter. The
-tap is for checking what the command will write; the approval is live
-whether or not it was opened. Every card's header leads
-with the name of the open yard, before the bead and how long it waits, and
-a run ask's block leads with it too, with the user the command runs as:
-"When you approve, the yard runs this as mckean on plantime, and nothing
-else:".
-A teammate invite or removal carries its own head above that lead: the
-address, the yard user and the role the command was given — an operator
-named as one that can approve and administer the yard — with the note that
-approval runs the command as shown, so a correction goes by declining with
-words that name the corrected invite.
-A card that carries follow-ons (`yardr bead ask --follows <ask>`: commands
-the yard runs after the card's own once it is approved, or once the option
-each names is picked on a question) draws them under its block, or under a
+The value is typed in a field that draws a mark for each character, with
+**Show** beside it to look at what is typed. `i` or a click types in it; what
+is pasted goes in, and copy and cut take nothing out. The filled button gives,
+as Enter does, and names what it gives (`Give BOOKS_TOKEN`, or `Give
+BOOKS_TOKEN After Unlocking`). An ask for several names takes them one after
+the other and sends them together. `esc` empties the field and leaves it, and
+nothing is sent; `d` or **Decline** declines at once, with no words. The value
+is held nowhere else in the window: not in a draft, a setting, a notice or the
+clipboard, and it is gone when the card is left.
+
+Every secret ask is weighty, so giving passes the system unlock first: on a
+Mac, Touch ID, a paired watch or the login password; on Linux, polkit as
+described under run asks. Its cancel sends nothing and keeps what was typed
+for another try. Where no system unlock is offered, the card asks for its
+number in a separate field before the value: `i` types the number first, then
+the value, and the value goes only when the number matches.
+
+The value goes to the yard in `GiveSecret`, and any answer empties the field.
+Afterwards the card says the yard's words, which hold the names and the file
+and never the value. Where the ask was for a person's own address in a source
+that tells them (`--for-user`), they end with the command that tells that
+person through the source. One that was given can be given again from its card
+under "Decided", which replaces it. A yard that does not serve the call to
+this window is said so, with the command that answers in a terminal on the
+yard's machine: `yardr bead answer <bead> <ask> --secret`.
+
+While the call is with the yard the card says "the value is with the yard" and
+Give is off. When it ends with no answer the yard may have stored the value
+all the same, so the card says the yard did not answer and that its queue is
+being read, and keeps the value in the field (the last of several names, the
+rest among those typed so far) until the queue says. Where the queue shows the
+ask given the names sent (names alone: it holds no value) the card ends as
+given and the value is forgotten. Where it does not, the card says so and Give
+is on again: Enter gives the value kept in the field, through the same gate,
+and the yard allows a value given again. Leaving the card forgets what was
+kept, and it does not come back with the card.
+
+**A run ask** (`yardr bead ask --run`) proposes one yardr command that is the
+operator's to give, and approving it has the yard run that command. Its card
+has no options and no line for words. The asker's question and context stand
+in one frame under who says them (`yardmaster says`), a bar down the left of
+every line of them, and are drawn as the text they are, with no block in them.
+
+Under the frame, outside it, is the one block of the card, and all of it is
+the yard's. It leads with the name of the open yard and the user the command
+runs as: "When you approve, the yard runs this as mckean on plantime, and
+nothing else:". Then come the command whole, after a quiet `$` that is no part
+of it, in a code block that wraps where the window is narrower and is never
+cut, with a button that copies the plain command; what the command does, in
+one line from its help; and, behind one tap, the files the ask carries (each
+source's declaration, each command file, a role, flow, test, hook table or
+address the command would write), each whole under its name, in a block that
+copies it to the letter. The tap is for checking what the command will write;
+the approval is live whether or not it was opened. A teammate invite or
+removal carries its own head above the lead: the address, the yard user and
+the role the command was given (an operator named as one that can approve and
+administer the yard), with the note that approval runs the command as shown,
+so a correction goes by declining with words that name the corrected invite.
+
+A card that carries follow-ons (`yardr bead ask --follows <ask>`: commands the
+yard runs after the card's own once it is approved, or once the option each
+names is picked on a question) draws them under its block, or under a
 question's options, in a block of the same look: "then, on approval:", then
 each numbered in the order it runs, with "When option N is picked:" where it
-waits on one, the command whole after its `$` with its own Copy, what it
-does, and its weight line where it has one. A follow-on is no card of its
+waits on one, the command whole after its `$` with its own copy button, what
+it does, and its weight line where it has one. A follow-on is no card of its
 own while that card waits. The approval or pick says how many follow-ons the
 card drew when it was pressed (`shown`), and the yard refuses one that drew
-fewer than it holds, in its words, on the card, and runs nothing; a pick on
-a weighty card with follow-ons passes the same gate as an approval. After an
-approval the notice says what they did: `then ran N`, and which asks wait
-with the yard's words for the first refusal.
-Directly under the block is the Approve button, which names the yard and
-its key, "Approve in plantime (⌘↵)": `cmd+enter` (`ctrl+enter` on Linux),
-which no other card answers to. Enter alone approves nothing. Approving
-calls `ApproveAsk`, which names the ask and nothing of the command: the
-yard runs what it stored. In Decide and in a conversation, a toast at the
-bottom right shows “Approved, command ran”, the command and what it
-printed. “Approved, being carried out” means the yard will run it after
-the call. The check mark stays for six seconds, paused while the pointer
-is over the toast. Take back (⌘Z on macOS, Ctrl+Z elsewhere) opens the
-card in Answered. You can still read the command and result there after
-the toast goes. A command that fails shows “Approval failed” with a red
-exclamation mark. Close or Esc dismisses it. A new notice replaces the
-one showing. A refusal stays on the card in the yard's words.
-While the call is
-with the yard the card says "the approval is with the yard" and takes no
-second approval. When the call ends with no answer the yard may have run
-the command all the same, so the card says it did not answer and that its
-queue is being read, never that it was approved or refused: the card then
+fewer than it holds, in its words, on the card, and runs nothing; a pick on a
+weighty card with follow-ons passes the same gate as an approval. After an
+approval the notice says what they did: `then ran N`, and which asks wait with
+the yard's words for the first refusal.
+
+Directly under the block is the filled button, which names the yard and its
+key, `Approve in plantime ⌘↵`: `cmd+enter`, which no other card answers to.
+Enter alone approves nothing, and the card says so. Approving calls
+`ApproveAsk`, which names the ask and nothing of the command: the yard runs
+what it stored. The notice says `Approved, command ran`, with the command and
+what it printed, or `Approved, being carried out` where the yard will run it
+after the call. Its **Show** opens the card among the decided, where the
+command and what it printed can still be read once the notice has gone. A
+command that fails says `Approval failed`, in red. A refusal stays on the card
+in the yard's words.
+
+While the call is with the yard the card says "the approval is with the yard"
+and takes no second approval. When the call ends with no answer the yard may
+have run the command all the same, so the card says it did not answer and that
+its queue is being read, never that it was approved or refused: the card then
 ends as approved (`approved, ran:`), or, where the queue read since still
 lists the card open, says the yard has not recorded it and offers Approve
-again (the yard runs a command once for one ask and refuses a second
-approval of it). A yard that is away is read when it is back. A yard that
-does not have the call, or does not serve it to this window, has the card
-say so in place of the button, with the command that approves in a
-terminal on the yard's machine in a block that copies it: `yardr bead
-answer <bead> <ask> --approve`. A run ask the
-yard weighed weighty shows each class's line first on its card, in rust:
-`WEIGHTY · trust: …`. On a Mac its approval passes Touch ID, a paired
-watch or the login password first, and the control says so:
-"Approve in plantime after unlocking". ⌘↵ alone approves nothing: it opens
-the unlock, and the approval goes where the person passes it; its cancel
-sends nothing. On Linux the unlock is polkit's: the desktop's own
-prompt, for the person's own password or fingerprint, each time. It is
-offered where polkit runs with an agent, as a desktop session has one, and
-footplate's action is installed, which a root copy does:
-`sudo cp assets/linux/dev.yardr.footplate.policy /usr/share/polkit-1/actions/`
-from the repository, or from a Linux release archive, which carries it as
-`footplate.policy`:
-`sudo cp footplate.policy /usr/share/polkit-1/actions/dev.yardr.footplate.policy`.
-The prompt says the action's own words, not the command: polkit takes
-none from a program that is not root's, so the card is what to read.
-Where no system unlock is offered, the card asks for the
-ask's number in a separate field and approves only when it matches;
-anything else leaves the card and sends nothing. The number is used up
-after each approval. `x` puts a run
-ask aside and `d` declines it with words, as on any card; one put aside can
-be approved from its card under "Decided". An approved one reads `approved,
-ran:` there, with the command and, under it, what it printed; one the yard
-has not carried out yet reads `approved, being carried out:`, and one whose
-carrying out failed reads `approved, failed:` with the failure under it.
+again (the yard runs a command once for one ask and refuses a second approval
+of it). A yard that is away is read when it is back. A yard that does not have
+the call, or does not serve it to this window, has the card say so in place of
+the button, with the command that approves in a terminal on the yard's machine
+in a block that copies it: `yardr bead answer <bead> <ask> --approve`.
+
+A run ask the yard weighed weighty shows each class's line first on its card,
+in bold: `WEIGHTY · trust: …`. On a Mac its approval passes Touch ID, a paired
+watch or the login password first, and the button says so: `Approve in
+plantime After Unlocking`. The key alone approves nothing: it opens the
+unlock, and the approval goes where the person passes it; its cancel sends
+nothing. Where no system unlock is offered, the card asks for the ask's number
+in a separate field and approves only when it matches; anything else leaves
+the card and sends nothing. The number is used up after each approval.
+
+On Linux the unlock is polkit's: the desktop's own prompt, for the person's
+own password or fingerprint, each time. It is offered where polkit runs with
+an agent, as a desktop session has one, and footplate's action is installed,
+which a root copy does: `sudo cp assets/linux/dev.yardr.footplate.policy
+/usr/share/polkit-1/actions/` from the repository, or from a Linux release
+archive, which carries it as `footplate.policy`: `sudo cp footplate.policy
+/usr/share/polkit-1/actions/dev.yardr.footplate.policy`. The prompt says the
+action's own words, not the command: polkit takes none from a program that is
+not root's, so the card is what to read.
+
+`x` puts a run ask aside and `d` declines it with words, as on any card; one
+put aside can be approved from its card under "Decided". An approved one reads
+`approved, ran:` there, with the command and, under it, what it printed; one
+the yard has not carried out yet reads `approved, being carried out:`, and one
+whose carrying out failed reads `approved, failed:` with the failure under it.
+
+### Crew
+
+Crew holds your conversations. The list has the yard's crew under **Crew**,
+those the linked yards expose under **Linked Yards** and the other users of
+this yard under **People**, each head with its count, which a press folds to
+the head (the open row stays). A mark before a crew member's name says how its
+session is: a dot while it works or waits, a ring while it rests or is
+stopped, a triangle where it failed; the words stand under the name where the
+mark does not say enough (`not running`, `not logged in`), and always under
+the pointer. A dot and a number at the right count the mails from it you have
+not seen. **Your Notes**, mail to yourself, and **Yard Notices** stay in view
+at the list's foot.
+
+A name of a linked yard that the operator trusts as a user of this yard
+(`yardr peer allow <peer> --trust <name>=<user>`) has no row of its own: its
+mail is in that user's row, and what you write there goes to whoever wrote
+last, as in `yardr chat`: one mail to one place, never a copy to the other.
+What you wrote from a linked yard under such a name stands in the row of
+whoever you wrote to, as your own mail under the name you wrote it by, and
+answers nobody: what you type in that row goes to the one it is with. The
+empty line says where before you type (`Write to mckean@north`), or `Reading
+mckean` until all of the row is read, and Enter sends nothing until then. When
+the yard refuses it, the window says so with that address (`not sent to
+mckean@north: …`), keeps what you typed, and writes nothing to the user in
+this yard instead.
+
+A conversation stands oldest at the top and newest in view, an arrow at its
+bottom right back to the newest when scrolled up. Its head names who it is
+with and says how they are (`working`, `idle`). Your own mail stands as a
+bubble at the right, no wider than three quarters of the column; another's
+stands as plain text across it. Each day is named over its first mail, and a
+sender over their mail only where several others write in the row. The pointer
+on a mail brings up what is done with it: copy it, a thumb up or a thumb down
+on another's, and the time it was written, beside it or, where the column is
+narrow, under it. A right-click has the same, with **Copy** of the words you
+selected first; a thumb you gave is taken back by a second press. What was put
+on a mail stands under it with who gave it.
+
+What you write shows at once, faint (`Sending…`), until the yard's own mail
+takes its place; one the yard refused goes, and its words come back to the
+line. While the crew member's session works, with your last mail read and not
+answered yet, a quiet line under the mail says so (`mayor is working`): it
+works, which may or may not be on the answer. Under your last mail alone
+stands where it is: `Sent`, `Read`, or `Queued for north` for another yard,
+with the rest under the pointer. Where it will not be read as things stand the
+reason is in view (a crew member at its harness's login screen cannot read
+mail, and where the yard leads the login it waits for the operator at the
+asks), with the command that mends it to copy. `Not Delivered`, in red, says
+why and what to do.
+
+**Yard Notices** holds what the yard says apart from every conversation, and
+mail from anyone who has no row. The newest stand last. **Mark Read** (`x`)
+marks the oldest unread one read, and **Mark All Read** (`shift+x`) all of
+them; mail there is read when it is shown. A hook delivery's files stand under
+its notice as a mail's do: its images, a page or file as a row, a line for one
+the yard did not take. They come after the notice, and show when the yard says
+it has them, with the row left open. The operator's window also has **Read
+whole** under a hook delivery's notice, which shows the delivery whole where
+the notice carries only its first 500 characters (as a mapping card's held
+messages are).
+
+The line to write in has two buttons. The paperclip at its left is Attach,
+which opens the system's file picker: the files and folders picked are
+attached to the draft as a drop of them is, and a picker cancelled attaches
+nothing. The one at its right is Voice, Send or Stop, by what the line holds
+and whether a voice session stands ([Settings](#settings)). With nothing in
+the line (spaces are nothing) and no file attached it is Voice, where voice is
+on and the conversation is with someone other than yourself: a press starts a
+session. With words or a file it is Send, and a press sends the draft exactly
+as Enter does, with the same refusals and the same hold while the yard is
+away, when Send stands faint with its reason under the line. While a session
+stands, or is starting, it is Stop, whatever the line holds, so that a press
+never sends when you meant to end: it ends the session, sends nothing and
+leaves what you typed in the line, and Enter still sends it. Where voice is
+not on offer (voice off in the settings, your own row, or no target for the
+open conversation) it is Send alone, faint while the line is empty.
+
+Where the window runs as the yard's operator, a crew member's conversation has
+two buttons at the right of its head: Context, the member's role and what it
+was started with ([A depot's line](#a-depots-line)), and Screen. Screen opens
+what that session's pane shows over the window (`SessionScreen`), as the
+terminal draws it, with Refresh, and `esc` to leave it. A bead a session works
+carries Screen too, in Arrivals and in its details. A pane taller than the
+card opens at its bottom, where the agent's input line and its latest output
+are, and Refresh reads it again and returns there. A pane wider than the card
+(the card is the window's width at most) opens at its left edge and scrolls
+sideways, with the wheel or a swipe, to the end of its longest line; Refresh
+leaves you where you are sideways. A screen can show what an agent printed, a
+secret among it, so the yard reads it over https or on its own machine, and
+down the link from its edge to the operator's paired device alone: a hosted
+yard is asked for it like any other. A yard that refuses the read as a request
+come down the link, as one from before it served the screen there does, has
+the card say the screen is read on the yard's machine, in no red, and is asked
+no more; the Screen goes from the window. The yard's other refusals are shown
+as they come, in red, wrapped to the card's width and scrolled where the
+window is too short for them.
+
+A conversation opens on its newest fifty mails. Towards its top the fifty
+before are read and put in above, and the mail in view stays where it is; the
+top says `Loading older mail…` until the conversation starts there. Where
+unread mail is older than those fifty, opening reads the pages back to the
+oldest of it and no further, so that the count on the row does not stay for
+mail the reader cannot see from the newest. Nothing is marked read until it is
+shown, and a conversation that is not open keeps its count. A yard built
+before `Conversation` had pages answers the whole conversation at once.
+
+A mail that answers another that is not the mail just above it quotes that
+mail's first words over its text, with a bar at their left; one that answers
+the mail just above it says nothing, as the order says it. Mail that answers
+none has no quote, and neither has any mail of a yard from before it recorded
+the link. The line writes a new mail; it does not reply to one.
+
+A card from a crew member stands in their conversation at the time they asked,
+even when there is no mail. If a mail names the card (`ask 48` or `ask 48 on
+footplate-q2rd`), the card stands under the first such mail instead. Later
+mentions still open it in Decide. A card that was answered, put aside,
+declined or taken back shows its state without live picks.
+
+Pick an option, answer in the card's own words field, or approve a run there.
+The mail draft stays in its own line. Depot pushes, commands and follow-ons
+have the same controls as in Decide, and a weighty approval asks for the
+system unlock or for the card's number as it does there. **Open in Decide**
+opens the whole card for the other moves. A secret, a sign-in code and an
+identity mapping are answered in Decide alone: their card here has only that
+button.
+
+From the mail draft, `F6` goes to the first card you can answer and `shift+F6`
+to the last. Press again to move through the cards. The card with the outline
+takes the keys: the number beside an option picks it and Enter answers;
+`cmd+enter` approves a run; `t` types back the card's number and `i` writes an
+answer; `o` opens it in Decide with all its options. `esc` leaves the field,
+then returns to your mail draft.
+
+### Lines
+
+Lines shows the beads under way. Its list starts with **Overview** and
+**Arrivals**; under **Depots** stands each depot with work on its way, with
+how many wait for you, else how many are under way, and the open one has its
+flows under it. A press on a depot shows its flows alone, drawn as in the
+Overview. **No Flow** holds the beads that travel with no flow, and **Quiet
+Depots** folds the depots where nothing moves.
+
+**Overview** draws every moving flow as a track, one stop for each stage, with
+its beads on the stage they stand at. A press on a track's name opens the
+flow, on a bead its details. The quiet flows of a depot stand as a line each,
+and **Elsewhere** says how many of its beads stand in no stage of them. The
+choice in the head narrows the panel: **All**, **Moving**, **Waiting for
+You**, **Held** and **Late**, each with its count and there only while it
+counts something. Each keeps the flows with a bead outside their backlog that
+is worked, waits on you (a question of yours on it, or parked for your move),
+is held, or is late, each such track drawn whole, with no quiet flow.
+Elsewhere and No Flow stand only where one of their beads is kept, and a depot
+whose flows could not be read stands whatever is picked, with its error. Where
+a new read leaves nothing the pick keeps, the panel says so (`Nothing is
+held.`) and the pick stays, so a filter is never on unseen. Under the pointer
+Moving says how many work by kind and by group, and Waiting for You how many
+are to decide and to move. The pick is kept for the run of the window. No
+choice opens anything: Decide stays the place to act on what waits on you.
+
+**Arrivals** is one table of the beads under way by when each is expected,
+with its stage, its depot and how it stands. Over it a line says how many wait
+for you, and opens Decide.
+
+A flow opens as a **List**, a **Board** or **Build**. The List has a head for
+each stage with who works it, and its beads under it; a press folds a stage,
+and the stages with no bead fold into one line. The Board has a column for
+each stage. [Build](#build) is the flow itself. A bead opens whole, with where
+it stands on its route, who works it, its notes, and a link back to where it
+was opened from.
+
+### Keys
+
+`cmd` is Command on a Mac, where the window draws the keys as signs (`⇧⌘Y`),
+and Control on Linux and Windows. Where a system has a key of its own the
+table says so.
 
 | Key | Does |
 |---|---|
-| `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, the pick with the line's words; on a parked bead's card, or the details of one in Lines, the move its button names, with the line's words as its note |
+| `alt+cmd+1`–`alt+cmd+9` | opens the place at that place in the rail |
+| `cmd+[`, `cmd+]` | the view before, after, around the ends |
+| `cmd+k` | opens [Go to…](#the-menus-and-the-keys), a field that goes to any place of the window by a few letters of its name |
+| `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` adds one, `esc` or a click outside leaves |
+| `cmd+1`–`cmd+9` | opens the yard at that place in the switcher, from anywhere |
+| `cmd+shift+p` | opens [the Pages](#pages); `esc`, or the key again, goes back to what was open |
+| `cmd+shift+y` | opens [the Yard view](#yard) on the entry last shown and asks the yard again; `esc`, or the key again, goes back |
+| `cmd+,` | opens the [settings](#settings) on the section you chose last; `esc`, or the key again, goes back |
+| `ctrl+cmd+s` on a Mac, `ctrl+b` elsewhere | hides the list, or shows it again |
+| `cmd+i` | opens or shuts the open conversation's [context drawer](#a-depots-line), and shuts a stage's |
+| `cmd++`, `cmd+-`, `cmd+0` | the text a pixel larger, smaller, the usual size |
+| `cmd+shift+l` | the next of the light, dark and automatic look |
+| `ctrl+cmd+f` on a Mac, `F11` elsewhere | full screen, and back |
+| `cmd+/`, and `?` where you are not typing | the keyboard shortcuts; `esc` or a press outside closes them |
+| `F10` on Linux and Windows | the window's menu |
+| `cmd+z`, `cmd+shift+z` | in a field, takes back what was typed, and does it again; elsewhere `cmd+z` takes back what the notice that stands offers to, or the last change made in Build, or on Agent Groups or Routing in the Yard view the last one made there; with none of those it opens the last question this window answered, where it can be picked again |
+| `tab`, `shift+tab` | the next, the previous row of the list; none while Build is open, which draws no list to step. In [the Yard view](#yard) they move through the page and then to the next entry |
+| `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, does what the filled button says; on a parked bead's card, or the details of one in Lines, makes the move that is picked, with the line's words as its note |
 | `shift+enter` | breaks the line where the cursor is; a text wider than the box goes on in the next row, and the box grows with its rows up to a third of the window, then scrolls |
 | `up`, `down` in a text of several rows | the row above, below, in the same column; `home` and `end` are the row's |
-| `cmd+v` (`ctrl+v` on Linux) | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
-| a drag over a message's text, a double click on a word, a triple click on a line | selects it; one selection at a time, within one message |
-| `cmd+c` (`ctrl+c` on Linux) | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
-| a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
-| a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
+| `cmd+v` | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
+| `cmd+shift+a` | opens the file picker, as Attach does |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
-| a click on a row | opens it |
-| `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field and `t` enters the number field |
-| a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
-| `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
-| `cmd+home` (`ctrl+home` on Linux) | the oldest loaded message; the newest is `cmd+end`, on a card or the yard row too |
-| a click on "Decided" | folds it open, shut |
-| a click on "Show more", under the opened history | draws the next fifty of its asks |
-| a click on a folded history row | opens it to show its rows, shut |
-| `/`, in decisions | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
-| `1`–`9`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move |
-| `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
-| `.`, in Decide | floats the open card's ⋯ menu; with it open, Enter shows the bead, cmd+c (ctrl+c) copies its id and `x` puts it aside |
-| `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |
-| `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret or words; otherwise types words or the secret in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
-| `cmd+enter` (`ctrl+enter` on Linux), on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
-| `x`, on the open `yard` row | marks one notice read; a notice never needs more than one key |
-| shift-`x`, on the open `yard` row | marks every notice read, as the button in the row's head does, shown with their count while one is unread |
-| `x`, on an open card | puts the ask aside |
-| `d`, on an open card | declines the ask with words; with an empty line the next Enter sends them. A secret ask is declined at once, with none |
-| `e`, on a card | expands it to the bead whole, or folds it again |
-| `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, the words for the card's keys, the pick, then the words; in the field of a secret, the field, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on its details in Lines: the line, the pick, then the note |
-| a click on a bead's chip in a mail | opens the bead in the drawer beside what is open, which stays as it was; the drawer's Open shows the bead whole, and `esc` shuts the drawer |
-| a click on an image in a mail or a note | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
-| a right-click on an image, small or full size | opens a menu with Save image, which does the same; `esc` or a click outside it shuts the menu, and that click does nothing more |
-| `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
-| a click on an option, on "decide this one" | chooses it; makes the ask current |
-| `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
-| `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
-| `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
-| `cmd+,` (`ctrl+,` on Linux), a click on "settings" | opens the settings on the last section you chose. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "settings" goes back |
-| a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
-| `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
-| `[`, `]`, `c`, `f`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
-| `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
-| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
-| `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
-| `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
-| `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
+| `cmd+c` | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
+| `pageup`, `pagedown` | scroll the open conversation, card or notices by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
+| `cmd+home`, `cmd+end`; also `cmd+up`, `cmd+down` on a Mac | the oldest message loaded, the newest; elsewhere, the top and the end of what is open |
+| `F6`, `shift+F6` in a conversation | the next, the previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field, `t` the number field, and `o` opens the card in Decide |
+| `1`–`9`, on a card | picks an option, or on a parked bead's card or the details of one in Lines a move |
+| `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, pick a move; they act even while words are typed, from the first row of the words up and from the last down |
+| `.`, in Decide | opens the open card's ⋯ menu; the arrows move in it and Enter takes the row they are on |
+| `i`, on a card | types words; on a secret's, the value in its field; on a weighty card without a system unlock, the ask's number first; on a parked bead's card or its details in Lines, the note for its move |
+| `cmd+enter`, on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
+| `a`, on a question's card | starts a mail to who asks |
+| `x`, on a question's card | puts it aside |
+| `d`, on a question's card | declines it with words; a secret ask is declined at once, with none |
+| `e`, on a card | shows the bead whole, or folds it again |
+| `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, leaves the words for the card's keys, then the pick, then clears the words, which the notice's **Undo** has back; in the field of a secret, leaves it, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on its details in Lines: the line, the pick, then the note |
+| `/` or `cmd+f`, in Decide | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
+| `x`, `shift+x`, on Yard Notices | marks the oldest unread notice read; marks all of them |
+| `space`, `enter`, `.`, `cmd+c`, on a row of [the Yard view](#yard) | turns it on or off; opens its Edit; opens its ⋯ menu; copies its command: each where the row has it |
+| `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
+| `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |
+| `up`, `down`, on the Pages | walk the list of pages, opening each in the pane, stopping at the ends |
+| `alt+up`, `alt+down`, or `[`, `]`, on the Pages | the open page's versions: newer and older with the arrows, the version before and after with the brackets |
+| `c`, `f`, `o`, `x`, `r` on the Pages, with the note box not focused | opens or shuts the comments; the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `cmd+o`, on the Pages with the note box not focused | opens the page at its host in the system's browser, where **Open in Browser** stands |
+| `cmd+s` | saves the picture shown full size |
+| `cmd+w` on a Mac | closes the window ([Closing the window](#closing-the-window)) |
+| `cmd+q` | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
+
+And with the pointer:
+
+- A drag over a message's text, a double click on a word or a triple click on
+  a line selects it, within one message at a time.
+- A file dropped on the window is added to the draft; a zip drops to its
+  files, a folder to the files one level deep.
+- A click on a bead's chip in a mail opens the bead in the drawer beside what
+  is open, which stays as it was; the drawer's Open shows the bead whole, and
+  `esc` shuts the drawer.
+- A click on an image in a mail or a note shows it full size over the window;
+  Save, beside the ×, writes it to your Downloads folder ([Saving an
+  image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it
+  shuts it. A right-click on an image, small or full size, offers Save Image,
+  which does the same.
+- On a Mac the content reaches the top of the window and no title bar is drawn
+  above it: a drag that starts in the window's top line moves the window, and
+  a double-click there zooms it, minimises it or does nothing, as the system's
+  setting says of a title bar. On Linux and Windows the desktop draws the
+  title bar.
 
 ## A depot's line
+
+The **context drawer** says what the agents read. A press on a stage of a
+flow, in the Overview's tracks or over a flow's List, opens the stage's: its
+stage file, the group that serves it and the group's prompt, under **Stage**,
+**Group** and **Prompt**. **Context** in the head of a crew member's
+conversation (`cmd+i`) opens theirs: **Role**, the prompt the member runs
+under, and **Prime**, what a session of theirs reads when it starts, in order,
+which only a window on the yard's machine can show. The drawer stands beside
+what it explains and covers none of it: in a narrow window the list gives way
+to it, and in one too narrow for both the drawer is a page of its own. `esc`
+or its Close shuts it. **Copy Path** at its foot copies where the file is.
 
 Where the window runs as the yard's operator, the context drawer and Build
 read a depot's line whole through `Line`: each flow named by its source
@@ -746,39 +759,38 @@ by its first twelve digits.
 A prompt is edited as a stage file is ([the editor, the review and the
 gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail
 and no card, and no yardmaster between. The editor is the same one. Edit opens
-it where the text stood, over the text that
-stands, with the focus in it, and Edit gives way to it. Enter breaks a line
-there and sends nothing, Esc leaves the field and keeps the text, Cancel
-drops it, and Save… is held while the text is blank or is what stands. One
-editor stands at a time, whether it is over a prompt or a stage file: Edit
-elsewhere, while the open editor holds typed text, says to finish or
-cancel that one first. It stands under every row that shows that prompt, in
-the context drawer's Prompt and Role tabs (where Edit
-is in the foot, with a note of what an edit does) and in Build's sheet
+it where the text stood, over the text that stands, with the focus in it, and
+Edit gives way to it. Enter breaks a line there and sends nothing, Esc leaves
+the field and keeps the text, Cancel drops it, and Save… is held while the
+text is blank or is what stands. One editor stands at a time, whether it is
+over a prompt or a stage file: Edit elsewhere, while the open editor holds
+typed text, says to finish or cancel that one first. It stands under every row
+that shows that prompt, in the context drawer's Prompt and Role tabs (where
+Edit is in the foot, with a note of what an edit does) and in Build's sheet
 (below), since the prompt is the group's or the crew member's whatever stage
 reads it.
 
-A prompt is one file wherever it is read, so a save changes it for every
-stage and crew member that reads that file, in every depot, and the editor
-says so before Save…. Over the field it names the group the prompt is of,
-with what runs it as the stage detail words a group (`Assigned: builders
-(herdr · kind claude · model opus)`; a crew member's says `Crew member
-yardmaster`), and under that it says `Used by: 3 stages in 2 depots`, with
-`, 1 crew member` after it where crew read the file too. Each use is a row,
-`yardr · default · new — builders` (a flow of a bead type is named by its
-type first, `task · default`) or `crew yardmaster`, and a list of more than
-eight rows ends in `and K more`, which a press opens. The same list stands
-in the review under the weight line, so the save is made with it in view.
-Two prompts are one file where the yard found both at the same place by the
-same source; a depot's own role file is that depot's alone, so another
-depot's file of the same relative path is another file and is not listed.
-The list is made from the `Line` read of every depot the yard serves, which
-the editor asks for once as it opens, with no polling (Cancel and Edit
-again asks again); a depot's own role file's is made from that depot's line
-alone, which the window holds, so it stands at once and asks for no other. Until the answers are in it says `reading where this is
-used…`, and a depot whose line could not be read is named under the list,
-`other: not read (why)`, while the rest still show. A group that serves a
-stage only behind another rule's first group, in a depot where no chain
+A prompt is one file wherever it is read, so a save changes it for every stage
+and crew member that reads that file, in every depot, and the editor says so
+before Save…. Over the field it names the group the prompt is of, with what
+runs it as the stage detail words a group (`Assigned: builders (herdr · kind
+claude · model opus)`; a crew member's says `Crew member yardmaster`), and
+under that it says `Used by: 3 stages in 2 depots`, with `, 1 crew member`
+after it where crew read the file too. Each use is a row, `yardr · default ·
+new — builders` (a flow of a bead type is named by its type first, `task ·
+default`) or `crew yardmaster`, and a list of more than eight rows ends in
+`and K more`, which a press opens. The same list stands in the review under
+the weight line, so the save is made with it in view. Two prompts are one file
+where the yard found both at the same place by the same source; a depot's own
+role file is that depot's alone, so another depot's file of the same relative
+path is another file and is not listed. The list is made from the `Line` read
+of every depot the yard serves, which the editor asks for once as it opens,
+with no polling (Cancel and Edit again asks again); a depot's own role file's
+is made from that depot's line alone, which the window holds, so it stands at
+once and asks for no other. Until the answers are in it says `reading where
+this is used…`, and a depot whose line could not be read is named under the
+list, `other: not read (why)`, while the rest still show. A group that serves
+a stage only behind another rule's first group, in a depot where no chain
 shows its prompt, is not listed: the read carries no prompt for it.
 
 Save… opens the review, which writes nothing: the change line by line, as a
@@ -847,11 +859,11 @@ stands there.
 
 A stage file is the text a session in the stage reads when it starts. Every
 stage file has an Edit, in the context drawer's Stage tab and in Build's panel
-(Add stage file where the stage has none), and the edit saves in place: no mail, no card and no
-yardmaster between. A file of a flow whose source this window does not know has
-none. Where a flow's stage files come from is said once, at the top of the flow
-(below), and not under each stage. The drawer's Stage tab draws the section
-under the file's head:
+(Add stage file where the stage has none), and the edit saves in place: no
+mail, no card and no yardmaster between. A file of a flow whose source this
+window does not know has none. Where a flow's stage files come from is said
+once, at the top of the flow (below), and not under each stage. The drawer's
+Stage tab draws the section under the file's head:
 
 - the yard's warning, in red, where the file's `## Ask` is broken. The
   yard saves such a file all the same, and says so on every read until
@@ -863,15 +875,14 @@ under the file's head:
 
 #### Where the flow's stage files come from
 
-The flow's top line says it, in a few words, in Build's head under the
-flow's name. The context drawer
-has no such line, since its head names the depot and where the file comes
-from. The words are the flow's source:
+The flow's top line says it, in a few words, in Build's head under the flow's
+name. The context drawer has no such line, since its head names the depot and
+where the file comes from. The words are the flow's source:
 
 - a repository's flow (`repo@<commit>` for a git depot, `repo (directory)`
   for a dir depot's): `shared from the repository (abcdef0)`, or `(directory)`.
   Its file is the repository's, which the yard does not write to, and
-  Copy flows into yard… stands beside the words (below);
+  **Copy Flows into Yard…** stands beside the words (below);
 - a store flow that the yard's read says stands in front of a file of the
   depot's repository (`shadows`, which the yard sends whether or not the flow
   differs from that file, and whichever window made the copy, so it says the
@@ -888,8 +899,8 @@ from. The words are the flow's source:
   nothing differs, so the window claims only a copy it saw, for as long as it
   stands, with the yard's own answer to the copy held for it: `yardr's flows
   are copied into the yard; to go back, run` and the command that answer
-  named. Any other store flow says `store flow`, and adds `stands in front of
-  the repository's flow` where the yard says the flow reads other than the
+  named. Any other store flow says nothing, and `store flow · stands in front
+  of the repository's flow` where the yard says the flow reads other than the
   repository's. Once a read carries `shadows` for a copy, the answer held for
   it goes;
 - a line's flow: `from line starter: you change the yard's version, applying
@@ -948,8 +959,8 @@ more: the text the restore replaces becomes the new prior text.
 
 #### The first save on a repository's flow
 
-One review and one gate are for two writes. The unlock's reason names both
-the copy and the stage, and where it offers none, the stage's name is the one
+One review and one gate are for two writes. The unlock's reason names both the
+copy and the stage, and where it offers none, the stage's name is the one
 thing typed back. Passed, the window asks the yard through `CopyRepoFlows`
 with `weighed`, and then, on the flow the yard says it made of this one,
 `PutStageFile` with `weighed`, over the digest the editor read: the copy
@@ -957,11 +968,11 @@ carries the repository's text as it was, so the digest holds. The yard answers
 each flow it copied by the bead type it governs and the store flow it is now
 (the depot's own `default` becomes `<depot>.default`, a typed flow
 `<name>.local`). The window follows the flow you stood on to its copy in the
-drawer and in Build, the open editor with it, reads the
-line again, and the top line of each copied flow says the depot's flows are
-copied into the yard from its file, with the command back that the yard names
-for it (the yard's read says it, as above). Where the drawer has no top line,
-the line under the stage says the flows were copied and the file saved.
+drawer and in Build, the open editor with it, reads the line again, and the
+top line of each copied flow says the depot's flows are copied into the yard
+from its file, with the command back that the yard names for it (the yard's
+read says it, as above). Where the drawer has no top line, the line under the
+stage says the flows were copied and the file saved.
 
 - A copy the yard refuses writes nothing. The editor says so in the yard's
   words, in red (`not copied, so nothing was saved: …`), over the repository's
@@ -973,7 +984,7 @@ the line under the stage says the flows were copied and the file saved.
   copies nothing again. A save that got no answer says what the yard does not
   know, after the words that the flows are copied.
 
-Copy flows into yard…, on the top line of a repository's flow, is the copy
+**Copy Flows into Yard…**, on the top line of a repository's flow, is the copy
 alone, with no edit. It opens its confirmation under the top line: what it
 copies (the depot's repository flows, with their stage files, into the yard's
 store), that the yard holds them from then on and a later change in the
@@ -986,156 +997,130 @@ says so in the confirmation, which stands for another try.
 Where the yard says a store flow differs from the repository's file, the
 section says so in the accent colour, for the stage whose file differs and, on
 the others, for the flow as a whole. It does not say which side changed, since
-the yard compares both as they stand now and keeps no record of what a copy was
-made from. Switching back or copying again is yours to do in the yard, and
+the yard compares both as they stand now and keeps no record of what a copy
+was made from. Switching back or copying again is yours to do in the yard, and
 this window offers neither.
 
 ### Choosing what serves a stage
 
-The context drawer's Group tab carries Served by… under the stage's rule,
+The context drawer's Group tab carries **Served by…** under the stage's rule,
 which opens a picker. It names that rule's id, its scope and every filter it
 sets first, then the yard's groups as the line names them, each with who it is
 (agents, script, people, another yard), the group that serves now marked. No
 pick is ambiguous about which rule it moves.
 
-Picking a group only marks it, and Send mails the yardmaster to file its card,
-once; the drawer then says so under the picker, with the yardmaster's answer
-where one comes and Clear. Looking through the groups, or changing one's mind,
-sends nothing: a second pick replaces the mark, and picking the group that
-serves now marks nothing, with Send standing dim. The card stands in Decide,
-and this window approves nothing. Under a rule that is this depot's own the
-card is its route card (`route set`). Under a yard-wide rule the card is the
-set-aside for this depot alone (`route add --depot`): it names that rule and
-its scope, and the yard-wide rule itself is never named as changed, so every
-other depot that keeps it stands unmoved. A stage no rule serves takes a new
-rule the same way. A rule's filters and its chain's conditions are not edited
-here; the yard's default routes are [Yard](#yard)'s Routing, and the rest
-stay at a terminal.
+Picking a group only marks it, and **Send** mails the yardmaster to file its
+card, once; the drawer then says so under the picker, with the yardmaster's
+answer where one comes and **Clear**. Looking through the groups, or changing
+one's mind, sends nothing: a second pick replaces the mark, and picking the
+group that serves now marks nothing, with Send standing dim. The card stands
+in Decide, and this window approves nothing. Under a rule that is this depot's
+own the card is its route card (`route set`). Under a yard-wide rule the card
+is the set-aside for this depot alone (`route add --depot`): it names that
+rule and its scope, and the yard-wide rule itself is never named as changed,
+so every other depot that keeps it stands unmoved. A stage no rule serves
+takes a new rule the same way. A rule's filters and its chain's conditions are
+not edited here; the yard's default routes are [Yard](#yard)'s Routing, and
+the rest stay at a terminal.
 
 ## Build
 
-A flow's pane in Lines has three views under its head, List, Board and
-Build. The List groups the flow's beads by stage, with a head for each
-stage that has beads: its mark, its name, its count and its group's words.
-A press on a head folds that stage's rows away and leaves the head, with a
-chevron at its right end turned from down to right; a second press stands
-the rows again, so a long backlog does not push the stages after it out of
-sight. A bead that comes to a folded stage does not open it: the head's
-count and lamp say it came. The fold stays while another yard is open and
-when this one is opened again, and is not written to disk, so it goes with
-the window. The Board and Build have no fold.
+A flow's pane in Lines has three views, chosen in its head: **List**,
+**Board** and **Build**. The List groups the flow's beads by stage, with a
+head for each stage that has beads: its mark, its name, its count and who
+works it. A press on a head folds that stage's rows away and leaves the head,
+and a second press stands the rows again, so a long backlog does not push the
+stages after it out of sight. A bead that comes to a folded stage does not
+open it: the head's count and mark say it came. The fold stays while another
+yard is open and when this one is opened again, and is not written to disk, so
+it goes with the window. The Board and Build have no fold.
 
-Where you're the yard's operator, the head also says how far the LLM
-providers are used, before the three views: for each of up to three
-providers its logo, a small dial and the kind of account it is (`Max
-20x`, `Team`, `Pro`, `Personal`), read from the plan the yard told, so
-that two logins of one provider are told apart. A provider with no logo
-here has its short name (`Kimi`) in the logo's place, and one whose plan
-the yard did not tell has no account after it. The dial's ring fills
-clockwise to its window used furthest, with that percent in the middle;
-it is grey, in the ink once past its pace and in the warning's colour
-once used up. With more than three, the ones used furthest keep a dial
-and `+N` counts the rest. The pointer on a dial says its provider,
-window and percent. Press the dials for every provider: its logo, name
-and account (the plan whole under the pointer), which login it is where
-the yard told several, when the yard last told of it, and each window
-(5h, weekly) with its bar, the pace's tick and the percent, `pace 50%`,
-`over pace` or `used up` after its label, and at the right when it
-resets (`resets 14:30`, or `until 14:30` while it is used up). A window
-that counts for one model alone stands under that model's name, as
-Fable's weekly does. A provider the yard could not read says so in the
-yard's words. **Providers →** opens the [Yard](#yard) view's Providers
-page. Esc or a press outside shuts the panel.
+Build draws the depot's line as one track of round stages, read through `Line`
+as the context drawer reads it ([A depot's line](#a-depots-line)), for the
+operator's window alone. It asks for the line of the depot the flow stands in
+when Build opens, and again when it is opened anew or another depot's flow is
+opened in it, not while it stays on flows of one depot; no event moves it, so
+open the List and Build again to see what the yard holds now. While the call
+is on its way the pane says "Reading the line…", where it fails the yard's
+words stand in their place, and a yard from before the call says its yardr is
+older than reading a depot's line, in no red. In Build the head's names give
+way to two pickers, the depots that have a flow and the open depot's flows,
+and a pick opens that flow in Build.
 
-Build draws the depot's line as one track of round stages, read
-through `Line` as the context drawer reads it ([A depot's line](#a-depots-line)),
-for the operator's window alone. It asks for the line of the depot the flow stands in when Build
-opens, and again when it is opened anew or another depot's flow is opened
-in it, not while it stays on flows of one depot; no event moves it, so open
-the List and Build again to see what the yard holds now. While the call is
-on its way the pane says "Reading the line…", where it fails the yard's
-words stand in their place, and a yard from before the call says its yardr
-is older than reading a depot's line, in no red. In Build the head's crumbs give
-way to a depot picker, the window's Select over the depots that have a
-flow, and a pick opens that depot's own flow in Build. Its list floats
-over the pane, so nothing under it moves; `↑` and `↓` walk it, `⏎` picks,
-and `esc`, a press outside it or a second press on the field shut it.
-
-The flow's name stands over the track, with what it holds under it (where it
-is read from, the bead type it governs, how many stages and groups) and,
-under that, where its stage files come from, ([Where the flow's stage files come
+Under the head one quiet line says what the flow is made of (`5 stages · 5
+groups`), and, where the flow is not a plain one of the yard's own store,
+where its stage files come from ([Where the flow's stage files come
 from](#where-the-flows-stage-files-come-from)): a repository's flow is `shared
-from the repository (abcdef0)` with Copy flows into yard… beside it, whose
+from the repository (abcdef0)` with **Copy Flows into Yard…** beside it, whose
 confirmation stands under the line; a flow this window copied says the depot's
-flows are the yard's, with the command back that the yard named.
+flows are the yard's, with the command back that the yard named. While changes
+wait to be filed, how many there are stands there instead.
 
 Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
-where a herdr group serves the stage, a person where a manual group does,
-a terminal where a script does. A stage that ends the bead, that no route
-serves or that another yard serves has an empty disc. Under it stand the
-stage's name and who works it: the group's name, a script's command in
-the code face, a manual group's members, each cut to the step. A press on a disc picks it,
-which draws a solid accent ring on the accent at 12% over the ground, and a
-press on the one picked lets it go. Its panel opens under the track.
+where a herdr group serves the stage, a person where a manual group does, a
+terminal where a script does. A stage that ends the bead, that no route serves
+or that another yard serves has an empty disc. Under it stand the stage's name
+and who works it: the group's name, a script's command in the code face, a
+manual group's members, each cut to the step. A press on a disc picks it, and
+its panel opens under the track; a press on the one picked lets it go.
 
 The step between two stages is the pane, less its margins, over the stages
-less a half: at most 148 pixels, at least 96. A line with more stages than
-the pane holds at 96 folds. A run of two or more stages that each have one
-way in and one way out, and that no stage with a choice reaches, is one
-stop with its count in it and the run's names under it; the stages with two
-ways out, and those they reach, stay whole, and so do the first stage, which
-has no way in, and the last, which has none out. A press on a stop opens its
-run in place, where it stays until another view is chosen. Where the stops still do
-not fit, the track scrolls sideways and a › at its edge says so.
+less a half: at most 148 pixels, at least 96. A line with more stages than the
+pane holds at 96 folds. A run of two or more stages that each have one way in
+and one way out, and that no stage with a choice reaches, is one stop with its
+count in it and the run's names under it; the stages with two ways out, and
+those they reach, stay whole, and so do the first stage, which has no way in,
+and the last, which has none out. A press on a stop opens its run in place,
+where it stays until another view is chosen. Where the stops still do not fit,
+the track scrolls sideways and a › at its edge says so.
 
 The track draws what a stage's outcomes do, and only those: a stage's other
-moves are ones a person makes by hand. The
-outcome that goes straight on to the next stage is the track itself, with
-its name over it where the stage has a choice, except for `done` over a +. One that goes back
-is a dashed curve under the track with its words, `changes: back to new`,
-and one that goes on past the next stage is the same curve, `failed: on to
-decide`. Curves that would cross stand in levels. The stages stand in the
-order the yard serves them, and a stage is always on the row.
+moves are ones a person makes by hand. The outcome that goes straight on to
+the next stage is the track itself, with its name over it where the stage has
+a choice, except for `done` over a +. One that goes back is a dashed curve
+under the track with its words, `changes: back to new`, and one that goes on
+past the next stage is the same curve, `failed: on to decide`. Curves that
+would cross stand in levels. The stages stand in the order the yard serves
+them, and a stage is always on the row.
 
-If you’re the operator on the yard’s machine, a **+** appears between
-connected stops of a store flow. Press it to open **New station between
+If you're the operator on the yard's machine, a **+** (Add Stage) appears
+between connected stages of a store flow. Press it to open **New stage between
 review and merged**, for example. Enter a name using letters, digits and
-dashes, starting with a letter or digit. **Who works it** lists the yard’s
-AI groups, people with their groups, and scripts. A route left by a
-deleted station selects its group when you reuse the name. You can also
-pick a ready-made station to fill the name and an available group.
+dashes, starting with a letter or digit. **Who works it** lists the yard's AI
+groups, people with their groups, and scripts. A route left by a deleted stage
+selects its group when you reuse the name. You can also pick a ready-made
+stage to fill the name and an available group.
 
-**New group…** offers two types. For **AI**, choose a group under
-**Works like** to copy its harness, model and prompt. The new group starts
-with a limit of one. Build can’t safely copy extra arguments because they
-could expose secrets on the command line. To keep those arguments, select
-the existing group under **Who works it**. For **People**, pick at least one user
-under **Who**. A group name must be free. If another group already works
-the station, the box names it.
+**New Group…** offers two types. For **AI**, choose a group under **Works
+like** to copy its harness, model and prompt. The new group starts with a
+limit of one. Build can't safely copy extra arguments because they could
+expose secrets on the command line. To keep those arguments, select the
+existing group under **Who works it**. For **People**, pick at least one user
+under **Who**. A group name must be free. If another group already works the
+stage, the form names it.
 
 The last line shows where beads will go. **Cancel** leaves the yard alone.
-**Add** or Enter applies the change immediately. Every move from review
-to merged now goes to the new station, whose `done` leads to merged.
-Review’s other outcomes stay as they were. No stage file is required.
+**Add** or Enter applies the change immediately. Every move from review to
+merged now goes to the new stage, whose `done` leads to merged. Review's other
+outcomes stay as they were. No stage file is required.
 
-If several depots use this flow, the station appears in all of them.
-Build checks their routes before making any changes. It creates any new
-group first, then adds a route in each depot that needs one. An AI group
-can use an existing yard default. People and scripts need a route in
-each depot. Build never creates a yard default.
+If several depots use this flow, the stage appears in all of them. Build
+checks their routes before making any changes. It creates any new group first,
+then adds a route in each depot that needs one. An AI group can use an
+existing yard default. People and scripts need a route in each depot. Build
+never creates a yard default.
 
-Build writes the flow last. A refusal stops the remaining steps. The
-toast gives the reason and names any new group and routes that remain.
-**Undo** in the success toast restores the previous flow, then removes
-only the routes Add created. The group stays available. If a bead has
-already entered the station, the yard can refuse to restore the flow
-and the route stays in place.
+Build writes the flow last. A refusal stops the remaining steps, and the
+notice gives the reason and names any new group and routes that remain.
+**Undo** in the notice of an added stage restores the previous flow, then
+removes only the routes Add created. The group stays available. If a bead has
+already entered the stage, the yard can refuse to restore the flow and the
+route stays in place. The last change made in Build can be undone once with
+`cmd+z` after its notice has gone too.
 
-Build shows the one flow. Another flow of the depot opens from its row under
-the depot in the list, or from the depot picker in the head. At the window's
-floor, where the pane is at its narrowest (the 560 pixels the window's 624
-leaves it), the track is one row of 100 pixel steps, which holds five stages
-inside the pane and scrolls past that.
+At the window's floor, where the pane is at its narrowest (the 560 pixels the
+window's 624 leaves it), the track is one row of 100 pixel steps, which holds
+five stages inside the pane and scrolls past that.
 
 While Build is open the list of lines gives way to the yardmaster's
 conversation, in a column of 300 pixels in the list's place, so that what to
@@ -1143,201 +1128,197 @@ change can be said with the line in view. It is the conversation Crew opens
 and not a copy of it: the same mail, read once, with the same unread count
 (what the column shows is marked read, as in Crew), the same draft in its line
 and the same send, to the yardmaster. Its head names the yardmaster and its
-state, with `changes this line from plain words` under it and the Screen
-control; it has no Context button, since that drawer reads a depot's line of
-its own, which Build is drawing. Its composer asks `Say what to change…`, the
-field ending in an ellipsis where those words run out, and its button is Voice
-until something is typed, as it is everywhere. What is typed there is the
-yardmaster's draft, which goes with the column and comes back with it, and
-which Crew has too. A Save in Build mails the yardmaster, so that mail and
-what comes back stand in the column; nothing else is sent to it, and the line's
-state goes nowhere by itself. The column is drawn where the pane keeps more
-than its floor beside it: from 925 pixels wide at the usual text size, and
-wider with larger text. Where the window is narrower, none is drawn and
-nothing takes the list's place, so the pane has all the room the rail leaves;
-the rail's Crew opens the same conversation, with the draft and the unread
-mail the column did not show. List gives the list of lines back.
+state, with Screen beside them; it has no Context button, since that drawer
+reads a depot's line of its own, which Build is drawing. Its composer asks
+`Say what to change…`, and its button is Voice until something is typed, as it
+is everywhere. What is typed there is the yardmaster's draft, which goes with
+the column and comes back with it, and which Crew has too. **Send to
+Yardmaster** in Build mails the yardmaster, so that mail and what comes back
+stand in the column; nothing else is sent to it, and the line's state goes
+nowhere by itself. The column is drawn where the pane keeps more than its
+floor beside it: from 925 pixels wide at the usual text size, and wider with
+larger text. Where the window is narrower, none is drawn and nothing takes the
+list's place, so the pane has all the room the rail leaves; the rail's Crew
+opens the same conversation, with the draft and the unread mail the column did
+not show. List gives the list of lines back.
 
 The panel of the picked stage stands under the track, in from the pane's
-sides by 40 pixels (16 where the pane is under 600), with a notch at the
-stage's disc. It names the stage and shows the three types the yard has as
-tiles, Agents (herdr), Command (exec) and A person (manual), the stage's own
-filled. The tiles show the current worker’s type.
+sides, with a notch at the stage's disc. It names the stage and shows the
+three types the yard has as tiles, **Agents**, **Command** and **A person**,
+the stage's own filled.
 
-If you’re the operator on the yard’s machine, pick **Who works it** on a
-store flow to change a station’s worker. Choose an AI group, people or a
-script, or use **New group…** as you would when adding a station. **Save**
-changes the first group on the station’s routes in every depot using this
-flow. The filters, conditions and fallback groups stay in place. A yard
-default stays as it was and the depot gets its own route. If only some
-beads match, the others still have no route. Where the flow has no route
-at all for a binding, Build adds one for the operator’s beads only.
-The track shows the new worker when Build reads the line again.
+If you're the operator on the yard's machine, pick **Who works it** on a store
+flow to change a stage's worker. Choose an AI group, people or a script, or
+use **New Group…** as you would when adding a stage. **Save** changes the
+first group on the stage's routes in every depot using this flow. The filters,
+conditions and fallback groups stay in place. A yard default stays as it was
+and the depot gets its own route. If only some beads match, the others still
+have no route. Where the flow has no route at all for a binding, Build adds
+one for the operator's beads only. The track shows the new worker when Build
+reads the line again.
 
-**Undo** restores the previous groups and removes the routes this save
-added. A new group stays available. If a depot refuses a change, Build
-stops, tries to restore the earlier routes and tells you what stayed.
-Stations that close a bead have no picker. On repository flows and remote
-yards, the panel still shows the serving group under `Works it`, `Runs it`,
-`Answered by` or `Served by`.
+**Undo** restores the previous groups and removes the routes this save added.
+A new group stays available. If a depot refuses a change, Build stops, tries
+to restore the earlier routes and tells you what stayed. Stages that close a
+bead have no picker. On repository flows and remote yards, the panel still
+shows the serving group under `Works it`, `Runs it`, `Answered by` or `Served
+by`.
 
-What the stage reads stands under that, each text in place and folded
-at eight lines behind "N more lines · Show the whole file", which opens that
-text whole until another view is chosen (the context drawer folds at 30):
+What the stage reads stands under that, each text in place and folded at eight
+lines, with how many more there are and **Show All**, which opens that text
+whole until another view is chosen (the context drawer folds at 30):
 
 - an agents' stage reads its stage file and its group's prompt, side by side.
   A prompt has an Edit (below) where the read says a card can carry it; where
   it says a card cannot, its reason stands where an Edit would, and a group
   with no prompt says why;
 - a script's stage reads its command, whole and in the code face, with an Edit
-  (below) and a line that the yard holds the command and not the file it
-  names, so a script file is changed where it lives;
+  (below); under the pointer its title says that the yard holds the command
+  and not the file it names, so a script file is changed where it lives;
 - a person's stage reads its members, one to a line, with what the list is
-  (who may move a bead out of the stage, which no card carries), and its stage
-  file, which holds its `## Ask`.
+  under the pointer on its title (who may move a bead out of the stage, which
+  no card carries), and its stage file, which holds its `## Ask`.
 
-A stage file has an Edit, and an Add stage file where the stage has none, on
-every flow whose source this window knows: a repository's too, whose first
+A stage file has an Edit, and an **Add Stage File** where the stage has none,
+on every flow whose source this window knows: a repository's too, whose first
 save copies the depot's flows into the yard (see [Editing a stage
 file](#editing-a-stage-file)). The context drawer's Stage tab keeps Restore
 prior text and the yard's warning of a broken `## Ask`, which Build does not
 draw.
 
-The stage file's Edit opens the drawer's editor in a sheet over the
-Build pane, below the line's name: 756 pixels wide and 584 high at the most,
-in from the pane's sides. Its head names the file and the stage, under it
-stand the file's path and where its text comes from, and the editor stands
-whole under that, its field taking the room the sheet leaves. On a
-repository's flow its review says the save copies the depot's flows first, as
-in the drawer, and one gate is for both writes. The track,
-panel stay under the sheet until it closes. It behaves as it
-does in the drawer: Esc in the field leaves it with the text kept,
-Cancel drops the text, Save… shows the change line by line, and Confirm save
-passes the weighty gate before one write to the yard, over the digest the
-file was read at. The line is read again after it, and the panel reads what
-the yard holds. At the window's floor the panel is a page under the head, in
-the place of the track, with a way back to the line; the sheet covers that
-page and fills the pane, where it is a few lines taller than the pane, which
-scrolls to Cancel and Save….
+The stage file's Edit opens the drawer's editor in a sheet over the Build
+pane, below the line's name: 756 pixels wide and 584 high at the most, in from
+the pane's sides. Its head names the file and the stage, under it stand the
+file's path and where its text comes from, and the editor stands whole under
+that, its field taking the room the sheet leaves. On a repository's flow its
+review says the save copies the depot's flows first, as in the drawer, and one
+gate is for both writes. The track and the panel stay under the sheet until it
+closes. It behaves as it does in the drawer: Esc in the field leaves it with
+the text kept, Cancel drops the text, Save… shows the change line by line, and
+Confirm save passes the weighty gate before one write to the yard, over the
+digest the file was read at. The line is read again after it, and the panel
+reads what the yard holds. At the window's floor the panel is a page under the
+head, in the place of the track, with a way back to the line; the sheet covers
+that page and fills the pane, where it is a few lines taller than the pane,
+which scrolls to Cancel and Save….
 
 A script's command is changed from its panel, in two steps: it is proposed
 here, and filed by mail. Edit opens the window's field in the code face in the
 read's place, over the command the line holds, with what Propose does under it
 and Cancel and Propose beside that. Propose keeps the command on the line as a
-change, and is held while the line is blank, is what stands (the yard's command,
-or the one already on the line) or breaks across lines. A command of several
-words is taken: no group set card carries one, so the field says the
+change, and is held while the line is blank, is what stands (the yard's
+command, or the one already on the line) or breaks across lines. A command of
+several words is taken: no group set card carries one, so the field says the
 yardmaster files a general card for it, which shows the command whole and
 unchecked. Esc leaves the field with the text kept, Cancel drops it, Enter
 proposes where Propose is not held, and picking another stage drops it. A
 change on the line is marked, and nothing is filed: every stage its group
-serves stands with a dashed accent ring, the command it proposes under its name
-and a `proposed` pill, and the command's read stands in a dashed frame with the
-same pill. The
-head says how many changes wait (`1 change`; `No changes` where none does) and,
-while some do, offers Undo, which takes back the newest, and Save. The changes
-are the open depot's, one list for the window's life: another depot's wait for
-its return, a yard lost and found takes none away, and none is kept for the
-next start. A second change to the same group's command replaces the first.
+serves stands with a dashed accent ring, the word `proposed` and the command
+it proposes under its name, and the command's read stands in a dashed frame
+with the same word. The line under the head says how many changes wait (`1
+proposed change`) and offers **Undo**, which takes back the newest, and
+**Review…**. The changes are the open depot's, one list for the window's life:
+another depot's wait for its return, a yard lost and found takes none away,
+and none is kept for the next start. A second change to the same group's
+command replaces the first.
 
 A group's prompt is changed from its panel in place, as a stage file is, in a
 sheet. Edit, where the read says a card can carry the prompt, opens the same
 editor in a sheet over the pane, as the stage file's does: its head names the
 prompt and its group, under it stand the prompt's file and what it is, and the
-editor stands whole under that, its field taking the room the sheet leaves. Its
-words and buttons are [a prompt's](#editing-a-prompt): Cancel drops the text,
-Esc in the field leaves it with the text kept, Save… shows the change line by
-line, with its weight (it is held while the text is blank or is what stands,
-and while the prompt has moved under the editor, a line read again showing
-another digest, which the sheet says), and Confirm save passes the weighty gate
-(the group's name typed back where no unlock is offered) before one write to
-the yard through `PutPrompt`, over the digest the prompt was read at. The sheet
-shuts once the save went, the line is read again, and under the prompt's read
-the line that says it was saved stands as in the drawer. The prompt is no
-change on the line: nothing of it is marked proposed, counted in the head or
-laid out in Save's cards, and nothing is mailed. The editor is the window's one:
-a prompt's editor opened in the drawer stands in Build too,
-as the sheet, over a flow that has a stage the group serves.
+editor stands whole under that, its field taking the room the sheet leaves.
+Its words and buttons are [a prompt's](#editing-a-prompt): Cancel drops the
+text, Esc in the field leaves it with the text kept, Save… shows the change
+line by line, with its weight (it is held while the text is blank or is what
+stands, and while the prompt has moved under the editor, a line read again
+showing another digest, which the sheet says), and Confirm save passes the
+weighty gate (the group's name typed back where no unlock is offered) before
+one write to the yard through `PutPrompt`, over the digest the prompt was read
+at. The sheet shuts once the save went, the line is read again, and under the
+prompt's read the line that says it was saved stands as in the drawer. The
+prompt is no change on the line: nothing of it is marked proposed, counted
+under the head or laid out among the cards to file, and nothing is mailed. The
+editor is the window's one: a prompt's editor opened in the drawer stands in
+Build too, as the sheet, over a flow that has a stage the group serves.
 
-If you're the operator on the yard's machine, press × beside a station
-on a store flow. The question below the station says where beads will
-go (its `done` outcome or first exit) and names any other depots that
-use the flow. Cancel or Esc leaves it alone. Press a grey × to see why
-the station must stay. OK closes the explanation.
+If you're the operator on the yard's machine, press × beside a stage on a
+store flow. The question at the stage says where beads will go (its `done`
+outcome or first exit) and names any other depots that use the flow. Cancel or
+Esc leaves it alone. Press a grey × to see why the stage must stay.
 
-**Delete** runs `yardr flow set` as you. The track refreshes and the
-station disappears. **Undo** in the toast writes the previous flow back.
-The stage file, route and group stay in place. If yardr refuses, for
-example because a bead entered the station, the toast gives its reason.
-Existing stations on repository flows or remote yards have no ×.
+**Delete** runs `yardr flow set` as you. The track refreshes and the stage
+disappears. **Undo** in the notice writes the previous flow back. The stage
+file, route and group stay in place. If yardr refuses, for example because a
+bead entered the stage, the notice gives its reason. Existing stages on
+repository flows or remote yards have no ×.
 
-On the same store flows, **Rename** beside the picked station's name
-opens a field over it. Enter or the field's Rename writes at once, as
-you: the flow with the station and every move to it renamed, its stage
-file copied under the new name, then each depot's own route for the
-station restated for it (`route add` with all its filters and chain,
-then `route rm`). Under the field it says why a name can't be used: a
-name another station has, one with more than letters, digits and
-dashes, beads still in the station, a yard-wide route that serves it
-(other flows share that route), or a depot of the flow whose other flow
-has a station of that name. Esc or Cancel leaves the name alone. The
-panel follows the new name, and **Undo** in the toast writes the flow
-back and moves the routes back. The old stage file stays unused after a
-rename, as the copy does after Undo. Where a step fails after the flow
-was written, the toast says which steps were done.
+On the same store flows, **Rename** beside the picked stage's name opens a
+field over it. Enter or the field's Rename writes at once, as you: the flow
+with the stage and every move to it renamed, its stage file copied under the
+new name, then each depot's own route for the stage restated for it (`route
+add` with all its filters and chain, then `route rm`). Under the field it says
+why a name can't be used: a name another stage has, one with more than
+letters, digits and dashes, beads still in the stage, a yard-wide route that
+serves it (other flows share that route), or a depot of the flow whose other
+flow has a stage of that name. Esc or Cancel leaves the name alone. The panel
+follows the new name, and **Undo** in the notice writes the flow back and
+moves the routes back. The old stage file stays unused after a rename, as the
+copy does after Undo. Where a step fails after the flow was written, the
+notice says which steps were done.
 
-Where **Who works it** stands, the three **Type** tiles are a way into
-it. A press on another type opens its list with that kind's groups
-alone (agents, commands or people), and the tile stands dashed; **New
-group…** there makes a group of that kind, asking for its name and what
-it needs: the AI group it works like, the people in it, or its command.
-**Save** then changes the worker as the list always does. A press on the
-station's own type lists every kind again.
+Where **Who works it** stands, the three **Type** tiles are a way into it. A
+press on another type opens its list with that kind's groups alone (agents,
+commands or people), and the tile stands dashed; **New Group…** there makes a
+group of that kind, asking for its name and what it needs: the AI group it
+works like, the people in it, or its command. **Save** then changes the worker
+as the list always does. A press on the stage's own type lists every kind
+again.
 
-**Discuss** beside the stage file's Edit, where the yardmaster's
-conversation stands beside Build, puts a line in its composer that names
-the station, its depot and flow, the stage file's path and who works it,
-and quotes the lines you selected in the file. The focus goes to the
-line, and what you send carries the Build line of the station picked.
+**Discuss** beside the stage file's Edit, where the yardmaster's conversation
+stands beside Build, puts a line in its composer that names the stage, its
+depot and flow, the stage file's path and who works it, and quotes the lines
+you selected in the file. The focus goes to the line, and what you send
+carries the Build line of the stage picked.
 
-For proposed command changes, **Save** opens a review of each card,
-with the command, its weight and a diff. Close or Esc returns to Build.
-**Mail the yardmaster** sends the requests together. A one-word command
-uses a group set card. A longer command uses a general card. Approve
-the cards in Decide. The proposals stay marked until the line is read
-again and the new commands appear. **Read again** checks the line and
-**Clear** forgets what was mailed.
+For proposed command changes, **Review…** opens **Cards to File**: each card,
+with the command, its weight and what changes. Close or Esc returns to Build.
+**Send to Yardmaster** sends the requests together. A one-word command uses a
+group set card. A longer command uses a general card. Approve the cards in
+Decide. The proposals stay marked until the line is read again and the new
+commands appear. **Read Again** checks the line and **Clear** forgets what was
+sent.
 
-To change an existing station’s group, use **Served by** on the drawer’s
-Group tab. Edit default routes under [Yard](#yard) in Routing.
+Where the panel has no **Who works it** to pick from, a stage's group is
+changed by **Served by…** on the drawer's Group tab. Default routes are edited
+under [Yard](#yard) in Routing.
 
 ## Pages
 
-A page is what an agent published for you with `yardr page publish`: a page
-of HTML, with the images and files beside it, that the yard keeps as versions.
-In every window whose yard answers, a word stands at the rail's foot,
-"Pages", above "Yard". It opens the list of the pages published for you,
-newest first, where the list and the conversation were, and so does
-`cmd+shift+p` (`ctrl+shift+p` on Linux), which shuts it again, as `esc` does.
-Each row is the page's title over its version, who published it and when, and
-`shared` at its right where the page is shared with the yard's users. The
-first is shown beside the list, and a press on another shows that one; `↑` and
-`↓` walk the list, opening each page as they reach it and stopping at either
-end. With no page the list says "No pages yet. An agent publishes one with
-yardr page publish.". A window that reaches its yard through the edge lists and
+A page is what an agent published for you with `yardr page publish`: a page of
+HTML, with the images and files beside it, that the yard keeps as versions.
+**Pages**, the last tile at the rail's top, has the ones published for you,
+newest first, and `cmd+shift+p` opens it too; `esc` or the key again goes back
+to what was open. Each row is a page's title over who published it, `shared`
+where the yard's users can read it, and its day; the time is under the
+pointer. The first is shown beside the list, and a press on another shows that
+one; `up` and `down` walk the list, opening each page as they reach it and
+stopping at either end. With no page the pane says "No Pages Yet" and how an
+agent publishes one. A window that reaches its yard through the edge lists and
 reads pages as one on the yard's machine does.
 
-The page beside the list is its title, whom it is for, `shared` where it is,
-and the bead that published it, which opens on the yard's web view. Under that
-stands the version shown, the current one first: its words, its page with its
-size and **Open**, its images drawn as a note's are, and its other files, each
-with the Open and Save of a note's file, which take it through the browser.
-Where the page has more than one version they are listed, newest first, and a
-press shows that one, the current one or any before it; `alt+↑` and `alt+↓`
-walk the newer and older versions, stopping at either end. Under them stand the
-comments, oldest first, and the note box: Enter or **Comment** sends what it
-holds as a note on the page, with no files, which the yard takes to whoever
-published it; what the yard refuses stays in the box, with its words under it.
+Where the window can draw a page (below), it stands in the pane itself. Where
+it cannot, the pane has what surrounds it: whom the page is for, `shared`
+where it is, and the bead that published it, which opens on the yard's web
+view; then **Versions**, a row for each, newest first, the one open with its
+words, its page with **Open in Browser**, its images drawn as a note's are,
+and its other files with the Open and Save of a note's file. A press opens
+another version, and `alt+up` and `alt+down` walk to the newer and the older
+one, stopping at either end.
+
+Either way the comments stand under it, oldest first, and a box to write one
+in: Enter or **Comment** sends it as a note on the page, with no files, which
+the yard takes to whoever published it. What the yard refuses stays in the
+box, with its words under it.
 
 ### A page drawn in the window, on a Mac
 
@@ -1354,41 +1335,39 @@ reach the Mac. It is the version's page as the yard keeps it, read as any file
 is, so it draws the same on the yard's machine and through the edge, for the
 page's owner and for a reader it is shared with. The pane is then three parts:
 
-- **The head**, 52 high: the title over the line of whom it is for, `shared`
-  and the bead it came from, each cut short where the pane is narrow, and at
-  the right the versions as small buttons, `v1` to `vN`, the one shown picked.
-  The head holds the newest six; past them, and at a narrow pane past as many
-  as leave the title its room (two at the window's floor), **older…** opens
-  every version in the foot. `[` and `]` show the version before and after.
-  Where the yard gives the page's host under the edge, which it gives its
-  operator alone, **Open ↗** stands last and opens the page there in the
-  system browser. When the note box is not focused, the key bar names `⌘O`
-  (`Ctrl+O` on Linux and Windows); a reader it is shared with has neither
-  the button nor the key.
-- **The page**, filling the pane between head and foot: `reading…` while its
-  bytes are read, and a version with no page says so there. Another version,
-  or another page, is drawn afresh: nothing carries from one to the next.
-- **The foot**: **Comments (n)** and the version's words and files (`v3's
-  words · its files (2)`) folded to their counts, either opening upward over
-  them as the page shrinks (`c` and `f`), the note box always shown, and the
-  keys that act on the page now.
+- **The head**: the title, and at its right the versions, `v1` to `vN`, the
+  one shown picked, where there is more than one. It holds the newest six, and
+  fewer where the pane is narrow; **Older…** opens every version in the foot.
+  `[` and `]` show the version before and after. Where the yard gives the
+  page's host under the edge, which it gives its operator alone, **Open in
+  Browser** (`cmd+o`) stands last and opens the page there; a reader it is
+  shared with has neither the button nor the key.
+- **The page**, filling the pane between head and foot: `Reading the page…`
+  while its bytes are read, and a version with no page says so there. Another
+  version, or another page, is drawn afresh: nothing carries from one to the
+  next.
+- **The foot**: **Comments 3** and the version's words and files (**Note and
+  Files 2**), each folded to its name and opening upward as the page shrinks
+  (`c` and `f`); at their right whom the page is for, `shared` and the bead it
+  came from; and the box to comment in, always shown.
 
 The page stands over whatever the window would draw in its place, so it is
-hidden, not unloaded, while anything stands over it (the cheatsheet, a menu,
-a picture full size, the switcher, About or Feedback) or another sheet is
-open, and shows again after. A press in the page gives it the keyboard; a
-press anywhere outside it gives the keyboard back to the window.
+hidden, not unloaded, while anything stands over it (the keyboard shortcuts, a
+menu, a picture full size, the switcher, the provider usage, About or
+Feedback) or another place is open, and shows again after. A press in the page
+gives it the keyboard; a press anywhere outside it gives the keyboard back to
+the window.
 
-A page never leaves the window by itself: whatever starts it, a page's move
-to another address is refused. Where that address is a web or mail address
+A page never leaves the window by itself: whatever starts it, a page's move to
+another address is refused. Where that address is a web or mail address
 (`https:`, `http:`, `mailto:`), a line under the head says "This page wants to
-open <the whole address>" with **Open in browser** (`o`) and **Dismiss**
-(`x`). Open in browser takes no press until the address has stood a second,
-so that a page cannot change it under a press meant for the one before; a
-later request replaces the line and stands its own second. That press, and
-nothing else, hands the address to the browser. Where WebKit ends the page
-(one that ran away, or a crash), "The page stopped." stands in its place with
-**Reload** (`r`), which draws it again.
+open <the whole address>" with **Dismiss** (`x`) and **Open Address** (`o`),
+which opens it in the browser. Open Address takes no press until the address
+has stood a second, so that a page cannot change it under a press meant for
+the one before; a later request replaces the line and stands its own second.
+That press, and nothing else, hands the address to the browser. Where WebKit
+ends the page (one that ran away, or a crash), "The page stopped." stands in
+its place with **Reload** (`r`), which draws it again.
 
 ### A page drawn in the window, on Windows
 
@@ -1402,22 +1381,22 @@ until the new version is proved and listed.
 On Linux whose WPE WebKit build is on Linux's list (below), or has passed
 footplate's own check on this machine (below), and once WebKit has shown, in a
 check footplate runs once as it starts, that it can start its sandbox, the
-same pane draws the page, held to the same cage (design
-footplate-fpfs). Its head, its asked line with its one-second hold, its foot
-and "The page stopped." with **Reload** are the Mac's. What differs is how it
-is drawn: WebKit paints the page into memory on a thread of footplate's own,
-and the window draws each frame as a picture in the pane, at the window's
-scale (a fractional one too). WebKit paints the next frame only once the
-window drew the last, so a page paints no faster than the window draws. A
-page that asks for the reader's colour scheme is told the window's look, light
-or dark (a Mac's web view tells it the system's appearance instead).
+same pane draws the page, held to the same cage (design footplate-fpfs). Its
+head, its asked line with its one-second hold, its foot and "The page
+stopped." with **Reload** are the Mac's. What differs is how it is drawn:
+WebKit paints the page into memory on a thread of footplate's own, and the
+window draws each frame as a picture in the pane, at the window's scale (a
+fractional one too). WebKit paints the next frame only once the window drew
+the last, so a page paints no faster than the window draws. A page that asks
+for the reader's colour scheme is told the window's look, light or dark (a
+Mac's web view tells it the system's appearance instead).
 
 Because the page is a picture the window draws, nothing hides it: the
-cheatsheet, a menu or About draws over it as over the rest of the window.
-WebKit stops painting it only while the sheet is away (another sheet, or
-Pages shut), the page stopped, or the platform hides the window. A hidden
-window unmaps the page when its visibility changes; frames are not acknowledged
-while it is away, and painting resumes when the window returns.
+shortcuts, a menu or About draws over it as over the rest of the window.
+WebKit stops painting it only while another place is open, the page stopped,
+or the platform hides the window. A hidden window unmaps the page when its
+visibility changes; frames are not acknowledged while it is away, and painting
+resumes when the window returns.
 
 What you do in the page goes to it:
 
@@ -1429,7 +1408,7 @@ What you do in the page goes to it:
 - **The keys**, once a press in the page gave it them: each key as the
   system's key (its keysym), and a key that types a letter, accented or
   composed (`é` from the compose key), as that letter. The window's keys
-  that answer everywhere still answer first: `ctrl+shift+p` shuts Pages with
+  that answer everywhere still answer first: `ctrl+shift+p` leaves Pages with
   the page holding the keys. The Pages keys that are letters (`c`, `f`, `o`,
   `x`, `r`, `[`, `]`), `esc`, `tab` and `ctrl+c` are the page's while it
   holds them; `↑` and `↓` still walk the Pages list, and `alt+↑` and
@@ -1461,16 +1440,16 @@ out of the page.
 
 ### Open in the browser
 
-Where the pane cannot draw the page, Open hands it to the browser for the
-yard's operator. On a Mac whose WebKit build is not on its list, a sentence
-over Open says so: "This Mac's WebKit
-(<build>) has not yet been checked to keep a page off the network, so the page
-opens in your browser. A footplate update may add it.". On Windows the
-sentence names the WebView2 runtime ("This computer's WebView2 (<version>) has
-not yet been checked…"), or, where the computer has none, says "This computer
-has no Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in
-your browser.": footplate installs none. On Linux footplate looks for the
-system's own WPE WebKit (Arch's `wpewebkit`, an optional dependency of its AUR
+Where the pane cannot draw the page, **Open in Browser** at the version's page
+hands it to the browser for the yard's operator. On a Mac whose WebKit build
+is not on its list, a sentence under it says so: "This Mac's WebKit (<build>)
+has not yet been checked to keep a page off the network, so the page opens in
+your browser. A footplate update may add it.". On Windows the sentence names
+the WebView2 runtime ("This computer's WebView2 (<version>) has not yet been
+checked…"), or, where the computer has none, says "This computer has no
+Microsoft Edge WebView2 Runtime to draw a page in, so the page opens in your
+browser.": footplate installs none. On Linux footplate looks for the system's
+own WPE WebKit (Arch's `wpewebkit`, an optional dependency of its AUR
 packages) as it starts, loads it without linking it, and names its build by a
 hash of the files that hold a page off the network; footplate's log keeps a
 line of what it found (the version, whether WPEPlatform is there, the system,
@@ -1495,49 +1474,52 @@ does not draw, the sentence says which of these holds, the first that does:
 build the list does not name. Where the build is neither on the list nor
 already passed here, footplate runs the page cage's proof on it itself, once a
 run, in a process of its own (`footplate --page-proof`), as it starts: the
-same proof, fixture, counts and
-layout check that `scripts/test-page-cage-linux.sh` runs (docs/building.md),
-in a user, network and mount namespace of its own whose every route ends at a
-counter. It takes about a minute; until it ends, the pane says the build is
-being checked and Open stands, and the log says how it ended. Where the build
-passed here before, the log says that instead, and no check runs. It needs what the proof needs: unprivileged
-user namespaces, `/dev/net/tun` open to you, a C compiler and WPE's headers
-(Arch's `wpewebkit` has them; Debian's are `libwpewebkit-2.0-dev`). A check
-that cannot run or does not pass is said in the pane and in footplate's log,
-and nothing of it is kept: the next run of footplate checks again.
+same proof, fixture, counts and layout check that
+`scripts/test-page-cage-linux.sh` runs (docs/building.md), in a user, network
+and mount namespace of its own whose every route ends at a counter. It takes
+about a minute; until it ends, the pane says the build is being checked and
+Open in Browser stands, and the log says how it ended. Where the build passed
+here before, the log says that instead, and no check runs. It needs what the
+proof needs: unprivileged user namespaces, `/dev/net/tun` open to you, a C
+compiler and WPE's headers (Arch's `wpewebkit` has them; Debian's are
+`libwpewebkit-2.0-dev`). A check that cannot run or does not pass is said in
+the pane and in footplate's log, and nothing of it is kept: the next run of
+footplate checks again.
 
 A pass is kept in `proved-wpe` in footplate's state folder
 (`$XDG_STATE_HOME/footplate`, else `~/.local/state/footplate`, beside the
 log), one line for each build: the format (`wpe1`), the build's hash, the hash
-of the check that passed (its fixture, its layout check, its code, the code
-of the cage it checks and footplate's version), the day, the link's residue at its listeners and at the
-dead proxy, and the packages. From then on the page draws on that build with
-no check, until footplate's version or the check changes, when it checks
-again. A line that does not parse counts for nothing. The kept pass is a cache,
-not a wall: a page cannot write it, having no file access in the cage, but
-anything already running as you could. To take passes back, remove
-`proved-wpe` from that state folder, or remove the build's line in it; the
-next run checks the build again. With the default folder, remove it with
-`rm ~/.local/state/footplate/proved-wpe`.
+of the check that passed (its fixture, its layout check, its code, the code of
+the cage it checks and footplate's version), the day, the link's residue at
+its listeners and at the dead proxy, and the packages. From then on the page
+draws on that build with no check, until footplate's version or the check
+changes, when it checks again. A line that does not parse counts for nothing.
+The kept pass is a cache, not a wall: a page cannot write it, having no file
+access in the cage, but anything already running as you could. To take passes
+back, remove `proved-wpe` from that state folder, or remove the build's line
+in it; the next run checks the build again. With the default folder, remove it
+with `rm ~/.local/state/footplate/proved-wpe`.
 
-A window that is not the yard's
-operator's has no way to the page in a browser there, so its sentence says
-that the page cannot be shown here until a footplate update adds that build or
-runtime, or until the check passes while footplate checks it (or, where
-neither would, that it cannot be shown here), and no Open stands.
+A window that is not the yard's operator's has no way to the page in a browser
+there, so its sentence says that the page cannot be shown here until a
+footplate update adds that build or runtime, or until the check passes while
+footplate checks it (or, where neither would, that it cannot be shown here),
+and no button stands.
 
-Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
-and only where the view acts as you: the window reads the view's `/health`
-as the list opens, and its `view.as` (the user `yardr web serve --as` started
-the view as) must be your own user. The view serves a page to that user alone,
-so the window opens none for another, and makes no token and no signed
-address. Where the view acts as another user, Open stands disabled with "Open
-this as <user> in the yard's view"; where it acts as none (a view of logins,
-one started without `--as`, or no view at all), with "Start the view with
-yardr web serve --as <you> to open pages". Where it opens, the line under it
-says "The first time, open the address yardr web serve printed.": a browser
-that has never had the view's cookie is answered a missing page, and that
-address gives it the cookie.
+The button hands the browser the page on the yard's web view
+(`<view>/blobs/<hash>`), and only where the view acts as you: the window reads
+the view's `/health` as the list opens, and its `view.as` (the user `yardr web
+serve --as` started the view as) must be your own user. The view serves a page
+to that user alone, so the window opens none for another, and makes no token
+and no signed address. Where the view acts as another user, the button is grey
+with "Open this as <user> in the yard's view"; where it acts as none (a view
+of logins, one started without `--as`, or no view at all), with "Start the
+view with yardr web serve --as <you> to open pages". Where it opens, the line
+under it says "The first time, open the address yardr web serve printed.": a
+browser that has never had the view's cookie is answered a missing page, and
+that address gives it the cookie. Where this window has no address for the
+yard's web view, **Set Web Address…** opens [Connection](#connection), where
+it is set.
 
 A page the yard does not list for you is not shown, and one opened by its id
 that is not yours to read says "This page is missing.". Share, unshare and
@@ -1545,723 +1527,445 @@ erase are the command line's (`yardr page`), not the window's.
 
 ## Yard
 
-In every window with a yard open, answering or away, a word stands at the
-rail's foot, "Yard", directly above the settings' gear, with Pages above it
-where the yard answers and Feedback above that where it is offered: the two
-places stand together, and Feedback, which opens a form and is no place,
-stands over them. It opens the open yard's own
-sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
-again: what is the open yard's and not the window's, built as the modes are:
-a list column of entries, 220 pixels wide where the modes' list is 288, and
-the chosen entry's content beside it, where the conversation was. For the
-operator, on a yard that serves the call and answers, the first three are an
-overview of the agents that work in the yard, who provides them, which groups
-run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
-for every window, "Agents & you": how the yard's agents work with you, and the
-Shell cards switch (below); "Connection": where this machine reaches the
-yard's web view and its live pages (below); for the operator on a yard
-that serves the calls to the window, "Telemetry": the yard's opt-in telemetry
-switch (below); and, last, for a yard of this machine on a system with a
-service manager, "Start at login" (below). An entry is listed where at least
-one of its rows is drawn for the window; while the yard is away that is only
-what needs no answer from it, Agents & you, Connection and Start at login,
-and the view shows
-the first entry listed
-where its own is not, the one chosen coming back with the yard. No entry is
-there before a yard is, on the first run, and neither is the word. The
-list column starts, under the status row, with a head for the open yard: a
-dot in the yard's colour, as the chip and the switcher's rows have it, the
-yard's name as the switcher lists it, and under it how the yard is reached
-(`by this run's socket`, or its address with the account signed in). A
-window that is not the yard's operator would read a third line, `you are not
-its operator`. The head holds no control; the settings have none, since they
-are across yards, so it is what tells the two apart at a glance. While
-it shows, its own item is lit on the rail and none of the modes' tiles is.
+**Yard**, at the rail's foot over Settings, is the open yard's own place: what
+runs its agents, who may reach it, and how this machine does. It opens with
+`cmd+shift+y` too, on the entry last shown while the window runs (Providers
+the first time), and `esc`, the key again or any other tile leaves it, with
+what was open before as it was.
 
-Like Pages and the settings, Yard is drawn as a sheet. You leave it just as
-you leave a mode. Click any other item on the rail or use its key to go
-straight there. If you opened Yard from Crew, one click on Crew takes you
-back to the same conversation. `esc` also returns to the last mode, even
-if you went from one sheet to another.
+Under the yard's name one row says how the yard stands (`Running`, `Running ·
+you are not its operator`, `Not reached`, `Stopped`), with what answers it at
+its right: **Stop…** and **Start** for a yard of this machine, **Try Now** for
+one that is away, **Pair This Device…** for one this device is not paired
+with. Stop… names the agents in the middle of something before it stops them
+([Starting and stopping the yard](yards.md#starting-and-stopping-the-yard)).
 
-Each entry's name in
-the list has what it holds counted under it in quiet words, once the yard has
-answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
-9 routes`, `Show me · shell cards off`, `off`, `on`). The content stands as a mode's pane does (Decide's Grants): from
-the list column to the window's right edge, a head with the entry's name and
-its counts as pills at the right, and under it a body that scrolls, with no
-button of its own or foot. Each page draws its pieces as bands, full width,
-one under another: a raised ground in a hairline, its fields each read as a
-small caption over its value. A band that only reads keeps the room at its
-right end that an agent group's ⋯ and switch take. A press on an entry chooses it, and `tab` and
-`shift+tab` move to the next and the previous listed, around the ends, without
-stepping a row of the mode under the view or shutting the view; on "Agent
-groups" they walk its bands first (below). The view opens
-on the entry last shown in this run of the window, "Providers" the first
-time; the choice is not written to the settings. The settings are across yards
-and this is one yard's, so it stands apart from them, and the two never stand
-together. It shuts as they do: `esc`, its key again, a press on the item or
-on the gear, `cmd+,`, a mode or a row opened, and another yard shown; a yard
-that goes away leaves it standing on what needs no answer. Of the yard it
-changes one thing itself,
-an agent group's limit by its switch (below): the Providers entry's steps ask
-the yard for a card, which is answered in Decide, and every entry is drawn
-from what the yard last answered.
+The list has the entries in three groups, each with what it holds under its
+name once the yard has answered (`5 in use, 2 need you`, `11 groups, 4
+paused`, `Show me, shell cards off`). An entry stands only where the window
+has something to show in it:
 
-The item carries one mark. Quiet, its word is in the faint colour, as the
-gear's is. Where something needs you it carries a small dot in the accent at
-its top right, with no count, and its tooltip, which names the key, says how
-many (`Yard (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
-sign-in was lost, a usage window that is used up, and a kind that a group or
-a crew member runs and whose agent could not list its models where the yard
-has no earlier list. A kind that is signed out and lists no models counts once, as
-signed out. A window is used up where its provider says it is used to 100% or
-more, or has used all of its limit, and the reset it names is still ahead:
-one whose reset has passed stops counting at the next frame, before the yard
-tells so. A group that is paused (one that starts agents and has a limit of
-0, so it claims no bead) is not a cause: you paused it, and the view shows it
-as a state, in a quiet pill of the "Agent groups" head and in its band. The
-same dot stands at the right end of the "Providers" entry, where the same is
-so; the other entries have none. Both dots follow the yard as its events
-arrive, with the view shut or open. While the yard is away the item stays
-live, since Agents & you and Connection still open, but has no dot, and its tooltip says the
-yard is away after its name and key. The item's tile takes 29 pixels of the
-rail's foot, so the window's least height is 389 pixels where it was 360.
+| Group | Entries | Stands |
+|---|---|---|
+| **Agents** | Providers, Agent Groups, Routing | for the operator, while the yard answers |
+| | Agents & You | always |
+| **People & Access** | Teammates, Grants | for the operator, while the yard answers |
+| | Pair a Phone | for the operator on the yard's own machine, while the yard answers |
+| **This Yard** | Connection | always |
+| | Telemetry | for the operator, on a yard that serves the switch to this window |
+| | Start at Login | on a yard of this machine, where the system has a service manager; never on Windows |
 
-"Connection" is the yard's web view of {yard}, the base address through which
-a note's pages open in the browser, and its run base of {yard}, through which
-they run, each typed in its field and kept, on Enter or Save, on the yard's
-entry in footplate's own settings file: kept on this machine, but each the
-open yard's, so it stands here and not in the settings. Each names the
-address in effect, the default where nothing is set, with a reset once it is
-overridden. A yard behind the JWT edge takes the address its browser enters
-it at, `https://my.yardr.dev/y/<name>/` (the edge's root is the account's
-own yard), and every link made of the address stands under that path
-(`https://my.yardr.dev/y/<name>/blobs/<hash>`). The name is the edge's,
-which refuses one it does not take in its own words. Neither address takes a
-query: one with the edge's old query is refused with the path the yard is at
-now. A yard on this machine that sits behind the edge has a web view that
-answers 401 without the edge's token, which a browser opening its own
-address cannot carry: its page and file rows say the web view is behind a
-login, and offer no Open, until that browser address is saved. A far host's
-login is the browser's own to pass, and its rows offer Open. Of the one yard
-`FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
-are its fields': a letter typed there is text.
+A dot on the tile and at **Providers** says that something needs you: a
+sign-in that was lost, a usage window that is used up, or a harness in use
+whose agent could not list its models. The tile says how many under the
+pointer. A dot at **People & Access**, and on the tile, says a phone is being
+paired. A group you paused is no such thing: it says `Paused` in its row and
+asks nothing. Both dots follow the yard with the view shut too.
 
-The Yard view's other pages (Telemetry, Start at login, Agents & you and
-Connection) stand as Agent groups does, each thing on them a band: a lamp
-where it is on or off, its name in the code face with its state under it,
-its field or line after it, and what acts on it at the band's right end;
-what an act came to stands under the band's face, in the band. Each help
-line is under the pointer on the band's name. The consent words stay in
-view: the Shell cards sentence on its band, and Telemetry's on the switch's
-band and, after the payload, the deletion sentence. None of these pages
-counts anything or has keys of its own, so their heads hold no pills and
-they have no key hint bar.
+`tab` and `shift+tab` walk a page's rows and go on to the next or the previous
+entry past the ends. A press on a row chooses it, and the keys and the
+**Yard** menu act on the row chosen. A right press on a row, its ⋯ and `.`
+open the same menu.
 
-"Telemetry" is the yard's opt-in telemetry switch, listed for the operator's
-window alone, on a yard that answers and serves the calls to it: a hosted
-yard serves them to no request down the link, and a yard from before them
-has none. Off, the consent words and Turn on; on, the install id with a copy
-of it, the next payload as the yard returns it, and Turn off. Where the yard
-takes no change from where the window reaches it, the page stands read-only,
-with the yard's web view to change the switch in, and Open where that view
-answers. Its count line says `off` or `on`.
+What was read stands while the yard is asked again, with "asking the yard"
+over it. A read that fails says so in plain words and leaves what was there. A
+yard too old for a page says which yardr it needs.
 
-"Start at login" is whether the yard of this machine starts at login: its
-daemon, and herdr's server, by the one service every yard on the machine
-shares. It is listed for a yard of this machine alone, the yard away or not,
-and never on Windows, which has none; a system the yardr of the yard's home
-says has no service manager to write to lists no such entry. Its switch,
-off and on, its help line (under the pointer) and the faint line for what came of a switch are
-[Starting and stopping the yard](yards.md#starting-and-stopping-the-yard)'s.
-While yardr is asked the page says `asking yardr what starts at login…`, and
-where it could not be read, that it could not, with why in the faint line.
-Its count line says `off` or `on`.
+### Providers
 
-"Agents & you" is how this yard's agents work with you, one of four styles,
-and the line they know about you, both read through the yardr of the yard's
-home when the entry shows (`asking yardr how agents work with you…` while it
-reads, and what came instead, with try again, where it could not be read) and
-saved by Save or Enter in the line, for the next session. On a yard at an
-address, and for a window that is not the operator's, the style and line are
-the operator's there, read-only: `Set by the operator on {yard}.`, and they
-are changed on that machine. Under them, on the operator's window alone and
-not while the yard is away, the Shell cards switch: whether the yardmaster
-may ask you to run a shell command on the yard's machine, with the sentence
-that says you see the whole command before you approve it and that the yard
-cannot check what it does. It stands as the yard tells it. Turning it on
-asks first, in a popover at the switch with the same sentence, Cancel and
-Turn on, and only Turn on changes it (esc or a press outside sends nothing,
-and the view stays); turning it off goes at once. What the yard refused is
-said under it in its words; a yard from before `SetSwitch` says so there,
-with `yardr settings set shell_cards true` to run on its machine. A far
-yard's live switch appears when its Settings read includes `shell_cards`; a
-yard from before that key keeps the read-only state and its `Changed on …`
-tip. On a yard at an address, over
-the edge or paired direct, the live switch turns the same way for the
-operator's window, with the same confirm before on, since the yard serves
-the change to a device of its operator; the style and line above it stay
-read-only there. The page's keys are its line's: a letter typed there is text.
+What the yard's agents run on: a row for each provider that a group or a crew
+member uses, under **Provider**, **Usage**, **Harness** and **Used By**. A
+provider is named by its maker (Anthropic for `claude`), with its plan under
+the name, and one that several harnesses reach is one row.
 
-"Providers" is what is available, as the yard last answered `Providers` and
-`ProviderStatus`, drawn as yardr-design's held Providers frame (585f,
-`directions/6-held.png`). Its head has three count pills, each a lamp and a
-number: the bands whose lamp is green, red and hollow, in that order, which
-add up to the bands. Under the head, with no line of words, key or names of
-columns over them, stands one band for each provider that a group or a crew
-member burns, each one line of the frame's cells: a lamp; the name in the
-code face with its plan under it; the usage windows; "Harness" over the
-harness; how many groups burn it; its ⋯ and its switch. A band wraps its
-cells to lines of their own only where the pane has no room for the line, as
-at the window's least size.
+- The mark is green where any harness of the row is on, a ring where all are
+  off, and a red triangle where something is wrong. What is wrong stands under
+  the row, whole, with the button that mends it: `Claude Code sign-in lost 2h
+  ago` with **Sign In Again…**, `5h used up until 16:07`.
+- **Usage** has a bar for each window the provider tells of, with a tick where
+  the yard would have it by now, and the percent. Past the tick the plan says
+  `over pace`. The reset is under the pointer (`weekly: resets 4 Dec 01:53`).
+  Where there is no window it says why: `Usage not read`, `No limits known`,
+  or `No source of this yard reads Muse Code's limits`.
+- **Harness** names the programs that reach the provider, with their models
+  under the pointer.
+- **Used By** counts the groups, and those paused.
 
-- The bands come in the order the provider's first such kind comes, each named
-  by the provider's maker (Anthropic for `claude`, as the yard's own table of
-  makers says; a word the table has no maker for is shown as it comes). A
-  harness may reach several providers, as pi and opencode do, which bring
-  others' models and leave a group to say which it burns, so a kind in use
-  stands in the band of each provider its groups and crew members burn. A
-  group or crew member that names no provider leaves its kind where it stood
-  before the yard named any: under the harness's own maker, or, for a harness
-  with none of its own, in a band of its own under its label.
-- A lost sign-in, a window used up or past its pace, or a refused act turns
-  the lamp red. If the agent could not list its models and the yard has no
-  earlier list, the lamp has a rust outline, counted with the hollow lamps
-  unless something turns it red. Otherwise the lamp is hollow where every
-  kind is off and green where any is on.
-- Under the name stands the plan, where the yard gives one, then `over pace`
-  or the first cause that needs you. A lost sign-in or a used-up window reads
-  in red (`Claude Code sign-in lost 2h ago`, `5h used up until 02:21`).
-  A missing model list reads in rust with the yard's reason
-  (`Claude Code lists no models: list timed out`). Hold the pointer over the
-  name for all the causes in full, or when the yard last told of the
-  provider (`as of 5m ago`). A sign-in lost
-  and a kind that lists no models stand in each band the kind stands in, a
-  window used up in the band of its provider. What stands in no provider's
-  band (a kind not in use, or that the read has not, a provider no use burns)
-  has a band of its own after the providers' bands. No list of needs stands
-  above them.
-- The usage windows, after the name, each its label over a grey bar 72 pixels
-  long with a 2-pixel tick in the ink where the yard would have it by now (the
-  share of the window that has passed, where the provider says), and the
-  percent after the bar. The bar is never coloured, used up or over its pace:
-  the lamp says so. When it resets is under the pointer, with the whole label
-  (`weekly: resets 4 Dec 01:53`, `5h: used up until 02:21`). What a provider
-  leaves out is left out. A band of two answers (two logins of one word) names
-  each window by its login. Where a band has no window to draw, "Limits"
-  stands over why: `usage not read` (the source's own words under the
-  pointer), `no limits known`, or `no source of this yard reads Muse Code's
-  limits`, none of which needs you; in a narrow band the line wraps inside
-  the cell.
-- "Harness" stands over the labels of the kinds that reach the provider.
-  Hold the pointer there for each agent's models. If the yard kept the last
-  list when a read failed, the models stand as usual with a quiet line below
-  them (`models from an earlier read: list timed out`). This raises no need.
-  After the harnesses comes `7 groups`, or `4 groups · 1
-  paused` where some of them are paused and not all; `1 crew` where crew alone
-  burn it.
+The switch (`space`) turns the harness off or on at once: the yard pauses all
+of its groups, or gives each its earlier limit back. A second press is the way
+back. A row of several harnesses has no switch; its menu turns each off or on.
 
-Under the bands in use, a "Not in use" heading stands over a band for each
-kind the yard can bring in and does not run: one installed on the yard's
-machine, or with a file the yard can fetch for it, that has a way to sign in.
-Each is quieter, in a dashed edge on the window's ground, with a hollow lamp
-(red where its sign-in was lost), the maker in faint words and how the kind
-signs in; three lamps, `installed`, `signed in` and `in use`; and at its right
-end its chip and at most one button, the next step: `Sign in again`,
-`Install` or `Sign in`. There is no step that makes a group.
+The ⋯ menu has:
 
-Install and Sign in ask the yard for their card (`ProviderStep`), which it
-files on its providers journal, or answers with the one that stands for the
-step already. The card is opened in Decide, current, as soon as the queue
-holds it; the view shuts as for any band opened. While a step's card is open
-its button reads `in Decide →`, and a press opens that card again and asks
-nothing. While the yard is asked, every step is inert.
+- **Show Groups** (`g`): Agent Groups, at the first of the provider's groups.
+- **Refresh Limits** (`cmd+r`): reads the plans and windows again.
+- **Sign In Again…**, whatever the yard believes of the sign-in; **Open in
+  Decide** while its card is open.
+- **Remove Kimi's Sign-In…** (`cmd+backspace`), in red, where the harness is
+  signed in and off. It asks first: "Remove Kimi's sign-in from the yard? This
+  deletes its key and signs it out. It cannot be undone."
 
-A band that holds one kind has a switch at its right end, on while the kind
-is in use and off while every group of it is paused. A pull turns the kind
-off or on at once (`ProviderStep` `off` or `on`): the yard pauses every group
-of the kind, or gives each its earlier limit back. No card, no Decide, no
-question, no Undo: pulling it back is the undo. The switch stands as pulled
-until the yard answers, and the status is read again. A band of several kinds
-has no switch; its ⋯ menu has `Turn off <kind>` or `Turn on <kind>` for each,
-acting at once the same way.
+**Not in Use** has a row for each harness the yard can bring in and does not
+run, with how far it is (`Not installed, the yard can install it on this
+machine`, `Installed, not signed in`) and its next step, **Install…** or
+**Sign In…**. The ones this yard cannot bring in are named in a line under it.
 
-A refused step springs the switch back: the band's lamp and edge turn red and
-a popover stands at the switch (or the ⋯, or the band's end) with where it
-went back to in red (`Codex stayed on`, `stayed off`, `stayed signed in`),
-the yard's words under it (`Codex is run by crew porter: move them to another
-harness first`), and a button for the sign-in or install the kind needs where
-it needs one. It stands until the next act, `esc`, or the view shut.
+Install and each sign-in file a card, which opens in Decide as soon as the
+yard has it. While a step's card is open its button reads **Open in Decide**.
+A step the yard refused is said at its row in the yard's words (`Codex stayed
+on`), with the sign-in or install it needs first where that is the reason.
 
-A band's ⋯ floats its menu over the page under it, nothing under it moving.
-The kit menu does not show shortcut hints beside its press-handler items:
-`Show its groups` (G: Agent groups, walked to the first of its groups),
-`Ask its limits again` (⌘R, Ctrl+R elsewhere: the status read again), then
-under a rule the turns of a band of
-several kinds, `Sign in again…` for each kind the yard can sign in
-(installed, with a way to sign in; `Sign in to Codex again…` on a band of
-several kinds), whatever the yard believes of its sign-in, since a sign-in can
-end in words the yard does not know and its band then offers no step: it asks
-for `ProviderStep` `sign_in` as the band's own button does, the card opens in
-Decide, and while that card is open the item reads `in Decide →` and opens it;
-a refusal stands at the band as for the button. Then, in red, `Remove Kimi's
-sign-in…` (⌘⌫, Ctrl+Backspace
-elsewhere) where the kind is signed in and off (every group of it paused, or
-none running it; a band under "Not in use" has it as its one button). That
-asks first, in a popover at the ⋯: `Remove Kimi's sign-in from the yard? This
-deletes its key and signs it out. It cannot be undone.` with Cancel and
-Remove in red, which acts at once (`ProviderStep` `remove`, weighed). Cancel,
-`esc` and a press outside shut it, asking nothing; the band neither grows nor
-moves. A press outside a menu, a second press on the ⋯, `esc`, an item, the
-other entry and the view shut it.
+### Agent Groups
 
-The page's foot is the key hint bar: `tab switch`, `space pull`, `. menu`,
-`G its groups`. Tab walks the bands (and past either end goes on to the next
-or the previous entry), space pulls the walked band's switch, `.` opens its
-menu, and G, ⌘R and ⌘⌫ do its menu's items.
+What works the yard's stages: a row for each group that agents run in, under
+**Name**, **Harness**, **Model** and **Prompt**, then **Crew**, the crew
+members with their harness and model. A person's group, a script's and another
+yard's are not listed here. `harness default` stands where a group names no
+model, and the prompt's whole path is under the pointer.
 
-A kind signed in and on that no stage uses (no group of it, or none a route
-names) says `no stage uses it yet`, in quiet words that go nowhere: under "Not
-in use" after its lamps, in place of a button, and in a band in use under its
-name (with the kind's label before it where the band has several kinds). A
-kind turned off (every group of it paused) says nothing of it, since no bead
-would reach it either way. A band in use whose kind's
-sign-in was lost carries the same `Sign in again` at its right end, which asks
-for the same step, whether the session was a crew member's or a group's. A
-yard from before these fields offers no step and no band under "Not in use".
+The switch (`space`) pauses a group, which then takes no bead, or resumes it
+at once. How many of its agents run at once is under the pointer (`3 at once`;
+`paused · 2 at once when on`). Where the yard refuses, the switch goes back,
+the row says `Still paused` or `Still running` in red, and what the yard said
+stands at the switch, with the sign-in or install the harness needs where that
+is the reason. A press whose answer was lost says `May not have changed`, and
+the groups are read again.
 
-Under the bands one quiet line names the kinds not in use that the yard cannot
-bring in, by label: `Not brought in by this yard: Grok, Kiro, pi.` Where the
-pane has no room for a band's line (about 900 pixels wide at the usual text
-size, as at the window's least size), the name and the windows take what the
-line leaves, and the rest wraps to lines of their own.
+**Edit…** (Enter, a double click, or the ⋯ menu) floats a panel under the row:
 
-"Agent groups" is what works the yard's stages, as the yard last answered
-`Groups`: one band for each group an agent runs in (its runner `herdr`), in
-the order the yard's store has them (by name), one under another. A person's
-group (`manual`), a script's (`exec`) and a peer's are not listed or counted
-here. A band is 48 pixels high with 6 between (look.md's bands as rows), and
-reads the group's name in the code face, with a lamp before it (green, hollow
-where the group is paused, red after a pull the yard refused), then its fields,
-each a small caption over its value, every value in the code face at one size
-on one line, in columns every band shares, and at its right end its ⋯ and its
-switch:
+- **Model**: the models the harness's agent lists, or `harness default`.
+- **Effort**: the levels the harness has. One that takes none says so, and one
+  whose levels the window does not know has a field.
+- **# Agents**: how many run at once, one or more.
+- **Login**: `the yard's own`, or one of the yard's users.
+- **Prompt**: its file, with **Edit Prompt…**.
 
-| Field | Says |
-|---|---|
-| Harness | the label of the kind the group runs: the one its config names or, where it names none, the one `Providers` lists it under (the yard's default kind); the runner where no kind is known |
-| Model | the group's model, typed as the yard's config has it; "harness default" where it names none |
-| Prompt | the file its role prompt is read from, by its name (`builder.md` for `roles/builder.md`), the whole path under the pointer; `none` where it names none |
+The panel's foot lists each change as it was and as it will be. Where more
+than the effort or the number of agents changes it says `code: changes what
+each session the group starts runs`. **Save** writes at once, with no card.
+Where the group changed since it was read, the yard refuses and the panel
+stays open with its words. After a save the notice's **Undo**, or `cmd+z`,
+writes the settings back as they were, once.
 
-How many sessions of the group may run at once, its limit, is its switch's
-tooltip (`3 at once`; `paused · 2 at once when on`). Whose login a group runs
-on is its edit's to show, not its band's. The names
-stand in one column, as wide as the page's longest name needs, so that no name
-is cut while the band has the room; where it has not (a long name beside the
-list in a window of 1200), the column is the room the fields leave, and a
-longer name ends in an ellipsis, its whole under the pointer. An agent group
-is paused where its limit is 0, as the yard counts it, whatever it remembers
-of the limit before. A paused group's band keeps its raised ground with its
-words quiet, its lamp hollow, and `paused` stands under its name.
+**Copy Command** (`cmd+c`) copies `yardr group show <name>`.
 
-The switch, 30 by 18 and in the accent while the group runs, pauses or resumes
-it at once: no question and no card, and pulling it back is the undo. It moves
-the moment it is pulled and the window writes `PutGroupSettings` with the
-group's limit alone (0 to pause; to resume, the limit `yardr provider off`
-remembered, or 1 where it remembers none, since a pause by the switch
-remembers nothing), over the limit it was read at, and stands the group the
-yard answers. A pull the yard refuses springs back: the band's lamp and edge
-turn red and a popover opens at the switch, which says where the group went
-back to (`kimi-builders went back to paused`), the yard's words under it,
-and, where the group's harness needs a sign-in or an install, a button (`Sign
-in to Kimi…`, `Install Kimi…`) that takes the step its Providers band offers,
-filing its card and opening it in Decide. The popover stays until the next act
-on the page or `esc`. A pull whose answer was lost may have run all the same:
-the edge sent it down the link and heard nothing back (`no_answer`), the wait
-ran out after it was sent, the connection went, or what came back could not
-be read. It springs back and turns the band red too, but the popover's first
-line says `kimi-builders may not have changed; reading it again`, with the
-error's words under it, while the groups are read again and the switch comes
-to stand as they say. The edge's `away` and `busy` (answered before the call
-was sent) and a connect that gave up (which sent nothing) are refusals too:
-the popover says where the group went back to, and nothing is read again.
+**Edit Prompt…** opens the group's prompt in the editor [a
+prompt](#editing-a-prompt) has everywhere, in a sheet over the page under its
+head. A prompt is read through a depot's line, so the window reads the line of
+a depot whose routes name the group (its own first, then any other where a
+yard default names it) and the sheet's head says which: `as yardr reads it`.
+Until that line has answered the sheet says `Reading the prompt…`. A group no
+route names has no line that reads its prompt, and a prompt no card can carry
+says why; either is said in a notice and nothing opens. While the sheet stands
+the yardmaster's conversation has the list's place, where the window has the
+room for it and the yard has a yardmaster, as it stands beside
+[Build](#build): what is written there is mailed from `Agent groups` and the
+depot. **Discuss** in the sheet's head puts `About the prompt of the group
+builders (roles/builder.md), as yardr reads it:` in that line, with the focus.
+Cancel, Save…, the review and Confirm save are the editor's; a save says what
+it did in a notice, and the sheet and the conversation give way to the page
+and its list. `esc` shuts a sheet with nothing typed in it and keeps one with
+text, which Cancel drops; another page of the Yard view, or the view shut,
+drops it too.
 
-The ⋯ opens a menu that floats over the page under it, nothing under it
-moving, with each item's key at its right: Edit… (`⏎`, below), Edit
-prompt… (below; held for a group that names no prompt) and Copy
-command (`⌘C`, `Ctrl+C` on
-Linux and Windows) puts `yardr group show <name>` on the clipboard. A press
-outside it, a second press on the ⋯ or `esc` shuts it.
+### Routing
 
-Edit prompt… opens the group's prompt in the editor [a prompt](#editing-a-prompt)
-has everywhere, in a sheet over the page under its head. A prompt is read
-through a depot's line, so the window reads the line of a depot whose
-routes name the group (its own first, then any other where a yard default
-names it) and the sheet's head says which: `as yardr reads it`. Until that
-line has answered the sheet says `Reading the prompt…`. A group no route
-names has no line that reads its prompt, and a prompt no card can carry
-says why; either is said in a notice and nothing opens. While the sheet
-stands the yardmaster's conversation has the list's place, where the window
-has the room for it and the yard has a yardmaster, as it stands beside
-[Build](#build): what is written there is mailed from `Agent groups` and
-the depot. **Discuss** in the sheet's head puts `About the prompt of the
-group builders (roles/builder.md), as yardr reads it:` in that line, with
-the focus. Cancel, Save…, the review and Confirm save are the editor's; a
-save says what it did in a notice, and the sheet and the conversation give
-way to the page and its list. `esc` shuts a sheet with nothing typed in it
-and keeps one with text, which Cancel drops; another page of the Yard view,
-or the view shut, drops it too.
+Where beads go: the yard's own routes, which a depot follows where it has none
+of its own with the same filters, and of those the ones that name an agent
+group. Its stages stand under the entry in the list, each with its count and a
+mark for whether a plain task is taken there now (green), waits, or cannot be
+told. A press on a stage shows its routes, and the head says the same in
+words: `10 routes, a plain task waits`.
 
-Edit… floats a panel under the band, over the bands below, which stay where
-they stand; while it stands the band's ⋯ is filled, as for its menu, and the
-key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
-something changed. It holds the group's Model (a Select of `harness default` and the
-models its harness's agent lists, the group's own first where the list lacks
-it), its Effort (a Select of `harness default` and the levels of the group's
-harness, such as low to max for Claude Code, with the group's own first
-where the levels lack it; a harness that takes no effort says `not taken by
-this harness`, and one whose levels the window does not know keeps a field
-to type in; the levels are the harness's, the same for each of its models,
-and the yard refuses a level the kind lacks, naming those it has),
-# Agents (a stepper, 1 or more: how many of its agents run at once) and Login (a Select of `the yard's own` and the
-yard's users), with the prompt's path under them, read only (the context drawer and Build
-edit the prompt). A Select's list floats over the panel, so the panel and
-its foot stay where they stand while it is open; `↑` and `↓` walk it from
-the choice, `⏎` picks, and `esc` or a press outside it shuts the list
-alone, so that a second `esc` or press shuts the panel. Its foot lists each setting changed as it was → as it is,
-and where more than an effort alone or a limit alone changes, the line `code:
-changes what each session the group starts runs`; then Cancel and Save, which
-stands disabled while nothing changed. Save writes at once, with no card, no
-review and no unlock: `PutGroupSettings` with the changed keys alone, held to
-the values the panel read (`expect`), and `weighed` where that line stands.
-The panel shuts and the band reads the group as the yard answers it. A
-refusal (the group changed since it was read, a bad value) keeps the panel
-open with the yard's words in red in its foot; a call that got no answer (it
-timed out, or the edge sent it and heard nothing back) says it may or may not
-have saved, not in red, and the groups are read again. Cancel, `esc`,
-a press outside the panel and any other act on the page shut it with nothing
-saved; `⏎` in it, or in its Effort field, saves. After a save the key hint
-bar adds `⌘Z undo <group>` (`Ctrl+Z` on Linux and Windows): `⌘Z` writes the
-settings it changed back as they were, once, held to the group as the save
-left it, and the key goes. A read of the group that differs from what was
-saved drops it. An undo the yard refuses, or that gets no answer, is said in
-the popover at the band's switch (`<group> was not put back`); one that got no
-answer reads the groups again.
+A stage's routes are one table, in the order the yard tries them:
 
-The keys: `tab` and `shift+tab` walk the bands in order, the band walked to
-edged in the accent, and past the last or the first go on to the next or the
-previous entry; coming to "Agent groups" by `tab` the walk stands on the first
-band, by `shift+tab` on the last. `space` pulls the walked band's switch,
-`⌘C` copies its command and `⏎` opens its Edit, as the
-menu's items do. The page's foot is a key hint bar, `tab switch  space pull
-⏎ edit`, with `⌘Z undo <group>` after a save. A value longer than its column
-ends in an ellipsis, and the whole is under the pointer. Where the pane has no
-room for the fields in one line, as beside the list at the window's least
-size, they wrap to lines of their own. The head has two counts at its right,
-each a lamp and its number: the green lamp with the agent groups running and
-the hollow one with those paused (`● 7  ○ 4`). Under the groups a "Crew" heading counts the crew members that run a
-harness kind, as `Providers` lists them, one band each with its harness and
-the model it asks for ("harness default" where it names none). A yard with no
-agent group says so in one line.
+- **Takes** is what the route takes: `P0 beads`, `Label claude`, `Type task`,
+  or `A plain task` where it asks for nothing. A route that names no
+  originator takes the operator's beads alone.
+- **Goes To** is its groups left to right, each tried where the one before did
+  not take the bead, with what the yard says of it now: `Takes now`, `Held ·
+  Weekly over pace`, `Held · machine load 82%`, `Paused`, `Used up until
+  16:07`, `Not known now`. A group past those the yard would try now says
+  nothing. Under the pointer stand its condition as typed and the yard's
+  reason.
 
-"Routing" is where beads go, as the yard last answered `Routes`: the routes of
-the yard's own, those with no depot, which every depot that has none of its own
-with the same filters follows, and of those the ones a link of which names an
-agent group (or a group the yard's groups do not have): a route to a person's
-group or a script alone is not drawn or counted. A depot's own routes are not
-drawn: a stage's group is chosen in the context drawer's Group tab. While the entry shows, its stages stand
-under it in the list column, in the code face, each with its count of routes
-at the right: in the order the flows serve them (`Flows`: the depots in their
-order, each flow's stages in travel order, each stage once) and then the
-stages no flow has, by name, each with a lamp before its name: who takes a
-plain task there now, as the page's head says it below (green where a group
-takes it, red where it waits, hollow where that is not known or no route
-takes it; no lamp from a yard that says nothing of now). The page shows one
-stage's routes, the first stage's until another is pressed, which the window
-keeps for its run and writes nowhere. The pane's head names the entry, the
-stage in the code face and, in one pill, who takes a plain task in the stage
-now (a bead the stage's first route that sets no filter takes): `a plain
-task: → builders` with a green lamp, `a plain task: waits` with a red one
-where the route's chain ends at its `wait` or runs out with no group taking,
-`a plain task: not known` where it ends at a link the yard cannot judge, and
-`a plain task: no route` where no route of the stage sets no filter, both
-hollow. At the head's right, `10 routes`. Then the routes, in the order the
-yard tries them, each a band:
+`up` and `down` walk the routes. The ⋯ menu has **Show Group** (`g`), **Copy
+Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
+(Enter, or a double click) and, in red, **Delete Route…** (`cmd+backspace`).
 
-- Its number in that order, then "Takes" over what it takes, in the yard's own
-  words (those of `route list` and `group show`), in the code face, joined by
-  a middle dot: `type task`, `label eyes` or `labels difficulty:3,
-  size:large`, `P0-P1 beads` for a bead priority of 1 and `P0 beads` for 0,
-  `originator sam`; `a plain task` where it sets none. A route that names no
-  originator takes the operator's beads alone, as every such route does, and
-  one that takes `any` originator takes every bead it could see; neither
-  says anything of it. The column is as wide as the stage's longest words
-  need, from 150 to 260 pixels, and words longer than that end in an ellipsis
-  with the whole under the pointer. The route's note is not drawn.
-- Its links, left to right with a `›` between: the route's group and each of
-  the groups tried after it, each the group in the code face with a lamp and
-  what the yard says it would do with a bead now under it (`Routes`' `now`,
-  matched to the links by place): `takes now` (green), `held · Weekly over
-  pace`, `held · 5h 95%` or `held · machine load 82%` (red; the condition
-  that failed in short words, the first where several did), `paused`
-  (hollow), `used up until 02:21`
-  (red, the time as the Providers entry says it) and `not known now`
-  (hollow). The links after the last the yard judges stand quiet, with no
-  lamp and no line. Under the pointer a link says its condition as typed
-  (`Weekly<target+10`) and what the yard said of it now (`now: Claude's
-  Weekly window is 57% used, the route asks under target 37.9% + 10`). The
-  yard's own `wait` ends a chain, anything after it is never tried, and it
-  is no link of its own. A yard from before `now` draws the links with no
-  lamp and no line, and the head with no pill.
-- At its right end its ⋯, whose menu floats as Agent groups' does: Show its
-  group (`G`: "Agent groups" at the band of the route's first group that is
-  an agent group's, walked to), Copy command (`⌘C`: `yardr route list
-  --stage <stage>`), Edit links… (`⏎`) and, over a separator, Delete route…
-  (`⌘⌫`, in red).
+- **Edit Links…** floats a panel with a line for each group: **First** and
+  **Then**, the group, its condition (`Always` where it has none) and × to
+  take it out. **If none** says what becomes of a bead that no group takes:
+  **Wait**, or **Next Route**. **Add Link** adds a group before that. What a
+  route takes is not changed here: delete the route and make a new one.
+- **New Route…** (`n`), in the head, floats the same panel with **Type**,
+  **Label** and **Priority** over it, each empty for any. A priority of 1
+  takes P0 and P1.
+- **Delete Route…** asks first: "Delete this route? Beads it takes go to the
+  next route that matches."
 
-A route is changed at once, as a group's Edit… changes a group, with no card
-and no unlock: every change of a route moves where the stage's beads go and
-what they cost, so each goes `weighed`, the panel or the popover being the
-person's gate, and each is held to the route as the page read it.
+Each is written at once, with no card, and held to the route as it was read:
+where it changed since, the yard refuses and its words stand in the panel, or
+at the row. The notice's **Undo**, or `cmd+z`, puts the last one back, once. A
+depot's own routes are not listed: a stage's group in a depot is changed on
+the context drawer's Group tab ([Choosing what serves a
+stage](#choosing-what-serves-a-stage)) or in [Build](#build).
 
-- Edit links… (or `⏎` on the route walked to) floats the Edit panel under the
-  band's ⋯, 600 pixels wide, nothing under it moving: each link of the chain
-  a line of its own, its group a Select of the yard's groups ("Group" for the
-  first, "Else" for each after it), its condition a field in the code face
-  (`always` where it has none), and its remove mark (`×`; the first link
-  stays while it is the only one). Under them the chain's end, `wait` or
-  `nothing` (a bead no link takes then goes to the next route that matches),
-  with `+ else` beside it, which adds a link before the end with its picker
-  open. A link's list floats over the panel and walks by keys, as the group
-  panel's do. The foot says the chain as it was and as it will be (`Links
-  builders › wait → builders › muse-builders › wait`), the weight line
-  `code: changes where the stage's beads go`, and Cancel and Save, which
-  stands disabled while nothing changed or a link has no group. Save sends
-  `PutRoute`'s `set` with the new chain, the chain read as `expect`; the
-  panel shuts on the answer and the band shows the new links. A refusal (the
-  route changed since it was read) stays at the foot in the yard's words, in
-  red, with the panel open; a call with no answer says it may or may not
-  have saved, and the routes are read again. A route's filters are not
-  changed here: the yard refuses that, and Delete and New route… do it.
-- New route… (the button at the head's right, or `n`) floats the same panel
-  under it for the stage shown, with Type, Label and Priority fields over the
-  links (each empty for none; the priority a number, `1` taking P0 and P1).
-  Save sends `add`; the band stands where the yard's next read of the routes
-  puts it.
-- Delete route… (or `⌘⌫` on the route walked to) floats the popover that asks
-  before what cannot be undone, at the ⋯: "Delete this route? Beads it takes
-  go to the next route that matches.", with Cancel and Delete in red. Nothing
-  is sent until Delete, which sends `rm` with the chain read as `expect`;
-  Cancel, esc and a press outside send nothing. A refusal stands at the ⋯ in
-  the yard's words until the next act.
+### Agents & You
 
-While the panel or the popover stands, its band's ⋯ stands filled and the key
-hint bar holds only what acts there: `esc cancel`, and `⏎ save` once Save
-takes a press (or `⏎ delete` in the popover). After a save, an add or a
-delete the bar adds `⌘Z undo` (Ctrl+Z on Linux and Windows), and ⌘Z makes the
-one call that puts it back, once, from the yard's answer: a `set` of the chain
-it was over the one it is, an `rm` of the route an add made, an `add` of the
-route a delete took (under a new id). The undo is Routing's own, beside Agent
-groups' one: a newer change replaces it, and a read of the routes that differs
-from what it left drops it, with its hint.
+**Working style** is how much the yard's agents explain and ask: **Guide me**,
+**Show me**, **Work with me** or **Just report**, with what the one picked
+means under it. It is saved as you pick it. **About you** is one line that
+every agent of the yard knows about you, saved with Enter or as you leave the
+field. Both hold for the next session of each agent. They are read and saved
+by the yardr on the yard's machine, so on a yard at an address, and for a
+window that is not the operator's, the page says who sets them and changes
+nothing.
 
-The keys: `↑` and `↓` walk the stage's routes, the one walked to edged in the
-accent, and stop at either end; `tab` walks them too and goes on to the next
-entry past the last. `.` opens the walked route's menu, `G` shows its group,
-`⌘C` copies its command, `⏎` edits its links, `⌘⌫` deletes it after asking and
-`n` opens New route…. The page's foot is a key hint bar, `↑↓ route  . menu  G
-its group  ⏎ edit links  N new route`, and `⌘Z undo` while a change can be put
-back. A yard with no default route says so in one line.
+**Shell cards**, for the operator while the yard answers, is whether the
+yardmaster may ask you to run a shell command on the yard's machine: you see
+the whole command before you approve it, and the yard cannot check what it
+does. Turning it on asks first, in the same words; turning it off does not. On
+a yard at an address the switch works where the yard tells how it stands, and
+else says where it is changed. A yard from before the switch says the command
+that turns it on.
 
-It is read in four calls, and writes in three, `ProviderStep`, an agent
-group's `PutGroupSettings`, above, and a route's `PutRoute`. `Providers`
-is read when the window becomes the operator's, when the yard is read whole,
-and each time the view opens, and never otherwise: each answer runs the yard's
-agents, for up to 20 seconds, so no event, clock or refresh asks for it, and
-what is read stands until the next of those. `ProviderStatus` answers from the yard's store and runs nothing: the
-plans and windows, the groups paused and the sign-ins lost. It is read with
-`Providers`, and again on each event that changes what it says, so that both
-dots and the pane follow the yard as it happens, with the view shut or open:
-a limits answer told (`limits_read`), a group set, removed or renamed, a login led, and
-a harness stopped at its login screen (`session_harness_error` of the reason
-`not_logged_in`). A burst of those reads once, and once more when that read is
-back, never once for each event. `Groups` and `Routes` answer from the store
-too, and are read wherever `Providers` is (and so, with the view's list
-counting them, whichever entry shows), and again on the events that change
-them: `group_set` reads the groups, `group_removed` and `group_renamed` both,
-since the routes that name the group change with it, and `route_added`,
-`route_set` and `route_removed` the routes; a burst reads once and once more,
-as the status does. Choosing an entry asks nothing.
+### Teammates
 
-While the yard is asked the pane shows what it last read with one quiet line,
-"asking the yard", or that line alone before any read; the same line stands
-over any entry, for the read that entry draws. What `ProviderStatus` says stands before `Providers` has
-answered, so that what needs you shows at once, in rows of its own, and the
-providers' bands follow. A read that
-fails says so in plain words over what was last read, in no red: `Providers`
-is tried again when the view opens, and `ProviderStatus` by the next read,
-which clears the words. A yard from before `Providers` says it has no such
-method: the item is not drawn, in no notice, until the yard is read whole
-again. A yard from before `ProviderStatus` shows the view as it was before it,
-with no plans or windows and no cause but a kind that lists no models, and no
-event asks it again until the yard is read whole. A yard from before `Groups` or `Routes` says it has no such method: the entry
-says that the yard's yardr is older than the read and from when it needs one
-(`this yard's yardr is older than the Agent groups read (it needs yardr from
-2 Dec 2026 or later)`), in plain words and no red, and no event asks again
-until the yard is read whole or the view opens; any other failure is said over what was read
-(`the groups could not be read: …`), and the next read clears it. A window
-that is not the operator's draws no item and asks nothing.
+Everyone with a name on the yard: their role, the address they sign in with at
+the edge, where they stand there in the yard's words (`paired`, `invited, no
+mail sent: they may have an account already`), their devices with their last
+use, and who invited them and when. The head counts them (`4 people, 2
+paired`).
 
-It leaves out what comes after it: every edit (a provider's steps as the
-band's own, a group's model, prompt, limit or login, a route's links), choosing
-the limit a group has when its kind is turned on again (the yard's card gives
-back what it remembered), uninstalling a harness, usage windows on a group's
-band, usage for a kind that no source of the yard reads, a depot's or a line's
-own routes, a page of the harnesses, and sorting or filtering the bands.
+**Invite…** (`n`) floats a form: **Name**, **Address**, **Role** (Member or
+Operator) and, for a member, **Crew Talk**, whether they may write to the
+crew. Under them stand the invitation card's own sentences for what is typed,
+as the yard answers them, or its refusal (a name taken, an address already
+used). **Review…** files the card and opens it in Decide, where you approve
+it. `esc`, **Cancel** or a press outside files nothing.
+
+**Remove…**, on every row with an address but your own, files a card in
+Decide. They stay until you approve it.
+
+### Grants
+
+What the yard's agents may call outside it: a row for each call and its
+source, who it is given to (a crew member or a group, and as whom), when it
+was granted and by whom, and what makes it weighty. A call the yard serves no
+kind for counts as an update, which is weighty. Under each stands the `yardr
+source revoke` command that takes it back, with a button to copy it; the page
+changes nothing itself. A hosted yard serves the list on its own machine
+alone, and the page says so with the command that reads it there.
+
+### Pair a Phone
+
+Adds a phone of yours to the yard, as `yardr user device pair` does in a
+terminal. Name the phone and press **Show Code** (Enter): a QR code to scan
+and a code to type, good for 10 minutes, with how long is left. **End
+Pairing** takes the code back. While it stands open the entry says `Open for
+iphone`, and you can go elsewhere in the window meanwhile.
+
+### Connection
+
+Where this machine reaches the yard's pages. Both are kept on this machine,
+with this yard, and saved with Enter or as you leave the field; **Use
+Default** goes back to the usual one, and `In effect:` says the address used
+where the field does not.
+
+- **Web view** is where a note's pages open. A yard behind the edge takes its
+  browser address, `https://my.yardr.dev/y/<name>/` (the edge's root is the
+  account's own yard), and every link of the yard is made under it
+  (`https://my.yardr.dev/y/<name>/blobs/<hash>`). It takes no query. A yard on
+  this machine that sits behind the edge has a web view that wants the edge's
+  token, which a browser opening its own address does not have: its pages say
+  the web view is behind a login, and offer no Open, until the browser address
+  is saved here. A far host's login is the browser's own to pass.
+- **Run base** is where a note's live pages run: the web view's host, unless
+  another is set.
+
+A window of the one yard that `FOOTPLATE_YARD` names keeps neither, and says
+so.
+
+### Telemetry
+
+The yard's telemetry switch, off until you turn it on, with what is sent and
+to whom beside it. While it is on, **Install ID** has the yard's id with
+**Copy**, and **Next request** the whole of what is sent next, with how to
+have the yard's data deleted. Where the yard takes no change from this window,
+the page says the switch is changed in the yard's web view, and **Open** goes
+there.
+
+### Start at Login
+
+Whether the yard of this machine, and herdr's server with it, starts when you
+log in: one switch, off and on. The two share one service with every yard on
+the machine. Where the yard is stopped, turning it on starts it at once too,
+which the line under the switch says first ([Starting and stopping the
+yard](yards.md#starting-and-stopping-the-yard)).
+
+### What the view asks the yard
+
+`Providers` runs the yard's agents, for up to 20 seconds, so it is read only
+when the window becomes the operator's, when the yard is read whole, and when
+the view opens. `ProviderStatus` (the plans, the windows, what is paused and
+which sign-ins are lost), `Groups` and `Routes` come from the yard's store:
+they are read with it, and again on each event that changes them, so that the
+page and the dots follow the yard. A burst of events reads once, and once more
+when that read is back. Choosing an entry asks nothing, but the pages of
+People & Access, which are read again as each comes to show.
 
 ## Settings
 
-`cmd+,` opens the settings as their own sheet, with the sections down the
-left side and the file they are kept in as a footer, with what opens its
-folder. A change is drawn at once and kept for the next start:
+**Settings**, the gear at the rail's foot (`cmd+,`), opens on the section you
+chose last: the sections in the list, the one chosen in the pane. `esc`, the
+key again or any other tile leaves them. A change is drawn at once and kept
+for the next start.
 
-- This window: the text size, 11 to 20 pixels, a pixel a step; 14 is the
-  usual size. Everything that goes with the text goes with it: the left
-  column, the rows, the logo. And the menu bar item, on Linux the tray's,
-  which [Closing the window](#closing-the-window) has, with its mark.
-  And "about footplate", which opens [the About card](#about).
-- Appearance: light, dark or auto. Auto is the desktop's look, and follows
-  it when it changes while the window is open.
-- Notifications: what the system tells of, which
+- **General**: **Show key hints**, which draws keys on the buttons and a line
+  of them under the pane ([The menus and the keys](#the-menus-and-the-keys));
+  **Menu bar item**, on Linux **Tray item**, with what closing the window then
+  does ([Closing the window](#closing-the-window)), and **Icon style** for it:
+  Auto, Light or Dark; **Keyboard shortcuts**, whose **Show** opens the sheet
+  of them; **Send feedback** ([Feedback](#feedback)); **About footplate**
+  ([About](#about)); and **Settings file**, where they are kept, with **Show
+  in Finder** (**Show in Folder** elsewhere).
+- **Appearance**: Auto, Light or Dark. Auto is the desktop's look, and follows
+  it when it changes while the window is open (`cmd+shift+l` picks the next).
+  **Text size** is 11 to 20 pixels, a pixel a step; 14 is the usual size, and
+  **Reset** goes back to it. Everything that goes with the text goes with it.
+- **Notifications**: what the system tells of, which
   [Notifications](#notifications) has.
-- Yards: the yards the window keeps, each as a card with its name, its
-  kind, how it is reached, whether it is open and what waits in it, with
-  Open and a … menu holding pair again, rename and remove; which
-  [A yard at an address](yards.md#a-yard-at-an-address) has. No card carries
-  a setting of the yard: start at login is the [Yard](#yard)'s.
-- Voice: talking with the yard by voice, off until it is switched on,
-  which is the opt-in. The key is your own OpenAI project's, typed
-  into its masked field and kept in `voice.key` beside the settings,
-  for you alone, never in the settings file; where
-  `FOOTPLATE_OPENAI_KEY` is set it is read first and the file is not
-  read. Under the field, one plain line says what a voice session
-  sends to OpenAI and what is kept of it. The section's `voice` picker
-  chooses which of OpenAI's voices speaks: a field with a chevron, which
-  opens, floating over the section and walked by `↑` `↓` and `⏎`, the list
-  of the thirty-one the Live reference gives, with a note of
-  language and accent on each OpenAI's guide describes, and `default` first,
-  which leaves the choice to OpenAI (marin at present) and keeps nothing in
-  the settings file. OpenAI fixes a session's voice when it starts, so a pick
-  is heard from the next session, and one that stands is left as it was; a
-  voice OpenAI refuses, from a settings file edited by hand, is refused in
-  its own words as a refused key is. The `microphone` picker under it
-  chooses which microphone a session hears through, in the same manner:
-  `System default` first, which is what a session uses where nothing is
-  chosen and keeps nothing in the settings file, then each microphone the
-  machine lists, by what the system calls it with its id quiet beside it,
-  the name and the id each ended by an ellipsis where it is too long for
-  the row. The machine is asked when the section shows and each time the
-  list opens, so a headset plugged in since is there. The pick is kept by
-  that id, and the devices open as a session starts, so it is used from the
-  next session and one that stands is left as it was. A microphone that is
-  not plugged in when a session starts is not used: the system's default is,
-  and the field says `not found` beside its id until it is back. With voice
-  on, the composer of an
-  open conversation has one button at its bottom right: Voice while the
-  line is empty, and a tap starts a session with whom you are talking;
-  Send once the line holds words or a file; and Stop while a session
-  stands, whatever the line holds, which a second tap ends without
-  sending what you typed (it stays in the line, and Enter sends it).
-  While a session stands, quiet words beside the button say what is going
-  on (`starting…`, `listening`, `yardmaster is working`, `speaking`), a
-  line under the head shows what you have said that no request has taken
-  yet (a pause does not clear it; a long one shows its last words), and
-  the head's right counts the minutes and what they have cost at OpenAI's
-  rate, $0.05 a minute. The voice starts each stretch of speech 300 ms after
-  it arrives, so that a piece that comes late over a poor connection does not
-  cut a word; a connection worse than that still breaks it up now and then.
-  If OpenAI sets a session up with audio that is not PCM at 24 kHz, which
-  footplate plays, the session is refused in words in the head and closed, so
-  that it does not bill, before the microphone or the speaker is opened. A
-  session writes two lines of numbers to the [log](yards.md#a-hosted-yard) as it goes: how
-  its audio will be played when it stands, and when it ends how the audio
-  arrived (the gaps between pieces, the pace against the clock) and how often
-  the speaker ran out of speech, which is what to send with a report of a
-  voice that breaks up. When the voice sends something to the yard, it goes
-  as your own mail in that conversation, as Enter would send it, once you
-  have stopped talking, with the requests and replies it has held since its
-  previous send, in the order you said them;
-  while the yard is away it is refused, once, and nothing is queued or sent
-  when the yard returns. The mail the other side answers with is spoken by the voice
-  in its own words, and the written mail stays the record. A decision that comes up in the window is
-  never answered by voice: the voice says it waits there. A session ends
-  when you tap Stop, open another conversation or yard, switch voice off,
-  hide, minimize or close the window, or when nobody has spoken and
-  nothing waits for the yard for the minutes the section's `ends after`
-  line says, five until you choose another. On Linux, under X11 the window
-  manager says when the window is minimized. A Wayland compositor says
-  nothing of it, but sends no frames to a window it shows nowhere, so there
-  the session ends when two seconds pass with none, and that is so while
-  other windows cover this one wholly or it stands on a workspace out of
-  view as well: the microphone is off wherever nothing shows, and a talk cut
-  short is one tap to start again. The microphone is open only
-  while a session stands: no session, no microphone. On a Mac, macOS asks
-  once, the first time a session opens it. Where the system refuses the
-  microphone (on a Mac at that prompt, or later in System Settings, where
-  macOS would give silence and no error), the section and the head say so
-  in words, and where to change it (on a Mac, System Settings, Privacy &
-  Security, Microphone), and no session stands. On Linux, footplate needs
-  ALSA's `libasound.so.2` on the machine ([Installing](../README.md#linux)).
-- Plugins manages [signed Lines views](line-views.md). Install from file…
-  reviews a package before installing or updating it. The switch shows or
-  hides the view below Lines. Remove… asks first. On Apple silicon, the view
-  opens in a sandbox. If a view cannot start, its pane and installed row
-  say why.
-
-A settings file kept open on a section that is gone (Agents & you,
-Connection or Telemetry, which the [Yard](#yard) holds now) opens on This
-window.
+- **Yards**: the yards the window keeps, a row for each with its name, its
+  kind, how it is reached and, where something does, what waits in it, with
+  **Open** and a ⋯ menu: Pair Again…, Sign In Again…, Rename… and Remove.
+  **Add Yard…** adds one. [A yard at an
+  address](yards.md#a-yard-at-an-address) has the ways. No row has a setting
+  of the yard: those are in the [Yard](#yard) view.
+- **Voice** and **Plugins** (below).
 
 They are kept in one file footplate writes on every change:
-`$XDG_CONFIG_HOME/footplate/settings.json` when
-`XDG_CONFIG_HOME` is set, `~/Library/Application Support/footplate/settings.json`
-on macOS otherwise, and `~/.config/footplate/settings.json` on Linux
-otherwise; on Windows `%APPDATA%\footplate\settings.json`, and nothing
-else. A relative `XDG_CONFIG_HOME` is ignored. Without the file, or
-with one footplate cannot read, the window is as it was before there were
-settings: 14 pixels, auto.
+`$XDG_CONFIG_HOME/footplate/settings.json` when `XDG_CONFIG_HOME` is set,
+`~/Library/Application Support/footplate/settings.json` on macOS otherwise,
+and `~/.config/footplate/settings.json` on Linux otherwise; on Windows
+`%APPDATA%\footplate\settings.json`, and nothing else. A relative
+`XDG_CONFIG_HOME` is ignored. Without the file, or with one footplate cannot
+read, the window is as it was before there were settings: 14 pixels, Auto. A
+change that could not be kept says so in every section, with why.
+
+### Voice
+
+Talking with the yard by voice, off until you switch it on, which is the
+opt-in: the section says what a voice session sends to OpenAI and what is kept
+of it, and shows nothing more until it is on. With voice on it has:
+
+- **API key**: your own OpenAI project's, typed into its masked field and
+  saved with Enter or **Save**. It is kept in `voice.key` beside the settings,
+  for you alone, never in the settings file; where `FOOTPLATE_OPENAI_KEY` is
+  set it is read first and the file is not read.
+- **Speaking voice**: which of OpenAI's thirty-one voices speaks, with the
+  language and accent OpenAI's guide gives of each. `default` leaves the
+  choice to OpenAI (marin at present). OpenAI sets a session's voice when it
+  starts, so a pick is heard from the next session; a voice OpenAI refuses,
+  from a settings file edited by hand, is refused in its own words, as a
+  refused key is.
+- **Microphone**: which one a session hears through. `System default` is what
+  a session uses where nothing is chosen; the others are what the system
+  lists, read again each time the list opens, so a headset plugged in since is
+  there. A pick is used from the next session. One that is not plugged in when
+  a session starts is not used: the system's default is, and the field says
+  `not found` until it is back.
+- **End after**: how long a session stands with nobody speaking and nothing
+  waited for: 2, 5, 10 or 30 minutes, five until you choose another, since
+  OpenAI bills a session by the second.
+
+With voice on, the composer's button in an open conversation is Voice while
+the line is empty, and a press starts a session with whom you are talking.
+While a session stands it is Stop, whatever the line holds: it ends the
+session without sending what you typed, which stays in the line. Quiet words
+beside the button say what is going on (`starting…`, `listening`, `yardmaster
+is working`, `speaking`), a line under the head shows what you have said that
+no request has taken yet (a pause does not clear it; a long one shows its last
+words), and the head's right counts the minutes and what they have cost at
+OpenAI's rate, $0.05 a minute.
+
+When the voice sends something to the yard, it goes as your own mail in that
+conversation, as Enter would send it, once you have stopped talking, with the
+requests and replies it has held since its previous send, in the order you
+said them; while the yard is away it is refused, once, and nothing is queued
+or sent when the yard returns. The mail the other side answers with is spoken
+by the voice in its own words, and the written mail stays the record. A
+decision that comes up in the window is never answered by voice: the voice
+says it waits there.
+
+A session ends when you press Stop, open another conversation or yard, switch
+voice off, hide, minimize or close the window, or when the minutes of **End
+after** have passed. On Linux, under X11 the window manager says when the
+window is minimized. A Wayland compositor says nothing of it, but sends no
+frames to a window it shows nowhere, so there the session ends when two
+seconds pass with none, and that is so while other windows cover this one
+wholly or it stands on a workspace out of view as well: the microphone is off
+wherever nothing shows, and a talk cut short is one press to start again.
+
+The microphone is open only while a session stands: no session, no microphone.
+On a Mac, macOS asks once, the first time a session opens it. Where the system
+refuses the microphone (on a Mac at that prompt, or later in System Settings,
+where macOS would give silence and no error), the section and the head say so
+in words, and where to change it (on a Mac, System Settings, Privacy &
+Security, Microphone), and no session stands. On Linux, footplate needs ALSA's
+`libasound.so.2` on the machine ([Installing](../README.md#linux)).
+
+The voice starts each stretch of speech 300 ms after it arrives, so that a
+piece that comes late over a poor connection does not cut a word; a connection
+worse than that still breaks it up now and then. If OpenAI sets a session up
+with audio that is not PCM at 24 kHz, which footplate plays, the session is
+refused in words in the head and closed, so that it does not bill, before the
+microphone or the speaker is opened. A session writes two lines of numbers to
+the [log](yards.md#a-hosted-yard) as it goes: how its audio will be played
+when it stands, and when it ends how the audio arrived (the gaps between
+pieces, the pace against the clock) and how often the speaker ran out of
+speech, which is what to send with a report of a voice that breaks up.
+
+### Plugins
+
+[Lines views](line-views.md) that are signed by yardr: **Installed**, each
+with its switch, which shows or hides the view below Lines, and **Remove…**,
+which asks first; and **Available**, what this computer can install or update.
+**Check for Updates** reads the list again. **Install from File…** reads a
+package and shows what it is under **From File** before it installs or updates
+anything. On Apple silicon a view opens in a sandbox. If a view cannot start,
+its pane and its row say why.
 
 ## About
 
 The About card says which footplate and which yardr you run. It stands over
-the window, and esc, its close button or a click outside it shuts it. Two
-doors open it: "About footplate" in the application's menu on a Mac, and
-the "about footplate" row under "This window" in the
-[settings](#settings), which is the door on Linux and on Windows, where
-footplate has no application menu.
+the window, and `esc`, **Close** or a press outside it shuts it. **About
+footplate** opens it: first in the application's menu on a Mac and in the
+window's own menu on Linux and Windows, and in the [settings](#settings) under
+General.
 
 - footplate: the release this is, as its build names it (`v0.8.0`).
-- yardr: what the yardr on this machine says to `yardr --version`, asked
-  when the card opens (`v0.14.0 (cbceebd22919)`: the release, and the
-  commit it was built from), and under it its path, found as
-  [yardr, a dependency](yards.md#yardr-a-dependency) has it. With none, the card says
-  "not installed"; a yardr that will not say gives the reason. The card moves
-  and installs nothing. On Windows there is none, and the card names footplate
-  alone.
+- yardr: what the yardr on this machine says to `yardr --version`, asked when
+  the card opens (`v0.14.0 (cbceebd22919)`: the release, and the commit it was
+  built from), and under it its path, found as [yardr, a
+  dependency](yards.md#yardr-a-dependency) has it. With none, the card says
+  `yardr not installed`; a yardr that will not say gives the reason. The card
+  moves and installs nothing. On Windows there is none, and the card names
+  footplate alone.
 
 The card looks for nothing newer, of either, and offers no update.
 
 ## Feedback
 
-The Feedback button stands at the foot of the rail, above the Yard where
-that stands and above the settings' gear where it does not, and opens a form over the window: a message, an email if you would
+**Help ▸ Send Feedback…**, and **Send feedback** in the [settings](#settings)
+under General, open a form over the window: a message, an email if you would
 like an answer, and what it sends, said plainly under them: "Sends your
-message, the footplate version and this system (OS), and your email if you
-add it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either
-field, or Send, sends it; Tab moves between the fields, and esc, Cancel or a
-click outside the form shuts it, and what was typed goes with it. A message
-is required, and the email is not.
+message, the footplate version and this system (OS), and your email if you add
+it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either
+field, or **Send**, sends it, and `shift+enter` breaks the message's line; Tab
+moves between the fields, and `esc`, **Cancel** or a press outside the form
+shuts it, and what was typed goes with it. A message is required, and the
+email is not.
 
 A message goes as one answer to yardr's PostHog survey "footplate feedback":
 a `survey sent` event, one POST to `https://eu.i.posthog.com/i/v0/e/` with
@@ -2283,10 +1987,10 @@ with what you wrote in it, and says it could not be sent, why, and to try
 again; one it takes closes the fields to say thanks, with Close.
 
 The key and the survey's id are two constants in `src/feedback.rs`. While
-either is empty the button is not shown, so that no build offers a form that
-sends nowhere, and there is no override at build time: a fork or a build of
-the source sends to yardr's project too, on purpose, as the place feedback
-goes. The phones are not this footplate.
+either is empty neither is shown, so that no build offers a form that sends
+nowhere, and there is no override at build time: a fork or a build of the
+source sends to yardr's project too, on purpose, as the place feedback goes.
+The phones are not this footplate.
 
 ## Closing the window
 
@@ -2298,11 +2002,11 @@ opening `Footplate.app` again shows the window as it was. `cmd+q` and "Quit
 footplate", in the application's menu or the item's, quit, and nothing else
 does.
 
-This goes with the menu bar item, a setting that is on to begin with.
-Switch it off in the settings (`cmd+,`), under "menu bar or tray item", and
-the item is gone and closing the window quits. On Linux closing the window
-quits whatever the setting says: there it switches
-[the item in the tray](#the-tray-item-on-linux) alone.
+This goes with **Menu bar item**, a switch in the [settings](#settings) under
+General that is on to begin with. Switch it off and the item is gone and
+closing the window quits. On Linux closing the window quits whatever the
+switch says: there, as **Tray item**, it switches [the item in the
+tray](#the-tray-item-on-linux) alone.
 
 ### The menu bar item
 
@@ -2332,14 +2036,13 @@ binary (`cargo run`) too (`src/tray.rs`).
 
 ### The tray item on Linux
 
-On Linux footplate has an item in the desktop's tray, with the same menu,
-and it follows the same setting ("menu bar or tray item", on to begin
-with). It needs a tray that takes StatusNotifier items, over the session's
-D-Bus: waybar's `tray` module under sway, KDE's panel, GNOME with the
-AppIndicator extension. Where Telegram or Discord show an icon, footplate
-does. Without such a tray, or without a session bus, there is no item and
-nothing else changes; a bar that starts later, or again, gets the item
-then.
+On Linux footplate has an item in the desktop's tray, with the same menu, and
+it follows the same switch (**Tray item**, on to begin with). It needs a tray
+that takes StatusNotifier items, over the session's D-Bus: waybar's `tray`
+module under sway, KDE's panel, GNOME with the AppIndicator extension. Where
+Telegram or Discord show an icon, footplate does. Without such a tray, or
+without a session bus, there is no item and nothing else changes; a bar that
+starts later, or again, gets the item then.
 
 A tray draws the icon and no title, so the count is on the icon:
 
@@ -2374,13 +2077,12 @@ gpui's tree already has: nothing of the system's is built against
 
 ## Notifications
 
-footplate can have the operating system show a notification for what
-arrives while you do not look at it. It is off until you switch it on: in
-the settings (`cmd+,`), under "notifications", choose "on", and then what it
-tells of: mail to you, decisions (a new ask, or one you put aside that
-comes back), the yard's notices. Mail and decisions are chosen to begin
-with; the notices tell of every bead that moves, so they wait to be chosen.
-The choice is kept with the other settings.
+footplate can have the operating system show a notification for what arrives
+while you do not look at it. It is off until you switch it on, in the
+[settings](#settings) under Notifications, and then you choose what it tells
+of: **Mail** to you, **Decisions** (a new question, or one you put aside that
+comes back) and **Yard notices**. Mail and decisions are chosen to begin with;
+the notices tell of every bead that moves, so they wait to be chosen.
 
 What you get:
 
@@ -2404,22 +2106,21 @@ What you get:
 
 What the system asks:
 
-- **macOS** asks you once, the first time you choose "on": "Footplate
-  would like to send you notifications". Allow it. If you do not, or
-  switch it off later, the settings say so in a line, and the way back is
-  System Settings, Notifications, Footplate. macOS notifies for an
-  application and not for a bare program, so this needs `Footplate.app`
-  ([Building](building.md#building): `scripts/bundle-mac.sh`); from `cargo run` the
-  settings say that instead and nothing is shown. Clicking a notification
-  brings the window forward on that conversation, card or the yard row,
-  in the yard it told of: where another yard is open, that one is opened.
-  One of a yard that is no longer in the settings brings the window
-  forward and opens nothing: the row of that name in the open yard is
-  another.
-- **Linux** asks nothing. footplate hands the notification to the
-  desktop's notification service through `notify-send` (libnotify's), and
-  the settings say so when that is not installed. Clicking one opens
-  nothing: `notify-send` has no way back into a running program.
+- **macOS** asks you once, the first time you switch it on: "Footplate would
+  like to send you notifications". Allow it. If you do not, or switch it off
+  later, the settings say so in a line, and the way back is System Settings,
+  Notifications, Footplate. macOS notifies for an application and not for a
+  bare program, so this needs `Footplate.app`
+  ([Building](building.md#building): `scripts/bundle-mac.sh`); from `cargo
+  run` the settings say that instead and nothing is shown. Clicking a
+  notification brings the window forward on that conversation, that card or
+  Yard Notices, in the yard it told of: where another yard is open, that one
+  is opened. One of a yard that is no longer in the settings brings the window
+  forward and opens nothing: the row of that name in the open yard is another.
+- **Linux** asks nothing. footplate hands the notification to the desktop's
+  notification service through `notify-send` (libnotify's), and the settings
+  say so when that is not installed. Clicking one opens nothing: `notify-send`
+  has no way back into a running program.
 - On another system nothing is shown, and the settings say so.
 
 **This is not the yard's own telling.** A yard can tell a user on a phone
@@ -2433,6 +2134,3 @@ know nothing of each other, so with both on a mail that arrives while the
 window is behind another is told twice, once by each. Switch off the one
 you do not want: footplate's in its settings, the yard's with
 `yardr user set <user> notify=`.
-
-Not in this slice, and in `yardr chat`: a crew member's pane. Nor here:
-resizing an image that is over the cap.

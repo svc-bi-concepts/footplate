@@ -8,8 +8,8 @@ linked with, on this machine or paired with one elsewhere by a code.
 
 It is an interface over yardr's socket API; the yard runs as it does
 (`yardr status`). Where this machine has no yard, the window sets one up: it
-fetches yardr and runs its commands, with no terminal. Its head starts and
-stops the open yard the same way. Beside those two it starts nothing of
+fetches yardr and runs its commands, with no terminal. Its Yard view starts
+and stops the open yard the same way. Beside those two it starts nothing of
 yardr's. The conversations are as `yardr chat` shows them in a terminal.
 
 ## Installing
@@ -121,10 +121,10 @@ settings and the token of each yard it is paired with, and
 
 ## Which version you run
 
-The About card shows the version you run. On a Mac, open it with "About
-footplate" in the application menu. Linux and Windows have no application
-menu, so open the settings and, under "This window", press "show" on the
-"about footplate" row. [About](docs/window.md#about) has the rest.
+The About card shows the version you run. On a Mac, open it with **About
+footplate** in the application menu. On Linux and Windows the same entry is
+the first in the menu under the button at the rail's top.
+[About](docs/window.md#about) has the rest.
 
 From a terminal, `--version` prints `footplate <version>` and exits without
 opening the window:

@@ -8,12 +8,12 @@ manual; the [README](../README.md) is the front door.
 footplate runs on Windows (x86_64) against a yard at an address, and against
 no other: a yard of this machine is reached by a unix socket, which Windows
 has not, so the yard is on another machine, or in WSL2. The window offers
-no "yard of this machine", sets none up ("set up a yard here" is not
-there), fetches no yardr, and has no Start or Stop. The entry
-`this machine`, which the settings always list, cannot be opened: opening it
-says so and offers the other ways, "pair with a yard at an address" and "open a
-hosted yard", which [A yard at an address](yards.md#a-yard-at-an-address) and [A
-hosted yard](yards.md#a-hosted-yard) describe. The calls, the stream and the
+no yard **On This Machine**, sets none up, fetches no yardr, and has no
+Start or Stop. The entry `this machine`, which the settings always list,
+cannot be opened: opening it says so and offers the other ways, **At an
+Address** and **Hosted**, which [A yard at an
+address](yards.md#a-yard-at-an-address) and [A hosted
+yard](yards.md#a-hosted-yard) describe. The calls, the stream and the
 pairing are the same over TCP, with TLS trusted by the roots Windows
 trusts.
 
@@ -29,8 +29,8 @@ the profile, and not in a folder others share. The line a failed call leaves
 this machine's own and not the roaming profile the settings are in.
 
 **A yard on another machine.** As [A yard at an address](yards.md#a-yard-at-an-address)
-has it: "add a yard at an address", the `https://` address and the code its
-operator opens with `yardr user device pair <user> <device> --url
+has it: **Add Yard…**, **At an Address**, the `https://` address and the code
+its operator opens with `yardr user device pair <user> <device> --url
 https://...`.
 
 **A yard in WSL2 on the same PC.** yardr runs inside WSL2, and footplate,
@@ -44,14 +44,14 @@ unless that says otherwise. In WSL2:
 
     yardr user device pair <user> <device> --url http://localhost:8790
 
-then, in footplate, "add a yard at an address" with that address and the
-code it printed.
+then, in footplate, **Add Yard…**, **At an Address**, with that address and
+the code it printed.
 
-**A kept page.** The Pages sheet draws a kept page inside footplate on
+**A kept page.** Pages draws a kept page inside footplate on
 Microsoft Edge WebView2 Runtime `158.0.4370.61`, held to the same cage as on
 a Mac. That is the only version listed in `PROVED_WEBVIEW2` in `src/webview.rs`.
-With any other version or no runtime, the sheet says why it cannot draw the
-page. The yard's operator can use **Open** to see it in the browser.
+With any other version or no runtime, the pane says why it cannot draw the
+page. The yard's operator can use **Open in Browser** to see it there.
 footplate installs no runtime. The proof runs in Git Bash with
 `scripts/test-page-cage.sh`. [Building](building.md#the-page-cages-proof)
 says how it runs and where its line goes. A web view keeps WebView2's data
@@ -83,11 +83,14 @@ restore attempts for navigations WebView2 attributes to scripts and eight
 for those it attributes to you. If the page stays blank after either
 limit, reopen it to see it again.
 
+**The menus.** They open from the button at the rail's top, or with `F10`
+([The menus and the keys](window.md#the-menus-and-the-keys)).
+
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a
 system offers none, and a stage file's save or a repository flow's copy asks
 for the stage's or the depot's name typed back. System notifications, which the settings say there are
-none of; the item in the tray, whose settings are not shown; the number on
+none of; the item in the tray, whose setting is not shown; the number on
 the taskbar. The title bar is the system's. An installer, and signing, are
 for later. The release's zip is not signed, and [Installing](../README.md#windows-pc) says
 what Windows shows for that. A release build is a console-less
