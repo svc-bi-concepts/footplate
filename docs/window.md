@@ -32,28 +32,29 @@ you opened in it. **View ▸ Hide Sidebar** (`ctrl+cmd+s` on a Mac, `ctrl+b`
 elsewhere) gives the pane the list's room, and the window remembers it; the
 same command, or a press on the lit tile, brings the list back.
 
-The list's head names the open yard, with a dot in the yard's own colour.
-Under the pointer it says how the yard is reached and how it stands, and a
-press on it (`cmd+y`) opens the switcher: a row for each yard with how much
-waits in it, where anything does, its key and how it is reached (`Not paired`
-where this device has no token of it). A yard that was not reached says why,
-with the button that mends it where there is one (**Sign In Again…**, **Pair
-Again…**, or **Pair Device…** where it was never paired), which asks for what
-it needs over the window, where you are. The arrows move, Enter opens the yard
-they are on, and the last row, **Add Yard…** (`cmd+n`), opens [the dialog that
-adds one](#adding-a-yard). How the open yard is stands under the head only
-while there is something to say, such as `Reconnecting…` or `Stopped`, with
-what mends it at its right. Where no list stands, the pane's head starts with
-the yard.
+The list's head names the open yard, beside a small square in the yard's own
+colour, as every list of yards has it. Under the pointer it says how the yard
+is reached and how it stands, and a press on it (`cmd+y`) opens the switcher:
+a row for each yard with how much waits in it, where anything does, its key
+and how it is reached (`Not paired` where this device has no token of it). A
+yard that was not reached says why, with the button that mends it where there
+is one (**Sign In Again…**, **Pair Again…**, or **Pair Device…** where it was
+never paired), which asks for what it needs over the window, where you are.
+The arrows move, Enter opens the yard they are on, and the last row, **Add
+Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). How the
+open yard is stands under the head only while there is something to say, such
+as `Reconnecting…` or `Stopped`, with what mends it at its right. Where no
+list stands, the pane's head starts with the yard.
 
 A yard that answered while the window ran and is away for a moment keeps what
 you see as it was last seen, under `Reconnecting…`: its rows, the open
-conversation or card with what you picked and typed on it, a flow in the view
-you had, the drawer beside it, and the [Yard](#yard) pages. When it is back
-you go on typing with no click. Sending is held meanwhile, with why beside it,
-and nothing is queued. A yard that was not reached yet, that no longer lets
-this device in or that you are signed out of has a screen instead: it says
-why, with the one act that rights it filled and **Add Yard…** beside it.
+conversation, card or bead's page with what you picked and typed on it, a flow
+in the view you had, the drawer beside it, and the [Yard](#yard) pages. When
+it is back you go on typing with no click. Sending is held meanwhile, with why
+beside it, and nothing is queued. A yard that was not reached yet, that no
+longer lets this device in or that you are signed out of has a screen instead:
+it says why, with the one act that rights it filled and **Add Yard…** beside
+it.
 
 What an act came to is said once, in a notice at the window's bottom right.
 One that is done goes after six seconds, and waits while the pointer is over
@@ -82,12 +83,13 @@ leaves everything as it was.
 **Help ▸ Keyboard Shortcuts** (`cmd+/`, or `?` where you are not typing) shows
 the keys of the view you are in beside the ones that work everywhere. While it
 stands no key types or answers in what is under it, and `?` or `esc` closes
-it. The same holds under every panel, menu and question of the window: the
-topmost has the keys, and `esc` leaves that one alone. A button says its key
-under the pointer. With **Show key hints** on, a switch at the foot of that
-sheet, in the View menu and in the [settings](#settings), the window also
-draws keys on its buttons and a line of them under the pane. It is off until
-you turn it on.
+it. About, Feedback and Add Yard take its place as they open, and over the
+last two it does not open. The same holds under every panel, menu and question
+of the window: the topmost has the keys, and `esc` leaves that one alone. A
+button says its key under the pointer. With **Show key hints** on, a switch at
+the foot of that sheet, in the View menu and in the [settings](#settings), the
+window also draws keys on its buttons and a line of them under the pane. It is
+off until you turn it on.
 
 ### Decide
 
@@ -123,13 +125,14 @@ move`, under the pointer on the Decide tile, in the switcher and in the menu
 bar's menu. A yard from before the call says, in one quiet line in the list,
 that its yardr is older than the beads-to-move view and the date it needs.
 
-A press on Put Aside or Answered Today lists its questions in the pane, and a
-press on one opens its card; `esc` goes back to the waiting cards. An answered
-card opens read-only, and where it can be picked again its options are there
-for that. A question put aside opens answerable while the bead still has it
-put aside, with `Put aside until <time>` under it; answering it early moves it
-to the answers. Where it came back or was answered elsewhere the card says so
-and is read-only: no key answers it.
+A press on Put Aside or Answered Today lists its questions in the pane,
+whatever card is open there, and a press on one opens its card; `esc` goes
+back to the waiting cards. An answered card opens read-only, and where it can
+be picked again its options are there for that. A question put aside opens
+answerable while the bead still has it put aside, with `Put aside until
+<time>` under it; answering it early moves it to the answers. Where it came
+back or was answered elsewhere the card says so and is read-only: no key
+answers it.
 
 The history under Decided is grouped by the day each was asked, with the
 outcome's mark first on every row, and look-alikes folded into one row with
@@ -144,10 +147,13 @@ dealt with from another device joins it at the next read.
 The pane shows the picked card alone, from its top. `up` and `down` step
 through the cards in the list's order, and the list follows the row they open.
 After an answer or a move the next older card of the group opens, or with none
-after it the first card. A card you open takes your answer at once. One that
-opens by itself takes none for half a second, nor while you are still typing a
-sentence meant for the card before it, and a key still held down does nothing
-until you let it go. An arrow kept down walks the cards.
+after it the first card. A card you open, by its row, an arrow or `tab`, takes
+your answer at once. One that opens by itself takes none for half a second,
+nor while you are still typing a sentence meant for the card before it, and a
+key still held down does nothing until you let it go. An arrow kept down walks
+the cards. A card opened from the list of Put Aside or Answered Today, whose
+place it takes, waits the half second too, so that a double click answers
+nothing.
 
 While a card is taller than the pane its buttons stand again at the pane's
 foot, with the next card's question over them (a press opens it) and, while
@@ -186,9 +192,12 @@ attached to the note and goes with the words. A question with no options says
 field and `esc` gives the keys back to the card, as an answer, a decline and
 Put Aside do once they are sent. What is typed stays with its question,
 wherever its card is shown (here, in a conversation or on the bead's page) and
-through Put Aside, as a draft stays with its conversation. After a pick the
-question moves to Decided at once, and a later pick on it from there replaces
-the earlier one.
+through Put Aside, as a draft stays with its conversation. So it does where
+the question is answered elsewhere, taken back or taken by its default while
+you type, or while the yard is away: the card that opens in its place has none
+of the words, and the question's own has them again when you open it under
+Decided, where it can still be answered. After a pick the question moves to
+Decided at once, and a later pick on it from there replaces the earlier one.
 
 A card that names a default says `No answer by 15:04: takes 2 · After Friday`
 over its buttons, and marks each option the yard takes `Default`. The
@@ -202,11 +211,12 @@ leaves open. A pick the yard refuses there reads the question and the bead
 again, so the card is drawn as the yard has it.
 
 Under the card stand the newest note a member of the yard's crew wrote on the
-bead, in one quiet line; **About** the bead, its text folded to the first
-paragraph until **Show Whole Bead** (`e`) opens the rest with its design
-document, named by path and branch, and the beads it is about; and
-**Activity**, its notes newest first, three of them until **Show All 9**, by
-day in a column at the left, or in a narrow pane with the day before the time.
+bead, in one quiet line, where a later note stands before it or the text shown
+is long; **About** the bead, its text folded to the first paragraph until
+**Show Whole Bead** (`e`) opens the rest with its design document, named by
+path and branch, and the beads it is about; and **Activity**, its notes newest
+first, three of them until **Show All 9**, by day in a column at the left, or
+in a narrow pane with the day before the time.
 
 An ask that takes several (`yardr bead ask --several`) wants one or more of
 its options, never all of them. "Pick one or more" stands over its options,
@@ -283,13 +293,16 @@ shows the yard's words where the moves would be, and the bead stays readable
 whole. A move made takes the bead out of the list at once and opens the next,
 and a notice says the move and the bead's title, with **Show** to go to the
 bead. While the yard is reconnecting the moves stand faint, and nothing is
-queued. What is typed stays with its bead.
+queued. The move you picked and what you typed stay with the bead, while you
+look elsewhere and through a yard lost and found. The pick stays on its move
+where the numbers change, and goes only where the yard offers that move no
+more or the bead is in another stage.
 
 [The page of a bead](#a-beads-page) in Lines ends with the same moves wherever
-the yard lets you move it, parked for you or not: the card's buttons, keys,
-refusals and note, which is the bead's wherever it is typed. A question on the
-bead that waits on you takes their place. A move made leaves the page open,
-since it is the bead you are reading.
+the yard lets you move it, parked for you or not: the card's buttons, keys and
+refusals, and its pick and note, which stay with the bead here too. A question
+on the bead that waits on you takes their place. A move made leaves the page
+open, since it is the bead you are reading.
 
 A yard from before the call offers no moves there. Where the bead stands in a
 stage that people work, and no session works it, one line stands in their
@@ -672,7 +685,8 @@ A flow opens as a **List**, a **Board** or **Build**. The List has a head for
 each stage with who works it, and its beads under it; a press folds a stage,
 and the stages with no bead fold into one line. The Board has a column for
 each stage. A bead that waits for you says so on its row and its card, with a
-dot; the card has what else the yard remarks of it too (`late`).
+dot; the card has what else the yard remarks of it too (`late`). In every view
+of Lines a remark that names you says `you` (`waits for you`, `held by you`).
 [Build](#build) is the flow itself.
 
 #### A bead's page
@@ -682,7 +696,7 @@ opened it from (a flow, a conversation, Yard Notices or Decide), which stands
 as you left it and is named under the pointer, the bead's id, and **Open in
 Browser** where the yard's web view answers. Under it stand the title, the
 depot and the labels, the stages of its flow with the one it is at, what the
-yard remarks of it (`waits for jo`, `late`), when it is expected (`arrives
+yard remarks of it (`waits for you`, `late`), when it is expected (`arrives
 5h–8h`), and who works it, with **Screen** for the operator.
 
 Your open questions on the bead stand over its text, each as its card, and are
@@ -1192,8 +1206,10 @@ and the same send, to the yardmaster. Its head names the yardmaster and its
 state, with Screen beside them; it has no Context button, since that drawer
 reads a depot's line of its own, which Build is drawing. Its composer asks
 `Say what to change…`, and its button is Voice until something is typed, as it
-is everywhere. What is typed there is the yardmaster's draft, which goes with
-the column and comes back with it, and which Crew has too. **Send to
+is everywhere. A card in it keeps its keys while a form or a sheet of Build's
+is open, but not under the question before a stage is deleted, which is
+answered or left first. What is typed there is the yardmaster's draft, which
+goes with the column and comes back with it, and which Crew has too. **Send to
 Yardmaster** in Build mails the yardmaster, so that mail and what comes back
 stand in the column; nothing else is sent to it, and the line's state goes
 nowhere by itself. The column is drawn where the pane keeps more than its
@@ -1245,8 +1261,9 @@ A stage file has an **Edit…**, and an **Add Stage File…** where the stage ha
 none, on every flow whose source this window knows: a repository's too, whose
 first save copies the depot's flows into the yard (see [Editing a stage
 file](#editing-a-stage-file)). A line under the file says what the last save
-left, with **Restore Prior Text…** under it. A broken `## Ask` in a file saved
-earlier is said in the context drawer's Stage tab alone.
+left, with **Restore Prior Text…** under it, which stays when you look at its
+review and cancel. A broken `## Ask` in a file saved earlier is said in the
+context drawer's Stage tab alone.
 
 The stage file's Edit opens the drawer's editor in a sheet over the Build
 pane, below the line's name, in from the pane's sides: 756 pixels wide at the
@@ -1627,8 +1644,12 @@ press on the row, its ⋯ and `.` open the same menu.
 
 What was read stands while the yard is asked again, with "Asking the yard"
 over it. A read that fails says so in plain words and leaves what was there. A
-panel with a change in it waits for you while you look at another page of the
-view. A yard too old for a page says which yardr it needs.
+panel with a change in it waits for you while you look at another page or
+leave the view. What its save comes to meanwhile is said in a notice and takes
+no keys from what you are at; a refusal stands in the panel too. Where the
+yard no longer has its group or its route the panel goes, and a notice says
+that your change was not saved. A yard too old for a page says which yardr it
+needs.
 
 ### Providers
 
@@ -1765,7 +1786,10 @@ Command** (`cmd+c`, `yardr route list --stage <stage>`), **Edit Links…**
   **Then**, the group, its condition (`Always` where it has none) and × to
   take it out. **If none** says what becomes of a bead that no group takes:
   **Wait**, or **Next Route**. **Add Link** adds a group before that. What a
-  route takes is not changed here: delete the route and make a new one.
+  route takes is not changed here: delete the route and make a new one. One
+  route is edited at a time: while a panel holds a change, **Edit Links…** on
+  another route and **New Route…** go back to it, and it says `Finish or
+  cancel this edit first`.
 - **New Route…** (`n`), in the head, floats the same panel with **Type**,
   **Label** and **Priority** over it, each empty for any. A priority of 1
   takes P0 and P1.
@@ -1919,8 +1943,9 @@ for the next start.
   a new name is typed in the row itself. A yard you are a member of has its
   pairing in the row and not in the menu. Remove… asks first, at the row, and
   says what goes with it: this device's token and sign-in, so that coming back
-  needs them again, and what you wrote for the yard and did not send. The yard
-  itself stays as it is. Opening anything else closes the question. A yard
+  needs them again, and what you wrote for the yard and did not send, on a
+  card too. The yard itself stays as it is. Opening anything else, over the
+  settings or in their place, closes the question and removes nothing. A yard
   that is not reached says why on a line of its own. **Add Yard…** adds one.
   No row has a setting of the yard: those are in the [Yard](#yard) view.
 - **Voice** and **Plugins** (below).
@@ -2051,11 +2076,12 @@ speech, which is what to send with a report of a voice that breaks up.
 
 [Lines views](line-views.md) that are signed by yardr: **Installed**, each
 with its switch, which shows or hides the view below Lines, and **Remove…**,
-which asks first; and **Available**, what this computer can install or update.
-**Check for Updates** reads the list again. **Install From File…** reads a
-package and shows what it is under **From File** before it installs or updates
-anything. On Apple silicon a view opens in a sandbox. If a view cannot start,
-its pane and its row say why.
+which asks first, and asks no longer once you open anything else; and
+**Available**, what this computer can install or update. **Check for Updates**
+reads the list again. **Install From File…** reads a package and shows what it
+is under **From File** before it installs or updates anything. On Apple
+silicon a view opens in a sandbox. If a view cannot start, its pane and its
+row say why.
 
 ## About
 
