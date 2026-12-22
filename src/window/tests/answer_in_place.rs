@@ -163,6 +163,29 @@ fn a_page_s_words_stand_through_a_read_and_go_with_the_page(cx: &mut TestAppCont
     assert_eq!(words_on(&view, 4, cx), "");
 }
 
+/// A move that needs a note, pressed on a page taller than its window, has
+/// the line it is typed in brought into view.
+#[gpui::test]
+fn a_move_s_note_is_typed_in_view_on_a_tall_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_page(&view, "bead-p", cx);
+    wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-p 2"));
+    cx.simulate_resize(gpui::size(px(624.), px(300.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("i");
+    frames(cx);
+    let note = bounds_now(cx, "waiting note bead-p");
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    assert!(
+        note.top() >= pane.top() && note.bottom() <= pane.bottom(),
+        "{note:?} {pane:?}"
+    );
+    cx.simulate_input("page 2 fails");
+    assert_eq!(typed(&view, cx), "page 2 fails");
+}
+
 /// The yard's refusal stands on the card it was made on, whole.
 #[gpui::test]
 fn a_refused_answer_is_said_on_the_page_s_card(cx: &mut TestAppContext) {
