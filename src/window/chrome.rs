@@ -1814,7 +1814,7 @@ impl Footplate {
         let was_down = self.down.is_some();
         match update {
             Update::Up(state) => {
-                let before_card = self.answering();
+                let (before_card, before_ask) = (self.answering(), self.open_ask());
                 let mut state = *state;
                 let head = state.head;
                 self.said = state.yard.take();
@@ -2569,10 +2569,6 @@ impl Footplate {
                 }
                 self.model = Some(model);
                 self.card_turns(before_card, cx);
-                // As of a held yard: what the state read again says of a
-                // write that got no answer settles it.
-                let session = self.session;
-                self.settled(session, Vec::new(), cx);
                 // The screen shot opens the session's screen over
                 // the window, as its Screen control does: the yard
                 // holds the shot's bytes, and they show when they
@@ -2631,8 +2627,18 @@ impl Footplate {
                 }
                 // A yard just opened had no row open, so `turned` puts back
                 // what is kept as well: it was taken above, and the line
-                // stays as it is.
+                // stays as it is. The same row's card is another ask's where
+                // its own was dealt with while the yard was away.
+                let same = open == self.model.as_ref().and_then(Self::line_row);
                 self.turned(open, None, cx);
+                if same {
+                    self.ask_turned(before_ask, None, cx);
+                }
+                // As of a held yard: what the state read again says of a
+                // write that got no answer settles it. Its words are with
+                // their ask by now, as where the queue is read.
+                let session = self.session;
+                self.settled(session, Vec::new(), cx);
                 self.new_below = 0;
                 self.scroll_to_newest();
                 // A card that is to be put back where it stood is not

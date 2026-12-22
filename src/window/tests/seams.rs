@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[cfg(unix)]
+use super::decide_cards::{hold_cards, later, waiting_without};
+
 /// The yard goes away with Decide's card open and option 2 picked on it, and
 /// is found again: the pick stands, and Return sends it, where the card
 /// recommends option 1.
@@ -78,6 +81,51 @@ fn words_typed_on_a_card_go_on_when_the_yard_is_found_again(cx: &mut TestAppCont
     cx.simulate_keystrokes("escape 2");
     assert_eq!(typed(&view, cx), "Wait 2 days");
     assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}
+
+/// The question an answer is being typed on is dealt with elsewhere while the
+/// yard is away: found again, the bead's next question stands in its place
+/// with an empty line. Its Return sends none of the words, which stay with
+/// the question they were typed on.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn words_typed_before_the_yard_went_away_answer_no_other_question(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let start = |gone: &[u64]| {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        waiting_without(&yard, gone);
+        yard.answer("Bead", &bead_three());
+        yard.answer("AnswerAsk", "{}");
+        yard
+    };
+    let yard = start(&[]);
+    let (view, cx) = watched(&dir, cx);
+    wait(cx, "the card", |cx| {
+        to_decisions(&view, cx);
+        has_bead(&view, cx, "bead-a")
+    });
+    let clock = hold_cards(&view, cx);
+    assert_eq!(current_ask_of(&view, cx), 3);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("not before");
+    let yard = lost_and_found(yard, || start(&[3]), &view, cx);
+    wait(cx, "the bead read again", |cx| {
+        has_bead(&view, cx, "bead-a")
+    });
+    assert_eq!(current_ask_of(&view, cx), 4);
+    assert_eq!(typed(&view, cx), "");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ask_words[&("bead-a".to_string(), 3)], "not before")
+    });
+    later(&clock, 600);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+    assert_eq!(
+        yard.asked("AnswerAsk"),
+        [json!({"bead": "bead-a", "ask": 4, "option": 1, "actor": "jo"})]
+    );
 }
 
 /// Words typed on a card in a conversation stay there, and the keys with

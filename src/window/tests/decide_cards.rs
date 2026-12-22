@@ -633,7 +633,7 @@ pub(super) fn let_go(cx: &mut VisualTestContext, key: &'static str) {
 
 /// The questions the yard lists once `gone` are dealt with: what the window
 /// reads after each answer.
-fn waiting_without(yard: &Yard, gone: &[u64]) {
+pub(super) fn waiting_without(yard: &Yard, gone: &[u64]) {
     let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
     (queue["result"]["open"].as_array_mut().unwrap())
         .retain(|ask| !gone.contains(&ask["ask"].as_u64().unwrap()));
@@ -1133,6 +1133,35 @@ fn a_held_arrow_walks_the_cards(cx: &mut TestAppContext) {
     assert_eq!(current_ask_of(&view, cx), 5);
     cx.simulate_keystrokes("up up");
     assert_eq!(current_ask_of(&view, cx), 3);
+}
+
+/// Put Aside went out as the yard went away, and the yard took it: found
+/// again, the words that were typed are with the question that was put aside,
+/// and not on the one in its place.
+#[gpui::test]
+fn words_put_aside_as_the_yard_went_away_stay_with_their_question(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("half an answer");
+    yard.answer_nothing("DeferAsk");
+    view.update(cx, |v, cx| {
+        v.later_now(cx);
+        v.down = Some("away".into());
+    });
+    wait(cx, "the words back", |cx| {
+        typed(&view, cx) == "half an answer"
+    });
+    let aside = json!({"state": "put aside", "return_at": "2099-10-10T18:00:00Z"});
+    yard.answer("UserAsks", &links_queue_after(3, aside));
+    let state = session::load(&yard.client(), "jo").unwrap();
+    view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+    cx.run_until_parked();
+    assert_eq!(current_ask_of(&view, cx), 4);
+    assert_eq!(typed(&view, cx), "");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ask_words[&("bead-a".to_string(), 3)], "half an answer")
+    });
 }
 
 /// A move with more words than a narrow window has room for says all of them:
