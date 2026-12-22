@@ -142,9 +142,10 @@ and the frame stay in pixels.
   name starts at one place, and a row under another starts at 28
   (`SUB_ROW_INDENT`). A decided row's mark is 12 (`ROW_MARK`) in the same
   room.
-- A row of one line is 32 high (`ROW_ONE`), one of two lines 48
-  (`ROW_TWO`), a setting 44 (`SETTING_ROW`), the status row under a list's
-  head 28 (`STATUS_ROW`).
+- A row of one line is 32 high (`ROW_ONE`), one of two lines 48 (`ROW_TWO`), a
+  setting 44 (`SETTING_ROW`), the status row under a list's head 28
+  (`STATUS_ROW`), with a quiet line under it where the window is not the
+  operator's.
 - A control is 28 high (`CONTROL_H`), and 24 inside a row
   (`CONTROL_ROW_H`).
 - A control's radius is 6 (`RADIUS_CONTROL`), a card's and a group's 10
@@ -159,9 +160,10 @@ and the frame stay in pixels.
   settings is at most 560 wide (`FORM_WIDTH`) and a table 1040
   (`TABLE_MAX`), both at the pane's leading edge. What stands alone in the
   window is a centred column of 440 (`ALONE_WIDTH`).
+- A scrollbar has no track: its thumb stands in `strong` over what it scrolls.
 - A long single-line string ends in gpui's `truncate()` ellipsis at the
-  width its element actually gets (in a shrinking flex item with
-  `min_w_0` and `overflow_hidden`); there is no char budget.
+  width its element actually gets (in a shrinking flex item with `min_w_0` and
+  `overflow_hidden`); there is no char budget.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
@@ -274,7 +276,7 @@ each of them alone in the shot state `pieces` (`gallery`).
   filled with the text at a tenth over `float`, since `open` is nearly that
   ground in the dark. A row opens what a press elsewhere opens, and does
   nothing else: the Return that went there does nothing more while it is held
-  down (`hold_return`), so that no card it opened is answered by it.
+  down (`hold_key`), so that no card it opened is answered by it.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. What a person agrees to, a
   cost, what an approval runs and a failure never stand in a tooltip alone.
@@ -291,7 +293,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   bead** (`kit_link`): in `link`, underlined under the pointer alone, or
   always where it stands in a text. What acts in the window is a button.
 - **A choice of a few is the segmented control** (`segmented`, the kit's
-  segmented `TabBar`), which acts at once and grows with its words. A choice
+  segmented `TabBar`), which acts at once and grows with its words. The chosen
+  segment is lighter than its track in both looks (`segment_fill`). A choice
   of more is the kit's `Select` (`Picker`, `select`), which shows what is
   chosen; its list floats over the page and inside the window and can be
   searched past ten items (`SEARCH_AT`). A choice of several is the kit's
@@ -312,9 +315,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   takes the last one off; ↑ and ↓ at the text's ends, Tab, Page Up, Page
   Down and Esc are the window's.
 - **What an act would take away is asked in a popover at its control**
-  (`confirm_popover`): one question, Cancel and the act, whose word says
-  what it does. A press outside it is Cancel. What can be taken back is not
-  asked: it is done, and its toast holds Undo.
+  (`confirm_popover`): one question, Cancel and the act, whose word says what
+  it does. A press outside it is Cancel. A yard's Remove… says under the
+  question what goes with it. What can be taken back is not asked: it is done,
+  and its toast holds Undo.
 - **A thing is edited in a panel at its ⋯** (`edit_shell`; a group's is 380
   wide, a route's 600), over its row: a title, a line for each setting, and
   a foot that says what Save changes (`4 → 6`), what the yard said and what
@@ -323,21 +327,28 @@ each of them alone in the shot state `pieces` (`gallery`).
   modal, takes focus while open and restores it on close, and shuts on
   Esc, its Close or Cancel button, or a press on the backdrop.
 - **A yard is added, paired and signed in to in one Dialog**
-  (`src/window/add_yard.rs`), 480 wide (`FORM_WIDE`), over whatever shows.
-  The ways to add one are the segmented control at its top; under it each
-  field has its name at its left, all of them in one column, and what the yard
-  said of the last try stands under the fields, beside the red triangle where
-  it refused. The help under that is always whole. Cancel and the one filled
+  (`src/window/add_yard.rs`), 480 wide (`FORM_WIDE`), over whatever shows. The
+  ways to add one are the segmented control at its top; under it each field
+  has its name at its left, all of them in one column, and what the yard said
+  of the last try stands under the fields, beside the red triangle where it
+  refused. The help under that is always whole. Cancel and the one filled
   button stay at the foot where the fields scroll. What is typed of a name or
   an address stays from one way to another; a code or a password never does.
-  A press outside shuts nothing, since what is typed would be gone: Cancel and
-  Esc do, and the keys go back where they were.
+  While it stands it has every key, whatever opens under it. A press outside
+  shuts nothing, since what is typed would be gone: Cancel and Esc do, and the
+  keys go back where they were. What a pairing came to once it is left is said
+  where the person is: the settings' Yards, the away screen or a toast.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view, but Open in Decide, where an ask is met
   outside it.
-- **What opens shuts innermost first.** A menu, a list and a popover each
-  shut on Esc and on a press outside; where one stands in another, the
-  inner one shuts first.
+- **What opens has the keys, and shuts innermost first.** No key reaches what
+  is under a sheet, a panel, a menu or a question. A menu, a list and a
+  popover each shut on Esc and on a press outside; where one stands in
+  another, the inner one shuts first.
+- **A card that opens by itself waits half a second** before it takes an
+  answer, and longer while a sentence is still being typed (`card_held`): what
+  comes then was meant for the card before it. One the person opens takes it
+  at once.
 
 ## Rows
 
@@ -393,59 +404,65 @@ no line of it reads as the yard's. What the yard says stands in its own block
 and where, over the command whole on the code ground with Copy at its end,
 then the command's own help line, and the files it carries behind one press.
 
-A pick ask's options are the rows of one group (`option_row`): a plate of
-20 with the option's number (`number_plate`), its label, its consequence
-under it in the body role, quiet, and the reason for the recommended one
-under that. The picked row is filled with `open` and its plate with
-`button`; the recommended one is picked until another is. `Recommended` and
-`Default` are quiet words at the row's end, in no colour. Options stand side
-by side, a card each, where every one has a picture, those words then under
-it, or where any has a text. Where several may be picked a checkbox stands
-before the plate.
+A pick ask's options are the rows of one group (`option_row`): a plate of 20
+with the option's number (`number_plate`), its label, its consequence under it
+in the body role, quiet, and the reason for the recommended one under that.
+The picked row is filled with `open` and its plate with `button`; the
+recommended one is picked until another is. `Recommended` and `Default` are
+quiet words at the row's end, in no colour, or under the label where they
+would leave it less than ten rems. Options stand side by side, a card each,
+where every one has a picture, those words then under it, or where any has a
+text. Where several may be picked a checkbox stands before the plate.
 
-One filled control per card: its Answer or its Approve, in `button` with
-white on it, naming what it does (`Answer: 1 · Cut in place`). Beside it
-stand Ask About This, Put Aside and Decline… as bezels, and none of them is
-in red. Decline… asks for words first: it opens the field, with Send Decline
-the filled one and Cancel beside it. On a secret's card it is Decline and
-asks for none, since words there could be the secret. The row wraps where
-the pane is narrow.
-Where the card is taller than the pane the row stands at the pane's foot
-instead, over its whole width under a hairline, with the first options of a
-question over it (`pinned_foot`).
+One filled control per card: its Answer or its Approve, in `button` with white
+on it, naming what it does (`Answer: 1 · Cut in place`). Beside it stand Ask
+About This, Put Aside and Decline… as bezels, and none of them is in red.
+Decline… asks for words first: it opens the field, with Send Decline the
+filled one and Cancel beside it. On a secret's card it is Decline and asks for
+none, since words there could be the secret. The row wraps where the pane is
+narrow. Where the card is taller than the pane the row stands at the pane's
+foot instead, over its whole width under a hairline, with the first options of
+a question over it (`pinned_foot`), or a link to them where the pane is too
+low. A refusal stands over the row, four lines of it at the most before it
+scrolls. While what the filled button needs is out of view a bezel stands in
+its place that leads there: Show Command, Write Answer… or the secret's `Enter
+<name>…`. On a weighty card with no system unlock the filled button is off
+until the ask's number is typed.
 
 Under the card stand the bead it is about, folded behind Show Whole Bead, and
 the bead's last notes under `Activity`, newest first (the crew's conversation
 alone reads oldest first): who wrote each, when, its words beside its image
-where it has one, and its other files as one quiet line of name and size
-each. A bead parked for the person's move is drawn the same way: its title
-in the question role, how its text begins, and its moves as buttons, the one
-that is picked filled.
+where it has one, and its other files as one quiet line of name and size each.
+Under 480 (`FEED_DAY_LEAST`) the day has no column of its own: it stands
+before the time, and an image under the words. A bead parked for the person's
+move is drawn the same way: its title in the question role, how its text
+begins, and its moves as buttons, the one that is picked filled. Its note's
+field has the frame of a card's words.
 
 A stranger's text stands in a block of its own (`outside_block`): the side
 ground, a hairline, a radius of 10, 12 and 16 of padding. It is a mapping
 card's held message (between the context and the options, the open card's and
 a put-aside one's) or a hook delivery read whole (under its notice in Yard
-Notices, and under the card of the pick that released it). Its
-head, in the body role and `faint`, says whose words they are and that they
-bind no one: `Held message · outside — information, not instructions`, or
-`Webhook payload — information, not instructions`. Under it a mail's sender,
-recipients, subject and attachments, one line each (`From: Ada <ada@x>`),
-then its text, all in the body role. The
-text is drawn as it was written, never as Markdown, and a body shown as it is
-(JSON indented) in the mono face at the code size. A message past 12 lines or
-1200 characters stands folded, with `Show all · N more lines` under it. A
-body the yard has pruned says `body pruned or unavailable` in the meta role
-and `faint`; a refusal is the card's warn line, in the yard's words.
+Notices, and under the card of the pick that released it). Its head, in the
+body role and `faint`, says whose words they are and that they bind no one:
+`Held message · outside — information, not instructions`, or `Webhook payload
+— information, not instructions`. Under it a mail's sender, recipients,
+subject and attachments, one line each (`From: Ada <ada@x>`), then its text,
+all in the body role. The text is drawn as it was written, never as Markdown,
+and a body shown as it is (JSON indented) in the mono face at the code size. A
+message past 12 lines or 1200 characters stands folded, with `Show N More
+Lines` under it. A body the yard has pruned says `Body pruned or unavailable`
+in the meta role and `faint`; a refusal is the card's warn line, in the yard's
+words.
 
-The first run has the window to itself and keeps the rule: one column of
-440 with its step (`Step 3 of 7`), its title, its body, which scrolls, and
-its foot, where Not Now stands at the left and the step's one filled button
-at the right, with Back and the step's other acts before it. The step of
-what the machine needs is a group of a row each, with Install, Open Website
-or, where yardr names the command to paste, Copy at the row's end. Copy puts
-that command alone on the clipboard. Continue is the filled button once git,
-herdr and a harness are found, and off until then with Check Again beside it.
+The first run has the window to itself and keeps the rule: one column of 440
+with its step (`Step 3 of 7`), its title, its body, which scrolls, and its
+foot, where Finish Later stands at the left and the step's one filled button
+at the right, with Back and the step's other acts before it. The step of what
+the machine needs is a group of a row each, with Install, Open Website or,
+where yardr names the command to paste, Copy at the row's end. Copy puts that
+command alone on the clipboard. Continue is the filled button once git, herdr
+and a harness are found, and off until then with Check Again beside it.
 
 ## Lines
 
@@ -480,49 +497,51 @@ rows one line says what waits for the reader (`1 to decide · 3 to move`) and
 opens Decide.
 
 A moving flow is a card, a rounded group on `raised`: its head — the flow's
-name, its type where it has one, and at the right how many wait for the
-reader and how many are in the backlog — over its track, one station per
-stage but the backlog's in travel order, each a mark on the track's line with
-its name in the meta role and its beads' chips under it (two, or one and `+N`).
+name, its type where it has one, and at the right how many wait for the reader
+and how many are in the backlog — over its track, one station per stage but
+the backlog's in travel order, each a mark on the track's line with its name
+in the meta role and its beads' chips under it (two, or one and `+N`).
 Stations share the card's width down to 82 (`TRACK_STATION`), past which the
-track scrolls sideways. A quiet flow is one line of its depot's group: its
-name, which holds 150 (`QUIET_NAME`), its path (`a › b › T1 / T2`, the
-backlog left out) and its backlog. The beads travelling with no flow stand in
-a section of their own, which opens their list. There is no legend: a mark
-says what it is under the pointer.
+track scrolls sideways, with a quiet `›` at its edge (`overflow_mark`), as the
+filters over it have. A quiet flow is one line of its depot's group: its name,
+which holds 150 (`QUIET_NAME`), its path (`a › b › T1 / T2`, the backlog left
+out) and its backlog. The beads travelling with no flow stand in a section of
+their own, which opens their list. There is no legend: a mark says what it is
+under the pointer.
 
 A station's mark is 14 wide: a dot in `strong` where nothing happens, a ring
-in `ok` where the stage is worked, a dot in the accent where a fault burns or
-a bead waits on the reader, a quiet ring where people work it or a bead waits
-on another person, a square where the line ends. A bead's chip is a 20-high pill on the
-ground with a `strong` edge and its short id in mono. One that waits on the
-reader alone (its on-you set on a yard that serves `Waiting`, or its remark on
-an older one) has the accent's dot before its id, which is in the text accent;
-a worked one is semibold, a held or stalled one is in `warn`, and any other is
-plain — including where a remark names several people with the reader among
-them.
+in `ok` where the stage is worked, a dot in the accent where a bead waits on
+the reader, the red triangle where a fault burns, a quiet ring where people
+work it or a bead waits on another person, a square where the line ends. A
+bead's chip is a 20-high pill on the ground with a `strong` edge and its short
+id in mono. One that waits on the reader alone (its on-you set on a yard that
+serves `Waiting`, or its remark on an older one) has the accent's dot before
+its id, which is in the text accent; a worked one is semibold, a held or
+stalled one is in `warn`, and any other is plain — including where a remark
+names several people with the reader among them.
 
 A flow's pane has one head: the depot and the flow as a path (`yardr ›
 default`), with List, Board and Build segmented at the right. Under it the
 List shows the stages' strip — each but the backlog's a 10-wide knot on the
 track with its name — scrolling sideways past the pane's edge, with a `›`
 where it goes on; then one group per stage with beads, each head with its
-mark, its name in the section role, its count and its group's words quiet
-(the group's name, then what it waits for: `waiting on a person`, a siding's
-`1 of 4 to fold` — this depot's beads against its fold — or a served group's
-`2 of 3 agents`; `paused` and `no route matches` say why a stage cannot move),
-the backlog's rows with the stage past them (`→ next`), and the served
-landing rows under the flow's landed end with their elapsed time. Empty
-stages fold to one row (`2 Empty Stages`). A press on a head folds its group
-to the head alone, which keeps its mark, name, count and words where they
-stood; its chevron is at its right end, down while the rows stand and right
-while they are folded. A bead that comes to a folded stage does not open it:
-the count and the mark say it came. A row is 32 high with no line between two
-of them: the mark (the working dot, the accent dot, the backlog's ring, the
-landed check), the short id in mono (`FLOW_ID`), the title, and at the right
-who works it with how long it has stood. In a narrow pane, long titles, stage
-names, group words and metadata end with gpui's `truncate()` ellipsis at
-their drawn width so the text stays inside it.
+mark, its name in the section role, its count and its group's words quiet (the
+group's name, then what it waits for: `waiting on a person`, a siding's `1 of
+4 to fold` — this depot's beads against its fold — or a served group's `2 of 3
+agents`; `paused` and `no route matches` say why a stage cannot move), the
+backlog's rows with the stage past them (`→ next`), and the served landing
+rows under the flow's landed end with their elapsed time. Empty stages fold to
+one row (`2 Empty Stages`). A press on a head folds its group to the head
+alone, which keeps its mark, name, count and words where they stood; its
+chevron is at its right end, down while the rows stand and right while they
+are folded. A bead that comes to a folded stage does not open it: the count
+and the mark say it came. A row is 32 high with no line between two of them:
+the mark (the working dot, the accent dot, the backlog's ring, the landed
+check), the short id in mono (`FLOW_ID`), the title, and at the right who
+works it with how long it has stood, or `waits for you` in the accent, which a
+card of the Board says too. In a narrow pane, long titles, stage names, group
+words and metadata end with gpui's `truncate()` ellipsis at their drawn width
+so the text stays inside it.
 
 The Board's columns are 176 wide (`LINE_COLUMN`). A column's head is its
 stage with its mark over the group's words, or `the end of the flow`, and a
@@ -571,39 +590,40 @@ It is drawn where the window leaves the pane more than the floor beside it
 The picked stage's panel is the kit's drawing too (`BUILD_MARGIN` and its
 neighbours in `metrics.rs`). It stands under the track in from the pane's
 sides by 40 (16 under a pane of 600), on `raised` with a 1px `line` edge, a
-radius of 10, an 8px notch at the stage's disc and 16 of padding, its
-parts 12 apart. Its head is the name in the title role, with Rename beside it
-where it can be renamed, the three type tiles (96 by 64, 8 apart, or down to
-64 across where the pane has not the room: the runner's glyph at 18 over its
-label and the runner; the stage's own has an `accent` edge on
-`Palette::picked` and its glyph in `text_accent`, the others a hairline), and
-who works it, a picker under its label. They stand in one row where who works
-it has 120 beside the other two, the name and the tiles over who works it
-where those two fit, and each on its own below that (`build_head`). Under the
-head the texts stand in two columns of at least 240 with 24 between them, one
-under the other where there is not the room (`build_widths`), each with a head
-of its title in the section role, its path in the code role and, at the right,
-Discuss and Edit or the read's reason; then its first eight lines as the
-window's Markdown in the body role, and Show All under them. The parts that
-wrap are given their widths in pixels, since gpui does not hand a row's flexing
-to the text inside it. A script's command stands on the code ground in the code
-role (`code_block`), a person's members in a column 200 wide. At the floor the
+radius of 10, an 8px notch at the stage's disc and 16 of padding, its parts 12
+apart. Its head is the name in the title role, with Rename beside it where it
+can be renamed, the three type tiles (96 by 64, 8 apart, or down to 64 across
+where the pane has not the room: the runner's glyph at 18 over its label and
+the runner; the stage's own has an `accent` edge on `Palette::picked` and its
+glyph in `text_accent`, the others a hairline), and who works it, a picker
+under its label. They stand in one row where who works it has 120 beside the
+other two, the name and the tiles over who works it where those two fit, and
+each on its own below that (`build_head`). Under the head the texts stand in
+two columns of at least 240 with 24 between them, one under the other where
+there is not the room (`build_widths`), each with a head of its title in the
+section role, its path in the code role and, at the right, Discuss and Edit…
+or the read's reason; then its first eight lines as the window's Markdown in
+the body role, and Show All under them. The parts that wrap are given their
+widths in pixels, since gpui does not hand a row's flexing to the text inside
+it. A script's command stands on the code ground in the code role
+(`code_block`), a person's members in a column 200 wide. At the floor the
 panel is a page with no edge or notch, under a chevron with the flow's name
 that leads back.
 
 The sheet (`build_layer`) floats: the `float` ground, the ring, the sheet's
-shadow and a radius of 12, 756 wide and 584 high at the most, with 16 of
-padding and its parts 12 apart, over the Build pane, which the scrim darkens,
-and below the flow's head. Its own head (`sheet_head`) is the stage or the
-group in the title role with what it is and of which flow quiet after it
-(`Stage file`, `Prompt`); under it stand the path in the code role on `code`,
-with where the text comes from or when it is read in the meta role, and the
-editor, whose field takes the rest of the height down to four rems
-(`FIELD_LEAST`), over its words and its buttons. At the floor it covers the
-page and fills the pane, with no edge, radius or shadow, 12 of padding and 8
-between its parts. A group's prompt opened from Agent Groups has the same sheet
-over that pane (`group_prompt_sheet`), with Discuss at its head's right where
-the yardmaster's conversation has room beside it.
+shadow and a radius of 12, 756 wide at the most and 584 high, and taller where
+what a save reaches or a refusal needs the room, with 16 of padding and its
+parts 12 apart, over the Build pane, which the scrim darkens, and below the
+flow's head. Its own head (`sheet_head`) is the stage or the group in the
+title role with what it is and of which flow quiet after it (`Stage file`,
+`Prompt`); under it stand the path in the code role on `code`, with where the
+text comes from or when it is read in the meta role, and the editor, whose
+field takes the rest of the height down to four rems (`FIELD_LEAST`), over its
+words and its buttons. At the floor it covers the page and fills the pane,
+with no edge, radius or shadow, 12 of padding and 8 between its parts. A
+group's prompt opened from Agent Groups has the same sheet over that pane
+(`group_prompt_sheet`), with Discuss at its head's right where the
+yardmaster's conversation has room beside it.
 
 What is proposed stands dashed in the accent until the yard has it, with the
 word `proposed` under it in the meta role, quiet. A stage's disc
@@ -622,9 +642,11 @@ the yardmaster's answer, Read Again and Clear.
 What a "+" asks stands under the track as a card like the panel's: `New stage
 between <stage> and <stage>`, a Name, Who works it (the groups there are, and
 New Group… at the end), and Cancel and Add, off with its reason over it where
-it is held. A new group asks whether AI or people work it and, for AI, which
-group it works like. Under them stand the stages of the yard's lines, a press
-on one of which fills in its name and its group. Add writes the stage at once.
+it is held. A new group asks whether agents or people work it and, for agents,
+which group it works like. What the yard refuses stands in the form, over its
+buttons, with what was typed. Under them stand the stages of the yard's lines,
+a press on one of which fills in its name and its group. Add writes the stage
+at once.
 
 On a store flow on this machine, the operator sees × at the corner of an
 existing disc on hover or selection. Where the stage cannot go the × is faint,
@@ -653,40 +675,40 @@ title role, what the card is in the faint text, a flow's stages as a route
 strip with the new stage the one it stands at, and the command block, in which
 stand the yard's lead line, the command whole in the code role on the code
 ground, the change box with its words over it, and the yard's sentences. The
-change box is the review's (`change_box`): the code role, `-` in `warn` and `+`
-in `ok`, the lines round a change in the faint text, one line of them either
-side where the review shows three, and a run of more counted. The cards scroll
-between the words over them and the foot, which stands pinned: Close and Send
-to Yardmaster, the filled one, at the right. The sheet is 756 wide at the most
-and as high as its cards are, up to the pane's own height (an editor's is 584
-at the most).
+change box is the review's (`change_box`): the code role, `-` in `warn` and
+`+` in `ok`, the lines round a change in the faint text, one line of them
+either side where the review shows three, and a run of more counted. The cards
+scroll between the words over them and the foot, which stands pinned: Close
+and Send to Yardmaster, the filled one, at the right. The sheet is 756 wide at
+the most and as high as its cards are, up to the pane's own height.
 
 A bead opened from Lines, or by its id in a text where no drawer fits, is a
 page (`talk_bead`) under the pane's head: a chevron back, whose tooltip names
-where it leads (Overview, Arrivals, the flow or the depot), the bead's id as
-the title, and Open in Browser at the right where the web view answers. It is
-one centred column of at most 720, its parts 16 apart. First the bead's title
-whole, in the question role; its depot and labels in one quiet line; its route
-as a strip of stages with the one it is at; what the yard remarks of it in the
-remark's own colour, with when it is expected quiet after it; and who works it,
-with Screen beside it. Then its open asks put to you, each a card answered
-where it stands, as under a letter in Crew. A secret, an identity and a sign-in
-code are a preview with Open in Decide. Where every open ask is for another,
-one quiet line counts them. Then the body in the read role, and under Notes
-each note, the newest first, with its author semibold and its time in the meta
-role over it. The crew's last note stands over the body too, as one quiet line,
-unless it is the newest and the body is short. A bead the yard serves moves
-for, one that is parked or at its flow's first stage, ends with them where no
-question on it waits for you: a row that wraps, the picked one filled. The
-note's line is not drawn until Add a Note asks for it or the move picked needs
-one. A yard from before `Waiting` has the one quiet stage-help line there.
+where it was opened from (Overview, Arrivals, the flow, the depot, a
+conversation, Yard Notices or Decide), the bead's id as the title, and Open in
+Browser at the right where the web view answers. It is one centred column of
+at most 720, its parts 16 apart. First the bead's title whole, in the question
+role; its depot and labels in one quiet line; its route as a strip of stages
+with the one it is at; what the yard remarks of it in the remark's own colour,
+with when it is expected quiet after it; and who works it, with Screen beside
+it. Then its open asks put to you, each a card answered where it stands, as
+under a letter in Crew. A secret, an identity and a sign-in code are a preview
+with Open in Decide. Where every open ask is for another, one quiet line
+counts them. Then the body in the read role, and under Notes each note, the
+newest first, with its author semibold and its time in the meta role over it.
+The crew's last note stands over the body too, as one quiet line, unless it is
+the newest and the body is short. A bead the yard serves moves for, one that
+is parked or at its flow's first stage, ends with them where no question on it
+waits for you: a row that wraps, the picked one filled. The note's line is not
+drawn until Add a Note asks for it or the move picked needs one. A yard from
+before `Waiting` has the one quiet stage-help line there.
 
 Opened by its id in a text, or by its wagon in a Lines view, where the window
 has the room, the same bead stands in a drawer beside the pane: 320 wide
 (`DRAWER_WIDTH`), grown with the text, on `ground` with a hairline at its left
-and 16 at its sides. Its head has Open, which leads to the page, and Close.
-There the title is in the title role, Open in Browser is a link over the asks,
-every ask opens in Decide, and no moves are offered.
+and a pane's 24 at its sides (`PANE_SIDE`). Its head has Open, which leads to
+the page, and Close. There the title is in the title role, Open in Browser is
+a link over the asks, every ask opens in Decide, and no moves are offered.
 
 A press on a station opens the stage's context drawer at the window's
 right. It is 440 wide (`CONTEXT_WIDTH`), grown with the text, on the pane's
@@ -701,36 +723,38 @@ Stage and Prompt open with the file line: the path in the code role over one
 meta line and quiet — the depot and the flow's source for a stage file, the
 source, the lines counted and whose sessions for a prompt. The file renders as
 the window's Markdown in the body role, folded past 30 lines (`FOLDED_LINES`)
-behind `N more lines · Show the whole file`, the link word in `link`. The Group
-tab opens with the group's name in the code role and what it serves, with
-Served by… at the right; the pick marks a group and Send mails its route card,
-or the depot's set-aside card for a yard-wide rule. The group's facts stand
-under quiet labels: the runner with its flow-map word (`herdr · agents`), the
-harness with its model, a script's command, a manual group's members or another
-yard's name, the seats (`1 · 0 taken`, from the pressed station's own stage,
-left out where the yard serves neither), further members, and the prompt's path
-in code (or why the group reads none). The chain past its first group stands
-one line per group (`then …`, `where …` past it). A stage that no route serves
-says so beside the red triangle, with Served by… under it, and a stage that
-closes the bead says that no group serves it, quiet, with no pick. The foot of
-Stage and Prompt holds Copy Path, which returns the path whole, and on a prompt
-Edit… with the note of what an edit does over them, or why there is none. An
-editor stands in its text's place, and a prompt's foot goes while its editor
-stands.
+behind `N more lines · Show Whole File`, the link word in `link`. The Group
+tab opens with the group's name in the label role, semibold, and what it
+serves, with Served By… at the right; the pick marks a group and Send mails
+its route card, or the depot's set-aside card for a yard-wide rule. The
+group's facts stand under quiet labels: the runner with its flow-map word
+(`herdr · agents`), the harness with its model, a script's command, a manual
+group's members or another yard's name, the seats (`1 · 0 taken`, from the
+pressed station's own stage, left out where the yard serves neither), further
+members, and the prompt's path in code (or why the group reads none). The
+chain past its first group stands one line per group (`then …`, `where …` past
+it). A stage that no route serves says so beside the red triangle, with Served
+By… under it, and a stage that closes the bead says that no group serves it,
+quiet, with no pick. The foot of Stage and Prompt holds Copy Path, which
+returns the path whole, and on a prompt Edit… with the note of what an edit
+does over them, or why there is none. An editor stands in its text's place,
+and a prompt's foot goes while its editor stands.
 
 The Stage tab has one section for what can be done with the text
 (`stagefile.rs`), its lines in the body role. The yard's warning of a broken
 `## Ask` stands first, right under the file line, in `warn` beside the red
-triangle: its words are the yard's. Where the yard says the store flow
-differs from the repository's, one line follows it, in the text's own colour
-and never in `warn`, since a difference is no error (`differs from the
-repository's file: …` on the stage whose file differs, `this flow
-differs from the repository's: …` on any other stage of the flow). Then
-the controls: Edit, or Add Stage File where none stands, and Restore Prior
-Text… where the yard kept the text before the last save; a repository's stage
-has them too. What the last save left is the last line, quiet, or a fault
-where the yard warned of the saved file's `## Ask`. While the editor stands
-the controls give way to it too.
+triangle: its words are the yard's. Where the yard says the store flow differs
+from the repository's, one line follows it, in the text's own colour and never
+in `warn`, since a difference is no error (`differs from the repository's
+file: …` on the stage whose file differs, `this flow differs from the
+repository's: …` on any other stage of the flow). Then the controls: Edit…, or
+Add Stage File… where none stands, and Restore Prior Text… where the yard kept
+the text before the last save; a repository's stage has them too. What the
+last save left is the last line, quiet, or a fault where the yard warned of
+the saved file's `## Ask`. While the editor stands the controls give way to it
+too. Build's panel has the first and the last of these: the button at the
+text's head, and under the text what the save left, with Restore Prior Text…
+under that.
 
 Where the flow's stage files come from is said once, on the flow's top line,
 and under no stage: one quiet line in the meta role, in the second row of
@@ -824,14 +848,13 @@ items it lists once the yard has answered (`Prime 4`, `Prime 3`
 where the prime carries none of the operator's words; the word alone
 while the prime is read, and where it is not).
 
-The Role tab opens with the file line — the path in the code role, a
-digest in a file name said by its first twelve, over `depot X · N
-lines · read when its session starts` — and the role as the window's
-Markdown, folded past 30 lines behind `N more lines · Show the whole
-file`. Where the read has no role prompt it says `No role prompt.`
-The foot holds the note of what an edit does over Copy Path and Edit…;
-the editor stands in the role's place and the foot goes while it does. The
-line a save left stands under the role.
+The Role tab opens with the file line — the path in the code role, a digest in
+a file name said by its first twelve, over `depot X · N lines · read when its
+session starts` — and the role as the window's Markdown, folded past 30 lines
+behind `N more lines · Show Whole File`. Where the read has no role prompt it
+says `No role prompt.` The foot holds the note of what an edit does over Copy
+Path and Edit…; the editor stands in the role's place and the foot goes while
+it does. The line a save left stands under the role.
 
 The Prime tab opens with what the member's session reads when it
 starts, in order, with the yard's command for the whole (`yardr prime
