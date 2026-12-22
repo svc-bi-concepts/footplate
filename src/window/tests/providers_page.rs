@@ -99,6 +99,49 @@ fn a_cause_is_whole_in_the_smallest_window(cx: &mut TestAppContext) {
     }
 }
 
+/// A harness that lists no models is asked again from its own row: the read
+/// is made anew, one at a time, and the cause goes once the models are told.
+#[gpui::test]
+fn a_harness_that_lists_no_models_is_asked_again_from_its_row(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let timeout = "list timed out after 20s";
+    yard.answer("Providers", &providers_answer(timeout));
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    click_on(cx, "agents tile");
+    let idle = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            model.providers().is_some() && !model.providers_asking()
+        })
+    };
+    wait(cx, "the page", |cx| {
+        idle(&view, cx) && drawn(cx, "providers block OpenAI")
+    });
+    let cause = measured_text("providers cause OpenAI").0;
+    assert!(cause.ends_with(timeout), "{cause}");
+    // While a read is out the button waits for it.
+    let asked = yard.asked("Providers").len();
+    view.update(cx, |v, cx| {
+        let _ = v.model.as_mut().unwrap().ask_providers();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "providers list again codex");
+    assert_eq!(yard.asked("Providers").len(), asked);
+    view.update(cx, |v, cx| v.change(cx, Model::ask_providers));
+    wait(cx, "the read", |cx| idle(&view, cx));
+
+    yard.answer("Providers", &providers_answer(""));
+    let asked = yard.asked("Providers").len();
+    click_on(cx, "providers list again codex");
+    wait(cx, "no cause", |cx| {
+        idle(&view, cx) && !drawn(cx, "providers cause OpenAI")
+    });
+    assert_eq!(yard.asked("Providers").len(), asked + 1);
+    assert!(!drawn(cx, "providers list again codex"));
+}
+
 /// The keys bring the row they walk to into view where the page is longer
 /// than the window.
 #[gpui::test]

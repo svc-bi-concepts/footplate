@@ -820,12 +820,14 @@ pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
     status_mark(lamp_shape(word), color, palette)
 }
 
-/// The lamp of `words::lamp_color` a row's state burns: what is off, paused
-/// or only next is at rest, and what it wants stands in words beside it.
+/// The lamp of `words::lamp_color` a row's state burns: what needs the person
+/// is lit, and what is off, paused or only next is at rest, with what it
+/// wants in words beside it.
 fn lamp_word(state: Lamp) -> &'static str {
     match state {
         Lamp::Ok => "moving",
         Lamp::Failed => "fault",
+        Lamp::Needs => "you",
         Lamp::Paused | Lamp::Off | Lamp::Next => "turn",
     }
 }
@@ -837,6 +839,8 @@ pub(crate) enum Lamp {
     Ok,
     /// The row's last act failed: red, as look.md has a failure at the row.
     Failed,
+    /// It works, and something of it needs the person.
+    Needs,
     Paused,
     Off,
     Next,
@@ -1271,7 +1275,7 @@ fn band_lamp(needs: &[&Need], red: bool, off: bool) -> Lamp {
     {
         Lamp::Failed
     } else if !needs.is_empty() {
-        Lamp::Next
+        Lamp::Needs
     } else if off {
         Lamp::Off
     } else {
@@ -1631,12 +1635,14 @@ fn confirm_panel(
 
 /// The lines under a row's cells, the row's width: what needs the person,
 /// whole on as many lines as it takes, with the step that mends it at its
-/// end; and a kind signed in and on that no stage uses. None where it has
-/// nothing to say.
+/// end (of a list of models that failed, asking for it again, inert while
+/// the yard is asked); and a kind signed in and on that no stage uses. None
+/// where it has nothing to say.
 fn row_lines(
     row: &Ledger<'_>,
     cause: Option<(String, String)>,
     out: bool,
+    asking: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Vec<AnyElement> {
@@ -1669,6 +1675,18 @@ fn row_lines(
             }
         }
     }
+    // One read asks every agent of the yard for its models.
+    let unlisted = row.needs.iter().find_map(|need| match need {
+        Need::ModelsUnknown(kind) => Some(&kind.kind),
+        _ => None,
+    });
+    buttons.extend(unlisted.map(|kind| {
+        let again = ui::button_bezel(format!("providers list again {kind}"), "Try Again");
+        ui::in_row(again)
+            .disabled(out || asking)
+            .on_click(cx.listener(|this, _, _, cx| this.change(cx, Model::ask_providers)))
+            .into_any_element()
+    }));
     let first = row.needs.first().copied();
     let mut all = Vec::new();
     if cause.is_some() || !buttons.is_empty() {
@@ -2485,7 +2503,7 @@ pub(crate) fn providers_available(
                     ends: (place == 0 && !headed, place + 1 == count),
                 },
                 (name.into_any_element(), cells, end.into_any_element()),
-                row_lines(row, cause, out, palette, cx),
+                row_lines(row, cause, out, model.providers_asking(), palette, cx),
                 layout,
                 band.and_then(|band| scroll(&band.key, place == 0, cx)),
                 palette,
@@ -3924,7 +3942,11 @@ mod tests {
             cause_line(&[&needing[3], &needing[6]], &providers, &now),
             "5h used up until 14:21 \u{b7} opencode lists no models: no lister"
         );
-        assert_eq!(band_lamp(&[&needing[6]], false, false), Lamp::Next);
+        assert_eq!(band_lamp(&[&needing[6]], false, false), Lamp::Needs);
+        assert_eq!(
+            (lamp_word(Lamp::Needs), lamp_word(Lamp::Next)),
+            ("you", "turn")
+        );
         assert_eq!(band_lamp(&[&needing[6]], true, false), Lamp::Failed);
         assert_eq!(
             band_lamp(&[&needing[0], &needing[6]], false, false),

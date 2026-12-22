@@ -5639,9 +5639,10 @@ impl Model {
     /// since; the view is not offered while `Providers` is refused, so its
     /// opening never asks then. Each `Providers` answer runs the yard's
     /// agents for up to 20 seconds, so only the window's becoming the
-    /// operator's, the yard's being read whole and the view's opening ask it,
-    /// and no event, clock or refresh does; the status is cheap and is asked
-    /// again on events ([`Model::status_changed`]).
+    /// operator's, the yard's being read whole, the view's opening and the
+    /// Try Again of a row whose models could not be listed ask it, and no
+    /// event, clock or refresh does; the status is cheap and is asked again on
+    /// events ([`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
             return Vec::new();

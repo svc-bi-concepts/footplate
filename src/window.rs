@@ -26324,7 +26324,7 @@ yardr.dev
         // Codex lists no models.
         assert!(drawn(cx, "agents quiet"));
         assert!(drawn(cx, "providers lamp Anthropic Ok"));
-        assert!(drawn(cx, "providers lamp OpenAI Next"));
+        assert!(drawn(cx, "providers lamp OpenAI Needs"));
         // No paragraph or legend over the rows: the columns are named once.
         assert!(!drawn(cx, "providers explain"));
         assert!(!drawn(cx, "providers key"));
@@ -26816,7 +26816,7 @@ yardr.dev
             assert!(drawn(cx, "agents entry dot"), "{row}");
             assert!(drawn(cx, "agents quiet"), "{row}");
             let head = row.rsplit(' ').next().unwrap();
-            let lamp = if red == 1 { "Failed" } else { "Next" };
+            let lamp = if red == 1 { "Failed" } else { "Needs" };
             assert!(drawn(cx, &format!("providers lamp {head} {lamp}")), "{row}");
             assert!(drawn(cx, row), "{row}");
             if red == 0 {
