@@ -203,19 +203,19 @@ The window, its state and the yard:
     `Footplate::ask_words`, an inline card's in its own field (`ask_turned` in
     `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`). Put Aside
     keeps what was typed before it went and after (`words_kept`). The words of
-    a refused or unsure write come back to their ask, in the yard of that name
-    (`words_back`), until the yard is known to have taken them (`taken_in`,
-    `words_gone`). Where the ask was dealt with elsewhere as they were typed,
-    a toast says that they are kept with it and leads there (`words_left`,
-    quiet about a write of this window's own that is not settled,
-    `Model::unsettled`). The toast says so later (`kept_words_said`) of an ask
-    that `settled` finds dealt with another way (`Model::take_elsewhere`), and
-    of the ones that were on the screen as their yard was left
-    (`asks_on_screen`), but not of one put aside from here (`put_aside_here`).
-    A decided card has a field for them once another pick stands or some are
-    there (`words_want_pick`, `Model::unchanged`), and one that takes none
-    shows them under "Not sent"; its boxes stand as the answer does
-    (`Model::ticks`).
+    a refused or unsure write come back to their ask, in its yard by the name
+    that has now (`words_back`, over `written_in` in `yards.rs`), until the
+    yard is known to have taken them (`taken_in`, `words_gone`). Where the ask
+    was dealt with elsewhere as they were typed, a toast says that they are
+    kept with it and leads there (`words_left`, quiet about a write of this
+    window's own that is not settled, `Model::unsettled`). The toast says so
+    later (`kept_words_said`) of an ask that `settled` finds dealt with
+    another way (`Model::take_elsewhere`), and of the ones that were on the
+    screen as their yard was left (`asks_on_screen`), but not of one put aside
+    from here (`put_aside_here`). A decided card has a field for them once
+    another pick stands or some are there (`words_want_pick`,
+    `Model::unchanged`), and one that takes none shows them under "Not sent";
+    its boxes stand as the answer does (`Model::ticks`).
 
     A decline begun is the model's to keep (`Model::declines`;
     `Footplate::declining` is the open card's), so no view ends it. While it
@@ -914,21 +914,22 @@ The window, its state and the yard:
   offered no more (`seat_move`). One made on the bead's own page (`on_page`)
   waits, while another row or yard is open, for that page to read its moves
   again (`moves_unread`). A lone move stands picked unless the person had
-  another before them (`picked_move`, over `moves_stood`: what stood picked,
-  with its stage). `keep_move` notes that before each read of the moves and as
-  a card is left with a note; it is forgotten as the move is made, another is
-  picked or the card is left with no note (`forget_move`), and not by Esc
-  (`clear_move`).
+  another, or none, before them (`picked_move`, over `moves_stood`: what stood
+  picked, with its stage). `keep_move` notes that before each read of the
+  moves and as a card is left with a note; it is forgotten as the move is
+  made, another is picked or the card is left with no note (`forget_move`),
+  and not by Esc (`clear_move`).
 
   A decline begun is one mark, by ask (`declines`): `begin_decline` sets it,
-  and it ends as it is left (`leave_decline`), as an option is picked, or once
-  the history says that the ask was dealt with (`drop_dealt_declines`). A late
-  unlock goes by `decline_begun`, and a card by the method `declines`: not
-  while it is with the yard, on a secret, or where the card only reads. An
-  answer, a decline (of what was put aside too, `declined`) and a lost write
-  found taken let go of what was picked on the ask (`drop_picks`). A lost
-  write on an ask that was settled another way is `elsewhere`, for the window
-  to tell of (`take_elsewhere`).
+  and it ends as it is left (`leave_decline`), as an option is picked
+  (`leave_decline_to_pick`: not on a run, nor while the decline is with the
+  yard), or once the history says that the ask was dealt with
+  (`drop_dealt_declines`). A late unlock goes by `decline_begun`, and a card
+  by the method `declines`: not while it is with the yard, on a secret, or
+  where the card only reads. An answer, a decline (of what was put aside too,
+  `declined`) and a lost write found taken let go of what was picked on the
+  ask (`drop_picks`). A lost write on an ask that was settled another way is
+  `elsewhere`, for the window to tell of (`take_elsewhere`).
 
   The person's queue is read in two widths (`Width`, which `Effect::Asks`
   carries): the open asks alone, which the state, every event's reread and the

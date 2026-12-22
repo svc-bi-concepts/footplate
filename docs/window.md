@@ -193,9 +193,10 @@ field already go with the decline at once. It is no pick, and not "you
 decide": picking an option leaves it. A decline you began is one still when
 you are back from another card or another yard, and once a yard that was away
 or was given another name shows again: Enter sends its words as the decline,
-never with an answer. So is one that did not go through. `esc` leaves it on
-its own card alone: in a list under Done, in the history's filter and on the
-screen of a yard that is away it does what it does there.
+never with an answer. So is one that did not go through, with its words back
+in the field. `esc` leaves it on its own card alone: in a list under Done, in
+the history's filter and on the screen of a yard that is away it does what it
+does there.
 
 Words go with the pick, as the field says (`Words with the pick`). With no
 option picked and none recommended they go alone as a note, and the question
@@ -295,8 +296,8 @@ the words come back with it. Where the yard could not be reached, what you
 picked stays picked with them, so that the next Enter sends the same answer.
 
 Words that come back stand before what you typed since, in the question's card
-wherever it is open by then (here, in a conversation or on the bead's page),
-and find their yard under another name too.
+wherever it is open by then (here, in a conversation or on the bead's page;
+those of a decline here alone), and find their yard under another name too.
 
 #### A parked bead's card
 
@@ -1080,11 +1081,11 @@ words.
 
 Where neither the editor nor that line is in view as the yard answers (the
 drawer is on another tab or stage or under a sheet, Build has no panel of that
-stage open, or you are at another place), a notice says that the text is
-saved, and nothing of the way back: `The stage file of new: Saved.` A save
-that was refused keeps the text in the editor, and its notice, in red, says
-why. It goes when you save again, or when the line as read shows that the save
-went after all.
+stage open, or you are at another place), a notice says what the line would:
+`The stage file of new: Saved.` It does not name Restore Prior Text…, whose
+button is not there. A save that was refused keeps the text in the editor, and
+its notice, in red, says why. It goes when you save again, or when the line as
+read shows that the save went after all.
 
 A file or a prompt that moved since it was read is not written over. A line
 read again that says it is another holds **Review…** and **Save**, with a line
@@ -1104,8 +1105,8 @@ flow that takes the same beads now. Where there is none it stands in Build
 over any flow of the depot, held as changed, where you can copy its text out
 and **Cancel**. So do the prompt of a group that no stage names any more and
 that of a crew member who is gone. An editor of a depot that was taken out of
-the yard stands so over any flow of any depot. The sheet's head names the
-depot then.
+the yard stands so over any flow of any depot. Wherever an editor stands so,
+its sheet's head names the depot.
 
 **Restore Prior Text…** opens the same review from the text that stands to the
 text the file stood as before its last save, passes the same gate and writes
@@ -2004,9 +2005,10 @@ which the line under the switch says first ([Starting and stopping the
 yard](yards.md#starting-and-stopping-the-yard)). What the switch came to is
 said in a notice, or under the switch where the window has not read the yard,
 until you press it again or open another yard. A yard that did not start with
-it is said there too, in yardr's words or, where it names nothing, as `The
-yard did not start, and yardr did not say why.` Once the yard answers that is
-taken off, and what the login service was refused stays.
+it is said in the notice too, or beside **Start** where the window has not
+read the yard: in yardr's words, or where yardr names nothing as `The yard did
+not start, and yardr did not say why.` Once the yard answers that is taken
+off, and what the login service was refused stays.
 
 ### What the view asks the yard
 
