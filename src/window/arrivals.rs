@@ -1942,7 +1942,11 @@ impl Footplate {
             "people" => ring(palette.faint, 10.),
             "work" => ring(palette.ok, 8.),
             "you" => dot(palette.accent),
-            "fault" => status_mark(MarkShape::Triangle, palette.warn, palette).size(px(TRACK_MARK)),
+            // On the card's ground, so that the track's line does not run
+            // through its corners.
+            "fault" => status_mark(MarkShape::Triangle, palette.warn, palette)
+                .size(px(TRACK_MARK))
+                .bg(palette.raised),
             "end" => div()
                 .size(px(TRACK_MARK))
                 .rounded(px(3.))

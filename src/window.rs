@@ -34105,11 +34105,12 @@ yardr.dev
                 "the {what} station shares no width with the new station: {station:?} {new:?}"
             );
         }
-        // The nodes read their state: the rust fill where the lamp
-        // burns for a person's turn, the working ring where a bead is
-        // worked, the hollow ring on an empty people stage, the plain
-        // dot on an empty crew stage, the end square on a terminal.
-        assert!(drawn(cx, "panel node yardr default new you"));
+        // The nodes read their state: the fault's triangle where the lamp
+        // burns for one, the rust fill where it burns for a person's
+        // turn, the working ring where a bead is worked, the hollow ring
+        // on an empty people stage, the plain dot on an empty crew stage,
+        // the end square on a terminal.
+        assert!(drawn(cx, "panel node yardr default new fault"));
         assert!(drawn(cx, "panel node yardr default review you"));
         assert!(drawn(cx, "panel node yardr default approved end"));
         assert!(drawn(cx, "panel node yardr design draft people"));
