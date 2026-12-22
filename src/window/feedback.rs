@@ -1,8 +1,9 @@
 //! The Feedback form over the window: a message, an email if the person
 //! would like an answer, the plain line of what is sent, and the button that
 //! sends it (feedback.rs) off the window's thread. It stands where the About
-//! card does, over whatever shows, and shuts with esc, its Cancel or a click
-//! outside it; what is typed in it is kept nowhere, so shutting it loses it.
+//! card does, over whatever shows, and shuts with esc, its Cancel or, while
+//! nothing is typed in it, a click outside it; what is typed in it is kept
+//! nowhere, so shutting it loses it.
 
 use gpui::{
     App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, WeakEntity, Window, div,
@@ -234,7 +235,9 @@ impl Footplate {
     /// The form over the window as the kit's Dialog: the message, the email,
     /// what is sent said plainly under them, and Cancel and Send. A send that
     /// did not go says why in red under that, with the fields as they were;
-    /// one that went leaves the card to say thanks, with Close.
+    /// one that went leaves the card to say thanks, with Close. A press
+    /// outside it shuts it only while it holds nothing that is typed, which
+    /// would be gone.
     pub(crate) fn feedback_dialog(
         &self,
         dialog: Dialog,
@@ -245,11 +248,13 @@ impl Footplate {
         cx: &App,
     ) -> Dialog {
         let close_weak = weak.clone();
+        let typed = !form.message.read(cx).value().trim().is_empty()
+            || !form.email.read(cx).value().trim().is_empty();
         let dialog = dialog
             .w(rems(28.).to_pixels(window.rem_size()))
             .title("Send Feedback")
             .close_button(false)
-            .overlay_closable(true)
+            .overlay_closable(form.sent || !typed)
             .keyboard(true)
             .on_ok(|_, _, _| false)
             .on_close(move |_, window, cx| {

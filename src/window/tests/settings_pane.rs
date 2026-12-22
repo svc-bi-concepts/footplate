@@ -337,3 +337,54 @@ fn a_voice_key_that_is_saved_answers_the_refusal_for_want_of_it(cx: &mut TestApp
     assert_eq!(refusal(&view, cx), None);
     assert_eq!(view.read_with(cx, |v, _| v.voice_key_stands), Some(true));
 }
+
+/// A press beside the Feedback form leaves what is typed in it, in the
+/// message or in the address alone: Cancel and Esc are what drop it. With
+/// nothing typed the same press shuts it, and so it does the thanks. It
+/// never reaches what stands under the form.
+#[gpui::test]
+fn a_press_beside_the_feedback_form_keeps_what_is_typed(cx: &mut TestAppContext) {
+    let posthog = Posthog::start();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+    let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        form_of(view, cx).map(|(message, email, _)| (message, email))
+    };
+
+    ask_feedback(cx);
+    cx.simulate_input("The names");
+    click_on(cx, "settings");
+    let words = Some(("The names".to_string(), String::new()));
+    assert_eq!(typed(&view, cx), words);
+    assert!(drawn(cx, "feedback card") && !settings_open(&view, cx));
+    // The message has the keys still.
+    cx.simulate_input(" wrap");
+    assert_eq!(form_focus(&view, cx), "message");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(typed(&view, cx), None);
+
+    ask_feedback(cx);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("ada@example.com");
+    click_on(cx, "settings");
+    let words = Some((String::new(), "ada@example.com".to_string()));
+    assert_eq!(typed(&view, cx), words);
+    click_on(cx, "feedback cancel");
+    assert_eq!(typed(&view, cx), None);
+
+    ask_feedback(cx);
+    click_on(cx, "settings");
+    assert_eq!(typed(&view, cx), None);
+    assert!(!settings_open(&view, cx));
+
+    ask_feedback(cx);
+    cx.simulate_input("The names wrap.");
+    posthog.answer(200);
+    click_on(cx, "feedback send");
+    wait(cx, "the thanks", |cx| drawn(cx, "feedback thanks"));
+    click_on(cx, "settings");
+    assert_eq!(typed(&view, cx), None);
+    assert!(!settings_open(&view, cx));
+}
