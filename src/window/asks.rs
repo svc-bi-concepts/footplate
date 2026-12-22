@@ -32,10 +32,11 @@ use super::ask::{
     answer_act, answer_label, approval, approval_words, approve_act, ask_file_name, ask_line,
     asked_line, card_act, card_plain, decided_keys, decline_tip, description_line, enter_label,
     fenced, fold_head, fold_label, follow_head, from_words, give_label, give_unlock_label,
-    inline_fold_label, is_device_pair_run, lever_plate, pair_door, pins_aside, read_label,
-    recommended_line, run_keys, run_promises, run_runs, run_texts, secret_goes, secret_keys,
-    secret_promises, several_label, show_button, teammate_email, teammate_kind, teammate_of,
-    teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
+    inline_fold_label, is_device_pair_run, lever_plate, options_label, pair_door, pins_aside,
+    read_label, recommended_line, run_keys, run_promises, run_runs, run_texts, secret_goes,
+    secret_keys, secret_promises, several_label, show_button, teammate_email, teammate_kind,
+    teammate_of, teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch,
+    words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::chrome::fault_line;
@@ -5133,7 +5134,7 @@ impl Footplate {
             .then(|| self.options_link(f32::from(self.settings.rem())))
             .flatten()
             .map(|all| {
-                card_plain("decide show all", format!("Show All {all}"))
+                card_plain("decide show all", options_label(all))
                     .on_click(cx.listener(|this, _, _, cx| this.show_options(cx)))
             });
         // An asker with no conversation has no way to be asked: the card

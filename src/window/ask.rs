@@ -928,6 +928,14 @@ pub(crate) fn links_options(options: usize, under: f32, rest: f32, pane: f32) ->
     hidden && !pins_options(options, under, rest, pane)
 }
 
+/// What leads to a question's `all` options from a foot that shows none.
+pub(crate) fn options_label(all: usize) -> String {
+    match all {
+        1 => "Show the Option".to_string(),
+        all => format!("Show All {all} Options"),
+    }
+}
+
 /// The least pane, in pixels, whose pinned foot has Put Aside. In a narrower
 /// one it would wrap the row to a third line over the card's own words; it
 /// stands in the card's menu, in the card's own row and on its key.
@@ -1374,6 +1382,8 @@ mod tests {
         assert!(!links_options(4, 200., 84., 420.), "one is in view");
         assert!(!links_options(2, 420., 84., 420.), "the foot repeats them");
         assert!(!links_options(0, 420., 84., 420.));
+        assert_eq!(options_label(4), "Show All 4 Options");
+        assert_eq!(options_label(1), "Show the Option");
     }
 
     /// The way to a secret's field says the name the field takes now.
