@@ -458,3 +458,45 @@ fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAp
     });
     assert_eq!(notice(&view, cx), "");
 }
+
+/// Esc while a yard is given another name gives that up, as the form's
+/// Cancel does: the name stays, nothing typed waits for the next time, and
+/// the settings stay for the next Esc. A list over them shuts before it.
+#[gpui::test]
+fn esc_gives_up_a_yard_s_new_name_before_the_settings(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    let rename = |cx: &mut VisualTestContext| {
+        click_on(cx, "yard menu this machine");
+        click_on(cx, "yard rename this machine");
+        cx.simulate_input(" shed");
+        view.read_with(cx, |v, cx| v.yard_name.read(cx).value().to_string())
+    };
+    let typed = rename(cx);
+    assert!(typed.contains("shed"), "{typed}");
+    assert!(drawn(cx, "yard rename for"));
+
+    // The switcher's list stands over the form, and goes first.
+    click_on(cx, "yard chip");
+    assert!(switching(&view, cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(switching(&view, cx), None);
+    assert!(settings_open(&view, cx) && drawn(cx, "yard rename for"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "yard rename for"));
+    assert!(settings_open(&view, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
+    assert_eq!(open_yard(&view, cx), settings::HERE);
+    // Asked for again it starts from the name the yard has.
+    assert_eq!(rename(cx), typed);
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&view, cx));
+}

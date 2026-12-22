@@ -100,6 +100,10 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::Menu, |s| s.card_menu = true),
         arm(toast(LeaveStep::Nothing), |s| s.fault = true),
         // The sheets, and the window with no yard in it.
+        arm(LeaveStep::YardRename, |s| {
+            s.settings = true;
+            s.yard_rename = true;
+        }),
         arm(LeaveStep::Settings, |s| s.settings = true),
         arm(LeaveStep::Yard, |s| s.yard = true),
         arm(LeaveStep::Pages, |s| s.pages = true),
@@ -186,25 +190,26 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::BandPopover => 23,
         LeaveStep::Menu => 24,
         LeaveStep::Toast { .. } => 25,
-        LeaveStep::Settings => 26,
-        LeaveStep::Yard => 27,
-        LeaveStep::Pages => 28,
-        LeaveStep::FirstRun => 29,
-        LeaveStep::Declining => 30,
-        LeaveStep::Filter => 31,
-        LeaveStep::Field => 32,
-        LeaveStep::BuildCards => 33,
-        LeaveStep::Drawer => 34,
-        LeaveStep::Context => 35,
-        LeaveStep::InlineCard => 36,
-        LeaveStep::History => 37,
-        LeaveStep::Parked { .. } => 38,
-        LeaveStep::Secret => 39,
-        LeaveStep::Number => 40,
-        LeaveStep::Line => 41,
-        LeaveStep::Pick { .. } => 42,
-        LeaveStep::Words { .. } => 43,
-        LeaveStep::Nothing => 44,
+        LeaveStep::YardRename => 26,
+        LeaveStep::Settings => 27,
+        LeaveStep::Yard => 28,
+        LeaveStep::Pages => 29,
+        LeaveStep::FirstRun => 30,
+        LeaveStep::Declining => 31,
+        LeaveStep::Filter => 32,
+        LeaveStep::Field => 33,
+        LeaveStep::BuildCards => 34,
+        LeaveStep::Drawer => 35,
+        LeaveStep::Context => 36,
+        LeaveStep::InlineCard => 37,
+        LeaveStep::History => 38,
+        LeaveStep::Parked { .. } => 39,
+        LeaveStep::Secret => 40,
+        LeaveStep::Number => 41,
+        LeaveStep::Line => 42,
+        LeaveStep::Pick { .. } => 43,
+        LeaveStep::Words { .. } => 44,
+        LeaveStep::Nothing => 45,
     };
     after + 1
 }
@@ -257,7 +262,7 @@ fn esc_passes_over_what_is_open_out_of_view() {
         bead: "bead-a".into(),
         ask: 3,
     };
-    let left: [(&str, Stand); 9] = [
+    let left: [(&str, Stand); 10] = [
         ("a plugin's Remove", |s| s.plugin_removal = true),
         ("a yard's Remove", |s| s.yard_removal = true),
         ("a group's Edit panel", |s| s.group_edit = true),
@@ -266,6 +271,7 @@ fn esc_passes_over_what_is_open_out_of_view() {
         ("Shell cards' question", |s| s.shell_cards = true),
         ("a band's popover", |s| s.band_popover = true),
         ("a sheet's menu", |s| s.menu = true),
+        ("a yard's new name", |s| s.yard_rename = true),
         ("text in an editor", |s| s.prompt_typed = true),
     ];
     for (what, stand) in left {
@@ -289,10 +295,12 @@ fn esc_passes_over_what_is_open_out_of_view() {
             build_rename: true,
             build_worker: true,
             shell_cards: true,
-            // The removals are the settings', and the rest are the Yard
-            // view's: each stands only where it is not in view.
+            // The removals and a yard's new name are the settings', and the
+            // rest are the Yard view's: each stands only where it is not in
+            // view.
             plugin_removal: step != LeaveStep::Settings,
             yard_removal: step != LeaveStep::Settings,
+            yard_rename: step != LeaveStep::Settings,
             group_edit: step != LeaveStep::Yard,
             route_edit: step != LeaveStep::Yard,
             route_delete: step != LeaveStep::Yard,

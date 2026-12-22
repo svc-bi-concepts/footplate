@@ -5903,6 +5903,8 @@ pub(crate) struct LeaveState {
     pub card_menu: bool,
     /// A fault, in the window's toast.
     pub fault: bool,
+    /// Another name typed in a yard's row, which the settings show.
+    pub yard_rename: bool,
     /// The settings.
     pub settings: bool,
     /// The Yard view.
@@ -5985,6 +5987,8 @@ pub(crate) enum LeaveStep {
     Toast {
         then: Box<LeaveStep>,
     },
+    /// The form in a yard's row of the settings that renames it.
+    YardRename,
     Settings,
     Yard,
     Pages,
@@ -6079,6 +6083,8 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
                 false => LeaveStep::Nothing,
             }),
         },
+        // Another name typed in a yard's row is given up, as its Cancel does.
+        _ if state.yard_rename && state.settings => LeaveStep::YardRename,
         _ if state.settings => LeaveStep::Settings,
         _ if state.yard => LeaveStep::Yard,
         _ if state.pages => LeaveStep::Pages,
@@ -6195,6 +6201,8 @@ impl Footplate {
             card_menu: self.decide_menu_card().is_some(),
             fault: (self.model.as_ref())
                 .is_some_and(|m| m.notice.fault && !m.notice.text.is_empty()),
+            yard_rename: matches!(self.adding, Some(Adding::Rename(_)))
+                && self.settings.section == Section::Yards,
             settings: self.settings_open,
             yard: self.agents_shown(),
             pages: self.pages_shown(),
@@ -6252,7 +6260,7 @@ impl Footplate {
             LeaveStep::PluginRemoval => self.cancel_remove(cx),
             LeaveStep::YardRemoval => self.keep_yard(cx),
             LeaveStep::Feedback => self.shut_feedback(window, cx),
-            LeaveStep::Adding => self.leave_adding(window, cx),
+            LeaveStep::Adding | LeaveStep::YardRename => self.leave_adding(window, cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),

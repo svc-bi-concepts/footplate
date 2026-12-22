@@ -289,6 +289,9 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         // Where the panel or the editor above is, and what is typed in it.
         agents_you: _,
         prompt_typed: _,
+        // Another name typed in a yard's row of the settings: it stands in
+        // their pane, over nothing. Esc gives it up first.
+        yard_rename: _,
         // A toast says how an act went and covers no card: the keys stay
         // where they were, but Esc shuts it first.
         fault: _,
