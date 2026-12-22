@@ -2135,24 +2135,19 @@ impl Footplate {
             false => self.held.get(&name).and_then(|held| held.model.as_ref()),
         }
         .map(Counts::of);
-        // Every reached yard carries its waiting number, the open one too;
-        // its tooltip says the kinds in words.
+        // What waits in a yard that is reached, the open one too, as a number
+        // with its kinds in words under the pointer; nothing where nothing
+        // waits.
         let count = div()
             .id(SharedString::from(format!("switch count {name}")))
             .debug_selector(named(format!("switch count {name}")))
             .flex_none()
             .text_right()
-            .text_color(palette.faint);
+            .text_color(palette.text_accent);
         let count = match (why, counts) {
-            (None, Some(counts)) => {
+            (None, Some(counts)) if counts.waiting() > 0 => {
                 let (number, words) = counts.switcher();
-                tipped_row(count, &format!("switch count {name}"), tip_words(words))
-                    // What waits reads in the text's rust; a yard with
-                    // nothing waiting keeps its dim zero.
-                    .when(counts.waiting() > 0, |el| {
-                        el.text_color(palette.text_accent)
-                    })
-                    .child(number)
+                tipped_row(count, &format!("switch count {name}"), tip_words(words)).child(number)
             }
             _ => count,
         };

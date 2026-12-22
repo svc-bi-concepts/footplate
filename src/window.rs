@@ -38561,9 +38561,10 @@ yardr.dev
             assert!(drawn(cx, &format!("switch key {row}")), "{row}");
         }
         let open_count = bounds_of(cx, "switch count this machine");
-        assert!(
-            f32::from(open_count.size.width) > 0.0,
-            "the open yard carries its zero waiting count"
+        assert_eq!(
+            open_count.size.width,
+            px(0.),
+            "the open yard, where nothing waits, counts zero"
         );
         let one = bounds_of(cx, "switch count second home");
         let two = bounds_of(cx, "switch count far");
