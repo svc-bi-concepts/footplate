@@ -410,6 +410,14 @@ impl Footplate {
     /// `window` is at hand so callers see it without waiting for a deferred
     /// pass.
     pub(crate) fn shown_in_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        // An ask dealt with meanwhile, here or on the phone, is declined no
+        // more: its card offers what a dealt-with one does.
+        if let (Some((bead, ask)), Some(model)) = (&self.declining, &self.model)
+            && (model.decided_detail(bead, *ask, &chrono::Utc))
+                .is_some_and(|detail| detail.state != "put aside")
+        {
+            self.declining = None;
+        }
         let to = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // In the row of a user a name of a linked yard is trusted as,
             // that is the name when it wrote last.
@@ -2869,6 +2877,14 @@ impl Footplate {
                         );
                     }
                     let in_line = this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                    // The words are a decline's still: they stand in its
+                    // field, and Return sends them as one. With the decline
+                    // left they would go with the recommended answer, and a
+                    // command would offer its approval again. Another card
+                    // open meanwhile keeps the decline begun on it.
+                    if in_line && !words.is_empty() && this.open_ask().as_ref() == Some(&at) {
+                        this.declining = Some(at.clone());
+                    }
                     if model::answer_lost(&err) {
                         return this.write_lost_in(session, at, Write::Decline, words, cx);
                     }

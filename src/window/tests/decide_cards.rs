@@ -1551,6 +1551,129 @@ fn turned_away(code: &str) -> String {
     json!({"error": {"code": code, "message": "the yard is away"}}).to_string()
 }
 
+/// A decline that did not reach the yard, or whose answer was lost, is asked
+/// still: its words stand in its field, Return sends them as a decline again,
+/// and the command cannot be run meanwhile.
+#[cfg(unix)]
+#[gpui::test]
+fn a_decline_that_did_not_go_is_a_decline_still(cx: &mut TestAppContext) {
+    for lost in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+        match lost {
+            true => yard.answer_nothing("DeclineAsk"),
+            false => yard.answer("DeclineAsk", &turned_away("away")),
+        }
+        cx.simulate_keystrokes("d");
+        cx.simulate_input("not this week");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "why it did not go", |cx| match lost {
+            true => refused_of(&view, cx, "bead-s", 7) == model::DECLINE_NOT_TAKEN,
+            false => notice(&view, cx).starts_with("not declined"),
+        });
+        assert!(drawn(cx, "words bead-s 7"), "lost: {lost}");
+        assert!(drawn(cx, "send decline bead-s 7"), "lost: {lost}");
+        assert_eq!(typed(&view, cx), "not this week");
+        assert!(!drawn(cx, "approve bead-s 7"), "lost: {lost}");
+        cx.simulate_keystrokes("secondary-enter");
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "lost: {lost}");
+
+        yard.answer("DeclineAsk", "{}");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the decline again", |_| {
+            yard.asked("DeclineAsk").len() == 2
+        });
+        assert_eq!(yard.asked("DeclineAsk")[1]["words"], json!("not this week"));
+        assert!(yard.asked("ApproveAsk").is_empty(), "lost: {lost}");
+    }
+}
+
+/// A question's the same: Return sends the words as its decline again, and
+/// never with the answer it recommends.
+#[gpui::test]
+fn the_words_of_a_decline_that_did_not_go_answer_nothing(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    yard.answer("DeclineAsk", &turned_away("busy"));
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not mine to take");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "why it did not go", |cx| {
+        notice(&view, cx).starts_with("not declined")
+    });
+    assert!(placeholder(&view, cx).starts_with("Why decline?"));
+    yard.answer("DeclineAsk", "{}");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline again", |_| {
+        yard.asked("DeclineAsk").len() == 2
+    });
+    assert_eq!(
+        yard.asked("DeclineAsk")[1]["words"],
+        json!("not mine to take")
+    );
+    assert!(yard.asked("AnswerAsk").is_empty());
+}
+
+/// It is no other card's: with the next question open, and that one being
+/// declined, a decline that comes back leaves it so and keeps its words with
+/// its own card.
+#[gpui::test]
+fn a_decline_that_comes_back_takes_no_other_card_s_away(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    yard.answer("DeclineAsk", &turned_away("away"));
+    view.update_in(cx, |v, _, cx| {
+        v.send_decline("bead-a".into(), 3, "not mine to take".into(), cx);
+        v.select_ask("bead-a".into(), 4, cx);
+        v.declining = Some(("bead-a".into(), 4));
+    });
+    wait(cx, "why it did not go", |cx| {
+        notice(&view, cx).starts_with("not declined")
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.declining, Some(("bead-a".to_string(), 4)));
+    });
+    assert_eq!(typed(&view, cx), "");
+    view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "not mine to take");
+}
+
+/// The answer to the decline of a card that was put aside is lost, and the
+/// queue says that the yard took it: the card stands as declined, with no
+/// decline left to send.
+#[cfg(unix)]
+#[gpui::test]
+fn a_decline_the_yard_took_after_all_is_asked_no_more(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = on_a_run_put_aside(&yard, &file, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    yard.answer_nothing("DeclineAsk");
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    let mut declined = queued_run("declined", false);
+    declined["words"] = json!("not this week");
+    let queue = json!({"result": {"open": [], "decided": [declined]}});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut bead: Value = serde_json::from_str(&bead_run()).unwrap();
+    bead["result"]["asks"][0]["state"] = json!("declined");
+    yard.answer("Bead", &bead.to_string());
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the card as declined", |cx| {
+        sending_of(&view, cx, "bead-s", 7).is_none()
+            && decided_detail_of(&view, cx, "bead-s", 7).state == "declined"
+    });
+    assert_eq!(yard.asked("DeclineAsk").len(), 1);
+    assert_eq!(typed(&view, cx), "");
+    view.read_with(cx, |v, _| assert_eq!(v.declining, None));
+    assert!(!drawn(cx, "words bead-s 7") && !drawn(cx, "send decline bead-s 7"));
+}
+
 /// The window on ask 7 of bead-d, which names a default and recommends its
 /// first option, `several` of them to tick: its card open and read.
 fn on_a_default<'a>(
