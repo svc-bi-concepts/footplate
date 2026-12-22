@@ -96,8 +96,8 @@ fn an_option_s_plate_and_box_stand_level_with_its_words(cx: &mut TestAppContext)
 }
 
 /// The captions of the head of Build's panel stand on one line, and the
-/// Name's the same where Rename stands beside it, taller than a line, and
-/// while the station is being renamed.
+/// Name's the same where Rename stands beside the name under it, and while
+/// the stage is being renamed.
 #[gpui::test]
 fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     use crate::setup::standin;
@@ -135,7 +135,8 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "build rename"));
     level("Works it", cx);
 
-    // The operator's own: Rename stands at the Name's right end.
+    // The operator's own: Rename stands beside the name it changes, on its
+    // line, and moves no caption.
     let dir = tempfile::tempdir().unwrap();
     let program = standin::make(dir.path());
     view.update(cx, |v, cx| {
@@ -149,12 +150,16 @@ fn the_captions_of_build_s_panel_stand_on_one_line(cx: &mut TestAppContext) {
         true => "Who works it",
         false => "Works it",
     };
-    let name = level(third, cx);
-    let rename = bounds_of(cx, "build rename");
-    assert!(rename.size.height > name.size.height, "{rename:?} {name:?}");
+    let caption = level(third, cx);
+    let (rename, name) = (
+        bounds_of(cx, "build rename"),
+        bounds_of(cx, "build panel name"),
+    );
+    assert!(name.top() >= caption.bottom(), "{name:?} {caption:?}");
+    assert!(rename.left() >= name.right(), "{rename:?} {name:?}");
     assert!(
-        near(rename.center().y, name.center().y),
-        "Rename {rename:?} is not level with Name {name:?}"
+        (f32::from(rename.center().y) - f32::from(name.center().y)).abs() < 1.5,
+        "Rename {rename:?} is not level with the name {name:?}"
     );
     click_on(cx, "build rename");
     wait(cx, "the field", |cx| drawn(cx, "build rename field"));

@@ -1,4 +1,4 @@
-//! A station belongs to one flow, but its routes belong to each depot.
+//! A stage belongs to one flow, but its routes belong to each depot.
 use super::*;
 use crate::api::{FlowDepot, Group, Route, WAIT};
 use crate::model::{Notice, NoticeAct, PreviousWorker, Undo, WorkerRestore};
@@ -283,7 +283,7 @@ impl ChangeWorker {
             }
         }
         Ok(
-            Notice::done(format!("{} now works {}.", undo.group, undo.stage))
+            Notice::done(format!("{} now works {}", undo.group, undo.stage))
                 .with(NoticeAct::Undo(Undo::Worker(Box::new(undo)))),
         )
     }
@@ -293,15 +293,29 @@ pub(crate) struct WorkerEdit {
     pub(super) pick: BuildPick,
     pub(crate) fields: add::WorkerFields,
     current: String,
+    /// The shot that opens the list asks for it here: a list opens in the
+    /// frame after one that drew it.
+    #[cfg(debug_assertions)]
+    open_asked: bool,
 }
 
 impl WorkerEdit {
+    /// What the picker says where its list has no row for who works the
+    /// stage: their name, which the yard told with the line, or that nobody
+    /// is chosen.
+    fn placeholder(&self) -> SharedString {
+        match self.current.is_empty() || self.fields.kind.is_some() {
+            true => "Choose a group".into(),
+            false => self.current.clone().into(),
+        }
+    }
+
     pub(super) fn picker(&self, palette: Palette, meta: String) -> Div {
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(6.))
             .debug_selector(|| "build worker".into())
             .child(
                 div()
@@ -310,7 +324,7 @@ impl WorkerEdit {
                     .text_color(palette.faint)
                     .child("Who works it"),
             )
-            .child(kit_select(&self.fields.worker_list).placeholder("Choose a group"))
+            .child(kit_select(&self.fields.worker_list).placeholder(self.placeholder()))
             .when(
                 self.fields.worker.is_empty() || self.fields.worker == self.current,
                 |el| {
@@ -340,7 +354,7 @@ impl WorkerEdit {
             m.me(),
         )?;
         if edits.is_empty() {
-            return Err("This group already works the station.".into());
+            return Err("This group already works the stage.".into());
         }
         Ok(ChangeWorker {
             pick: self.pick.clone(),
@@ -423,6 +437,8 @@ impl Footplate {
                 pick,
                 fields,
                 current,
+                #[cfg(debug_assertions)]
+                open_asked: false,
             });
         }
         if let (Some(edit), Some(m)) = (&mut self.build_worker, &self.model) {
@@ -432,6 +448,10 @@ impl Footplate {
                 &edit.fields.worker
             };
             edit.fields.sync(m, chosen.clone(), w, cx);
+            #[cfg(debug_assertions)]
+            if std::mem::take(&mut edit.open_asked) {
+                edit.fields.worker_list.open_later(w, cx);
+            }
         }
     }
 
@@ -445,9 +465,16 @@ impl Footplate {
             return None;
         }
         let m = self.model.as_ref()?;
-        let mut block = edit
-            .fields
-            .new_group(div().flex().flex_col().gap_2(), m, palette, cx);
+        let mut block = edit.fields.new_group(
+            div()
+                .key_context(keys::FORM_CONTEXT)
+                .flex()
+                .flex_col()
+                .gap_2(),
+            m,
+            palette,
+            cx,
+        );
         let result = edit.prepare(m, cx);
         let disabled = result.is_err() || self.line_filing || self.reconnecting();
         if let Err(why) = result {
@@ -465,19 +492,15 @@ impl Footplate {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("build worker cancel")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        ui::button_bezel("build worker cancel", "Cancel").on_click(cx.listener(
+                            |this, _, _, cx| {
                                 this.build_worker = None;
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new("build worker save")
-                            .primary()
-                            .label("Save")
-                            .debug_selector(|| "build worker save".into())
+                        ui::button_filled("build worker save", "Save")
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
                     ),
@@ -562,10 +585,38 @@ impl Footplate {
                     }
                 }
                 restore(&cli, &undo)?;
-                Ok(Notice::done(format!("Restored who works {}.", undo.stage)))
+                Ok(Notice::done(format!("Restored who works {}", undo.stage)))
             },
             cx,
         );
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Footplate {
+    /// Poses `build-rename` and `build-worker`: the panel on yardr's review
+    /// with its name being typed over, or the list of who can work it open.
+    pub(crate) fn shot_build_panel(
+        &mut self,
+        shot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pick = BuildPick {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "review".into(),
+        };
+        self.build_pick = Some(pick.clone());
+        if shot == "build-rename" {
+            return self.build_start_rename(pick, window, cx);
+        }
+        self.sync_worker(window, cx);
+        if let Some(edit) = &mut self.build_worker {
+            edit.open_asked = true;
+        }
+        cx.notify();
     }
 }
 

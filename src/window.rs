@@ -653,6 +653,10 @@ pub struct Footplate {
     /// The renaming of the picked stage, while its name's field stands.
     build_rename: Option<build::BuildRename>,
     build_worker: Option<build::WorkerEdit>,
+    /// The last write of Build's (a stage added, deleted, renamed, or given
+    /// another worker), which ⌘Z takes back after its toast has gone: until
+    /// the next write, or a read of the line that differs from what it left.
+    build_undo: Option<model::Undo>,
     /// The control the usage panel floats from, while it is open.
     usage_open: Option<usage::UsageFrom>,
     /// The depot whose changes Save laid out as cards, while that view
@@ -1577,6 +1581,7 @@ impl Footplate {
             build_plus: None,
             build_rename: None,
             build_worker: None,
+            build_undo: None,
             usage_open: None,
             build_cards: None,
             build_hot: None,
@@ -30598,7 +30603,9 @@ yardr.dev
             depot_row.top() >= depot_field.bottom() && depot_row.bottom() <= room.height,
             "{depot_row:?} under {depot_field:?}"
         );
-        click_on(cx, "build name");
+        // The list hangs over the line's name, so the press is on the words
+        // under a stop, clear of it.
+        click_on(cx, "build who c");
         assert!(!depots(cx));
         let track = bounds_of(cx, "build stage d");
         click_on(cx, "build depot");
@@ -31106,7 +31113,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().notice.text,
-                "check added between review and approved."
+                "check added between review and approved"
             )
         });
         let restore = view.read_with(cx, |v, _| {
@@ -31138,7 +31145,7 @@ yardr.dev
         view.update(cx, |v, cx| v.build_set_flow(*restore, true, cx));
         wait(cx, "undone", |cx| {
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().notice.text == "check removed."
+                v.model.as_ref().unwrap().notice.text == "check removed"
             })
         });
         assert!(yard.asked("PutRoute").is_empty());
@@ -31353,9 +31360,12 @@ yardr.dev
         assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
         assert!(sheet.left() > pane.left() && sheet.right() < pane.right());
         assert!(sheet.intersects(&covered), "{sheet:?} over {covered:?}");
-        for part in ["kicker", "title", "path", "source"] {
+        // Where a flow of the yard's own store keeps its files is no news,
+        // and the head of a flow that comes from elsewhere says where.
+        for part in ["kicker", "title", "path"] {
             assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
         }
+        assert!(!drawn(cx, "build sheet source"));
         // Its field takes what the buttons and words leave, well past the
         // eight rems it has at the least, and the sheet ends below them.
         let field = bounds_of(cx, "build stagefile review editor");
@@ -31594,7 +31604,7 @@ yardr.dev
             drawn(cx, "build stage proposed merged")
         });
         assert!(drawn(cx, "build cmd proposed") && drawn(cx, "build cmd scripts/land"));
-        assert!(drawn(cx, "build undo") && drawn(cx, "build save"));
+        assert!(drawn(cx, "build changes") && drawn(cx, "build undo") && drawn(cx, "build save"));
         view.read_with(cx, |v, _| assert!(v.build_cmd.is_none()));
         assert_eq!(counts(&view, cx), (1, 0));
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
@@ -31954,7 +31964,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().notice.text,
-                "review renamed to check."
+                "review renamed to check"
             );
             assert_eq!(v.build_pick.as_ref().unwrap().stage, "check");
         });
@@ -31986,7 +31996,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().notice.text,
-                "check is review again."
+                "check is review again"
             );
             assert_eq!(v.build_pick.as_ref().unwrap().stage, "review");
         });
@@ -32025,7 +32035,7 @@ yardr.dev
         wait(cx, "the new group's fields", |cx| {
             drawn(cx, "build group name") && drawn(cx, "build group command")
         });
-        assert!(!drawn(cx, "build type AI"));
+        assert!(!drawn(cx, "build type AI on") && !drawn(cx, "build type AI off"));
         view.update_in(cx, |v, window, cx| {
             let name = v.build_worker.as_ref().unwrap().fields.group.clone();
             window.focus(&name.focus_handle(cx), cx);
@@ -32046,7 +32056,7 @@ yardr.dev
         click_on(cx, "build worker save");
         wait(cx, "the new worker", |cx| {
             view.read_with(cx, |v, _| {
-                v.model.as_ref().unwrap().notice.text == "checkers now works review."
+                v.model.as_ref().unwrap().notice.text == "checkers now works review"
             })
         });
         let calls = standin::calls(&program);
@@ -32172,7 +32182,7 @@ yardr.dev
             });
             assert_eq!(counts(&view, cx), (0, 0));
             view.read_with(cx, |v, _| {
-                assert_eq!(v.model.as_ref().unwrap().notice.text, "review deleted.")
+                assert_eq!(v.model.as_ref().unwrap().notice.text, "review deleted")
             });
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
             click_on(cx, "toast undo deletion");

@@ -2036,7 +2036,7 @@ impl Footplate {
         if source.copies_first() && copying.is_none() {
             line = line.child(Self::stage_control(
                 format!("{selector} copy"),
-                "Copy flows into yard…",
+                "Copy Flows into Yard…",
                 palette,
                 cx.listener(move |this, _, win, cx| this.ask_copy_flow(at.clone(), win, cx)),
             ));

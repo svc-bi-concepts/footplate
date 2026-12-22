@@ -1,2 +1,245 @@
 //! Window tests of Build: the track, a stage's panel, the editors and what is
 //! sent.
+
+use super::*;
+
+use crate::window::build::{
+    BuildPick, CARDS_WORDS, CMD_GENERAL, CMD_SAYS, REVIEW, SEND, undo_holds,
+};
+
+/// yardr's panel line with review gone from the default flow.
+fn without_review(line: &Value) -> Value {
+    let mut line = line.clone();
+    let stages = &mut line["result"]["flows"][0]["stages"];
+    stages.as_array_mut().unwrap().remove(1);
+    stages[0]["next"] = json!(["approved"]);
+    line
+}
+
+fn read(line: &Value) -> crate::api::Line {
+    serde_json::from_value(line["result"].clone()).unwrap()
+}
+
+/// What Edit's Undo would take back now.
+#[cfg(unix)]
+fn undo_named(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    cx.update(|window, cx| view.read(cx).undo_stands(window, cx))
+}
+
+/// Build's last write is ⌘Z's after its toast has gone, once, and not after a
+/// read of the line that differs from what the write left.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn undo_takes_back_build_s_last_write_after_its_toast(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+    let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+    stages[0]["beads"] = stages[1]["beads"].take();
+    yard.answer("Flows", &flows.to_string());
+    let line = panel_line(&numbered("the check", 12));
+    let deleted = without_review(&line);
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    standin::answers(&program, "flow-set", 0, &json!({"name": "default"}));
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
+    let delete = |cx: &mut VisualTestContext| {
+        yard.answer_for("Line", "depot", "yardr", &deleted.to_string());
+        click_on(cx, "build stage review");
+        click_on(cx, "build delete review");
+        click_on(cx, "build confirm delete");
+        wait(cx, "the line without review", |cx| {
+            drawn(cx, "toast undo deletion")
+                && drawn(cx, "build stage approved")
+                && !drawn(cx, "build stage review")
+        });
+        // While another write is on its way a press spends no undo.
+        view.update_in(cx, |v, window, cx| {
+            v.line_filing = true;
+            v.press_notice_act(window, cx);
+            assert!(
+                v.undo_stands(window, cx)
+                    .is_some_and(|_| v.build_undoes().is_none())
+            );
+            v.line_filing = false;
+        });
+        assert!(drawn(cx, "toast undo deletion"));
+        // The toast goes, as its six seconds take it.
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "toast undo deletion"));
+    };
+    assert_eq!(undo_named(&view, cx), None);
+    delete(cx);
+    assert_eq!(undo_named(&view, cx), Some("Delete Stage"));
+
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    cx.simulate_keystrokes("secondary-z");
+    wait(cx, "review again", |cx| drawn(cx, "build stage review"));
+    let original = read(&line);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("flow")).unwrap(),
+        model::line_flow_json(&original.flows[0].stages)
+    );
+    assert_eq!(standin::calls(&program).len(), 2);
+    assert_eq!(undo_named(&view, cx), None, "it is taken back once");
+
+    // Someone else changes the flow: what ⌘Z would put back is not what
+    // was changed any more.
+    view.update(cx, |v, cx| {
+        v.build_pick = None;
+        v.notice(String::new(), cx);
+    });
+    delete(cx);
+    assert_eq!(undo_named(&view, cx), Some("Delete Stage"));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    view.update(cx, |v, cx| v.change(cx, |m| m.reread_line("yardr")));
+    wait(cx, "another's flow", |cx| drawn(cx, "build stage review"));
+    assert_eq!(undo_named(&view, cx), None);
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(standin::calls(&program).len(), 3, "nothing is written");
+}
+
+/// Whether a read of the line still stands as Build's write left it.
+#[test]
+fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
+    let line = panel_line("");
+    let (before, after) = (read(&line), read(&without_review(&line)));
+    let flow = model::Undo::Flow(Box::new(model::FlowRestore {
+        depot: "yardr".into(),
+        flow: "default".into(),
+        stage: "review".into(),
+        text: model::line_flow_json(&before.flows[0].stages),
+        after: model::line_flow_json(&after.flows[0].stages),
+        added: None,
+        renamed: None,
+    }));
+    assert!(undo_holds(&flow, &after));
+    assert!(!undo_holds(&flow, &before));
+
+    let worked = |id: &str, group: &str| {
+        let mut line = panel_line("");
+        let route = &mut line["result"]["flows"][0]["stages"][1]["route"];
+        route["id"] = json!(id);
+        route["chain"][0]["name"] = json!(group);
+        read(&line)
+    };
+    let worker = model::Undo::Worker(Box::new(model::WorkerRestore {
+        depot: "yardr".into(),
+        stage: "review".into(),
+        group: "checkers".into(),
+        routes: vec![model::PreviousWorker {
+            expected: json!({}),
+            depot: "yardr".into(),
+            id: "r-1".into(),
+            previous: Some("reviewers".into()),
+        }],
+    }));
+    for (line, holds, what) in [
+        (worked("r-1", "checkers"), true, "as it was left"),
+        (worked("r-1", "others"), false, "another worker"),
+        (worked("r-9", "others"), true, "a route it did not touch"),
+        (after, false, "the stage gone"),
+    ] {
+        assert_eq!(undo_holds(&worker, &line), holds, "{what}");
+    }
+}
+
+/// A sentence that says when something is filed names the buttons that file
+/// it, and those are drawn: Review… in the head once a change waits, and Send
+/// to Yardmaster in the view it opens. The sentences are body text.
+#[gpui::test]
+fn what_build_says_of_filing_names_the_buttons_that_file(cx: &mut TestAppContext) {
+    for said in [CMD_SAYS, CMD_GENERAL] {
+        assert!(said.contains(REVIEW) && said.contains(SEND), "{said}");
+    }
+    assert!(CARDS_WORDS.contains(SEND));
+
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer_for("Line", "depot", "yardr", &panel_line("Check.").to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
+    assert!(!drawn(cx, "build changes") && !drawn(cx, "build save"));
+    view.update(cx, |v, cx| {
+        v.build_pick = Some(BuildPick {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "merged".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "build cmd edit");
+    wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
+    reads_as_body(cx, "build cmd editor general");
+    click_on(cx, "build cmd editor");
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("scripts/land");
+    reads_as_body(cx, "build cmd editor words");
+    click_on(cx, "build cmd editor propose");
+    wait(cx, "the change", |cx| drawn(cx, "build save"));
+    click_on(cx, "build save");
+    wait(cx, "the cards", |cx| drawn(cx, "build cards mail"));
+    for words in [
+        "build cards words",
+        "build card weight 0",
+        "build card does 0 0",
+    ] {
+        reads_as_body(cx, words);
+    }
+    assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+}
+
+/// The panel folds a long text behind Show All, says how much is hidden and
+/// what the notes on a title are under the pointer, and names no key for the
+/// way back at the floor, since Esc has no step for it.
+#[gpui::test]
+fn the_panel_s_quiet_words_are_under_the_pointer(cx: &mut TestAppContext) {
+    use crate::window::ui::{key_tip_given, key_tips_forget};
+    key_tips_forget();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "build stage review");
+    wait(cx, "the fold", |cx| drawn(cx, "build read stagefile whole"));
+    assert_eq!(
+        key_tip_given("build read stagefile whole").as_deref(),
+        Some("4 more lines")
+    );
+    click_on(cx, "build read stagefile whole");
+    assert!(!drawn(cx, "build read stagefile whole"));
+
+    click_on(cx, "build stage approved");
+    wait(cx, "the members", |cx| drawn(cx, "build members note"));
+    let members = key_tip_given("build members note").unwrap();
+    assert!(members.contains("changed in a terminal"), "{members}");
+    click_on(cx, "build stage merged");
+    wait(cx, "the command", |cx| drawn(cx, "build cmd note"));
+    let command = key_tip_given("build cmd note").unwrap();
+    assert!(command.contains("changed where it lives"), "{command}");
+
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    wait(cx, "the page", |cx| drawn(cx, "build back"));
+    assert_eq!(
+        key_tip_given("build back").as_deref(),
+        Some("Back to default")
+    );
+    let (back, panel) = (bounds_of(cx, "build back"), bounds_of(cx, "build panel"));
+    assert!(back.right() < panel.center().x, "{back:?} over {panel:?}");
+    click_on(cx, "build back");
+    view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
+}

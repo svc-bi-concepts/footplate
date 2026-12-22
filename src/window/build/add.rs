@@ -1,8 +1,9 @@
-//! Insert one station. Only the final flow write can send beads into it.
+//! Insert one stage. Only the final flow write can send beads into it.
 use super::*;
 use crate::api::{Group, Route};
+use gpui_kit::component::checkbox::Checkbox;
 
-pub(super) const NEW: &str = "New group…";
+pub(super) const NEW: &str = "New Group…";
 
 pub(crate) struct BuildPlus {
     pub(super) depot: String,
@@ -327,22 +328,22 @@ impl WorkerFields {
                     .child(kit_input(&self.group)),
             );
         } else if self.worker == NEW {
-            let mut types = div().flex().gap_2();
-            for (people, title) in [(false, "AI"), (true, "People")] {
-                types = types.child(
-                    choice_chip(
-                        format!("build type {title}"),
-                        title.into(),
-                        self.people == people,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.worker_fields_mut() {
-                            p.people = people;
-                            cx.notify();
-                        }
-                    })),
-                );
-            }
+            let (ai, people) = match self.people {
+                true => ("build type AI off", "build type People on"),
+                false => ("build type AI on", "build type People off"),
+            };
+            let kinds = [(ai, "AI", None), (people, "People", None)];
+            let types = ui::segmented(
+                "build type",
+                &kinds,
+                usize::from(self.people),
+                cx.listener(|this, at: &usize, _, cx| {
+                    if let Some(p) = this.worker_fields_mut() {
+                        p.people = *at == 1;
+                        cx.notify();
+                    }
+                }),
+            );
             block = block.child(
                 div()
                     .flex()
@@ -352,7 +353,7 @@ impl WorkerFields {
                             .debug_selector(|| "build group name".into())
                             .child(kit_input(&self.group)),
                     )
-                    .child(column("Type").child(types)),
+                    .child(column("Type").child(div().flex().child(types))),
             );
         }
         if self.worker == NEW {
@@ -363,25 +364,26 @@ impl WorkerFields {
                         .child(kit_input(&self.cmd)),
                 );
             } else if self.new_runner() == "manual" {
-                let mut who = div().flex().flex_wrap().gap_2();
+                let mut who = div().flex().flex_wrap().gap_x_4().gap_y_2();
                 for user in m.user_names() {
                     let u = user.clone();
+                    let picked = self.members.contains(user);
+                    let at = format!("build member {user} {}", if picked { "on" } else { "off" });
                     who = who.child(
-                        choice_chip(
-                            format!("build member {user}"),
-                            user.clone(),
-                            self.members.contains(user),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(p) = this.worker_fields_mut() {
-                                if p.members.contains(&u) {
-                                    p.members.retain(|a| a != &u)
-                                } else {
-                                    p.members.push(u.clone())
+                        Checkbox::new(SharedString::from(format!("build member {user}")))
+                            .label(user.clone())
+                            .checked(picked)
+                            .debug_selector(move || at.clone())
+                            .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                                if let Some(p) = this.worker_fields_mut() {
+                                    if p.members.contains(&u) {
+                                        p.members.retain(|a| a != &u)
+                                    } else {
+                                        p.members.push(u.clone())
+                                    }
+                                    cx.notify();
                                 }
-                                cx.notify();
-                            }
-                        })),
+                            })),
                     );
                 }
                 block = block.child(label("Who")).child(who);
@@ -431,7 +433,7 @@ impl BuildPlus {
     }
 
     fn title(&self) -> String {
-        format!("New station between {} and {}", self.after, self.before)
+        format!("New stage between {} and {}", self.after, self.before)
     }
 
     fn result_line(&self, m: &Model, cx: &App) -> String {
@@ -453,7 +455,7 @@ impl BuildPlus {
         let name = self.field.read(cx).value().to_string();
         check_name(&name)?;
         if flow.stages.iter().any(|s| s.stage == name) {
-            return Err(format!("There is already a station called {name}."));
+            return Err(format!("There is already a stage called {name}."));
         }
         let group = self.chosen(m, cx);
         self.fields.validate(m, &group, cx)?;
@@ -515,7 +517,6 @@ impl BuildPlus {
         if new {
             message.push_str(&format!(", worked by {group}"));
         }
-        message.push('.');
         Ok(Addition {
             options,
             depots,
@@ -678,6 +679,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         self.line_filing = true;
+        self.build_undo = None;
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
@@ -690,6 +692,7 @@ impl Footplate {
             move |this, result, cx| {
                 if this.session == session {
                     this.line_filing = false;
+                    this.build_undo = result.as_ref().ok().and_then(undo_of);
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
                 }
@@ -737,17 +740,24 @@ impl Footplate {
         };
         let mut block = div()
             .debug_selector(|| "build naming".into())
+            .key_context(keys::FORM_CONTEXT)
             .mx(px(build_margin(pane)))
             .mt_2()
-            .p_3()
-            .rounded_lg()
+            .mb_4()
+            .p_4()
+            .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(palette.line)
             .bg(palette.raised)
             .flex()
             .flex_col()
-            .gap_2()
-            .child(div().font_weight(FontWeight::MEDIUM).child(p.title()))
+            .gap_3()
+            .child(
+                div()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(p.title()),
+            )
             .child(
                 div()
                     .flex()
@@ -812,14 +822,14 @@ impl Footplate {
         let error = |p: &BuildPlus, cx: &App| p.prepare(m, flow, cx).err().unwrap();
         for (name, why) in [
             ("bad name", "A name has letters, digits and dashes only."),
-            ("review", "There is already a station called review."),
+            ("review", "There is already a stage called review."),
         ] {
             p.field.update(cx, |f, cx| f.set_value(name, w, cx));
             assert_eq!(error(p, cx), why);
         }
         p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
         assert_eq!(p.chosen(m, cx), "people");
-        assert_eq!(p.title(), "New station between review and approved");
+        assert_eq!(p.title(), "New stage between review and approved");
         assert_eq!(
             p.result_line(m, cx),
             "Beads that finish review will go to approve, then to approved. people works it."
@@ -861,7 +871,7 @@ impl Footplate {
         p.fields.members.push("jo".into());
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().edit.applied().text,
-            "lint added between review and approved, worked by team."
+            "lint added between review and approved, worked by team"
         );
         assert_eq!(
             p.prepare(m, flow, cx).unwrap().options.unwrap(),

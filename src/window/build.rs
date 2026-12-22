@@ -22,21 +22,23 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
     canvas, div, prelude::*, px, rems,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
     list::ListItem,
-    tag::Tag,
 };
 
+use super::keys;
 use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
     BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
     BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE,
-    BuildHead, build_floor, build_head, build_levels, build_margin, build_notch, build_panel_inner,
-    build_room, build_sheet_wide, build_track, build_widths,
+    BuildHead, CONTROL_H, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_head,
+    build_levels, build_margin, build_notch, build_panel_inner, build_room, build_sheet_wide,
+    build_track, build_widths,
 };
 use super::motion;
 use super::stagefile::{StageAt, change_box};
@@ -51,7 +53,9 @@ use crate::model::{
     Selected, TextHeld,
 };
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled};
+use crate::theme::{
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
+};
 
 /// The stage Build has picked: its depot, flow (name and type) and stage.
 /// A press on a stage picks it, and another press on it lets it go.
@@ -85,11 +89,6 @@ pub(crate) use worker::WorkerEdit;
 /// A glyph's size in a disc, as the kit draws it.
 const GLYPH: f32 = 18.;
 
-/// How high the proposed mark's pill is at the least, in pixels: the kit's
-/// 16 of line and a pixel of padding and of border over and under it. It
-/// grows with the window's text size.
-const PILL_HIGH: f32 = 20.;
-
 /// How far above the track's centre the words of an exit stand, and how far
 /// below the disc's foot the stage's name does, in pixels, as drawn.
 const EXIT_ABOVE: f32 = 40.;
@@ -106,6 +105,53 @@ const CURVE_STUB: f32 = 6.;
 const CURVE_CORNER: f32 = 20.;
 
 impl Footplate {
+    /// After each read of a depot's line: lets go of the undo kept
+    /// (`build_undo`) where the line no longer stands as its write left it,
+    /// since what it would put back is not what was changed any more.
+    pub(crate) fn drop_stale_build_undo(&mut self, depot: &str) {
+        let line = self.model.as_ref().and_then(|m| m.line_read_for(depot));
+        if let (Some(undo), Some(line)) = (&self.build_undo, line)
+            && !undo_holds(undo, line)
+        {
+            self.build_undo = None;
+        }
+    }
+
+    /// The last write of Build that ⌘Z takes back, where Build stands on its
+    /// depot.
+    pub(crate) fn build_undoes(&self) -> Option<&model::Undo> {
+        let undo = self.build_undo.as_ref().filter(|_| self.build_writes())?;
+        let depot = match undo {
+            model::Undo::Flow(flow) => &flow.depot,
+            model::Undo::Worker(worker) => &worker.depot,
+            _ => return None,
+        };
+        let model = self.model.as_ref()?;
+        (model.building()
+            && matches!(model.selected(), Some(Selected::Flow(at, _, _)) if at == depot))
+        .then_some(undo)
+    }
+
+    /// Whether a write of Build's would be made now: the operator's, through
+    /// this machine's yardr, with the yard there and no other write on its
+    /// way.
+    fn build_writes(&self) -> bool {
+        !self.line_filing
+            && !self.reconnecting()
+            && self.switch_yardr().is_some()
+            && self.model.as_ref().is_some_and(Model::is_operator)
+    }
+
+    /// Whether what a toast offers can be done now. An undo of Build's that
+    /// would not be made stays offered: a press does not spend it.
+    pub(crate) fn can_act(&self, act: &model::NoticeAct) -> bool {
+        use model::{NoticeAct, Undo};
+        match act {
+            NoticeAct::Undo(Undo::Flow(_) | Undo::Worker(_)) => self.build_writes(),
+            _ => true,
+        }
+    }
+
     /// The head's segmented sets which view of the flow stands. Build reads
     /// the depot's line, and what a press opened on its track stands only
     /// while it does.
@@ -325,9 +371,9 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Undo: takes back the newest change of the depot that is not mailed.
-    /// The view of the cards a Save laid out is of what stood, so it goes.
-    fn build_undo(&mut self, depot: &str, cx: &mut Context<Self>) {
+    /// Undo in the head: takes back the newest proposed change of the depot.
+    /// The view of its cards is of what stood, so it goes.
+    fn build_take_change(&mut self, depot: &str, cx: &mut Context<Self>) {
         self.build_cards = None;
         let depot = depot.to_string();
         self.change(cx, move |m| {
@@ -336,10 +382,10 @@ impl Footplate {
         });
     }
 
-    /// Save: lays out the cards the changes of the depot that are not
-    /// mailed will ask the yardmaster for, in a view over the pane, and
-    /// mails nothing: the mail goes from there (`build_mail`).
-    fn build_save(&mut self, depot: &str, cx: &mut Context<Self>) {
+    /// Review…: lays out the cards the proposed changes of the depot will
+    /// ask the yardmaster for, in a view over the pane, and mails nothing:
+    /// the mail goes from there (`build_mail`).
+    fn build_review(&mut self, depot: &str, cx: &mut Context<Self>) {
         let any = self
             .model
             .as_ref()
@@ -367,8 +413,8 @@ impl Footplate {
         model::on_line(&["Build", depot, flow, stage])
     }
 
-    /// Both presses replace one store flow as the local operator. Keep
-    /// the old text only for the lifetime of the toast.
+    /// Both presses replace one store flow as the local operator. The old
+    /// text is kept for the toast's Undo and ⌘Z (`build_undo`).
     pub(crate) fn build_set_flow(
         &mut self,
         edit: model::FlowRestore,
@@ -395,12 +441,14 @@ impl Footplate {
                     && flow.name == name
                     && model::line_flow_json(&flow.stages) == *expected
             }) {
+                self.build_undo = None;
                 self.notice(format!("{name} changed. Read the flow again."), cx);
                 return;
             }
         }
         yardr.actor = Some(model.me().to_string());
         self.line_filing = true;
+        self.build_undo = None;
         cx.notify();
         let session = self.session;
         let added = edit.added.clone();
@@ -426,6 +474,8 @@ impl Footplate {
             this.update(cx, |this, cx| {
                 if this.session == session {
                     this.line_filing = false;
+                    this.build_undo = (result.is_ok() && !undo)
+                        .then(|| model::Undo::Flow(Box::new(edit.clone())));
                     // Undo of a rename takes the panel back to the old name.
                     if result.is_ok()
                         && undo
@@ -460,9 +510,9 @@ impl Footplate {
                         }
                         m.notice = if undo {
                             model::Notice::done(if edit.added.is_some() {
-                                format!("{} removed.", edit.stage)
+                                format!("{} removed", edit.stage)
                             } else if let Some(renamed) = &edit.renamed {
-                                format!("{} is {} again.", edit.stage, renamed.from)
+                                format!("{} is {} again", edit.stage, renamed.from)
                             } else {
                                 format!("{} restored", edit.stage)
                             })
@@ -499,7 +549,7 @@ impl Footplate {
         .detach();
     }
 
-    /// Mail the yardmaster, from the view of the cards: mails once with
+    /// Send to Yardmaster, from the view of the cards: mails once with
     /// every change of the depot that is not mailed yet, and asks for no
     /// more than that: each becomes its own card in Decide (or, for a
     /// repository flow, a bead in the depot), which this window approves none
@@ -568,10 +618,11 @@ impl Footplate {
         });
     }
 
-    /// Build's changes in its head: how many wait for Save (else how many
-    /// were mailed and wait in Decide, else none), and where any wait for
-    /// Save, Undo, which takes back the newest, and Save, which lays out the
-    /// cards the yardmaster will be asked for before one mail files them.
+    /// Build's changes in its head: how many are proposed (else how many were
+    /// mailed and wait in Decide), and where any are proposed, Undo, which
+    /// takes back the newest, and Review…, which lays out the cards the
+    /// yardmaster will be asked for before one mail files them. With no
+    /// change it draws nothing.
     pub(crate) fn build_changes(
         &self,
         model: &Model,
@@ -581,35 +632,31 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let (proposed, filed) = model.changes_count(depot);
         let words = model::build_changes_words(proposed, filed);
-        let (undo_at, save_at) = (depot.to_string(), depot.to_string());
+        let (undo_at, review_at) = (depot.to_string(), depot.to_string());
         div()
             .flex_none()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "build changes".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .whitespace_nowrap()
-                    .child(words),
-            )
-            .when(proposed > 0, |el| {
+            .when(!words.is_empty(), |el| {
                 el.child(
-                    Button::new("build undo")
-                        .outline()
-                        .label("Undo")
-                        .debug_selector(|| "build undo".to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| this.build_undo(&undo_at, cx))),
+                    div()
+                        .debug_selector(|| "build changes".to_string())
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .whitespace_nowrap()
+                        .child(words),
                 )
+            })
+            .when(proposed > 0, |el| {
+                el.child(ui::button_plain("build undo", "Undo").on_click(
+                    cx.listener(move |this, _, _, cx| this.build_take_change(&undo_at, cx)),
+                ))
                 .child(
-                    Button::new("build save")
-                        .primary()
-                        .label("Save")
-                        .debug_selector(|| "build save".to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| this.build_save(&save_at, cx))),
+                    ui::button_bezel("build save", REVIEW).on_click(
+                        cx.listener(move |this, _, _, cx| this.build_review(&review_at, cx)),
+                    ),
                 )
             })
     }
@@ -645,30 +692,21 @@ impl Footplate {
                 answer,
                 palette,
             )
-            .px_4()
-            .pt_2()
+            .px(px(PANE_SIDE))
+            .pt_3()
             .child(
+                // Set back by their own padding, so that the words and not
+                // the buttons' edges stand under the line over them.
                 div()
+                    .ml(px(-12.))
                     .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("build filed read")
-                            .outline()
-                            .label("Read again")
-                            .debug_selector(|| "build filed read".to_string())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.build_read_again(&read_at, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("build filed clear")
-                            .outline()
-                            .label("Clear")
-                            .debug_selector(|| "build filed clear".to_string())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.build_forget(&clear_at, None, cx)
-                            })),
-                    ),
+                    .gap_1()
+                    .child(ui::button_plain("build filed read", "Read Again").on_click(
+                        cx.listener(move |this, _, _, cx| this.build_read_again(&read_at, cx)),
+                    ))
+                    .child(ui::button_plain("build filed clear", "Clear").on_click(
+                        cx.listener(move |this, _, _, cx| this.build_forget(&clear_at, None, cx)),
+                    )),
             ),
         )
     }
@@ -830,7 +868,7 @@ impl Footplate {
             });
         // The layer over the pane, where one stands: the stage file's
         // editor, a group's prompt's (of a group a stage of this flow names),
-        // or the cards a Save laid out. One stands at a time, since each is
+        // or the cards Review… laid out. One stands at a time, since each is
         // a layer that takes the presses.
         let prompting =
             self.stage_edit
@@ -1236,22 +1274,16 @@ impl Footplate {
         } else {
             None
         };
-        let button = Button::new(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .accessibility_label(format!("Delete {}", pick.stage))
-            .small()
-            .outline()
-            .label("×")
+        let tip = ui::tip_of(format!("Delete {}", pick.stage), None);
+        let tip = match reason.clone() {
+            Some(why) => tip.help(why),
+            None => tip,
+        };
+        let button = ui::button_symbol(selector, IconName::Close, tip)
             .rounded_full()
             .size(px(BUILD_PLUS))
-            .p_0()
             .disabled(!added && (self.line_filing || self.reconnecting()))
             .when(reason.is_some(), |el| el.opacity(0.5))
-            .tooltip(
-                reason
-                    .clone()
-                    .unwrap_or_else(|| format!("Delete {}", pick.stage)),
-            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.build_plus = None;
                 if added && reason.is_none() {
@@ -1308,8 +1340,7 @@ impl Footplate {
             .build_delete_button(pick.clone(), added, palette, cx)
             .map_or((None, None), |(button, panel)| (Some(button), panel));
         let name = stage.stage.clone();
-        let lit = picked || proposed;
-        let tint = match lit {
+        let tint = match picked || proposed {
             true => palette.text_accent,
             false => palette.faint,
         };
@@ -1350,14 +1381,10 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            // A stage that is only proposed has nothing to read yet: no
-            // panel opens for it, and it takes no press.
-            .when(!added, |el| el.cursor_pointer())
             .when(!picked && !proposed, |el| {
                 el.border_1()
                     .border_color(palette.strong)
                     .bg(palette.raised)
-                    .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
             })
             .when(picked && !proposed, |el| {
                 el.border_2()
@@ -1373,53 +1400,61 @@ impl Footplate {
                     .bg(palette.ground)
             })
             .children(glyph)
+            // A stage that is only proposed has nothing to read yet: no
+            // panel opens for it, and it takes no press.
             .when(!added, |el| {
-                el.on_click(
-                    cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
-                )
+                let ground = match (proposed, picked) {
+                    (true, _) => palette.ground,
+                    (_, true) => palette.picked(),
+                    _ => palette.raised,
+                };
+                el.hover(|style| style.bg(veiled(palette.hover, ground)))
+                    .active(|style| style.bg(veiled(palette.pressed, ground)))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
+                    )
             });
         let name_selector = format!("build name {name}");
         // Keep the hover target continuous up to the × and clear of
         // the neighbouring + even at the smallest step.
-        let station =
-            column(x, ty, room)
-                .top_0()
-                .pt(px(ty - BUILD_DISC / 2.))
-                .group(hover.clone())
-                .child(disc)
-                .children(delete.map(|button| {
-                    div()
-                        .absolute()
-                        .left(px(room / 2. + 4.))
-                        .top_0()
-                        .when(!picked && !added, |el| {
-                            el.invisible().group_hover(hover, |style| style.visible())
-                        })
-                        .child(button)
-                }))
-                .child(
-                    div()
-                        .debug_selector({
-                            let name_selector = name_selector.clone();
-                            move || name_selector.clone()
-                        })
-                        .max_w_full()
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .mt(px(NAME_BELOW))
-                        .text_size(rems(TYPE_TITLE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(match lit {
-                            true => palette.text_accent,
-                            false => palette.text,
-                        })
-                        .child(text_measured(&name_selector, name.clone())),
-                )
-                .child(who_words)
-                .children(proposed.then(|| {
-                    proposed_tag(format!("build stage proposed {name}"), palette).mt(px(4.))
-                }));
+        let station = column(x, ty, room)
+            .top_0()
+            .pt(px(ty - BUILD_DISC / 2.))
+            .group(hover.clone())
+            .child(disc)
+            .children(delete.map(|button| {
+                div()
+                    .absolute()
+                    .left(px(room / 2. + 4.))
+                    .top_0()
+                    .when(!picked && !added, |el| {
+                        el.invisible().group_hover(hover, |style| style.visible())
+                    })
+                    .child(button)
+            }))
+            .child(
+                div()
+                    .debug_selector({
+                        let name_selector = name_selector.clone();
+                        move || name_selector.clone()
+                    })
+                    .max_w_full()
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
+                    .mt(px(NAME_BELOW))
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(match picked {
+                        true => palette.text_accent,
+                        false => palette.text,
+                    })
+                    .child(text_measured(&name_selector, name.clone())),
+            )
+            .child(who_words)
+            .children(
+                proposed.then(|| proposed_word(format!("build stage proposed {name}"), palette)),
+            );
         // Anchor below the whole station so the question leaves both
         // the station and its destination visible.
         super::agents::kit_hang_aligned(
@@ -1469,8 +1504,8 @@ impl Footplate {
             .items_center()
             .justify_center()
             .gap_1()
-            .cursor_pointer()
             .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
+            .active(|style| style.bg(veiled(palette.pressed, palette.raised)))
             .on_click(cx.listener(move |this, _, _, cx| this.build_open_run(opens.clone(), cx)))
             .child(
                 div()
@@ -1508,23 +1543,30 @@ impl Footplate {
     }
 }
 
-/// What the panel says under a command: the yard holds the command and not
-/// the files it names, so a script file is changed where it lives.
+/// What the title over a command says under the pointer: the yard holds the
+/// command and not the files it names, so a script file is changed where it
+/// lives.
 const COMMAND_NOTE: &str = "The yard has the command and not the file it names, so a script file is changed where it lives, in the depot's repository.";
 
 /// What the command editor says under its field: what Propose does, and,
-/// where several words are typed, why it is held, in the kit's words.
-const CMD_SAYS: &str =
-    "Propose keeps this command on the line, marked proposed. Nothing is filed until you Save.";
-const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you Save.";
+/// where several words are typed, why it is held, in the kit's words. Each
+/// names the two buttons that file it as they are drawn: the head's and the
+/// one of the cards' view.
+pub(crate) const CMD_SAYS: &str = "Propose keeps this command on the line, marked proposed. Nothing is filed until you press Review… and Send to Yardmaster.";
+pub(crate) const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you press Review… and Send to Yardmaster.";
 const CMD_LINES: &str = "A command is one line, so Propose is held.";
+
+/// The two acts that file a proposed change, which the sentences over them
+/// name: the head's, and the cards' view's.
+pub(crate) const REVIEW: &str = "Review…";
+pub(crate) const SEND: &str = "Send to Yardmaster";
 
 /// What the view of the cards says under its head: that these are what the
 /// yardmaster is asked for, and that nothing stands in Decide yet.
-const CARDS_WORDS: &str = "These are the cards the yardmaster will be asked to file. Nothing is filed until you mail it, each card then stands in Decide, and this window approves nothing.";
+pub(crate) const CARDS_WORDS: &str = "These are the cards the yardmaster will be asked to file. Nothing is filed until you press Send to Yardmaster, each card then stands in Decide, and this window approves nothing.";
 
-/// What the panel says of a person's stage's members, and of one that names
-/// none.
+/// What the title over a person's stage's members says under the pointer, and
+/// what stands where it names none.
 const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
@@ -1578,7 +1620,7 @@ impl Footplate {
             flow_type: flow.flow_type.clone(),
             stage: stage.stage.clone(),
         };
-        // Where the station's worker can be changed here, a tile is a way
+        // Where the stage's worker can be changed here, a tile is a way
         // into Who works it: it lists that kind's groups alone.
         let worker_here = self.build_worker.as_ref().is_some_and(|e| e.pick == pick);
         let choosing = self
@@ -1623,34 +1665,33 @@ impl Footplate {
                     .w(px(BUILD_TILE_WIDE))
                     .min_w(px(BUILD_TILE_LEAST))
                     .min_h(px(BUILD_TILE_HIGH))
-                    .rounded_md()
+                    .rounded(px(RADIUS_CONTROL))
+                    .border_1()
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .gap(px(2.))
                     .when(on, |el| {
-                        el.border_2()
-                            .border_color(palette.accent)
-                            .bg(palette.picked())
+                        el.border_color(palette.accent).bg(palette.picked())
                     })
                     .when(!on && !chosen, |el| {
-                        el.border_1()
-                            .border_color(palette.strong)
-                            .bg(palette.raised)
+                        el.border_color(palette.line).bg(palette.raised)
                     })
                     // The kind the picker lists stands dashed in the accent, as
-                    // a proposed station does, until Save writes it.
+                    // a proposed stage does, until Save writes it.
                     .when(chosen, |el| {
-                        el.border_2()
-                            .border_dashed()
+                        el.border_dashed()
                             .border_color(palette.accent)
                             .bg(palette.raised)
                     })
                     .when_some(press, |el, press| {
-                        el.cursor_pointer()
-                            .when(!on, |el| el.hover(|el| el.bg(palette.picked())))
-                            .active(|el| el.mt(px(1.)))
+                        let ground = match on {
+                            true => palette.picked(),
+                            false => palette.raised,
+                        };
+                        el.hover(|el| el.bg(veiled(palette.hover, ground)))
+                            .active(|el| el.bg(veiled(palette.pressed, ground)))
                             .on_click(press)
                     })
                     .child(glyph)
@@ -1807,16 +1848,9 @@ impl Footplate {
             .p_4()
             .bg(palette.raised)
             .when(notch.is_some(), |el| {
-                el.rounded_lg()
+                el.rounded(px(RADIUS_CARD))
                     .border_1()
                     .border_color(palette.line)
-                    .shadow(vec![gpui::BoxShadow {
-                        color: palette.shadow.into(),
-                        offset: gpui::point(px(0.), px(6.)),
-                        blur_radius: px(20.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
             })
             .child(top)
             .children(worker.and_then(|edit| self.worker_actions(edit, palette, cx)))
@@ -1857,16 +1891,17 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // No key is named: Esc has no step for the picked stage.
+        let parent = model::line_flow_heading(flow);
         let back = Button::new("build back")
             .ghost()
             .debug_selector(|| "build back".to_string())
-            .mx_2()
-            .mt_2()
+            .h(rems(CONTROL_H / 16.))
+            .px_2()
             .max_w_full()
             .min_w_0()
-            .justify_start()
-            .text_size(rems(TYPE_BODY))
-            .text_color(palette.faint)
+            .text_size(rems(TYPE_LABEL))
+            .icon(IconName::ChevronLeft)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.build_pick = None;
                 this.decision.set_offset(gpui::point(px(0.), px(0.)));
@@ -1877,12 +1912,18 @@ impl Footplate {
                     .min_w_0()
                     .truncate()
                     .overflow_hidden()
-                    .child(format!("← {}", model::line_flow_heading(flow))),
+                    .child(parent.clone()),
             );
+        let back = ui::tipped(
+            back,
+            "build back",
+            ui::tip_words(format!("Back to {parent}")),
+        );
         div()
             .flex()
             .flex_col()
-            .child(back)
+            // At its own width, on the panel's left edge.
+            .child(div().flex().px(px(PANE_SIDE - 16.)).pt_2().child(back))
             .child(self.build_panel(depot, flow, place, None, pane, palette, cx))
             .into_any_element()
     }
@@ -1911,25 +1952,18 @@ impl Footplate {
                 flow_type: flow.flow_type.clone(),
                 stage: stage.stage.clone(),
             };
-            Button::new("build read stagefile discuss")
-                .ghost()
-                .label("Discuss")
-                .debug_selector(|| "build read stagefile discuss".to_string())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.build_discuss_stage(&pick, window, cx)
-                }))
+            ui::button_bezel("build read stagefile discuss", "Discuss").on_click(
+                cx.listener(move |this, _, window, cx| this.build_discuss_stage(&pick, window, cx)),
+            )
         });
         let edit = source.editable().then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
             let words = match file {
                 Some(_) => "Edit",
-                None => "Add stage file",
+                None => "Add Stage File",
             };
-            Button::new("build read stagefile edit")
-                .outline()
-                .label(words.to_string())
-                .debug_selector(|| "build read stagefile edit".to_string())
-                .on_click(cx.listener(move |this, _, window, cx| {
+            ui::button_bezel("build read stagefile edit", words).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
                     // The sheet opens at its top, however far down the page
                     // its button was.
@@ -1940,7 +1974,8 @@ impl Footplate {
                     {
                         this.decision.set_offset(gpui::point(px(0.), px(0.)));
                     }
-                }))
+                },
+            ))
         });
         let control = (discuss.is_some() || edit.is_some()).then(|| {
             div()
@@ -2020,10 +2055,7 @@ impl Footplate {
             (true, _) => {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
-                    Button::new("build read prompt edit")
-                        .outline()
-                        .label("Edit")
-                        .debug_selector(|| "build read prompt edit".to_string())
+                    ui::button_bezel("build read prompt edit", "Edit")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
                             // The sheet opens at its top, however far down
@@ -2039,7 +2071,7 @@ impl Footplate {
                 div()
                     .debug_selector(|| "build read prompt why".to_string())
                     .max_w(px(320.))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(prompt.why.clone())
                     .into_any_element(),
@@ -2077,8 +2109,8 @@ impl Footplate {
     /// One text read in place: its head with its title and path and, at the
     /// head's right, `control` (an Edit, or the read's reason where a card
     /// cannot carry the text), then its first eight lines as the window's
-    /// Markdown, and where more stand "N more lines · Show the whole file",
-    /// which opens this text whole until Build is left. `empty` says what
+    /// Markdown, and where more stand Show All, which says how many under the
+    /// pointer and opens this text whole until Build is left. `empty` says what
     /// stands where there is no text. A text a change can stand on is framed
     /// (`mark` is `Some`): the frame is there at rest with no colour, so
     /// that the mark moves nothing, and is dashed in the accent with
@@ -2122,7 +2154,7 @@ impl Footplate {
             .child(read_title(title))
             .children(
                 (mark == Some(true))
-                    .then(|| proposed_tag(format!("build read {which} proposed"), palette)),
+                    .then(|| proposed_word(format!("build read {which} proposed"), palette)),
             )
             .child(path_words.children(path))
             .children(control);
@@ -2152,29 +2184,23 @@ impl Footplate {
                         1 => "1 more line".to_string(),
                         hidden => format!("{hidden} more lines"),
                     };
-                    let opens = key.clone();
+                    let (opens, id) = (key.clone(), format!("{selector} whole"));
+                    let all = ui::in_row(ui::button_plain(id.clone(), "Show All")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.build_whole.insert(opens.clone());
+                            cx.notify();
+                        }),
+                    );
                     body = body.child(
                         div()
                             .debug_selector({
                                 let at = format!("{selector} more");
                                 move || at.clone()
                             })
+                            // Set back by its own padding, under the text.
+                            .ml(px(-8.))
                             .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap_1()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(words)
-                            .child("·")
-                            .child(
-                                kit_link(format!("{selector} whole"), "Show the whole file")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.build_whole.insert(opens.clone());
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(ui::tipped(all, &id, ui::tip_words(words))),
                     );
                 }
                 body
@@ -2200,7 +2226,7 @@ impl Footplate {
             .when(mark.is_some(), |el| {
                 el.p(px(8.))
                     .m(px(-8.))
-                    .rounded_md()
+                    .rounded(px(RADIUS_CONTROL))
                     .border_1()
                     .border_color(edge)
                     .when(mark == Some(true), |el| el.border_dashed())
@@ -2210,8 +2236,8 @@ impl Footplate {
     }
 
     /// A script's command, whole and in the code face, with an Edit that
-    /// opens its editor in the panel, and a quiet line that a script file
-    /// it names is changed where it lives. A change on the line, or mailed
+    /// opens its editor in the panel; its title says under the pointer that a
+    /// script file it names is changed where it lives. A change on the line, or mailed
     /// and waiting, is what stands here instead of the yard's command, in a
     /// dashed frame with "proposed" after the title; one that moved says so
     /// under it, with Clear. Nothing of the file stands here: the yard has
@@ -2243,7 +2269,7 @@ impl Footplate {
             .flex_row()
             .items_center()
             .gap_2()
-            .child(read_title("Command"));
+            .child(noted_title("Command", "build cmd note", COMMAND_NOTE));
         let mut parts = div().flex().flex_col().gap(px(6.));
         match (editing, group) {
             (Some(edit), _) => {
@@ -2278,24 +2304,19 @@ impl Footplate {
                                 .debug_selector(move || at.to_string())
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(rems(TYPE_META))
+                                .text_size(rems(TYPE_BODY))
                                 .text_color(palette.faint)
                                 .child(says),
                         )
                         .child(
-                            Button::new("build cmd editor cancel")
-                                .outline()
-                                .label("Cancel")
-                                .debug_selector(|| "build cmd editor cancel".to_string())
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            ui::button_bezel("build cmd editor cancel", "Cancel").on_click(
+                                cx.listener(|this, _, window, cx| {
                                     this.build_cancel_cmd(window, cx)
-                                })),
+                                }),
+                            ),
                         )
                         .child(
-                            Button::new("build cmd editor propose")
-                                .primary()
-                                .label("Propose")
-                                .debug_selector(|| "build cmd editor propose".to_string())
+                            ui::button_filled("build cmd editor propose", "Propose")
                                 .disabled(propose.is_none())
                                 .when_some(propose, |el, click| el.on_click(click)),
                         ),
@@ -2304,36 +2325,27 @@ impl Footplate {
             (None, group) => {
                 // Named by the command it holds, so that what stands is what
                 // the line holds, whole.
-                let mut code = div()
-                    .debug_selector({
-                        let at = format!("build cmd {shown}");
-                        move || at.clone()
-                    })
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.side)
-                    .text_size(rems(TYPE_CODE))
-                    .text_color(palette.text);
-                if let Some(mono) = mono {
-                    code = code.font_family(mono);
-                }
                 let code = match shown.is_empty() {
-                    true => code.text_color(palette.faint).child("No command is set."),
-                    false => code.child(shown.to_string()),
+                    true => div()
+                        .debug_selector(|| "build cmd ".to_string())
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(palette.faint)
+                        .child("No command is set."),
+                    false => ui::code_block(
+                        &format!("build cmd {shown}"),
+                        shown.to_string(),
+                        true,
+                        palette,
+                    ),
                 };
                 let edit = group.map(|group| {
                     let (depot, name, text) =
                         (depot.to_string(), group.name.clone(), shown.to_string());
-                    Button::new("build cmd edit")
-                        .outline()
-                        .label("Edit")
-                        .debug_selector(|| "build cmd edit".to_string())
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                    ui::button_bezel("build cmd edit", "Edit").on_click(cx.listener(
+                        move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
-                        }))
+                        },
+                    ))
                 });
                 // The frame is there at rest too, with no colour, so that
                 // the mark moves nothing: the padding is the margin taken
@@ -2351,14 +2363,17 @@ impl Footplate {
                             .gap(px(6.))
                             .p(px(8.))
                             .m(px(-8.))
-                            .rounded_md()
+                            // Its frame, where it is drawn, stands clear of
+                            // the tiles over it.
+                            .when(marked.is_some(), |el| el.mt_0())
+                            .rounded(px(RADIUS_CONTROL))
                             .border_1()
                             .border_color(edge)
                             .when(marked.is_some(), |el| el.border_dashed())
                             .child(
                                 title
                                     .children(marked.map(|_| {
-                                        proposed_tag("build cmd proposed".into(), palette)
+                                        proposed_word("build cmd proposed".into(), palette)
                                     }))
                                     .child(div().flex_1())
                                     .children(edit),
@@ -2373,7 +2388,7 @@ impl Footplate {
                         .child(
                             div()
                                 .debug_selector(|| "build cmd moved".to_string())
-                                .text_size(rems(TYPE_META))
+                                .text_size(rems(TYPE_BODY))
                                 .text_color(palette.faint)
                                 .child(words),
                         )
@@ -2388,13 +2403,7 @@ impl Footplate {
                 }
             }
         }
-        div().flex().flex_col().gap(px(10.)).child(parts).child(
-            div()
-                .debug_selector(|| "build cmd note".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(COMMAND_NOTE),
-        )
+        parts
     }
 
     /// A person's stage's members, one to a line, with what the list is:
@@ -2410,7 +2419,7 @@ impl Footplate {
                     .min_h(px(32.))
                     .flex()
                     .items_center()
-                    .child(read_title("Members")),
+                    .child(noted_title("Members", "build members note", MEMBERS_NOTE)),
             );
         for member in &group.members {
             members = members.child(
@@ -2434,12 +2443,7 @@ impl Footplate {
                     .child(MEMBERS_NONE),
             );
         }
-        members.child(
-            div()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(MEMBERS_NOTE),
-        )
+        members
     }
 
     /// The sheet the stage file's editor stands in, over the stage `at` of
@@ -2461,7 +2465,7 @@ impl Footplate {
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
         let head = sheet_head(
-            "stage file",
+            "Stage file",
             &at.stage,
             model::line_flow_heading(flow),
             mono.clone(),
@@ -2470,7 +2474,12 @@ impl Footplate {
         let path = stage
             .and_then(|stage| stage.stage_file.as_ref())
             .map(|file| model::build_path_words(&file.path, 4));
-        let from = sheet_from(path, model::line_stage_source(flow).words(), mono, palette);
+        // A plain flow of the yard's store is the usual one, and is not said.
+        let source = match model::line_stage_source(flow) {
+            model::StageSource::Store => None,
+            other => other.words(),
+        };
+        let from = sheet_from(path, source, mono, palette);
         let editor =
             self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
@@ -2483,7 +2492,7 @@ impl Footplate {
     /// in from the pane's sides, with the pane under it taking no press; at
     /// the floor it covers the pane. An editor's sheet `fills` it, 584 high at
     /// the most, and its field takes what its words and buttons leave; the
-    /// view of the cards a Save lays out is as high as its cards are, up to
+    /// view of the cards Review… lays out is as high as its cards are, up to
     /// the pane's own height as the kit's card is, and scrolls them between
     /// its words and its buttons.
     #[allow(clippy::too_many_arguments)]
@@ -2575,7 +2584,7 @@ impl Footplate {
         let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
         let head = sheet_head(
-            "prompt",
+            "Prompt",
             group,
             model::line_flow_heading(flow),
             mono.clone(),
@@ -2601,10 +2610,10 @@ impl Footplate {
         self.build_layer("build sheet", parts, true, floor, pane, palette, cx)
     }
 
-    /// The view of the cards a Save lays out, in the sheet's place: one card
+    /// The view of the cards Review… lays out, in the sheet's place: one card
     /// for each change that will be mailed, as the card the yardmaster is
     /// asked to file will read it (`model::build_card`), then Close and
-    /// Mail the yardmaster. Nothing is filed until the mail goes, so the
+    /// Send to Yardmaster. Nothing is filed until the mail goes, so the
     /// words under the head say these are what is asked for, and that this
     /// window approves nothing. `None` where no change is left to mail.
     #[allow(clippy::too_many_arguments)]
@@ -2625,8 +2634,8 @@ impl Footplate {
         }
         let mono = select::mono(cx);
         let head = sheet_head(
-            "save",
-            "Cards to file",
+            "",
+            "Cards to File",
             model::count_phrase(cards.len(), "card", "cards"),
             mono.clone(),
             palette,
@@ -2655,29 +2664,26 @@ impl Footplate {
             .justify_end()
             .gap_2()
             .child(
-                Button::new("build cards close")
-                    .outline()
-                    .label("Close")
-                    .debug_selector(|| "build cards close".to_string())
+                ui::button_bezel("build cards close", "Close")
                     .on_click(cx.listener(|this, _, _, cx| this.build_close_cards(cx))),
             )
             .child(
-                Button::new("build cards mail")
-                    .primary()
-                    .label(match mailing {
-                        true => "Mailing…".to_string(),
-                        false => "Mail the yardmaster".to_string(),
-                    })
-                    .debug_selector(|| "build cards mail".to_string())
-                    .disabled(mail.is_none())
-                    .when_some(mail, |el, click| el.on_click(click)),
+                ui::button_filled(
+                    "build cards mail",
+                    match mailing {
+                        true => "Sending…",
+                        false => SEND,
+                    },
+                )
+                .disabled(mail.is_none())
+                .when_some(mail, |el, click| el.on_click(click)),
             );
         let parts = vec![
             head.into_any_element(),
             div()
                 .flex_none()
                 .debug_selector(|| "build cards words".to_string())
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(CARDS_WORDS)
                 .into_any_element(),
@@ -2687,7 +2693,7 @@ impl Footplate {
         Some(self.build_layer("build cards", parts, false, floor, pane, palette, cx))
     }
 
-    /// One card of the view: its weight line in the accent's text, its
+    /// One card of the view: its weight line first, its
     /// question, what it is, a flow's stages as a route strip, and its
     /// command block: what approving runs, whole, in the code face, what the
     /// change box says of itself and the box, and the yard's sentences for
@@ -2714,21 +2720,23 @@ impl Footplate {
         }
         let mut block = div()
             .debug_selector(move || format!("build card block {n}"))
-            .px_3()
-            .py_2p5()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.side)
+            .p_3()
+            .rounded(px(RADIUS_CONTROL))
+            .bg(palette.code)
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs().text_color(palette.faint).child(lead))
+            .child(
+                div()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child(lead),
+            )
             .child(command)
             .child(
                 div()
                     .debug_selector(move || format!("build card words {n}"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(card.words.clone()),
             )
@@ -2742,7 +2750,7 @@ impl Footplate {
             block = block.child(
                 div()
                     .debug_selector(move || format!("build card does {n} {at}"))
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .child(does.clone()),
             );
         }
@@ -2751,16 +2759,17 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2p5()
-            .p_3()
-            .rounded_lg()
+            .p_4()
+            .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(palette.line)
-            .bg(palette.ground);
+            .bg(palette.raised);
         if let Some(weight) = &card.weight {
             frame = frame.child(
                 div()
                     .debug_selector(move || format!("build card weight {n}"))
-                    .text_color(palette.text_accent)
+                    .text_size(rems(TYPE_BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(weight.clone()),
             );
         }
@@ -2775,6 +2784,7 @@ impl Footplate {
             frame = frame.child(
                 div()
                     .debug_selector(move || format!("build card context {n} {at}"))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(line.clone()),
             );
@@ -2820,8 +2830,9 @@ impl Footplate {
         let (depot, name_of, flow_type) =
             (flow.0.to_string(), flow.1.to_string(), flow.2.to_string());
         let glyph_at = (BUILD_PLUS - 2. - 14.) / 2.;
-        div()
-            .id(name.clone())
+        let tip = ui::tip_words("Add Stage").help(format!("After {after}."));
+        ui::tipped_row(div().id(name.clone()), &name, tip)
+            .aria_label("Add Stage")
             .debug_selector({
                 let name = name.to_string();
                 move || name.clone()
@@ -2833,7 +2844,7 @@ impl Footplate {
             .size(px(BUILD_PLUS))
             .rounded_full()
             .border_1()
-            .border_color(palette.strong)
+            .border_color(palette.line)
             .bg(palette.ground)
             .shadow(vec![gpui::BoxShadow {
                 color: palette.ground.into(),
@@ -2842,7 +2853,6 @@ impl Footplate {
                 spread_radius: px(BUILD_PLUS_HALO),
                 inset: false,
             }])
-            .cursor_pointer()
             .when(hot, |el| el.bg(palette.button).border_color(palette.button))
             .hover(|style| style.bg(palette.button).border_color(palette.button))
             .active(|style| style.bg(palette.button_pressed))
@@ -2895,24 +2905,17 @@ impl Footplate {
                     .debug_selector(|| "build naming says".to_string())
                     .flex_1()
                     .min_w_0()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(says),
             )
             .child(
-                Button::new("build naming cancel")
-                    .outline()
-                    .label("Cancel")
-                    .debug_selector(|| "build naming cancel".to_string())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
-                    ),
+                ui::button_bezel("build naming cancel", "Cancel").on_click(
+                    cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
+                ),
             )
             .child(
-                Button::new("build naming add")
-                    .primary()
-                    .label("Add")
-                    .debug_selector(|| "build naming add".to_string())
+                ui::button_filled("build naming add", "Add")
                     .disabled(add.is_none())
                     .when_some(add, |el, click| el.on_click(click)),
             )
@@ -2933,16 +2936,15 @@ impl Footplate {
         let mut list = div()
             .debug_selector(|| "build ready".to_string())
             .mt_1()
-            .pt_2()
+            .pt_3()
             .border_t_1()
             .border_color(palette.line)
             .flex()
             .flex_col()
-            .gap_1()
             .child(
                 div()
                     .text_size(rems(TYPE_BODY))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("Or pick a ready-made one"),
             );
         let rows = match (model.ready_stages(), model.ready_notice()) {
@@ -2965,9 +2967,9 @@ impl Footplate {
                     .min_w_0()
                     .truncate()
                     .overflow_hidden()
-                    .pt_1()
+                    .pt_3()
+                    .pb_1()
                     .text_size(rems(TYPE_META))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.faint)
                     .child(line.to_string()),
             );
@@ -2983,15 +2985,18 @@ impl Footplate {
                     ListItem::new(SharedString::from(at.clone()))
                         .debug_selector(move || at.clone())
                         .accessibility_label(ready_accessibility_label(row, first.as_deref()))
+                        // Set back by its own padding, so that its words
+                        // stand under the line's.
+                        .mx(px(-8.))
                         .px_2()
-                        .rounded_md()
+                        .py_1()
+                        .rounded(px(RADIUS_CONTROL))
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .overflow_hidden()
                                 .text_size(rems(TYPE_BODY))
-                                .font_weight(FontWeight::MEDIUM)
                                 .child(row.stage.clone()),
                         )
                         .children(first.map(|first| {
@@ -3031,15 +3036,15 @@ impl Footplate {
         let depot = depot.to_string();
         Some(
             div()
-                .px_4()
-                .pt_2()
+                .px(px(PANE_SIDE))
+                .pt_3()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(
                     div()
                         .debug_selector(|| "build flow moved".to_string())
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(words),
                 )
@@ -3061,41 +3066,64 @@ pub(super) fn ready_accessibility_label(row: &ReadyStage, first: Option<&str>) -
     }
 }
 
+/// Whether `line` still stands as the write that `undo` takes back left it:
+/// the flow's stages as they were written, or the stage worked by the group
+/// it was given where the route the line shows is one that write made or
+/// changed. A read that shows another route says nothing of it.
+pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
+    match undo {
+        model::Undo::Flow(edit) if line.depot == edit.depot => line.flows.iter().any(|flow| {
+            flow.source == "store"
+                && flow.name == edit.flow
+                && model::line_flow_json(&flow.stages) == edit.after
+        }),
+        model::Undo::Worker(edit) if line.depot == edit.depot => {
+            let mut stages = (line.flows.iter())
+                .flat_map(|flow| &flow.stages)
+                .filter(|stage| stage.stage == edit.stage)
+                .peekable();
+            stages.peek().is_some()
+                && stages.all(|stage| {
+                    stage.route.as_ref().is_none_or(|route| {
+                        !edit.routes.iter().any(|kept| kept.id == route.id)
+                            || (route.chain.first()).is_some_and(|to| to.name == edit.group)
+                    })
+                })
+        }
+        _ => true,
+    }
+}
+
+/// What `notice` offers to undo, which ⌘Z keeps once the toast has gone.
+fn undo_of(notice: &model::Notice) -> Option<model::Undo> {
+    match &notice.act {
+        Some(model::NoticeAct::Undo(undo)) => Some(undo.clone()),
+        _ => None,
+    }
+}
+
 /// Whether `change` moved since it was proposed.
 fn build_moved(change: &Change) -> Option<()> {
     matches!(change.now, ChangeNow::Moved(_)).then_some(())
 }
 
-/// The head of a sheet over Build's pane: the kicker chip of the context
-/// drawer (what is edited), its name in the title role and what it is of in
-/// the meta.
+/// The head of a sheet over Build's pane: its name in the title role, then
+/// what it is (`kicker`, none where it is empty) and what it is of, quiet.
+/// `_mono` was the kicker's face and is kept for the callers.
 pub(crate) fn sheet_head(
     kicker: &str,
     title: &str,
     meta: String,
-    mono: Option<SharedString>,
+    _mono: Option<SharedString>,
     palette: Palette,
 ) -> Div {
-    let mut chip = div()
-        .debug_selector(|| "build sheet kicker".to_string())
-        .flex_none()
-        .px(px(6.))
-        .rounded_sm()
-        .border_1()
-        .border_color(palette.line)
-        .text_size(rems(TYPE_CODE))
-        .text_color(palette.faint)
-        .child(kicker.to_string());
-    if let Some(mono) = mono {
-        chip = chip.font_family(mono);
-    }
+    let quiet = |el: Div| el.text_size(rems(TYPE_META)).text_color(palette.faint);
     div()
         .flex()
         .flex_row()
-        .items_center()
+        .items_baseline()
         .gap_2()
-        .min_h(px(32.))
-        .child(chip)
+        .min_h(px(24.))
         .child(
             div()
                 .debug_selector(|| "build sheet title".to_string())
@@ -3106,13 +3134,19 @@ pub(crate) fn sheet_head(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_string()),
         )
+        .when(!kicker.is_empty(), |el| {
+            el.child(
+                quiet(div())
+                    .debug_selector(|| "build sheet kicker".to_string())
+                    .flex_none()
+                    .child(kicker.to_string()),
+            )
+        })
         .child(
-            div()
+            quiet(div())
                 .min_w_0()
                 .truncate()
                 .overflow_hidden()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
                 .child(meta),
         )
 }
@@ -3131,7 +3165,7 @@ pub(crate) fn sheet_from(
             .debug_selector(|| "build sheet path".to_string())
             .flex_none()
             .px(px(6.))
-            .rounded_sm()
+            .rounded(px(RADIUS_CONTROL))
             .bg(palette.code)
             .text_color(palette.text)
             .text_size(rems(TYPE_CODE))
@@ -3159,25 +3193,26 @@ fn text_key(depot: &str, flow: &LineFlow, stage: &str, which: &str) -> String {
     format!("{depot}\0{}\0{stage}\0{which}", model::line_flow_key(flow))
 }
 
-/// The proposed mark's word: the kit's small outline `Tag`, round, with
-/// the accent's edge and text. `at` names it, and a test finds it by that
-/// name.
-fn proposed_tag(at: String, palette: Palette) -> gpui::Div {
-    div().debug_selector(move || at.clone()).flex_none().child(
-        Tag::custom(
-            palette.ground.into(),
-            palette.text_accent.into(),
-            palette.accent.into(),
-        )
-        .outline()
-        .rounded_full()
-        .small()
-        .min_h(px(PILL_HIGH))
+/// The proposed mark's word, quiet beside the dashed edge that is the mark.
+/// `at` names it, and a test finds it by that name.
+fn proposed_word(at: String, palette: Palette) -> gpui::Div {
+    div()
+        .debug_selector(move || at.clone())
+        .flex_none()
         .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.faint)
         .whitespace_nowrap()
-        .child("proposed"),
+        .child("proposed")
+}
+
+/// [`read_title`] with a sentence under the pointer, named `at`.
+fn noted_title(title: &'static str, at: &'static str, note: &'static str) -> gpui::Stateful<Div> {
+    ui::tipped_row(
+        div().id(at).debug_selector(move || at.to_string()),
+        at,
+        ui::tip_words(title).help(note),
     )
+    .child(read_title(title))
 }
 
 /// A text's title in the panel, in the section role.
@@ -3332,19 +3367,4 @@ fn paint_track(
             window.paint_path(path, curve);
         }
     }
-}
-
-/// One choice of a row of choices, as the kit's small `Button`: outlined
-/// and quiet, filled where it is chosen. `id` names it and a test finds it
-/// by that name.
-fn choice_chip(id: String, label: String, chosen: bool) -> Button {
-    let at = format!("{id} {}", if chosen { "on" } else { "off" });
-    Button::new(SharedString::from(id))
-        .small()
-        .map(|el| if chosen { el.primary() } else { el.outline() })
-        .debug_selector(move || at.clone())
-        .max_w_full()
-        .min_w_0()
-        .text_size(rems(TYPE_META))
-        .child(div().min_w_0().truncate().overflow_hidden().child(label))
 }

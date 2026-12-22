@@ -364,6 +364,8 @@ pub const STATES: &[&str] = &[
     "build-twelve",
     "build-agent",
     "build-agent-edit",
+    "build-rename",
+    "build-worker",
     "build-command",
     "build-command-edit",
     "build-command-proposed",
@@ -3091,6 +3093,8 @@ fn populate(yard: &Yard, state: &str) {
         | "build-twelve"
         | "build-agent"
         | "build-agent-edit"
+        | "build-rename"
+        | "build-worker"
         | "build-command"
         | "build-command-edit"
         | "build-command-proposed"
@@ -6089,6 +6093,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-twelve"
             | "build-agent"
             | "build-agent-edit"
+            | "build-rename"
+            | "build-worker"
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
@@ -6343,6 +6349,8 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         state,
         "build-agent"
             | "build-agent-edit"
+            | "build-rename"
+            | "build-worker"
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
@@ -8249,6 +8257,8 @@ mod tests {
                 | "build-twelve"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-rename"
+                | "build-worker"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-proposed"
@@ -8353,9 +8363,7 @@ mod tests {
                             model
                                 .build_delete_held("yardr", &line.flows[0], "review")
                                 .as_deref(),
-                            Some(
-                                "3 beads are still in review. Move them to another station first."
-                            )
+                            Some("3 beads are still in review. Move them to another stage first.")
                         );
                     }
                     if *state == "build-delete-confirm" {

@@ -1,4 +1,4 @@
-//! Renaming a station of a store flow in Build, and Discuss, which puts the
+//! Renaming a stage of a store flow in Build, and Discuss, which puts the
 //! stage's file in the yardmaster's line. A rename writes at once, as Add
 //! and Delete do, through the switch's yardr as the local operator: the flow
 //! with the stage and every move to it renamed, the stage file under the new
@@ -8,7 +8,6 @@
 use super::*;
 use crate::api::Route;
 use crate::setup::Yardr;
-use crate::window::metrics::{KIT_BUTTON_SMALL, on_line};
 
 /// The name field of the picked stage, while it is being renamed.
 pub(crate) struct BuildRename {
@@ -210,6 +209,7 @@ impl Footplate {
         };
         cli.actor = Some(model.me().into());
         self.line_filing = true;
+        self.build_undo = None;
         self.build_rename = None;
         window.focus(&self.focus.clone(), cx);
         let session = self.session;
@@ -220,6 +220,7 @@ impl Footplate {
             move |this, result, cx| {
                 if this.session == session {
                     this.line_filing = false;
+                    this.build_undo = result.as_ref().ok().and_then(undo_of);
                     // The panel follows the stage under its new name, once
                     // the flow has it.
                     if result.is_ok()
@@ -243,7 +244,7 @@ impl Footplate {
     }
 
     /// The Name column of the picked stage's panel: its name, with Rename
-    /// beside its label where the flow can be renamed here; while renaming,
+    /// beside it where the flow can be renamed here; while renaming,
     /// the field over the name, what holds it under the field, and Cancel
     /// and Rename.
     pub(super) fn build_name_column(
@@ -274,40 +275,29 @@ impl Footplate {
             .gap(px(6.));
         let Some(open) = editing else {
             let rename = (self.renamable(&pick).is_some() && !self.line_filing).then(|| {
-                Button::new("build rename")
-                    .ghost()
-                    .small()
-                    .my(on_line(KIT_BUTTON_SMALL, TYPE_META))
-                    .label("Rename")
-                    .debug_selector(|| "build rename".to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.build_start_rename(pick.clone(), window, cx)
-                    }))
+                ui::in_row(ui::button_plain("build rename", "Rename")).on_click(cx.listener(
+                    move |this, _, window, cx| this.build_start_rename(pick.clone(), window, cx),
+                ))
             });
-            return column
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(label)
-                        .children(rename),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "build panel name".to_string())
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .pt(px(2.))
-                        .pb(px(6.))
-                        .border_b_1()
-                        .border_color(palette.strong)
-                        .text_size(rems(TYPE_TITLE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(stage.stage.clone()),
-                );
+            return column.child(label).child(
+                div()
+                    .min_h(rems(CONTROL_H / 16.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .debug_selector(|| "build panel name".to_string())
+                            .min_w_0()
+                            .truncate()
+                            .overflow_hidden()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(stage.stage.clone()),
+                    )
+                    .children(rename.map(|rename| rename.flex_none())),
+            );
         };
         let held = self.build_rename_held(cx);
         let blocked = held.is_some();
@@ -336,21 +326,12 @@ impl Footplate {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("build rename cancel")
-                            .outline()
-                            .small()
-                            .label("Cancel")
-                            .debug_selector(|| "build rename cancel".to_string())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.build_cancel_rename(window, cx)
-                            })),
+                        ui::in_row(ui::button_bezel("build rename cancel", "Cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.build_cancel_rename(window, cx)),
+                        ),
                     )
                     .child(
-                        Button::new("build rename save")
-                            .primary()
-                            .small()
-                            .label("Rename")
-                            .debug_selector(|| "build rename save".to_string())
+                        ui::in_row(ui::button_filled("build rename save", "Rename"))
                             .disabled(save.is_none())
                             .when_some(save, |el, click| el.on_click(click)),
                     ),

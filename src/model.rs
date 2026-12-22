@@ -1600,8 +1600,8 @@ impl FlowRestore {
     pub fn applied(self) -> Notice {
         let text = match (&self.added, &self.renamed) {
             (Some(added), _) => added.message.clone(),
-            (None, Some(renamed)) => format!("{} renamed to {}.", renamed.from, self.stage),
-            (None, None) => format!("{} deleted.", self.stage),
+            (None, Some(renamed)) => format!("{} renamed to {}", renamed.from, self.stage),
+            (None, None) => format!("{} deleted", self.stage),
         };
         Notice::done(text).with(NoticeAct::Undo(Undo::Flow(Box::new(self))))
     }
@@ -10274,7 +10274,7 @@ impl Model {
         if let Some(change) = self.flow_change(depot, flow) {
             return Some(match change.now {
                 ChangeNow::Filed => "A change to this flow is waiting for a decision. Rename again once it's decided.".into(),
-                _ => "This flow has changes that aren't saved. Save or undo them first.".into(),
+                _ => "This flow has proposed changes. Send or undo them first.".into(),
             });
         }
         let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
@@ -10294,7 +10294,7 @@ impl Model {
             }
             None if !plain => return Some("A name has letters, digits and dashes only.".into()),
             Some(StageNameHeld::Taken) => {
-                return Some(format!("{to} is already a station of this flow."));
+                return Some(format!("{to} is already a stage of this flow."));
             }
             None => {}
         }
@@ -10332,7 +10332,7 @@ impl Model {
                     && other.stages.iter().any(|s| s.stage == stage)
             }) {
                 return Some(format!(
-                    "{}'s {} flow has a {stage} station too, and shares its routes.",
+                    "{}'s {} flow has a {stage} stage too, and shares its routes.",
                     owner.name, other.name
                 ));
             }
@@ -10376,18 +10376,18 @@ impl Model {
             ))
         } else if open > 0 {
             Some(match open {
-                1 => format!("1 bead is still in {name}. Move it to another station first."),
-                n => format!("{n} beads are still in {name}. Move them to another station first."),
+                1 => format!("1 bead is still in {name}. Move it to another stage first."),
+                n => format!("{n} beads are still in {name}. Move them to another stage first."),
             })
         } else if stages.iter().skip(1).filter(|s| !finish(s)).count() <= 1 {
             Some(format!(
-                "A flow needs at least one station between {} and {}.",
+                "A flow needs at least one stage between {} and {}.",
                 stages[0].stage,
                 stages.last()?.stage
             ))
         } else if build_success(stage).is_none_or(|to| to == name) {
             Some(format!(
-                "Beads in {name} have no other station to go to, so it can't be deleted."
+                "Beads in {name} have no other stage to go to, so it can't be deleted."
             ))
         } else {
             None
@@ -13639,7 +13639,11 @@ pub fn build_meta(flow: &LineFlow, folded: usize) -> String {
         .collect();
     groups.sort_unstable();
     groups.dedup();
-    let mut words = vec![source_words(&flow.source)];
+    // A flow of the yard's own store is the usual one, and is not said.
+    let mut words = Vec::new();
+    if flow.source != "store" {
+        words.push(source_words(&flow.source));
+    }
     if !flow.flow_type.is_empty() {
         words.push(format!("type {}", flow.flow_type));
     }
@@ -13892,15 +13896,15 @@ pub fn line_group_cmd<'a>(line: &'a Line, group: &str) -> Option<&'a str> {
         .map(|served| served.cmd.as_str())
 }
 
-/// What Build's head says of its changes: how many wait for Save, else how
-/// many were mailed and wait in Decide, else that there are none.
+/// What Build's head says of its changes: how many are proposed and not sent,
+/// else how many were mailed and wait in Decide, else nothing.
 pub fn build_changes_words(proposed: usize, filed: usize) -> String {
     match (proposed, filed) {
-        (0, 0) => "No changes".to_string(),
+        (0, 0) => String::new(),
         (0, 1) => "Filed · waits in Decide".to_string(),
         (0, filed) => format!("Filed · {filed} cards wait in Decide"),
-        (1, _) => "1 change".to_string(),
-        (proposed, _) => format!("{proposed} changes"),
+        (1, _) => "1 proposed change".to_string(),
+        (proposed, _) => format!("{proposed} proposed changes"),
     }
 }
 
@@ -15360,6 +15364,8 @@ pub fn line_source(flow: &LineFlow, depot: &str, copied: Option<&str>) -> Option
             "{} · stands in front of the repository's flow",
             source.words()?
         ))),
+        // A plain flow of the yard's store is the usual one, and is not said.
+        (StageSource::Store, None) => None,
         _ => source.words().map(said),
     }
 }
@@ -24890,7 +24896,7 @@ mod tests {
             top("repo (directory)", false, None),
             said("shared from the repository (directory)")
         );
-        assert_eq!(top("store", false, None), said("store flow"));
+        assert_eq!(top("store", false, None), None);
         assert_eq!(
             top("store", true, None),
             said("store flow · stands in front of the repository's flow")
@@ -25447,7 +25453,7 @@ mod tests {
                 },
                 2
             ),
-            "store · 1 stage, 2 runs folded"
+            "1 stage, 2 runs folded"
         );
     }
 
@@ -26267,10 +26273,10 @@ mod tests {
             Some(TextHeld::Stands)
         );
         for (proposed, filed, words) in [
-            (0, 0, "No changes"),
-            (1, 0, "1 change"),
-            (3, 0, "3 changes"),
-            (2, 1, "2 changes"),
+            (0, 0, ""),
+            (1, 0, "1 proposed change"),
+            (3, 0, "3 proposed changes"),
+            (2, 1, "2 proposed changes"),
             (0, 1, "Filed · waits in Decide"),
             (0, 2, "Filed · 2 cards wait in Decide"),
         ] {
@@ -26391,7 +26397,7 @@ mod tests {
             ),
             (
                 "review",
-                "3 beads are still in review. Move them to another station first.",
+                "3 beads are still in review. Move them to another stage first.",
             ),
         ] {
             assert_eq!(
@@ -26489,12 +26495,12 @@ mod tests {
         busy.flows.depots = followers.to_vec();
         assert_eq!(
             busy.build_delete_held("yardr", &route, "review").as_deref(),
-            Some("2 beads are still in review. Move them to another station first.")
+            Some("2 beads are still in review. Move them to another stage first.")
         );
         busy.flows.depots[0].flows[0].stages[0].beads.clear();
         assert_eq!(
             busy.build_delete_held("yardr", &route, "review").as_deref(),
-            Some("1 bead is still in review. Move it to another station first.")
+            Some("1 bead is still in review. Move it to another stage first.")
         );
         busy.flows.depots[1].flows[1].stages[0].beads.clear();
         assert!(busy.build_delete_held("yardr", &route, "review").is_none());
@@ -26521,7 +26527,7 @@ mod tests {
         // first instead, retry and its fallback both reach merged.
         assert_eq!(
             m.build_delete_held("yardr", &changed, "ship").as_deref(),
-            Some("Beads in ship have no other station to go to, so it can't be deleted.")
+            Some("Beads in ship have no other stage to go to, so it can't be deleted.")
         );
         assert!(without_stage(&changed, "ship").is_none());
         let mut short = changed.clone();
@@ -26529,7 +26535,7 @@ mod tests {
         assert_eq!(short.stages[0].next, ["ship"]);
         assert_eq!(
             m.build_delete_held("yardr", &short, "ship").as_deref(),
-            Some("A flow needs at least one station between backlog and merged.")
+            Some("A flow needs at least one stage between backlog and merged.")
         );
         changed.stages[2].outcomes.swap(0, 1);
         changed.stages[2].next.swap(0, 1);
@@ -28179,7 +28185,7 @@ mod tests {
         for (typed, why) in [
             ("review", ""),
             ("", ""),
-            ("check", "check is already a station of this flow."),
+            ("check", "check is already a stage of this flow."),
             ("look again", "A name has letters, digits and dashes only."),
             ("look.again", "A name has letters, digits and dashes only."),
         ] {
@@ -28205,7 +28211,7 @@ mod tests {
             .push(follows("x", &[("repo", "repo@abc", &["review"])]).flows[0].clone());
         assert_eq!(
             held(&m, "look").as_deref(),
-            Some("notes's repo flow has a review station too, and shares its routes.")
+            Some("notes's repo flow has a review stage too, and shares its routes.")
         );
         let repo = LineFlow {
             source: "repo@abc".into(),

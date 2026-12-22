@@ -16,7 +16,7 @@ use super::keys::{AGENTS_CONTEXT, NO_LINE_CONTEXT};
 use super::state::SwitchFor;
 use super::yard::YardEntry;
 use super::{AskAbout, Expand, FocusFilter, FocusWords, Footplate, JumpNewest, JumpOldest};
-use crate::model::{FlowView, Mode, Model, NoticeAct, Selected};
+use crate::model::{FlowView, Mode, Model, NoticeAct, Selected, Undo};
 use crate::theme::Look;
 
 /// The commands the application hears itself, wherever the focus is and
@@ -684,12 +684,19 @@ impl Footplate {
     }
 
     /// ⌘Z where no field has it: the last route or group change taken back in
-    /// the Yard view, and elsewhere the last answer opened again.
+    /// the Yard view, Build's last write where it stands, and elsewhere the
+    /// last answer opened again. What a standing toast offers goes first.
     pub(crate) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match (self.agents_shown(), self.routes_walked()) {
             (true, true) => self.undo_route_save(cx),
             (true, false) => self.undo_group_save(cx),
-            _ => self.answer_back(window, cx),
+            _ => match self.toast_undo().is_none().then(|| self.build_undoes()) {
+                Some(Some(undo)) => {
+                    let act = NoticeAct::Undo(undo.clone());
+                    self.perform_notice_act(act, window, cx)
+                }
+                _ => self.answer_back(window, cx),
+            },
         }
     }
 
@@ -699,17 +706,26 @@ impl Footplate {
         !self.sheet_open() && self.key_context(window, cx) == NO_LINE_CONTEXT
     }
 
+    /// What the toast that stands offers to undo.
+    fn toast_undo(&self) -> Option<&Undo> {
+        match self.model.as_ref()?.notice.act.as_ref()? {
+            NoticeAct::Undo(undo) => Some(undo),
+            _ => None,
+        }
+    }
+
     /// What Edit's Undo would take back, in the words its title has after
     /// "Undo": a write that [`Footplate::take_back`] reverses. The last answer
     /// is none, since ⌘Z opens it and reverses nothing: its row is the Card
     /// menu's. None either where the keys go to something else.
     pub(crate) fn undo_stands(&self, window: &Window, cx: &App) -> Option<&'static str> {
-        // Elsewhere it is what a standing toast offers to undo.
+        // Elsewhere it is what a standing toast offers to undo, or the last
+        // write of Build's where Build stands.
         if self.takes_back(window, cx) {
-            return match (self.model.as_ref())?.notice.act.as_ref()? {
-                NoticeAct::Undo(undo) => Some(undo.name()),
-                _ => None,
-            };
+            return self
+                .toast_undo()
+                .or_else(|| self.build_undoes())
+                .map(Undo::name);
         }
         if !self.agents_shown() || self.key_context(window, cx) != AGENTS_CONTEXT {
             return None;

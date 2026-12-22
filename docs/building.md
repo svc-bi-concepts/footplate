@@ -794,32 +794,34 @@ its panel under the track, its stage file folded at eight of its twelve
 lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
 stage file open in the editor, in its sheet under the line's name, with a
 bullet put in, the yardmaster's column readable beside it;
-`SHOT_SIZE=624x389` shoots either of the two at the floor),
+`SHOT_SIZE=624x389` shoots either of the two at the floor), `build-rename`
+(that panel with the stage's name in its field) and `build-worker` (that panel
+with the list of who can work the stage open, New Group… at its foot),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
 (that command proposed: the disc and the read marked `proposed`, the head with
-`1 change`, Undo and Save), `build-person` (approved picked, which a person
+`1 proposed change`, Undo and Review…), `build-person` (approved picked, which a person
 works: its members and its stage file with its `## Ask`), `build-hover` (the
 five-stage line with the "+" after review held in the fill the pointer gives it,
 since a shot has no pointer), `build-added` (a stage, `security`, added there:
-dashed and proposed, with no moves, the head with `1 change`),
+dashed and proposed, with no moves, the head with `1 proposed change`),
 `build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
 kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
-`build-command-card` (the script's command proposed as `scripts/land` and Save
-pressed), `build-flow-card` (the stage added and Save pressed: the flow card
+`build-command-card` (the script's command proposed as `scripts/land` and
+Review… pressed), `build-flow-card` (the stage added and Review… pressed: the flow card
 with the stage's change box and the flow as a route strip), `build-delete-confirm`
 (the question under approved, with beads going from review to merged),
 `build-delete-confirm-shared` (the same question naming the footplate
-depot too), `build-delete-held` (three beads in review, with OK),
+depot too), `build-delete-held` (three beads in review, with Close),
 `build-deleted-toast` (approved gone and Undo in the toast), `build-add-box`
 (the form between review and merged with an existing worker),
 `build-add-new-group` (a new people group with jo selected),
 `build-added-toast` (approve in place with Undo), `build-typed`
 (the design flow, a flow of a bead type, open in Build: the "+" between connected stages) and `build-typed-added` (a stage,
 `brand`, added there after `critique`: dashed and proposed, the head with
-`1 change`),
+`1 proposed change`),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

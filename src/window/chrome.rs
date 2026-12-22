@@ -1491,6 +1491,7 @@ impl Footplate {
         self.build_plus = None;
         self.build_rename = None;
         self.build_worker = None;
+        self.build_undo = None;
         self.usage_open = None;
         self.build_delete = None;
         self.build_cards = None;
@@ -4202,7 +4203,12 @@ impl Footplate {
     }
 
     /// The toast's button is pressed: the toast goes, and its act is done.
+    /// One that cannot be done now stays, with its toast (`can_act`).
     pub(crate) fn press_notice_act(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let standing = self.model.as_ref().and_then(|m| m.notice.act.as_ref());
+        if standing.is_some_and(|act| !self.can_act(act)) {
+            return;
+        }
         let Some(act) = self.model.as_mut().and_then(|m| m.notice.act.take()) else {
             return;
         };
@@ -4945,6 +4951,7 @@ impl Footplate {
                                 });
                                 if session == this.session {
                                     this.copies_read(&depot);
+                                    this.drop_stale_build_undo(&depot);
                                     this.stage_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line

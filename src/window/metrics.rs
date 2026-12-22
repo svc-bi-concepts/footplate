@@ -132,9 +132,7 @@ pub(crate) const RADIUS_CARD: f32 = 10.;
 /// one less that gap.
 pub(crate) const RADIUS_FLOAT: f32 = 12.;
 
-/// The kit's small and smallest buttons, in rems (its `h_6` and `h_5`): 24
-/// and 20 at the usual text size.
-pub(crate) const KIT_BUTTON_SMALL: f32 = 1.5;
+/// The kit's smallest button, in rems (its `h_5`): 20 at the usual text size.
 pub(crate) const KIT_BUTTON_XSMALL: f32 = 1.25;
 
 /// The margin over and under a button `high` rems high that stands beside
@@ -906,7 +904,7 @@ mod tests {
     /// are given, each takes the line's own height and no more.
     #[test]
     fn a_small_button_beside_a_line_takes_the_line_s_height() {
-        for high in [KIT_BUTTON_SMALL, KIT_BUTTON_XSMALL] {
+        for high in [CONTROL_ROW_H / 16., KIT_BUTTON_XSMALL] {
             for size in [0.75, 0.8125] {
                 let margin = on_line(high, size).0;
                 assert!(margin < 0., "{high} is no taller than a line of {size}");

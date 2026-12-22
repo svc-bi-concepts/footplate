@@ -464,6 +464,8 @@ impl Footplate {
             "line-stage-review"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-rename"
+                | "build-worker"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-proposed"
@@ -585,6 +587,13 @@ impl Footplate {
                 }
                 cx.notify();
             }
+            // The panel on review with its name's field open, or with the
+            // list of who can work it. Once: a later read leaves it be.
+            "build-rename" | "build-worker"
+                if !std::mem::replace(&mut self.build_delete_posed, true) =>
+            {
+                self.shot_build_panel(shot, window, cx)
+            }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
@@ -690,7 +699,7 @@ impl Footplate {
                         added: added.then(|| model::AddedStation {
                             group: "approvers".into(),
                             route_ids: vec!["r-approved".into()],
-                            message: "approve added between review and merged.".into(),
+                            message: "approve added between review and merged".into(),
                         }),
                         depot: "yardr".into(),
                         flow: read.name.clone(),
