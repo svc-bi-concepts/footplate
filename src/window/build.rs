@@ -105,6 +105,10 @@ const META_CHAR: f32 = 6.4;
 const CURVE_STUB: f32 = 6.;
 const CURVE_CORNER: f32 = 20.;
 
+/// What stands under the buttons of a form in Build: its padding, which comes
+/// in view with them so that the form is seen to end.
+const FORM_EDGE: f32 = 16.;
+
 impl Footplate {
     /// After each read of a depot's line: lets go of the undo kept
     /// (`build_undo`) where the line no longer stands as its write left it,
@@ -333,6 +337,7 @@ impl Footplate {
             group: group.to_string(),
             field,
         });
+        self.build_foot_to = true;
         cx.notify();
     }
 
@@ -2295,10 +2300,12 @@ impl Footplate {
                     .then(|| cx.listener(|this, _, _, cx| this.build_propose_cmd(cx)));
                 parts = parts.child(title).child(input).child(
                     div()
+                        .relative()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .children(self.build_foot_in_view())
                         .child(
                             div()
                                 .debug_selector(move || at.to_string())
@@ -2883,6 +2890,22 @@ impl Footplate {
             .into_any_element()
     }
 
+    /// What brings the row of a form's buttons in view, with the form's edge
+    /// under it, in the frame after the form opened or grew
+    /// (`build_foot_to`): in a low window they would stand below its foot,
+    /// and nothing would say what the form still asks for.
+    fn build_foot_in_view(&self) -> Option<impl IntoElement + use<>> {
+        self.build_foot_to.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom(px(-FORM_EDGE))
+                .child(super::agents::brings_in_view(&self.decision, false))
+        })
+    }
+
     /// The foot of a step of the "+": what Add does or why it is held, then
     /// Cancel and Add, dim where `add` is none.
     fn build_naming_foot(
@@ -2893,10 +2916,12 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         div()
+            .relative()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
+            .children(self.build_foot_in_view())
             .child(
                 div()
                     .debug_selector(|| "build naming says".to_string())

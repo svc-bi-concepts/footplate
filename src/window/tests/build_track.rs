@@ -244,6 +244,86 @@ fn the_panel_s_quiet_words_are_under_the_pointer(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
 }
 
+/// In the smallest window a form in Build comes in view down to its buttons
+/// as it opens and as it grows: what it still asks for, Cancel and the act
+/// are seen, and the page stays where a reader puts it after.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    yard.answer(
+        "Groups",
+        &json!({"result": [
+            {"name": "reviewers", "runner": "herdr", "config": {"kind": "codex"}},
+            {"name": "people", "runner": "manual", "members": ["jo"]},
+        ]})
+        .to_string(),
+    );
+    yard.answer("Routes", r#"{"result": []}"#);
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    cx.run_until_parked();
+    let within = |cx: &mut VisualTestContext, id: &str| {
+        cx.run_until_parked();
+        let pane = view.read_with(cx, |v, _| v.decision.bounds());
+        let row = bounds_of(cx, id);
+        assert!(
+            pane.top() <= row.top() && row.bottom() <= pane.bottom(),
+            "{id}: {row:?} in {pane:?}"
+        );
+    };
+    click_on(cx, "build plus 1");
+    within(cx, "build naming cancel");
+    within(cx, "build naming add");
+    // The page is the reader's after that.
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let offset = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.decision.offset().y);
+    assert_eq!(offset(cx), px(0.));
+    // Who works it stands beside the name.
+    let name = bounds_of(cx, "build naming field");
+    let who = gpui::point(name.right() + px(40.), name.bottom() - px(12.));
+    cx.simulate_click(who, gpui::Modifiers::default());
+    wait(cx, "the list", |cx| drawn(cx, "worker new"));
+    click_on(cx, "worker new");
+    within(cx, "build naming add");
+    assert!(offset(cx) < px(0.));
+    click_on(cx, "build naming cancel");
+
+    view.update(cx, |v, cx| {
+        v.build_pick = Some(BuildPick {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "merged".into(),
+        });
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    wait(cx, "the command", |cx| drawn(cx, "build cmd edit"));
+    view.update_in(cx, |v, window, cx| {
+        v.build_edit_cmd("yardr", "assembly", "make install", window, cx)
+    });
+    within(cx, "build cmd editor cancel");
+    within(cx, "build cmd editor propose");
+}
+
 /// The flow's name stands whole in the head's picker, which is all that says
 /// it: the picker grows with the name, from the depot's width on.
 #[test]

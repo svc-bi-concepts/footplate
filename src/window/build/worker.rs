@@ -488,9 +488,11 @@ impl Footplate {
         Some(
             block.child(
                 div()
+                    .relative()
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .children(self.build_foot_in_view())
                     .child(
                         ui::button_bezel("build worker cancel", "Cancel").on_click(cx.listener(
                             |this, _, _, cx| {

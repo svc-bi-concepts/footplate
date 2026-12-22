@@ -931,6 +931,9 @@ pub struct Footplate {
     /// come in view in the next frame: a key or another place chose it.
     agents_rows: ScrollHandle,
     agents_row_to: bool,
+    /// Whether the buttons of a form in Build come in view with the next
+    /// frame (`Footplate::build_foot_in_view`): it was opened, or grew.
+    build_foot_to: bool,
     /// The Pages sheet: the pages published for the person, its list and
     /// the page shown, for the run of the window.
     pages: pages::Pages,
@@ -1811,6 +1814,7 @@ impl Footplate {
             people_scroll: ScrollHandle::new(),
             agents_rows: ScrollHandle::new(),
             agents_row_to: false,
+            build_foot_to: false,
             providers_pulled: None,
             providers_failed: None,
             providers_confirm: None,
@@ -2221,6 +2225,7 @@ impl Render for Footplate {
         // drawn; one this frame does not draw is asked for no longer.
         self.row_to = false;
         self.agents_row_to = false;
+        self.build_foot_to = false;
         shown.children(self.layers(palette, window, cx))
     }
 }
