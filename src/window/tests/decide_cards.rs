@@ -1545,6 +1545,91 @@ fn an_unlock_passed_late_runs_nothing_that_is_being_declined(cx: &mut TestAppCon
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
 
+/// What the edge says where its link did not carry a call: none of it is the
+/// yard's word.
+fn turned_away(code: &str) -> String {
+    json!({"error": {"code": code, "message": "the yard is away"}}).to_string()
+}
+
+/// The window on ask 7 of bead-d, which names a default and recommends its
+/// first option, `several` of them to tick: its card open and read.
+fn on_a_default<'a>(
+    yard: &Yard,
+    several: bool,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let at = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    a_yard_of_jo(yard);
+    let queue = json!({"result": {"open": [
+        {"bead": "bead-d", "bead_title": "The links", "topic": "", "ask": 7,
+         "question": "Move the links now?", "asker": "yardmaster",
+         "since": "2026-10-10T10:00:00Z", "default": [1], "default_at": at}
+    ], "decided": []}});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut fields = json!({"default": [1], "default_at": at});
+    if several {
+        (fields["several"], fields["recommended"]) = (json!(true), json!([1]));
+    }
+    let bead = json!({"result": {"id": "bead-d", "title": "The links", "body": "",
+        "stage": "decide", "labels": [], "notes": [], "asks": [default_ask(7, fields)]}});
+    yard.answer("Bead", &bead.to_string());
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_decisions(&view, cx);
+    wait(cx, "its row", |cx| drawn(cx, "decide row bead-d 7"));
+    click_on(cx, "decide row bead-d 7");
+    wait(cx, "the card", |cx| drawn(cx, "default line bead-d 7"));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    (view, cx)
+}
+
+/// A pick that never reached the yard stands with the words written for it,
+/// and Return sends that one: not the recommended one in its place. Where the
+/// yard itself refused it the card is read again, as it always was.
+#[gpui::test]
+fn a_pick_that_did_not_reach_the_yard_is_the_pick_still(cx: &mut TestAppContext) {
+    for several in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = on_a_default(&yard, several, cx);
+        let picked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let made = model.choice_made("bead-d", 7);
+                (made, model.answer_action("bead-d", 7, "the old ones"))
+            })
+        };
+        let sent = match several {
+            true => json!({"bead": "bead-d", "ask": 7, "picks": [1, 2],
+                "words": "the old ones", "actor": "jo"}),
+            false => json!({"bead": "bead-d", "ask": 7, "option": 2,
+                "words": "the old ones", "actor": "jo"}),
+        };
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input("the old ones");
+        let picks = picked(&view, cx);
+        for (tried, code) in ["away", "busy"].into_iter().enumerate() {
+            yard.answer("AnswerAsk", &turned_away(code));
+            cx.simulate_keystrokes("enter");
+            wait(cx, "why it did not go", |cx| {
+                yard.asked("AnswerAsk").len() == tried + 1
+                    && refused_of(&view, cx, "bead-d", 7).starts_with("not answered")
+            });
+            assert_eq!(yard.asked("AnswerAsk")[tried], sent, "{code}, {several}");
+            assert_eq!(picked(&view, cx), picks, "{code}, several: {several}");
+            assert_eq!(typed(&view, cx), "the old ones");
+        }
+
+        let closed = r#"{"error": {"code": "error", "message": "bead bead-d is closed"}}"#;
+        yard.answer("AnswerAsk", closed);
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the yard's own no", |cx| {
+            refused_of(&view, cx, "bead-d", 7).ends_with("is closed")
+        });
+        assert_eq!(yard.asked("AnswerAsk")[2], sent, "several: {several}");
+        assert!(!picked(&view, cx).0, "several: {several}");
+    }
+}
+
 /// Decline… on a command asks again for the words that a decline was left
 /// with: they stand in its field, and nothing goes until Return. The same on
 /// one that was put aside.

@@ -2622,8 +2622,13 @@ impl Footplate {
                     // A pick on an ask that names a default may be stale:
                     // the yard took it, or the bead closed, since the card
                     // was drawn. Its card is read again and drawn as the
-                    // yard has it.
-                    if !lost {
+                    // yard has it. Only where the yard said no: a pick that
+                    // never reached it stands with its words, or the next
+                    // Return would give another answer than the one picked.
+                    let said_no = matches!(err, api::Error::Refused { .. })
+                        && !err.edge_link()
+                        && !err.too_large();
+                    if said_no {
                         this.change_in(session, cx, |m| m.write_refused(&at.0, at.1));
                     }
                     // The inline field still holds its words, or they are
