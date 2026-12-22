@@ -274,8 +274,13 @@ fn a_parked_card_s_moves_lose_their_number_chips_and_say_them_under_the_pointer(
     let moves = ["decide move bead-p 1", "decide move bead-p 2"];
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
     let capped = moves.map(|id| bounds_of(cx, id));
-    for id in moves {
-        assert_eq!(tip_of(cx, id), None, "{id}");
+    // Each has its number on its chip, so what it says under the pointer is
+    // the move alone, whole where a narrow window cuts it.
+    for (id, label) in moves
+        .iter()
+        .zip(["done: move to build", "changes: back to shape"])
+    {
+        assert_eq!(tip_of(cx, id).as_deref(), Some(label), "{id}");
     }
 
     hints_set(&view, cx, false);

@@ -107,14 +107,22 @@ fn an_open_pairing_shows_on_the_rail_and_at_the_group(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "row pairing dot"));
     let tip = || ui::key_tip_given("agents tile").unwrap();
     assert!(!tip().contains("paired"), "{}", tip());
-    yard.answer("DevicePairState", &pairing_for("iphone"));
-    yard.emit(r#"{"seq": 21, "kind": "device_pair_opened", "actor": "jo", "data": {"user": "jo", "device": "iphone"}}"#);
+    // A device's name is as long as its owner made it.
+    let device = "the-old-phone-in-the-signalbox-by-the-western-yard-throat";
+    yard.answer("DevicePairState", &pairing_for(device));
+    yard.emit(&format!(
+        r#"{{"seq": 21, "kind": "device_pair_opened", "actor": "jo", "data": {{"user": "jo", "device": "{device}"}}}}"#
+    ));
     wait(cx, "the pairing read", |cx| {
         view.read_with(cx, |v, _| v.phone_pairing().is_some())
     });
     cx.run_until_parked();
     assert!(drawn(cx, "row pairing dot"));
-    assert!(drawn(cx, "row pairing count"));
+    let (row, says) = (
+        bounds_of(cx, "row pairing"),
+        bounds_of(cx, "row pairing count"),
+    );
+    assert!(says.right() <= row.right(), "{says:?} {row:?}");
     assert!(drawn(cx, "agents tile dot"));
     assert!(tip().contains("a phone is being paired"), "{}", tip());
 }

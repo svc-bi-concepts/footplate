@@ -148,3 +148,42 @@ fn a_choice_wraps_by_its_labels() {
     assert_eq!(segment_lines(&labels, 1.), [1, 1, 1, 1, 1]);
     assert_eq!(segment_lines(&[], 10.), Vec::<usize>::new());
 }
+
+/// A note's line that would be drawn below the pane is brought into view with
+/// the keys in it, whether `i`, Add a Note or a press on a move of the pinned
+/// row asked for it: nothing is typed where no one sees it.
+#[gpui::test]
+fn a_note_is_typed_in_view_on_a_tall_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let long = "The folded carriers are printed and checked. ".repeat(60);
+    let mut whole: Value =
+        serde_json::from_str(&bead_parked("bead-p", "Release the autumn timetable")).unwrap();
+    whole["result"]["body"] = json!(long.trim());
+    yard.answer_for("Bead", "bead", "bead-p", &whole.to_string());
+    let (view, cx) = on_decide(&yard, "decide row bead-p", cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    for by_key in [true, false] {
+        open_band(&view, cx, "bead-q");
+        open_band(&view, cx, "bead-p");
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
+        let pressed = "pinned decide move bead-p 2";
+        wait(cx, "the pinned row", |cx| drawn(cx, pressed));
+        match by_key {
+            true => cx.simulate_keystrokes("i"),
+            false => click_on(cx, pressed),
+        }
+        wait(cx, "the line in view", |cx| {
+            // A test's platform runs what waits for a frame only when told.
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            let pane = view.read_with(cx, |v, _| v.decision.bounds());
+            drawn(cx, "waiting note bead-p")
+                && bounds_of(cx, "waiting note bead-p").bottom() <= pane.bottom()
+        });
+        assert!(in_line(&view, cx), "by key: {by_key}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}

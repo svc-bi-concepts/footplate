@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 
 use super::ask::card_kit_button;
+use super::decide::says;
 use super::keys::{MAC, spell};
 use super::ui::{button_plain, in_row, key_tip, key_tipped, keys_hint, tip_of, tipped};
 use super::{FocusWords, Footplate};
@@ -28,6 +29,15 @@ pub(crate) const MOVE_UNDERWAY: &str = "The move is with the yard.";
 /// What a move that wants words says on its button until the line holds
 /// some.
 pub(crate) const NEEDS_NOTE: &str = "needs a note";
+
+/// [`NEEDS_NOTE`] on a move's button, where the yard's words for the move do
+/// not say it already ("send back to shape (note required)").
+pub(crate) fn note_words(label: &str) -> &'static str {
+    match says(label, "note required") {
+        true => "",
+        false => NEEDS_NOTE,
+    }
+}
 
 /// What the card says of a bead whose flow does not resolve, under the
 /// yard's own words: no move exists to offer until the flow is fixed.
@@ -519,12 +529,12 @@ fn move_button(
                     el.child(Kbd::label(spell("enter", MAC)))
                 }),
         )
-        .when(waits, |el| {
+        .when(waits && !note_words(&how.label).is_empty(), |el| {
             el.child(
                 div()
                     .flex_none()
                     .text_size(rems(TYPE_META))
-                    .child(NEEDS_NOTE),
+                    .child(note_words(&how.label)),
             )
         })
 }
@@ -567,6 +577,8 @@ mod tests {
         assert_eq!(folded_count(12), "Show All 12");
         assert_eq!(PICK_A_MOVE, "Pick a move first");
         assert_eq!(NOTE_WANTED, "This move needs a note");
+        assert_eq!(note_words("Send back"), NEEDS_NOTE);
+        assert_eq!(note_words("Send back (note required)"), "");
         assert_eq!(
             not_makeable("close it", "close"),
             "close it cannot be made from here: footplate knows no move of kind close"

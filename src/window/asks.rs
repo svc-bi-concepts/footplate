@@ -2807,6 +2807,9 @@ impl Footplate {
         // offers a move.
         if let Some(bead) = self.waiting_card() {
             if self.waiting_moves() > 0 {
+                if self.mode() == model::Mode::Decisions {
+                    self.show_card_foot(window, cx);
+                }
                 self.decide_note = Some(bead);
                 window.focus(&self.line.focus_handle(cx), cx);
                 cx.notify();

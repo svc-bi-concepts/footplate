@@ -28,7 +28,7 @@ use super::ui::{
     key_tipped, keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, tip_of,
     tip_words, tipped, tipped_row,
 };
-use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
+use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, note_words};
 use super::words::lamp_dot;
 use crate::api::DecidedAsk;
 use crate::model::{
@@ -339,12 +339,23 @@ impl Pressed {
 }
 
 /// The small words of what a move does, where its label does not say them
-/// already: "Move to build" needs no "to build" after it.
+/// already: "Move to build" needs no "to build" after it, and "Move to
+/// building" does.
 fn said_once(label: &str, does: &str) -> String {
-    match label.to_lowercase().contains(&does.to_lowercase()) {
+    match says(label, does) {
         true => String::new(),
         false => does.to_string(),
     }
+}
+
+/// Whether `label` has `words` in it whole, in any case: a stage's name is
+/// not said by a longer one it begins.
+pub(crate) fn says(label: &str, words: &str) -> bool {
+    let (label, words) = (label.to_lowercase(), words.to_lowercase());
+    let part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    label.match_indices(&words).any(|(at, found)| {
+        !label[..at].ends_with(part) && !label[at + found.len()..].starts_with(part)
+    })
 }
 
 /// How many of a choice's segments stand on each line of a column `room`
@@ -372,38 +383,31 @@ pub(crate) fn segment_lines(labels: &[&str], room: f32) -> Vec<usize> {
 
 /// A row of the column that is a place and no card: its name on one line,
 /// in line with the cards' heads, and at its end what it says of itself,
-/// quiet: a number, or few words where it has no number to give. `mark`
-/// stands in the lamp's room. `id` is its element id and debug selector,
-/// and what it says is `{id} count`.
+/// quiet: a number. `id` is its element id and debug selector, and what it
+/// says is `{id} count`.
 pub(crate) fn place_row(
     id: &'static str,
     name: &'static str,
     says: Option<String>,
-    mark: Option<Div>,
     chosen: bool,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
     row_shell(id.to_string(), chosen, palette)
+        .child(div().flex_none().w(px(ROW_LAMP)))
         .child(
             div()
                 .flex_none()
-                .w(px(ROW_LAMP))
-                .flex()
-                .items_center()
-                .children(mark),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
+                .max_w_full()
                 .truncate()
                 .text_size(rems(TYPE_LABEL))
                 .child(name),
         )
+        .child(div().flex_1())
         .children(says.map(|says| {
             div()
                 .debug_selector(move || format!("{id} count"))
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(says)
@@ -629,7 +633,7 @@ impl Footplate {
             if done_open || section == of {
                 let says = (n > 0).then(|| n.to_string());
                 rows.push(
-                    place_row(id, name, says, None, section == of, palette)
+                    place_row(id, name, says, section == of, palette)
                         .on_click(cx.listener(move |this, _, _, cx| this.show_decide(of, cx)))
                         .into_any_element(),
                 );
@@ -642,7 +646,6 @@ impl Footplate {
                     "decide taken",
                     TAKEN,
                     Some(taken.len().to_string()),
-                    None,
                     false,
                     palette,
                 )
@@ -740,9 +743,10 @@ impl Footplate {
             .flex_col();
         let now = chrono::Utc::now();
         // A parked bead's note line is drawn once it was asked for, while it
-        // holds words, and while the picked move needs them. Where it is not drawn the line keeps no keys
-        // (the window gives it them as it starts), so that what is typed
-        // never goes into a line no one sees: a number picks a move.
+        // holds words, and while the picked move needs them. Where it is not
+        // drawn the line keeps no keys (the window gives it them as it
+        // starts), so that what is typed never goes into a line no one sees:
+        // a number picks a move.
         let parked = open
             .map(|at| &cards[at])
             .filter(|card| card.ask.is_none())
@@ -879,6 +883,32 @@ impl Footplate {
             let gate = self.card_approval(&card.bead, ask);
             (full.options.len(), gate == Approval::TypeBack)
         })
+    }
+
+    /// Brings the open card's foot into view, once the line for a move's note
+    /// has been drawn there: a tall card, or a low window, has it below the
+    /// pane, and what is typed would go where no one sees it.
+    pub(crate) fn show_card_foot(&self, window: &Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        // The next frame draws the line, and the one after knows its place.
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, cx| {
+                let Some(view) = view.upgrade() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    let below = this.model.as_ref().is_some_and(|m| this.decide_pinned(m));
+                    let Some(band) = this.decision.bounds_for_item(0).filter(|_| below) else {
+                        return;
+                    };
+                    let mut at = this.decision.offset();
+                    // With the inset under it that the pane has at its end.
+                    at.y = this.decision.bounds().bottom() - band.bottom() - px(GROUP_GAP);
+                    this.decision.set_offset(at);
+                    cx.notify();
+                });
+            });
+        });
     }
 
     /// After the frame, asks again what the foot holds, with the bounds that
@@ -1700,15 +1730,16 @@ impl Footplate {
                 hints.then(|| how.number.to_string()),
                 how.label.clone(),
                 match waits {
-                    true => NEEDS_NOTE.to_string(),
+                    true => note_words(&how.label).to_string(),
                     false => said_once(&how.label, &how.does),
                 },
                 how.chosen,
                 palette,
                 click,
             );
+            // A narrow window cuts a long move: it is whole under the pointer.
             row = row.child(match hints {
-                true => button,
+                true => tipped(button, &id, tip_words(how.label.clone())),
                 false => key_tipped(button, &id, key_tip(&how.label, &how.number.to_string())),
             });
         }
@@ -1942,6 +1973,10 @@ mod tests {
         assert_eq!(said_once("Accept", "to the backlog"), "to the backlog");
         assert_eq!(said_once("Move to build", "to build"), "");
         assert_eq!(said_once("Drop", ""), "");
+        // A stage whose name only begins the label's is said.
+        assert_eq!(said_once("Move to building", "to build"), "to build");
+        assert_eq!(said_once("Move to build-2", "to build"), "to build");
+        assert_eq!(said_once("Drop: closes it", "closes it"), "");
     }
 
     /// The words of the open band and the bar are plain functions.
