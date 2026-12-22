@@ -5158,6 +5158,7 @@ impl Footplate {
                                     this.drop_stale_build_undo(&depot);
                                     this.build_pick_follows(&depot);
                                     this.build_forms_follow(&depot, cx);
+                                    this.stage_editor_follows(&depot);
                                     this.stage_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line

@@ -1017,12 +1017,15 @@ impl Footplate {
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
+        // One whose own flow is gone is drawn over any of its depot's.
+        let unplaced = self.editor_unplaced(depot);
         let editing = self
             .stage_edit
             .as_ref()
             .and_then(|edit| edit.at.stage())
             .filter(|at| {
-                at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
+                unplaced
+                    || (at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type)
             });
         let picked = self
             .build_pick
@@ -1039,20 +1042,21 @@ impl Footplate {
         // editor, a group's prompt's (of a group a stage of this flow names),
         // or the cards Review… laid out. One stands at a time, since each is
         // a layer that takes the presses.
-        let prompting =
-            self.stage_edit
-                .as_ref()
-                .and_then(|edit| match edit.at.prompt_of() {
-                    Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
-                    _ => None,
-                })
-                .filter(|group| {
-                    flow.stages.iter().any(|stage| {
+        let prompting = self
+            .stage_edit
+            .as_ref()
+            .and_then(|edit| match edit.at.prompt_of() {
+                Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
+                _ => None,
+            })
+            .filter(|group| {
+                unplaced
+                    || flow.stages.iter().any(|stage| {
                         stage.route.as_ref().is_some_and(|route| {
                             route.chain.iter().any(|served| served.name == *group)
                         })
                     })
-                });
+            });
         let sheet: Option<AnyElement> = if let Some(at) = editing {
             Some(self.build_sheet(at, flow, floor, pane, palette, cx))
         } else if let Some(group) = prompting {
@@ -2691,6 +2695,18 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Over another flow of the depot, its own being gone, the sheet says
+        // which flow the file is of, and nothing of the one that is drawn.
+        let gone = LineFlow {
+            name: at.flow.clone(),
+            flow_type: at.flow_type.clone(),
+            source: "store".to_string(),
+            ..LineFlow::default()
+        };
+        let flow = match flow.name == at.flow && flow.flow_type == at.flow_type {
+            true => flow,
+            false => &gone,
+        };
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
         let head = sheet_head(
@@ -2818,7 +2834,11 @@ impl Footplate {
     ) -> AnyElement {
         let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
-        let head = sheet_head("Prompt", group, model::line_flow_heading(flow), palette);
+        let of = match self.editor_unplaced(depot) {
+            true => String::new(),
+            false => model::line_flow_heading(flow),
+        };
+        let head = sheet_head("Prompt", group, of, palette);
         let path = self
             .model
             .as_ref()

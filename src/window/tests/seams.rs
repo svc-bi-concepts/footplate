@@ -1415,6 +1415,173 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     assert!(second.asked("PutStageFile").is_empty());
 }
 
+/// `answer`'s flows, those of its first depot or of its line, given to `change`.
+fn with_flows(mut answer: Value, change: impl FnOnce(&mut Vec<Value>)) -> String {
+    let result = &mut answer["result"];
+    let of = match result["depots"].is_array() {
+        true => &mut result["depots"][0],
+        false => result,
+    };
+    change(of["flows"].as_array_mut().unwrap());
+    answer.to_string()
+}
+
+/// A half edited stage file whose flow is gone from the depot is still there:
+/// over the flow that governs the same beads now, where it is saved if the file
+/// is the one that was read, or over any flow of the depot where none does,
+/// held as one that changed. So is a prompt no stage of the depot's reads any
+/// more. Cancel leaves it, and the next Edit… opens.
+#[gpui::test]
+fn an_editor_whose_flow_is_gone_can_still_be_left(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    let board: Value = serde_json::from_str(&panel_flows()).unwrap();
+    let line = |new: &str| {
+        let mut line = panel_line(&numbered("the check", 12));
+        let file = &mut line["result"]["flows"][0]["stages"][0]["stage_file"];
+        file["text"] = new.into();
+        file["digest"] = crate::fake::digest(new).into();
+        line
+    };
+    // The depot with the second flow as `name` of `kind`, whose stage is
+    // worked by a group of its own, or without it.
+    let serve = |flow: Option<(&str, &str)>, new: &str| {
+        let change = |flows: &mut Vec<Value>| match flow {
+            Some((name, kind)) => {
+                flows[1]["name"] = name.into();
+                flows[1]["type"] = kind.into();
+                flows[1]["source"] = "store".into();
+                if flows[1]["stages"][0]["route"].is_object() {
+                    flows[1]["stages"][0]["route"]["chain"][0]["name"] = "painters".into();
+                }
+            }
+            None => flows.truncate(1),
+        };
+        near.answer("Flows", &with_flows(board.clone(), change));
+        near.answer_for("Line", "depot", "yardr", &with_flows(line(new), change));
+    };
+    let read = "Build it.\n";
+    serve(Some(("yardr.repo", "")), read);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    unlock_as(&view, cx, true, true);
+    to_build(&view, cx);
+    let open = |flow: &str, kind: &str, cx: &mut VisualTestContext| {
+        let flow = Selected::Flow("yardr".into(), flow.into(), kind.into());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        click_on(cx, "flow build");
+    };
+    let mut seq = 20;
+    let mut lose = |was: (&str, &str), part: &str, new: &str, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.change(cx, |_| vec![model::Effect::Flows]));
+        wait(cx, "the flow", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                model.depot("yardr").is_some_and(|d| d.flows.len() == 2)
+            })
+        });
+        open(was.0, was.1, cx);
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the flow's line", |cx| {
+            view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().unwrap().line_now("yardr");
+                line.is_some_and(|line| line.flows.iter().any(|flow| flow.name == was.0))
+            })
+        });
+        view.update(cx, |v, _| v.build_pick = None);
+        click_on(cx, "build stage new");
+        let edit = format!("build read {part} edit");
+        wait(cx, "the panel", |cx| drawn(cx, &edit));
+        click_on(cx, &edit);
+        wait(cx, "the editor", |cx| stage_typed(&view, cx).is_some());
+        stage_type(&view, cx, "Build it well.\n");
+        serve(None, new);
+        seq += 1;
+        near.emit(
+            &json!({"seq": seq, "kind": "flow_pointer_cleared", "actor": "yardmaster",
+                "at": "2026-12-22T09:31:00Z", "data": {"depot": "yardr"}})
+            .to_string(),
+        );
+        wait_reread(cx, "the flow gone", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                model.depot("yardr").is_some_and(|d| d.flows.len() == 1)
+            })
+        });
+        to_second(&view, cx);
+        cx.simulate_keystrokes("secondary-1");
+        wait(cx, "this machine's yard again", |cx| {
+            view.read_with(cx, |v, _| v.model.is_some() && v.yard == settings::HERE)
+        });
+        open("default", "", cx);
+        wait(cx, "the editor again", |cx| {
+            view.read_with(cx, |v, _| v.stands(&[layer::Layer::BuildEditor]))
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it well.\n"));
+    };
+    let next_opens = |cx: &mut VisualTestContext| {
+        click_on(cx, "build stage review");
+        wait(cx, "the other stage", |cx| {
+            view.read_with(cx, |v, _| {
+                let picked = v.build_pick.as_ref();
+                picked.is_some_and(|pick| pick.stage == "review")
+            })
+        });
+        click_on(cx, "build read stagefile edit");
+        view.read_with(cx, |v, _| {
+            let at = v.stage_edit.as_ref().unwrap().at.stage().unwrap();
+            assert_eq!((at.flow.as_str(), at.stage.as_str()), ("default", "review"));
+        });
+        click_on(cx, "build stagefile review editor cancel");
+        wait(cx, "no editor", |cx| stage_typed(&view, cx).is_none());
+    };
+    let editor = "build stagefile new editor";
+    let moved = format!("{editor} moved");
+
+    // The depot's own flow is another one now, whose file reads the same.
+    lose(("yardr.repo", ""), "stagefile", read, cx);
+    assert!(drawn(cx, "build sheet") && !drawn(cx, &moved));
+    click_on(cx, &format!("{editor} save"));
+    click_on(cx, &format!("{editor} confirm"));
+    wait(cx, "the save", |cx| stage_typed(&view, cx).is_none());
+    let put = near.asked("PutStageFile").pop().unwrap();
+    assert_eq!(
+        (put["flow"].as_str(), put["stage"].as_str()),
+        (Some("default"), Some("new"))
+    );
+
+    // And one whose file reads otherwise.
+    serve(Some(("yardr.repo", "")), read);
+    lose(("yardr.repo", ""), "stagefile", "Another's.\n", cx);
+    wait(cx, "that it moved", |cx| drawn(cx, &moved));
+    click_on(cx, &format!("{editor} cancel"));
+    wait(cx, "no editor", |cx| stage_typed(&view, cx).is_none());
+    next_opens(cx);
+
+    // No flow of the depot governs its beads any more, or has its prompt.
+    for (part, editor) in [
+        ("stagefile", "build stagefile new editor"),
+        ("prompt", "build prompt editor"),
+    ] {
+        serve(Some(("yardr.chore", "chore")), read);
+        lose(("yardr.chore", "chore"), part, read, cx);
+        wait(cx, "that it moved", |cx| {
+            drawn(cx, &format!("{editor} moved"))
+        });
+        view.read_with(cx, |v, _| {
+            let at = &v.stage_edit.as_ref().unwrap().at;
+            assert!(at.stage().is_none_or(|at| at.flow == "yardr.chore"));
+        });
+        click_on(cx, &format!("{editor} save"));
+        assert_eq!(stage_step(&view, cx), Some(stagefile::StageStep::Edit));
+        click_on(cx, &format!("{editor} cancel"));
+        wait(cx, "no editor", |cx| stage_typed(&view, cx).is_none());
+        next_opens(cx);
+    }
+    assert_eq!(near.asked("PutStageFile").len(), 1);
+}
+
 /// What is with its yard when that is left is with it still when the person is
 /// back before it answered: neither a save nor a comment goes a second time.
 #[gpui::test]

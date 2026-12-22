@@ -157,7 +157,8 @@ impl Footplate {
     }
 
     /// Whether the editor that is open is one of the flow Build shows: of a
-    /// stage of it, or of the prompt of a group that serves one.
+    /// stage of it, or of the prompt of a group that serves one. One with no
+    /// flow of its own left is of any ([`Footplate::editor_unplaced`]).
     fn build_editor_stands(&self) -> bool {
         let model = self.model.as_ref();
         let Some((edit, model)) = self.stage_edit.as_ref().zip(model) else {
@@ -166,6 +167,9 @@ impl Footplate {
         let Some(Selected::Flow(depot, name, kind)) = model.selected() else {
             return false;
         };
+        if self.editor_unplaced(depot) {
+            return true;
+        }
         if let Some(at) = edit.at.stage() {
             return at.depot == *depot && at.flow == *name && at.flow_type == *kind;
         }

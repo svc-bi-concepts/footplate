@@ -770,6 +770,56 @@ impl Footplate {
             .find(|stage| stage.stage == at.stage)
     }
 
+    /// After each read of a depot's line: an editor over a stage file whose
+    /// flow is gone from it goes on to the flow of the same bead type, which
+    /// governs the same beads now, and never to one of another type, which the
+    /// person did not open. Whether its file is still the one that was read is
+    /// the digest's to say. One whose save is on its way stays where that is
+    /// written.
+    pub(crate) fn stage_editor_follows(&mut self, depot: &str) {
+        let Some(at) = (self.stage_edit.as_ref())
+            .filter(|edit| !edit.sending)
+            .and_then(|edit| edit.at.stage())
+            .filter(|at| at.depot == depot && self.stage_flow_read(at).is_none())
+        else {
+            return;
+        };
+        let now = (self.model.as_ref())
+            .and_then(|m| m.line_now(depot))
+            .and_then(|line| line.flows.iter().find(|f| f.flow_type == at.flow_type))
+            .map(|flow| flow.name.clone());
+        if let Some(name) = now
+            && let Some(EditAt::StageFile(at)) = self.stage_edit.as_mut().map(|edit| &mut edit.at)
+        {
+            at.flow = name;
+        }
+    }
+
+    /// Whether the open editor has no place of its own left in `depot`'s line
+    /// as read: the flow of its stage file is gone, or no stage has the group
+    /// whose prompt it is. Build then draws it over whichever flow of the depot
+    /// it shows, held as one that moved, since nothing else would, and an
+    /// editor that is not drawn can be neither copied from nor left.
+    pub(crate) fn editor_unplaced(&self, depot: &str) -> bool {
+        let Some(at) = (self.stage_edit.as_ref())
+            .map(|edit| &edit.at)
+            .filter(|at| at.depot() == depot)
+        else {
+            return false;
+        };
+        let Some(line) = self.model.as_ref().and_then(|m| m.line_read_for(depot)) else {
+            return false;
+        };
+        match (at, at.prompt_of()) {
+            (EditAt::StageFile(at), _) => !(line.flows.iter())
+                .any(|flow| flow.name == at.flow && flow.flow_type == at.flow_type),
+            (_, Some((_, owner @ PromptOwner::Group(_)))) => {
+                model::line_prompt_of(line, owner).is_none()
+            }
+            _ => false,
+        }
+    }
+
     /// A copy succeeded but its save did not: the copied file may have
     /// changed between the read and the write. Keep what was typed, but
     /// stand the next review over the file the yard now holds.
