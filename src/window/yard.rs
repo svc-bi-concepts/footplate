@@ -275,17 +275,6 @@ pub(crate) fn yard_head(name: String, reach: Option<String>, state: Option<Strin
     words.join(" \u{b7} ")
 }
 
-/// A setting's name over the words that say what it does and its keys, as
-/// the settings and the Yard view's moved pages draw it.
-pub(crate) fn setting_head(name: String, keys: String, palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-        .child(div().text_sm().text_color(palette.faint).child(keys))
-}
-
 /// The names of the moved pages' bands that are no setting's own words.
 const STYLE: &str = "style";
 const ABOUT: &str = "about you";

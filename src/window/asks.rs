@@ -39,6 +39,7 @@ use super::ask::{
     teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
+use super::chrome::LeaveStep;
 use super::decide::{column_press, place_row, segment_lines};
 use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, APPROVE_KEY, MAC, spell};
@@ -49,6 +50,7 @@ use super::metrics::{
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
+use super::ui::{MarkShape, button_bezel, button_filled, button_plain, setting_note, status_mark};
 use super::ui::{
     fold_chevron, input as kit_input, key_tip, key_tipped, key_tipped_row, keys_row, kit_link,
     outcome_glyph, promise_row, segmented, send_held, set_input_masked, set_input_placeholder,
@@ -2895,13 +2897,15 @@ impl Footplate {
     pub(crate) fn yard_asked(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut asked: Vec<AnyElement> = Vec::new();
         let busy = self.pairing || self.signing_in;
+        // Where the yard answers under these fields, opening it is the act.
+        let filled = !self.answers_under_adding();
         let pair = match self.pairing {
-            true => "asking the yard…".to_string(),
-            false => key_tip("pair", &spell("enter", MAC)),
+            true => "Asking the Yard…",
+            false => "Pair",
         };
         let sign = match self.signing_in {
-            true => "signing in…".to_string(),
-            false => key_tip("sign in", &spell("enter", MAC)),
+            true => "Signing In…",
+            false => "Sign In",
         };
         const OPERATOR: &str = "The yard's operator opens a pairing on the yard's own screen. Paste the full QR, including its fourth field, to seal this device. At a hosted yard, its own-screen code, typed or read aloud, seals it through a PAKE the edge cannot read. A code from the edge's own page is known to it, and does not seal this device.";
         // What came of the last change stands directly under the button,
@@ -2915,14 +2919,7 @@ impl Footplate {
                 asked.extend([
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("socket", &self.socket).into_any_element(),
-                    yard_submit(
-                        &key_tip("add", &spell("enter", MAC)),
-                        "yard pair",
-                        busy,
-                        palette,
-                        cx,
-                    )
-                    .into_any_element(),
+                    yard_submit("Add Yard", "yard pair", busy, filled, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -2938,7 +2935,7 @@ impl Footplate {
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("address", &self.address).into_any_element(),
                     yard_field("code", &self.code).into_any_element(),
-                    yard_submit(&pair, "yard pair", busy, palette, cx).into_any_element(),
+                    yard_submit(pair, "yard pair", busy, filled, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -2978,13 +2975,13 @@ impl Footplate {
                     .filter(|yard| yard.member().is_some());
                 let (line, explained) = match member {
                     Some(yard) => (
-                        format!("pair this device with {}, at {address}", yard.title()),
+                        format!("Pair this device with {}, at {address}", yard.title()),
                         format!(
                             "Pairing from this page cannot seal the app: the edge reads the code it gives a member, so a typed code does not seal this device. Ask the yard's operator to open a pairing QR on the yard's own screen, then paste the full QR here. {token}"
                         ),
                     ),
                     None => (
-                        format!("a code for {whose}, at {address}"),
+                        format!("A code for {whose}, at {address}"),
                         format!("{OPERATOR} {token}"),
                     ),
                 };
@@ -2994,7 +2991,7 @@ impl Footplate {
                         .child(line)
                         .into_any_element(),
                     yard_field("code", &self.code).into_any_element(),
-                    yard_submit(&pair, "yard pair", busy, palette, cx).into_any_element(),
+                    yard_submit(pair, "yard pair", busy, filled, cx).into_any_element(),
                 ]);
                 help = Some(yard_help(explained, palette).into_any_element());
             }
@@ -3005,7 +3002,7 @@ impl Footplate {
                     yard_field("yard", &self.edge_yard).into_any_element(),
                     yard_field("email", &self.email).into_any_element(),
                     yard_field("password", &self.password).into_any_element(),
-                    yard_submit(&sign, "yard sign in", busy, palette, cx).into_any_element(),
+                    yard_submit(sign, "yard sign in", busy, filled, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -3033,11 +3030,11 @@ impl Footplate {
                 asked.extend([
                     div()
                         .debug_selector(|| "yard sign in for".to_string())
-                        .child(format!("a sign-in for {name}, at {address}"))
+                        .child(format!("A sign-in for {name}, at {address}"))
                         .into_any_element(),
                     yard_field("email", &self.email).into_any_element(),
                     yard_field("password", &self.password).into_any_element(),
-                    yard_submit(&sign, "yard sign in", busy, palette, cx).into_any_element(),
+                    yard_submit(sign, "yard sign in", busy, filled, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -3056,15 +3053,34 @@ impl Footplate {
         if !matches!(self.adding, Some(Adding::Rename(_)))
             && let Some(said) = &self.yard_said
         {
-            asked.push(
-                div()
-                    .debug_selector(|| "yard said".to_string())
-                    .child(said.clone())
-                    .into_any_element(),
-            );
+            asked.push(self.yard_told(said, palette).into_any_element());
         }
         asked.extend(help);
         asked
+    }
+
+    /// What came of the last change to the yards: a refusal with the mark of
+    /// one, while the fields it is about stand.
+    pub(crate) fn yard_told(&self, said: &str, palette: Palette) -> Div {
+        let refused = self.adding.is_some() && !said.starts_with("Signed in as ");
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .text_size(rems(TYPE_BODY))
+            .children(refused.then(|| {
+                super::yards::on_first_line(TYPE_BODY).child(status_mark(
+                    MarkShape::Triangle,
+                    palette.warn,
+                    palette,
+                ))
+            }))
+            .child(
+                div()
+                    .debug_selector(|| "yard said".to_string())
+                    .min_w_0()
+                    .child(said.to_string()),
+            )
     }
 
     pub(crate) fn toggle_decided(&mut self, cx: &mut Context<Self>) {
@@ -7496,50 +7512,74 @@ fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), word
     };
 }
 
+/// How wide the names of a yard's fields stand, so that the fields share a
+/// left edge, and what is under them with it.
+const YARD_NAMES: f32 = 4.5;
+
 /// A field of a yard that is asked for, with its name beside it: the
 /// focus moves to it on a click. Under the yards with the other
-/// fields, or in the renamed card with its form.
+/// fields, or in the renamed row with its form.
 pub(crate) fn yard_field(name: &'static str, field: &Entity<InputState>) -> Div {
+    let label = match name {
+        "name" => "Name",
+        "socket" => "Socket",
+        "address" => "Address",
+        "code" => "Code",
+        "yard" => "Yard",
+        "email" => "Email",
+        "password" => "Password",
+        other => other,
+    };
     let control = div()
         .flex_1()
         .min_w_0()
-        .max_w(rems(28.))
         .debug_selector(move || format!("yard {name}"))
         .child(kit_input(field));
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(div().w(rems(5.)).flex_none().child(name))
+        .text_size(rems(TYPE_LABEL))
+        .child(div().w(rems(YARD_NAMES)).flex_none().child(label))
         .child(control)
 }
 
-/// The button under a yard's fields: Enter in a field presses it too.
-/// Disabled while a pairing or a sign-in is away.
+/// The buttons under a yard's fields, on the fields' left edge: the act,
+/// which Enter in a field is too, and Cancel, which Esc is. Disabled while a
+/// pairing or a sign-in is away.
 pub(crate) fn yard_submit(
-    text: &str,
+    text: &'static str,
     id: &'static str,
     busy: bool,
-    _palette: Palette,
+    filled: bool,
     cx: &mut Context<Footplate>,
 ) -> Div {
-    div().flex().child(
-        Button::new(id)
-            .outline()
-            .label(text.to_string())
-            .debug_selector(move || id.to_string())
-            .disabled(busy)
-            .on_click(cx.listener(|this, _, window, cx| this.submit_yard(window, cx))),
-    )
+    let submit = match filled {
+        true => button_filled(id, text),
+        false => button_bezel(id, text),
+    };
+    div()
+        .pl(rems(YARD_NAMES + 0.5))
+        .flex()
+        .gap_2()
+        .child(
+            submit
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.submit_yard(window, cx))),
+        )
+        .child(
+            button_plain("yard cancel", "Cancel")
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.perform_leave(LeaveStep::Adding, window, cx)
+                })),
+        )
 }
 
-/// The help under a yard's fields: one faint line.
+/// The help under a yard's fields: what is asked for and where it is kept,
+/// always whole.
 pub(crate) fn yard_help(text: String, palette: Palette) -> Div {
-    div()
-        .debug_selector(|| "yard help".to_string())
-        .text_sm()
-        .text_color(palette.faint)
-        .child(text)
+    setting_note("yard help", text, palette)
 }
 
 /// The QR string `qr` as a PNG of dark modules on a light ground:

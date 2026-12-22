@@ -563,24 +563,6 @@ pub(crate) fn build_notch(disc: f32, scrolled: f32, pane: f32) -> f32 {
     (disc + scrolled - margin).clamp(clear, (pane - 2. * margin - clear).max(clear))
 }
 
-/// The switcher's list in rems, drawn once: its narrowest and its widest.
-/// They are in rems because the hint line in it is: a list in pixels cut
-/// its words at the larger text sizes. Sized for the footer's hint line
-/// `↑↓ move · ↵ open · esc close · + add a yard · ? all keys`, as DejaVu
-/// Sans draws it (the widest sans of the desktops here, and the font the
-/// Linux shots draw in), plus the footer's padding and the list's border,
-/// at the usual 16-pixel rem: the line, 340 pixels, between 12 of padding
-/// each side with a 1-pixel border. The widest, 480, holds it on one line
-/// at the usual size with every row's ctrl+N whole; the narrowest, 320,
-/// leaves room to shrink, the hint line eliding, at a larger text size or
-/// a narrow window. Where the window's width less the rail is narrower
-/// still, the list is capped at that.
-///
-/// The test beside the switcher's rows holds the hint and every key
-/// inside at the usual size and the largest.
-pub(crate) const SWITCHER_MIN: f32 = 20.;
-pub(crate) const SWITCHER_MAX: f32 = 30.;
-
 /// A line view's stage column in pixels at the usual text size, and no
 /// narrower: the panel's track straightened, one column per stage in
 /// travel order. Drawn through [`grown`], so it stands 176 wide at the

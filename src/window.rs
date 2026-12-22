@@ -530,6 +530,10 @@ pub struct Footplate {
     /// The away screen's details are open: the socket, the error and the
     /// hint at yardr status, where no yard was ever made. Closed at first.
     away_details: bool,
+    /// Whether the settings' yards show the ways to add one.
+    yards_adding: bool,
+    /// The away screen's scroll, where the window is too low for it.
+    away_scroll: gpui::ScrollHandle,
     /// The yard answered while a way's fields stood open on the away
     /// screen: the screen and the fields stand until the person leaves
     /// them, though the yard may be away again since. While it answers
@@ -1543,6 +1547,8 @@ impl Footplate {
             down: None,
             away: Away::Stopped,
             away_details: false,
+            yards_adding: false,
+            away_scroll: gpui::ScrollHandle::new(),
             answered_while_adding: false,
             said: None,
             line,
@@ -16244,6 +16250,9 @@ yardr.dev
         click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row this machine"));
         assert!(drawn(cx, "yard count this machine"));
+        // The ways to add one stand behind the one button for it.
+        assert!(!drawn(cx, "add near") && !drawn(cx, "add far") && !drawn(cx, "add hosted"));
+        click_on(cx, "yard add");
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
         assert!(!drawn(cx, "login off") && !drawn(cx, "login on"));
         assert!(!drawn(cx, "yard rename this machine"));
@@ -37826,6 +37835,7 @@ yardr.dev
             PAIRING_GIVES,
             "A paired yard is called with this device's own token, so your picks and approvals there count as yours, where over a peer link you only see what the link carries and an approval never crosses."
         );
+        click_on(cx, "yard add");
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
         assert!(!drawn(cx, "yard pair"));
         click_on(cx, "add far");
@@ -38842,6 +38852,7 @@ yardr.dev
         let set = Settings::read(&file);
 
         // A second home's yard, by its socket: no code, and it is opened.
+        click_on(cx, "yard add");
         click_on(cx, "add near");
         assert!(drawn(cx, "yard name") && drawn(cx, "yard socket"));
         view.update_in(cx, |v, window, cx| {
@@ -38877,6 +38888,7 @@ yardr.dev
         // A yard at an address under a name that is taken: refused before
         // the code is sent, which would use it up.
         far.pair("K7QM-2XPD");
+        click_on(cx, "yard add");
         click_on(cx, "add far");
         type_in(&view, cx, "second home", far.address(), "K7QM-2XPD");
         let before = far.requests();
@@ -39075,6 +39087,7 @@ yardr.dev
         });
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section yards");
+        click_on(cx, "yard add");
         click_on(cx, "add far");
         type_in(&view, cx, "far", far.address(), "K7QM-2XPD");
         click_on(cx, "yard pair");
@@ -39226,6 +39239,7 @@ yardr.dev
         });
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section yards");
+        click_on(cx, "yard add");
         click_on(cx, "add far");
         type_in(&view, cx, "far", far.address(), "K7QM-2XPD");
 
@@ -40187,7 +40201,7 @@ yardr.dev
         // The away screen's own button stands clear of the ways, and its
         // centre pairs this yard again: not a way, and no settings first.
         let (way, again) = (bounds_of(cx, "way far"), bounds_of(cx, "pair again"));
-        assert!(again.top() >= way.bottom(), "{again:?} {way:?}");
+        assert!(again.bottom() <= way.top(), "{again:?} {way:?}");
         click_on(cx, "pair again");
         assert!(settings_open(&view, cx));
         assert!(drawn(cx, "yard pair"));
@@ -40574,35 +40588,12 @@ yardr.dev
             view.read_with(cx, |v, _| v.away == Away::Out)
         });
         assert!(drawn(cx, "pair again"));
-        // The ways and pair again share the text column's left edge: one
-        // block, centred as one.
-        let text = bounds_of(cx, "away lead");
-        for at in ["way near", "way far", "way hosted", "pair again"] {
-            assert!(drawn(cx, at), "{at}");
-            let el = bounds_of(cx, at);
-            assert!(
-                (el.left() - text.left()).abs() < px(1.),
-                "{at} stands left of the text column: {el:?} {text:?}"
-            );
-        }
-        // The words stand as tall as the lines they wrap to, and the
-        // pair-again row as one: a column measured at no width made a
-        // wrapped paragraph one line tall, and drew the text over the
-        // rows below.
-        let one = bounds_of(cx, "away why").size.height;
+        away_column_is_one(cx, "pair again");
+        // The words stand as tall as the lines they wrap to: a column
+        // measured at no width made a wrapped paragraph one line tall, and
+        // drew the text over the rows below.
         let lead = bounds_of(cx, "away lead").size.height;
-        assert!(
-            lead > one * 1.9,
-            "the away lead is {lead:?}, a line {one:?}"
-        );
-        let again = bounds_of(cx, "pair again").size.height;
-        // The button is a control's height, which is more than a line
-        // of the window's text and less than two: a row that wrapped
-        // to two would stand two lines tall at the least.
-        assert!(
-            again < one * 2.,
-            "the pair-again row is {again:?}, a line {one:?}"
-        );
+        assert!(lead > px(30.), "the away lead is one line tall: {lead:?}");
         for way in ["way near", "way far"] {
             click_on(cx, way);
             assert!(drawn(cx, "yard help"), "{way}");
@@ -40617,7 +40608,7 @@ yardr.dev
                 "the help stands one line tall ({way}): {help:?}"
             );
             assert!(
-                again.top() >= help.bottom() - px(1.),
+                again.bottom() <= help.top(),
                 "pair again stands on the help's lines ({way}): {again:?} {help:?}"
             );
         }
@@ -40633,7 +40624,7 @@ yardr.dev
                 "the help stands one line tall ({way}, narrow): {help:?}"
             );
             assert!(
-                again.top() >= help.bottom() - px(1.),
+                again.bottom() <= help.top(),
                 "pair again stands on the help's lines ({way}, narrow): {again:?} {help:?}"
             );
         }
@@ -40694,14 +40685,28 @@ yardr.dev
         // A wide window, as the report's: the text is short, and the
         // columns it would shrink beside are at their max.
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        away_column_is_one(cx, "away try");
+        // Pairing and signing in again stand beside the act, on its line.
+        for at in ["pair again", "sign in again"] {
+            assert_eq!(bounds_of(cx, at).top(), bounds_now(cx, "away try").top());
+        }
+    }
+
+    /// The away screen's words, its act (`act`) and the ways under it stand
+    /// on one left edge, and the ways on one line.
+    fn away_column_is_one(cx: &mut VisualTestContext, act: &str) {
         let text = bounds_of(cx, "away lead");
-        for at in ["way near", "way far", "way hosted", "pair again"] {
-            assert!(drawn(cx, at), "{at}");
-            let el = bounds_of(cx, at);
+        let near = bounds_now(cx, "way near");
+        for at in [act, "way near"] {
+            let el = bounds_now(cx, at);
             assert!(
                 (el.left() - text.left()).abs() < px(1.),
-                "{at} stands left of the text column: {el:?} {text:?}"
+                "{at} stands off the text column: {el:?} {text:?}"
             );
+        }
+        assert!(bounds_now(cx, act).bottom() < near.top());
+        for at in ["way far", "way hosted"] {
+            assert_eq!(bounds_now(cx, at).top(), near.top(), "{at}");
         }
     }
 
@@ -40953,7 +40958,7 @@ yardr.dev
         // centre signs this yard in again: not a way, and no settings
         // first.
         let (way, again) = (bounds_of(cx, "way far"), bounds_of(cx, "sign in again"));
-        assert!(again.top() >= way.bottom(), "{again:?} {way:?}");
+        assert!(again.bottom() <= way.top(), "{again:?} {way:?}");
         click_on(cx, "sign in again");
         assert!(settings_open(&view, cx));
         assert_eq!(
@@ -41384,6 +41389,7 @@ yardr.dev
         assert!(settings_open(&view, cx));
 
         click_on(cx, "settings section yards");
+        click_on(cx, "yard add");
         assert!(drawn(cx, "add far") && drawn(cx, "add hosted"));
         assert!(!drawn(cx, "add near"));
     }
@@ -43089,8 +43095,9 @@ yardr.dev
         wait(cx, "the question", |cx| {
             settled(&view, cx) && drawn(cx, "stop question")
         });
-        // It stands beside the view's own list, and takes the view's keys.
-        assert!(drawn(cx, "agents rows") && !drawn(cx, "agents content"));
+        // It hangs over the view, which stands as it was, and takes the
+        // view's keys.
+        assert!(drawn(cx, "agents rows") && drawn(cx, "agents content"));
         assert_eq!(
             cx.update(|window, cx| view.read(cx).key_context(window, cx)),
             keys::CONTEXT
@@ -43776,8 +43783,14 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
         assert!(view.read_with(cx, |v, _| v.sets_up_here()));
-        let lead = view.read_with(cx, |v, _| v.away_lead(v.down.as_ref().unwrap()));
-        assert_eq!(lead, "No yard has been made here yet — set one up.");
+        let lead = view.read_with(cx, |v, _| {
+            assert_eq!(
+                yards::away_title(v.away_as(), &v.which_yard_short()),
+                "No yard has been made here yet"
+            );
+            v.away_lead(v.down.as_ref().unwrap()).unwrap()
+        });
+        assert_eq!(lead, yards::NONE_MADE);
         assert!(
             !lead.contains("yard.sock") && !lead.contains("os error") && !lead.contains("yardr"),
             "{lead}"
@@ -43864,12 +43877,15 @@ yardr.dev
         });
         assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
         assert!(!view.read_with(cx, |v, _| v.sets_up_here()));
-        let lead = view.read_with(cx, |v, _| v.away_lead(v.down.as_ref().unwrap()));
-        assert_eq!(
-            lead,
-            "This yard is stopped. Start it with Start, at the top of the window."
-        );
-        assert!(drawn(cx, "switch start"));
+        // The title says it whole, and the words under it nothing more.
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                yards::away_title(v.away_as(), &v.which_yard_short()),
+                "This machine\u{2019}s yard is stopped"
+            );
+            assert_eq!(v.away_lead(v.down.as_ref().unwrap()), None);
+        });
+        assert!(drawn(cx, "switch start") && !drawn(cx, "away lead"));
         // The screen names the stopped yard with its short why.
         assert_eq!(away_why(&view, cx), "this machine · nothing answers");
     }

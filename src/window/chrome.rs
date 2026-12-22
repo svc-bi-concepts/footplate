@@ -47,6 +47,7 @@ use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
 
 use super::Footplate;
+use super::agents::{Hang, Question, question_box};
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
@@ -67,10 +68,11 @@ use super::state::{
     About, Adding, Anchor, Away, Counts, Held, MailSeen, NOT_OPENED, Place, SwitchBusy,
     rail_counts, waiting,
 };
+use super::ui::button_danger;
 use super::ui::{
     self, Choice, GROUP_SIDE, MarkShape, Picker, SEARCH_AT, Tip, band, button_bezel, button_plain,
-    gear_glyph, group, group_row, input as kit_input, key_tip, keys_hint, lamp_glyph, measure,
-    pane_head, scrolls, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
+    gear_glyph, group, group_row, input as kit_input, keys_hint, lamp_glyph, measure, pane_head,
+    scrolls, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
     set_input_value, setting_note, setting_row, status_mark, switch, tip_of, tip_words, tipped,
     tipped_row, track_glyph,
 };
@@ -78,7 +80,6 @@ use super::views::{Stop, View};
 use super::words::{
     crew_shape, footplate_words, reveal, tray_label, unread_words, yardr_place, yardr_words,
 };
-use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
 /// A tile of the rail.
@@ -2352,6 +2353,19 @@ impl Footplate {
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::AgentsYou;
+                        }
+                        // The question before stopping, over the Yard view:
+                        // two agents at work and two idle.
+                        Ok("yard-stop") => {
+                            self.agents_open = true;
+                            self.switch_question = serde_json::from_str(
+                                r#"{"confirm": true, "working": 2, "idle": 2, "agents": [
+                                    {"kind": "bead", "name": "essays-1a2b", "stage": "new",
+                                     "group": "builders", "state": "working"},
+                                    {"kind": "crew", "name": "yardmaster",
+                                     "state": "blocked"}]}"#,
+                            )
+                            .ok();
                         }
                         // The Yard view's Connection, of this machine's
                         // yard and of a far one behind the edge.
@@ -5743,6 +5757,11 @@ pub(crate) struct LeaveState {
     pub words: bool,
 }
 
+/// How wide the question before stopping is, in pixels, and how high its
+/// list of names stands at the most: eight lines and the room between them.
+const STOP_WIDE: f32 = 340.;
+const STOP_NAMES: f32 = 12.4;
+
 /// What one press of Esc does: a step for each line of [`leave_step`], by
 /// the name of what it leaves, which [`Footplate::perform_leave`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6013,7 +6032,12 @@ impl Footplate {
     }
 
     /// Does what [`leave_step`] said of a press.
-    fn perform_leave(&mut self, step: LeaveStep, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn perform_leave(
+        &mut self,
+        step: LeaveStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match step {
             LeaveStep::Keys => {
                 self.show_keys = false;
@@ -6639,13 +6663,15 @@ impl Footplate {
         }
         // The yards section, whatever stood open.
         self.pick_section(Section::Yards, cx);
+        self.yards_adding = true;
         cx.notify();
     }
 
     /// Whether a yard can be set up from here: the yard that is away is
     /// this run's own, at its socket, and nothing answers there. Another
     /// home's yard, and one at an address, are not footplate's to make.
-    /// Nor is one that is only stopped: its home holds a yard already.
+    /// Nor is one that is only stopped: its home holds a yard already. It
+    /// takes a try that found nothing at the socket.
     pub(crate) fn sets_up_here(&self) -> bool {
         if !cfg!(unix) {
             return false;
@@ -6656,6 +6682,7 @@ impl Footplate {
         });
         here && self.env.yard.is_none()
             && self.away == Away::Trying
+            && self.unreached.get(&self.yard) == Some(&session::NOTHING_ANSWERS)
             && !self.yard_is_stopped()
             && !self.answers_under_adding()
     }
@@ -6785,7 +6812,10 @@ impl Footplate {
 
     /// Stop in the status row: `down` without the flag first, which on a
     /// yard with agents stops nothing and asks what it would stop. With
-    /// no agent it stops the yard at once, and asks nothing.
+    /// no agent it stops the yard at once, and asks nothing. The Yard view
+    /// opens first, wherever this was asked from: the question hangs from
+    /// its Stop, and the window has the keys, so that Return answers
+    /// nothing.
     pub(crate) fn stop_yard(&mut self, cx: &mut Context<Self>) {
         let Some(yardr) = self.switch_yardr() else {
             return;
@@ -6793,6 +6823,20 @@ impl Footplate {
         if self.switch_busy.is_some() || self.switch_question.is_some() {
             return;
         }
+        let (handle, this) = (self.handle, cx.entity());
+        // Afterwards: the window is not to be had while the key or click
+        // that asked is still on its way.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if !this.agents_shown() || this.settings_open {
+                        this.agents_open = false;
+                        this.toggle_agents(window, cx);
+                    }
+                    window.focus(&this.focus, cx);
+                })
+            });
+        });
         self.switch_busy = Some(SwitchBusy::Asking);
         cx.notify();
         let opening = self.opening;
@@ -6883,6 +6927,7 @@ impl Footplate {
         self.shut_menu();
         // Each section stands from its top.
         self.settings_scroll.set_offset(gpui::Point::default());
+        self.yards_adding = false;
         self.set(
             Settings {
                 section,
@@ -7195,6 +7240,7 @@ impl Footplate {
     /// them, as when a yard is switched to: the yard they added is opened.
     pub(crate) fn shut_adding(&mut self, cx: &mut Context<Self>) {
         self.adding = None;
+        self.yards_adding = false;
         let focus = match self.settings_open {
             true => self.focus.clone(),
             false => self.line.focus_handle(cx),
@@ -7334,10 +7380,7 @@ impl Footplate {
             Section::ThisWindow => self.general_setting(palette, cx),
             Section::Appearance => vec![self.appearance_setting(stacked, palette, cx)],
             Section::Notifications => vec![self.notify_setting(palette, cx)],
-            Section::Yards => {
-                let setting = |name: String, keys: String| setting_head(name, keys, palette);
-                vec![self.talk_yards(setting, palette, cx)]
-            }
+            Section::Yards => vec![self.talk_yards(palette, cx)],
             Section::Voice => self.voice_setting(stacked, palette, cx),
             Section::Plugins => self.plugin_settings(stacked, palette, cx),
         };
@@ -7705,25 +7748,13 @@ impl Footplate {
         let mut asked = vec![
             div()
                 .debug_selector(|| "yard rename for".to_string())
-                .child(format!("another name for {name}"))
+                .child(format!("Another name for {name}"))
                 .into_any_element(),
             yard_field("name", &self.yard_name).into_any_element(),
-            yard_submit(
-                &key_tip("rename", &spell("enter", MAC)),
-                "yard rename save",
-                busy,
-                palette,
-                cx,
-            )
-            .into_any_element(),
+            yard_submit("Rename", "yard rename save", busy, true, cx).into_any_element(),
         ];
         if let Some(said) = &self.yard_said {
-            asked.push(
-                div()
-                    .debug_selector(|| "yard said".to_string())
-                    .child(said.clone())
-                    .into_any_element(),
-            );
+            asked.push(self.yard_told(said, palette).into_any_element());
         }
         asked.push(
             yard_help(
@@ -7949,15 +7980,16 @@ impl Footplate {
         }
     }
 
-    /// The question before stopping: the agents in the middle of
-    /// something by name, the idle ones as a count, and that their work
-    /// stays in worktrees. Nothing is stopped until "Stop them".
+    /// The question before stopping, which hangs as `hang` says: the agents
+    /// in the middle of something by name, the idle ones as a count, and that
+    /// their work stays in worktrees. Nothing is stopped until "Stop Them".
     pub(crate) fn stop_question(
         &self,
         down: &setup::Down,
-        _palette: Palette,
+        hang: Hang,
+        palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         let named = down.named();
         let idle = match (named.is_empty(), down.idle) {
             (true, 0) => "No agent runs.".to_string(),
@@ -7967,63 +7999,65 @@ impl Footplate {
             (false, 1) => "1 more is idle.".to_string(),
             (false, idle) => format!("{idle} more are idle."),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+        // Past eight names the list scrolls, so that the buttons stay by the
+        // question.
+        let agents = div()
+            .id("stop agents")
+            .debug_selector(|| "stop agents".to_string())
+            .max_h(rems(STOP_NAMES))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_8()
-            .child(
+            .gap_1()
+            .children(named.iter().map(|agent| {
                 div()
-                    .max_w(rems(32.5))
+                    .flex_none()
                     .flex()
-                    .flex_col()
                     .gap_2()
                     .child(
                         div()
-                            .debug_selector(|| "stop question".to_string())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Stop the yard?"),
+                            .flex_none()
+                            .text_color(palette.faint)
+                            .child("\u{2022}"),
                     )
-                    .children((!named.is_empty()).then(|| {
-                        div()
-                            .debug_selector(|| "stop working".to_string())
-                            .child("These agents are in the middle of something:")
-                    }))
-                    .children(named.iter().map(|agent| div().ml_4().child(agent.said())))
-                    .children((!idle.is_empty()).then(|| {
-                        div()
-                            .debug_selector(|| "stop idle".to_string())
-                            .child(idle)
-                    }))
-                    .child(
-                        div()
-                            .debug_selector(|| "stop worktrees".to_string())
-                            .child(
-                                "What they have not committed stays in their worktrees; the turn they are in is lost.",
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                Button::new("stop them").outline().label("Stop them")
-                                    .debug_selector(|| "stop them".to_string())
-                                    .on_click(cx.listener(|this, _, _, cx| this.stop_confirmed(cx))),
-                            )
-                            .child(
-                                Button::new("leave running").outline().label("Leave running")
-                                    .debug_selector(|| "leave running".to_string())
-                                    .on_click(cx.listener(|this, _, _, cx| this.stop_left(cx))),
-                            ),
-                    ),
+                    .child(div().min_w_0().child(agent.said()))
+            }));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children((!named.is_empty()).then(|| {
+                div()
+                    .debug_selector(|| "stop working".to_string())
+                    .child("These agents are in the middle of something:")
+            }))
+            .children((!named.is_empty()).then_some(agents))
+            .children((!idle.is_empty()).then(|| {
+                div().debug_selector(|| "stop idle".to_string()).child(idle)
+            }))
+            .child(div().debug_selector(|| "stop worktrees".to_string()).child(
+                "What they have not committed stays in their worktrees; the turn they are in is lost.",
+            ));
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                button_bezel("leave running", "Leave Running")
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_left(cx))),
             )
+            .child(
+                button_danger("stop them", "Stop Them", palette)
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_confirmed(cx))),
+            );
+        let ask = Question::new(
+            "stop question".to_string(),
+            "Stop the yard?".to_string(),
+            hang,
+        )
+        .wide(STOP_WIDE)
+        .body(body);
+        question_box(ask, buttons, palette, cx, Self::stop_left)
     }
 
     /// The cheatsheet of the open view's keys, over the window: every

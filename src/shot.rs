@@ -265,6 +265,7 @@ pub const STATES: &[&str] = &[
     "yard-start-at-login-on",
     "yard-shell-cards",
     "yard-shell-cards-confirm",
+    "yard-stop",
     "yard-shell-cards-on",
     "yard-shell-cards-old",
     "yard-shell-cards-far",
@@ -2065,7 +2066,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
     if state == "reconnecting" {
         // The yard answers, the window reads it, and then its server is
         // stopped: the shot is the reconnecting state. The stop waits for
-        // the window's read of the open conversation, and a breath after
+        // the window's stream and its read of the open conversation, and a breath after
         // it for the reply to land, so the shot is the conversation as
         // last seen; past half a minute it stops anyway, and the shot is
         // whatever that is. The event before the stop only marks the
@@ -2074,16 +2075,16 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         let yard = shot.yard.clone().expect("reconnecting starts a yard");
         std::thread::spawn(move || {
             for _ in 0..600 {
-                if !yard.asked("Conversation").is_empty() {
+                if !yard.asked("Conversation").is_empty() && !yard.streams_asked().is_empty() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::thread::sleep(std::time::Duration::from_millis(400));
             yard.emit(
                 r#"{"seq": 99, "kind": "mail_read", "data": {"reader": "nobody", "through": 0}}"#,
             );
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(200));
             yard.stop();
         });
     }
@@ -3064,6 +3065,7 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-start-at-login-on"
         | "yard-shell-cards"
         | "yard-shell-cards-confirm"
+        | "yard-stop"
         | "yard-shell-cards-on"
         | "yard-shell-cards-old"
         | "yard-shell-cards-far"
@@ -7833,6 +7835,7 @@ mod tests {
                 | "yard-start-at-login"
                 | "yard-start-at-login-on"
                 | "yard-shell-cards"
+                | "yard-stop"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
                 | "yard-shell-cards-old"

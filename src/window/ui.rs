@@ -831,11 +831,9 @@ impl PaneHead {
 
 /// How much sooner than the title the quiet words of a pane's head give
 /// way: they are gone before the title loses a letter.
-#[cfg_attr(not(test), allow(dead_code))]
 const QUIET_SHRINK: f32 = 10_000.;
 
 /// The height of a pane head's second row, in pixels.
-#[cfg_attr(not(test), allow(dead_code))]
 const PANE_HEAD_SECOND: f32 = 36.;
 
 impl RenderOnce for PaneHead {

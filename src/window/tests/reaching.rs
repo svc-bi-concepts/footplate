@@ -1,2 +1,271 @@
 //! Window tests of how a yard is reached: away, reconnecting, the switcher
 //! and Settings' Yards.
+
+use super::*;
+
+/// Until the first try has ended nothing is known of the yard: the screen
+/// says it is looked for and offers nothing, and neither says that no yard
+/// was made nor asks for one.
+#[gpui::test]
+fn until_the_first_try_has_ended_the_yard_is_looked_for(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    view.update(cx, |v, cx| {
+        v.away = Away::Trying;
+        v.unreached.clear();
+        cx.notify();
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.away_as(), yards::AwayAs::Looking);
+        assert!(!v.sets_up_here());
+    });
+    assert!(drawn(cx, "away why") && !drawn(cx, "away lead"));
+    for at in [
+        "way here",
+        "way near",
+        "way far",
+        "away try",
+        "away details",
+    ] {
+        assert!(!drawn(cx, at), "{at}");
+    }
+}
+
+/// A yard that no longer lets this device in has one act first, which is
+/// said on its screen alone: no row stands over it to say it again.
+#[gpui::test]
+fn the_screen_of_a_yard_away_says_its_act_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    assert!(!drawn(cx, "status row"));
+    // With a way's fields open the ways stay, the one taken marked, and the
+    // fields' Cancel is Esc.
+    click_on(cx, "way far");
+    assert!(drawn(cx, "yard address") && drawn(cx, "yard cancel"));
+    click_on(cx, "yard cancel");
+    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
+    assert!(!drawn(cx, "yard address") && drawn(cx, "way far"));
+}
+
+/// Where the window is too low for the away screen it scrolls, from its
+/// first line, and the last line of what a way asks for comes in view.
+#[gpui::test]
+fn the_away_screen_scrolls_in_a_low_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    click_on(cx, "way hosted");
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    view.update(cx, |v, cx| {
+        let set = Settings {
+            text: settings::TEXT_MAX,
+            ..v.settings.clone()
+        };
+        v.set(set, cx)
+    });
+    let (screen, title) = (bounds_of(cx, "away"), bounds_of(cx, "away why"));
+    assert!(title.top() >= screen.top(), "{title:?} {screen:?}");
+    let over = view.read_with(cx, |v, _| v.away_scroll.max_offset().y);
+    assert!(over > px(40.), "the away screen does not scroll: {over:?}");
+    view.update(cx, |v, cx| {
+        v.away_scroll.scroll_to_bottom();
+        cx.notify();
+    });
+    let help = bounds_of(cx, "yard help");
+    assert!(help.bottom() <= screen.bottom(), "{help:?} {screen:?}");
+}
+
+/// The one button under "… answers again" is Esc: the fields go, and
+/// the yard that answered opens.
+// Unix: starts a yard at the socket the window looks at.
+#[cfg(unix)]
+#[gpui::test]
+fn the_yard_that_answers_under_open_fields_is_opened_by_a_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    click_on(cx, "way near");
+    let near = Yard::start_at(&dir.path().join("yard.sock"));
+    a_yard_of_jo(&near);
+    wait(cx, "that the yard answers again", |cx| {
+        drawn(cx, "away answers")
+    });
+    click_on(cx, "away open");
+    assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
+    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
+    assert!(line_focused(&view, cx));
+}
+
+/// The question before stopping hangs under the Yard view's Stop, wherever
+/// Stop Yard was asked from: the view stays as it is, Return answers
+/// nothing, and a press outside leaves the yard running.
+#[cfg(unix)]
+#[gpui::test]
+fn the_question_before_stopping_hangs_from_stop(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    standin::answers(&program, "down", 1, &standin::down_confirm());
+    view.update(cx, |v, _| v.means = means);
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    wait(cx, "the running yard read", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+    });
+    assert!(!view.read_with(cx, |v, _| v.agents_shown()));
+
+    // From the settings, as the menu's Stop Yard may be.
+    click_on(cx, "settings");
+    view.update(cx, |v, cx| v.stop_yard(cx));
+    wait(cx, "the question", |cx| {
+        settled(&view, cx) && drawn(cx, "stop question")
+    });
+    assert!(view.read_with(cx, |v, _| v.agents_shown() && !v.settings_open));
+    let (stop, asked) = (bounds_of(cx, "switch stop"), bounds_of(cx, "stop question"));
+    assert!(asked.top() >= stop.bottom(), "{asked:?} {stop:?}");
+    assert!(drawn(cx, "agents content") && drawn(cx, "stop agents"));
+
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("space");
+    assert!(view.read_with(cx, |v, _| v.switch_question.is_some()));
+    let downs = |program: &std::path::Path| {
+        (standin::calls(program).iter())
+            .filter(|call| call.starts_with("[down]"))
+            .count()
+    };
+    assert_eq!(downs(&program), 1);
+
+    // A press outside is "Leave Running".
+    let outside = gpui::point(asked.right() + px(40.), asked.bottom() + px(40.));
+    cx.simulate_click(outside, gpui::Modifiers::default());
+    assert!(view.read_with(cx, |v, _| v.switch_question.is_none()));
+    assert!(view.read_with(cx, |v, _| v.agents_shown()));
+    assert_eq!(downs(&program), 1);
+}
+
+/// The oldest notice that is not read carries the one button that `x` is:
+/// pressed, it marks that notice, and the next one has it.
+#[gpui::test]
+fn the_oldest_unread_notice_is_marked_read_by_its_button(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = opened_on_the_yard_row(&yard, 3, cx);
+    let unread = |view: &Entity<Footplate>, cx: &mut VisualTestContext| -> Vec<u64> {
+        view.read_with(cx, |v, _| {
+            let notices = v.model.as_ref().unwrap().notices();
+            let mut left: Vec<u64> = notices.iter().filter(|n| !n.read).map(|n| n.seq).collect();
+            left.sort_unstable();
+            left
+        })
+    };
+    let first = unread(&view, cx);
+    assert_eq!(first.len(), 3);
+    assert!(drawn(cx, &format!("notice read {}", first[0])));
+    assert!(!drawn(cx, &format!("notice read {}", first[1])));
+    click_on(cx, &format!("notice read {}", first[0]));
+    wait(cx, "the oldest read", |cx| unread(&view, cx) == first[1..]);
+    assert_eq!(
+        yard.asked("AckUserNotifications"),
+        [json!({"name": "jo", "through": first[0]})]
+    );
+    assert!(!drawn(cx, &format!("notice read {}", first[0])));
+    assert!(drawn(cx, &format!("notice read {}", first[1])));
+}
+
+/// The settings' one "Add Yard…" shows the ways and puts them away again,
+/// with the fields of the one that was taken.
+#[gpui::test]
+fn add_yard_shows_the_ways_and_puts_them_away(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    assert!(drawn(cx, "yard add") && !drawn(cx, "add far"));
+    click_on(cx, "yard add");
+    click_on(cx, "add far");
+    assert!(drawn(cx, "yard address"));
+    click_on(cx, "yard add");
+    assert!(!drawn(cx, "add far") && !drawn(cx, "yard address"));
+    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
+    assert!(settings_open(&view, cx));
+}
+
+/// A row of the switcher is a comfortable target, on one line or two, and
+/// the check stands on the open yard's row alone in the same columns.
+#[gpui::test]
+fn the_switcher_s_rows_are_high_enough_to_press(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (_view, cx) = opened_kept(&yard, &file, cx);
+    click_on(cx, "yard chip");
+    let row = bounds_of(cx, "switch this machine");
+    assert!(row.size.height >= px(44.), "{row:?}");
+    assert_eq!(bounds_of(cx, "switcher").size.width, px(320.));
+}
+
+/// A yard whose processes run with nothing at its socket is starting, not
+/// stopped: the screen says so in its title and nowhere the other, and
+/// Start, which repairs a start that hangs, is its one act.
+#[cfg(unix)]
+#[gpui::test]
+fn a_half_started_yard_is_starting_and_not_stopped(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    view.update(cx, |v, _| v.means = means);
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    wait(cx, "the half started yard read", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.away_as(), yards::AwayAs::Starting);
+        // The telling stands as it was sent.
+        let why = v.down.clone().unwrap();
+        assert_eq!(v.away_lead(&why), Some(why));
+    });
+    assert!(drawn(cx, "switch start") && !drawn(cx, "way here"));
+}
+
+/// At the window's floor the words of a yard in the settings and what acts
+/// on it do not stand over each other: the buttons take a line of their own.
+#[gpui::test]
+fn a_yard_s_words_and_its_buttons_stand_apart_at_the_floor(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let far = Yard::start_tcp();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    view.update(cx, |v, cx| {
+        let mut set = v.settings.clone();
+        set.yards.push(settings::Yard {
+            edge_yard: "alice/barn".to_string(),
+            ..settings::Yard::hosted("south", far.address(), "t", "s")
+        });
+        v.set(set, cx);
+    });
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    let row = bounds_of(cx, "yard row south");
+    let reach = bounds_of(cx, "yard reach south");
+    for at in ["yard open south", "yard pair this south", "yard menu south"] {
+        let act = bounds_of(cx, at);
+        assert!(
+            act.left() >= reach.right() || act.top() >= reach.bottom(),
+            "{at} stands on the words: {act:?} {reach:?}"
+        );
+        assert!(act.right() <= row.right(), "{at}: {act:?} {row:?}");
+    }
+}

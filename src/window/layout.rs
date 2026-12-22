@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rem
 
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
 use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
-use super::metrics::{AGENTS_LIST, CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
+use super::metrics::{CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
 use super::ui::{button_plain, tip_of, tipped};
 use super::yard::YardEntry;
 use super::{Footplate, line_view, pages};
@@ -29,9 +29,9 @@ impl Footplate {
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The question before stopping stands in the place of whatever
-            // showed, a sheet too, whose keys are not for what is not in view:
-            // it is answered with a click, or left with esc.
+            // The question before stopping hangs over the Yard view, whose
+            // keys act on nothing under it: it is answered with a click, or
+            // left with esc.
             _ if self.switch_question.is_some() && (self.down.is_none() || self.agents_shown()) => {
                 CONTEXT
             }
@@ -340,8 +340,8 @@ impl Footplate {
         vec![place.into_any_element()]
     }
 
-    /// The question before stopping stands where the conversation is, and
-    /// what was there is back once it is answered.
+    /// The question before stopping hangs from the Yard view's Stop, over the
+    /// view as it is, and what was there is back once it is answered.
     pub(crate) fn stop_place(
         &self,
         model: &Model,
@@ -350,24 +350,7 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let rail = self.rail(palette, top, cx).into_any_element();
-        // Asked from the Yard view, it stands beside that view's own list.
-        let list = match self.agents_shown() {
-            true => {
-                let entries = self.agents_list(Some(model), palette, cx);
-                self.column_sized(AGENTS_LIST, entries, palette, top, window, cx)
-                    .into_any_element()
-            }
-            false => self.list(model, palette, top, window, cx),
-        };
-        let question = self.stop_question(
-            self.switch_question
-                .as_ref()
-                .expect("the question is asked"),
-            palette,
-            cx,
-        );
-        vec![rail, list, question.into_any_element()]
+        self.yard_place(Some(model), palette, top, window, cx)
     }
 
     /// Whether the open pane's own head names the yard where no list does: a

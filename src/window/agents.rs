@@ -3235,7 +3235,6 @@ impl Question {
     }
 
     /// What stands under the question, where one string does not say it all.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn body(mut self, body: impl IntoElement) -> Question {
         self.body = Some(body.into_any_element());
         self

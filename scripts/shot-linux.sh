@@ -59,6 +59,7 @@
 # Telemetry, on with the install id and the next payload),
 # `yard-telemetry-off` (that entry off, with the consent words and Turn
 # on), `yard-start-at-login` (the Yard view on Start at login, off) and
+# `yard-stop` (the question before stopping, from the view's Stop),
 # `yard-start-at-login-on` (that entry on, as the shot's yardr says), `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
