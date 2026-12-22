@@ -695,6 +695,9 @@ impl Footplate {
         // The Providers switch is scoped to that yard too; its late answer
         // is ignored with the old session, so do not carry its pulled state.
         self.providers_pulled = None;
+        // The Invite form goes with what was typed: the card would be filed
+        // in the yard shown now, whose keys it would hold unseen.
+        self.shut_invite(None, cx);
     }
 
     /// The open yard is another: what Telemetry said of the last is gone

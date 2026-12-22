@@ -271,6 +271,92 @@ fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "screen overlay"));
 }
 
+/// Another yard's Decide opens on what waits there, whatever list the last
+/// yard's was left on, and its keys are its card's: neither that list nor an
+/// Invite form left open holds them. The form opens empty the next time.
+#[gpui::test]
+fn another_yard_s_decide_opens_on_what_waits_with_its_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    near.answer("Teammates", r#"{"result": []}"#);
+    near.answer("InviteTeammate", r#"{"result": {"does": []}}"#);
+    near.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [
+            {"bead": "bead-d", "bead_title": "Old business", "ask": 2,
+             "question": "Done?", "asker": "yardmaster", "state": "answered",
+             "option": 1, "option_label": "Yes", "since": chrono::Utc::now().to_rfc3339()}
+        ]}})
+        .to_string(),
+    );
+    a_second_yard_of_jo(&second);
+    second.answer("UserAsks", &asks_three());
+    second.answer("Bead", &bead_three());
+    let file = dir.path().join("footplate/settings.json");
+    Settings::default()
+        .with_yard(None, listed("second home", &second, &file), Some(&file))
+        .unwrap()
+        .write(&file)
+        .unwrap();
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    let picks = |cx: &mut VisualTestContext, pick: &str, n: u64| {
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.simulate_keystrokes(pick);
+        assert_eq!(chosen_of(&view, cx, "bead-a", 3), n);
+    };
+    // The second yard is left in its Decide.
+    to_second(&view, cx);
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-a"));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    picks(cx, "1", 1);
+
+    // From the first yard's Answered Today.
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard", |cx| {
+        view.read_with(cx, |v, _| v.which_yard_short()) == "this machine"
+    });
+    to_decisions(&view, cx);
+    wait(cx, "the answer", |cx| drawn(cx, "decide answered"));
+    click_on(cx, "decide answered");
+    assert!(view.read_with(cx, |v, _| v.decide_history_list()));
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the second yard's card", |cx| {
+        has_bead(&view, cx, "bead-a")
+    });
+    assert!(view.read_with(cx, |v, _| !v.decide_history_list()));
+    picks(cx, "2", 2);
+
+    // From an invite half written there.
+    cx.simulate_keystrokes("secondary-1");
+    to_people(&view, cx);
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("n");
+    wait(cx, "the form", |cx| drawn(cx, "teammates invite panel"));
+    cx.simulate_input("eve");
+    let name = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.invite_name.read(cx).value().to_string())
+    };
+    assert_eq!(name(cx), "eve");
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the second yard's card", |cx| {
+        has_bead(&view, cx, "bead-a")
+    });
+    picks(cx, "1", 1);
+    cx.simulate_keystrokes("secondary-1");
+    to_people(&view, cx);
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("n");
+    wait(cx, "the form", |cx| drawn(cx, "teammates invite panel"));
+    assert_eq!(name(cx), "");
+}
+
 /// A yard that is away when it is chosen is typed to as soon as it answers:
 /// the line has the keys then, though it was not drawn while the yard was
 /// away.
