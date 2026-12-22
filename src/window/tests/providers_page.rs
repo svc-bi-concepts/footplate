@@ -174,6 +174,49 @@ fn an_address_is_kept_by_return_and_by_leaving_its_field(cx: &mut TestAppContext
     assert!(drawn(cx, "run save"));
 }
 
+/// Esc in an address's field shuts the view and keeps nothing: what was typed
+/// stands in its field with its Save when the view is back, and leaving the
+/// field from there keeps it.
+#[gpui::test]
+fn esc_in_an_address_keeps_nothing_and_loses_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let (view, cx) = on_connection(&yard, &dir.path().join("settings.json"), cx);
+    let base = view_up();
+    cx.update(|window, _| window.activate_window());
+    click_on(cx, "view address");
+    cx.simulate_input(&base);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!agents_open(&view, cx));
+    assert_eq!(entry_of(&view, cx).web_view, "");
+    cx.simulate_keystrokes("secondary-shift-y");
+    assert!(drawn(cx, "view save"));
+    click_on(cx, "view address");
+    click_on(cx, "run address");
+    cx.run_until_parked();
+    assert_eq!(entry_of(&view, cx).web_view, base);
+}
+
+/// An address that could not be written to the settings file says so where it
+/// was typed: its Save is gone, since the window goes by it already.
+#[gpui::test]
+fn an_address_the_file_does_not_take_says_so_on_its_page(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let file = dir.path().join("kept").join("settings.json");
+    let (view, cx) = on_connection(&yard, &file, cx);
+    assert!(!drawn(cx, "connection said"));
+    // The folder's place is taken by a file: nothing can be written there.
+    std::fs::remove_dir_all(dir.path().join("kept")).ok();
+    std::fs::write(dir.path().join("kept"), "").unwrap();
+    click_on(cx, "view address");
+    cx.simulate_input(&view_up());
+    cx.simulate_keystrokes("enter");
+    assert!(view.read_with(cx, |v, _| v.unkept.is_some()));
+    assert!(drawn(cx, "connection said"));
+}
+
 /// A style the yard refuses goes back to the one it keeps, with its words
 /// under the row; the line about the person is not touched.
 #[cfg(unix)]

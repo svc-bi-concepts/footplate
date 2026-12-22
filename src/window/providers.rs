@@ -214,9 +214,9 @@ pub(crate) fn not_in_use(providers: &Providers) -> Vec<&ProviderKind> {
 pub(crate) fn ways_words(ways: &[String]) -> &'static str {
     let key = |way: &String| way.to_lowercase().ends_with("key");
     match (ways.iter().any(|way| !key(way)), ways.iter().any(key)) {
-        (true, true) => "subscription or key",
-        (true, false) => "subscription",
-        (false, true) => "key",
+        (true, true) => "Subscription or key",
+        (true, false) => "Subscription",
+        (false, true) => "Key",
         (false, false) => "",
     }
 }
@@ -1222,8 +1222,8 @@ enum Extra {
         label: String,
         next: Next,
     },
-    /// The kind is signed in and no stage uses it: a line and a way to
-    /// Build. `label` names it where the band has several kinds.
+    /// The kind is signed in and no stage uses it: a line. `label` names it
+    /// where the row has several kinds.
     Unstaged { kind: String, label: Option<String> },
 }
 
@@ -1716,7 +1716,9 @@ fn cause_row(cause: Option<(String, String)>, buttons: Vec<AnyElement>, color: R
 /// What a kind the yard can bring in says of how far it is, in one sentence
 /// where the usage of a row in use stands.
 fn offer_words(state: &RowState) -> &'static str {
-    match (state.installed, state.signed_in, state.unstaged) {
+    // A sign-in that was lost is none, whatever the kind still names.
+    let lost = matches!(&state.next, Some(next) if next.step == ProviderStep::SignInAgain);
+    match (state.installed, state.signed_in && !lost, state.unstaged) {
         (false, ..) => NOT_INSTALLED,
         (true, false, _) => "Installed, not signed in",
         (true, true, true) => "Signed in, no stage uses it yet",
@@ -1881,7 +1883,8 @@ fn harness_room(cell: Div, layout: LedgerLayout) -> Div {
         .line_height(rems(VALUE_LINE))
         .map(|el| match layout {
             LedgerLayout::Line(_) => el.w(rems(HARNESS_CELL)),
-            LedgerLayout::Stacked => el,
+            // A long list of them ends at the row's edge.
+            LedgerLayout::Stacked => el.max_w_full(),
         })
 }
 
@@ -3170,16 +3173,16 @@ mod tests {
         let ways = |ways: &[&str]| ways.iter().map(|way| way.to_string()).collect::<Vec<_>>();
         assert_eq!(
             ways_words(&ways(&["ChatGPT", "API key"])),
-            "subscription or key"
+            "Subscription or key"
         );
         assert_eq!(
             ways_words(&ways(&[
                 "Claude subscription",
                 "Anthropic Console (API usage billing)"
             ])),
-            "subscription"
+            "Subscription"
         );
-        assert_eq!(ways_words(&ways(&["API key"])), "key");
+        assert_eq!(ways_words(&ways(&["API key"])), "Key");
         assert_eq!(ways_words(&[]), "");
     }
 
@@ -4133,6 +4136,17 @@ mod tests {
         assert_eq!(
             words(&bringable(true, true, "ChatGPT")),
             "Signed in, no stage uses it yet"
+        );
+        // Its sign-in was lost: the row says no other than its cause.
+        let codex = bringable(true, true, "ChatGPT");
+        let lost = [Need::SignedOut {
+            kind: &codex.kind,
+            at: "",
+            who: String::new(),
+        }];
+        assert_eq!(
+            offer_words(&row_state(&codex, &lost, None, &[])),
+            "Installed, not signed in"
         );
         assert_eq!(
             step_words(ProviderStep::Install, "Codex", true),

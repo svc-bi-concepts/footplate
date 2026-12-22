@@ -6142,7 +6142,10 @@ impl Footplate {
                 self.perform_leave(*then, window, cx);
             }
             LeaveStep::Settings => self.toggle_settings(window, cx),
-            LeaveStep::Yard => self.toggle_agents(window, cx),
+            LeaveStep::Yard => {
+                self.escape_yard_field(window, cx);
+                self.toggle_agents(window, cx);
+            }
             LeaveStep::Pages => self.toggle_pages(window, cx),
             LeaveStep::FirstRun => {
                 if let Some(first_run) = self.first_run.clone() {

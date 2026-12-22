@@ -1165,6 +1165,9 @@ pub struct Footplate {
     operator_kept: setup::OperatorSettings,
     /// The style pressed while a save was on its way, saved after it.
     operator_next: Option<usize>,
+    /// Esc is taking the person out of a field of the Yard view, which keeps
+    /// nothing of what is typed in it.
+    yard_field_escaped: bool,
     /// Telemetry in the Yard view: the switch's change underway, if one
     /// is, what came of the last press, and the install id as last
     /// copied, if it still stands. The preview itself is the model's,
@@ -1408,8 +1411,10 @@ impl Footplate {
                 } => this.submit_view(window, cx),
                 // Leaving the field keeps it; the window's going behind
                 // another is no leaving.
-                InputEvent::Blur if window.is_window_active() && this.view_typed(cx) => {
-                    this.submit_view(window, cx)
+                InputEvent::Blur => {
+                    if this.yard_field_left(window) && this.view_typed(cx) {
+                        this.submit_view(window, cx)
+                    }
                 }
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -1429,8 +1434,10 @@ impl Footplate {
                 } => this.submit_run(window, cx),
                 // Leaving the field keeps it; the window's going behind
                 // another is no leaving.
-                InputEvent::Blur if window.is_window_active() && this.run_typed(cx) => {
-                    this.submit_run(window, cx)
+                InputEvent::Blur => {
+                    if this.yard_field_left(window) && this.run_typed(cx) {
+                        this.submit_run(window, cx)
+                    }
                 }
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -1474,8 +1481,10 @@ impl Footplate {
                     secondary: false,
                     shift: false,
                 } => this.save_operator_about(cx),
-                InputEvent::Blur if window.is_window_active() && this.operator_about_typed(cx) => {
-                    this.save_operator_about(cx)
+                InputEvent::Blur => {
+                    if this.yard_field_left(window) && this.operator_about_typed(cx) {
+                        this.save_operator_about(cx)
+                    }
                 }
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -1825,6 +1834,7 @@ impl Footplate {
             operator_about_said: false,
             operator_kept: setup::OperatorSettings::default(),
             operator_next: None,
+            yard_field_escaped: false,
             telemetry_busy: None,
             telemetry_said: None,
             shell_cards_confirm: false,

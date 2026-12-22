@@ -14,17 +14,18 @@
 //! listed ([`shown`]).
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, ClipboardItem, Context, Div, Focusable as _, FontWeight, SharedString,
+    Stateful, Window, div, prelude::*, px, rems,
 };
-use gpui_kit::component::{Icon, IconName, Sizable as _, input::InputState};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, input::InputState};
 
 use super::Footplate;
 use super::agents::capital;
 use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
 use super::keys::{MAC, spell};
 use super::metrics::{
-    AGENTS_LIST, BUILD_COLUMN, FORM_WIDTH, HEAD_INSET, HEAD_TRAIL, build_column, pane_width_at,
+    AGENTS_LIST, BUILD_COLUMN, FORM_WIDTH, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, build_column,
+    pane_width_at,
 };
 use super::providers::meta_line;
 use super::state::SwitchFor;
@@ -322,7 +323,6 @@ pub(crate) fn yard_head(name: String, reach: Option<String>, state: Option<Strin
     words.join(" \u{b7} ")
 }
 
-/// The names of the moved pages' bands that are no setting's own words.
 /// The labels a page has that another says too, or that stands in two rows.
 const WORKING_STYLE: &str = "Working style";
 const TELEMETRY: &str = "Telemetry";
@@ -394,10 +394,12 @@ fn typed_row(
 /// key is Return in the field.
 fn save_button(
     id: &str,
+    busy: bool,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let tip = tip_of("Save", Some(spell("enter", MAC)));
     tipped(button_bezel(id.to_string(), "Save"), id, tip)
+        .disabled(busy)
         .on_click(save)
         .into_any_element()
 }
@@ -443,7 +445,7 @@ pub(crate) fn address_row(
     let key = row.key;
     let mut acts = Vec::new();
     if row.typed.trim() != row.kept.trim() {
-        acts.push(save_button(&format!("{key} save"), save));
+        acts.push(save_button(&format!("{key} save"), false, save));
     }
     if !row.kept.trim().is_empty() {
         acts.push(
@@ -784,7 +786,8 @@ impl Footplate {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .cursor_pointer()
+                        .rounded(px(RADIUS_CONTROL))
+                        .hover(|style| style.bg(palette.under_pointer(false)))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.pick_operator_style(at, cx)),
                         )
@@ -825,6 +828,7 @@ impl Footplate {
         if self.operator_about_typed(cx) {
             acts.push(save_button(
                 "agents save",
+                busy,
                 cx.listener(|this, _, _, cx| this.save_operator_about(cx)),
             ));
         }
@@ -879,9 +883,16 @@ impl Footplate {
         if self.settings.yard(&self.yard).is_none() {
             return page_of([setting_note("connection unkept", UNKEPT, palette)]);
         }
-        page_of([group("connection rows", palette)
+        let rows = group("connection rows", palette)
             .children(self.view_setting(palette, cx))
-            .children(self.run_setting(palette, cx))])
+            .children(self.run_setting(palette, cx));
+        // Both are kept in this machine's settings: what keeps a change from
+        // the file is said here too.
+        let unkept = self
+            .unkept
+            .as_ref()
+            .map(|why| fault_line("connection said", format!("Not kept: {why}"), palette));
+        page_of(std::iter::once(rows).chain(unkept))
     }
 
     /// The shown yard's web view, on the Yard view's Connection. A yard
@@ -950,6 +961,21 @@ impl Footplate {
     pub(crate) fn run_typed(&self, cx: &App) -> bool {
         let kept = self.settings.yard(&self.yard).map(|yard| &yard.run_base);
         kept.is_some_and(|kept| kept.trim() != self.run.read(cx).value().trim())
+    }
+
+    /// Esc in one of the view's typed fields: what is typed stays in it, and
+    /// leaving it this way keeps nothing, as Esc never did.
+    pub(crate) fn escape_yard_field(&mut self, window: &Window, cx: &App) {
+        self.yard_field_escaped = [&self.view, &self.run, &self.operator_about]
+            .into_iter()
+            .any(|field| field.focus_handle(cx).is_focused(window));
+    }
+
+    /// Whether a field of the view that lost the keys was left by the person,
+    /// which keeps what is typed: not by Esc, and not by the window's going
+    /// behind another.
+    pub(crate) fn yard_field_left(&mut self, window: &Window) -> bool {
+        !std::mem::take(&mut self.yard_field_escaped) && window.is_window_active()
     }
 
     /// Whether the line about the operator is another than the yard keeps.
