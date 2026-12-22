@@ -322,6 +322,29 @@ fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) 
     });
     within(cx, "build cmd editor cancel");
     within(cx, "build cmd editor propose");
+
+    // A pick of who works a station brings its Save, under a track too.
+    cx.simulate_resize(gpui::size(px(1000.), px(WINDOW_MIN_H)));
+    click_on(cx, "build cmd editor cancel");
+    view.update(cx, |v, cx| {
+        v.build_pick.as_mut().unwrap().stage = "review".into();
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    wait(cx, "the station", |cx| drawn(cx, "build worker"));
+    let above = bounds_of(cx, "build worker").bottom()
+        - view.read_with(cx, |v, _| v.decision.bounds().bottom());
+    view.update(cx, |v, cx| {
+        v.decision
+            .set_offset(gpui::point(px(0.), -above.max(px(0.))));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "build worker");
+    wait(cx, "the list", |cx| drawn(cx, "worker people"));
+    click_on(cx, "worker people");
+    within(cx, "build worker cancel");
+    within(cx, "build worker save");
 }
 
 /// The flow's name stands whole in the head's picker, which is all that says
