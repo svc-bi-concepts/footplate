@@ -1003,7 +1003,7 @@ first`, until you have seen it and left the view.
 **Start at Login**, in the Yard view where the open yard is one of this
 machine, has the yard start when you log in. Switching it on installs the
 login services with `up --login`: the daemon's and herdr's server's. Where the
-yard is stopped that starts it at once too, and the help under the pointer
+yard is stopped that starts it at once too, and the line under the switch
 says so before the click. herdr's is one service for every yard on the
 machine, the user's and not the yard's. Switching off removes the daemon's
 service; herdr's shared service is left, and its server still starts at login.

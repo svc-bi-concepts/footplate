@@ -1999,9 +1999,10 @@ there.
 ### Start at Login
 
 Whether the yard of this machine, and herdr's server with it, starts when you
-log in: one switch, off and on. The two share one service with every yard on
-the machine. Where the yard is stopped, turning it on starts it at once too,
-which the line under the switch says first ([Starting and stopping the
+log in: one switch, off and on. herdr's service is one for every yard on the
+machine, so it stays when you turn the switch off. Where the yard is stopped,
+turning it on starts it at once too, which the line under the switch says
+first ([Starting and stopping the
 yard](yards.md#starting-and-stopping-the-yard)). What the switch came to is
 said in a notice, or under the switch where the window has not read the yard,
 until you press it again or open another yard. A yard that did not start with
