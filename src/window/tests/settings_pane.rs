@@ -168,6 +168,138 @@ fn the_plugins_section_has_a_row_for_each_view_and_says_what_failed(cx: &mut Tes
     assert_eq!(view.read_with(cx, |v, _| v.installed.len()), 1);
 }
 
+/// What a key or a menu opens over Remove… of a view, or shows in place of
+/// it, leaves no question behind: its Esc is its own, the settings are as they
+/// were when it is left, and the view stays installed.
+#[gpui::test]
+fn a_view_s_removal_is_not_asked_under_what_is_opened_over_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second, far) = (Yard::start(), Yard::start(), Yard::start_tcp());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    a_far_yard_of_jo(&far);
+    let file = three_yards(dir.path(), &second, &far);
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    let posthog = crate::fake::Posthog::start();
+    let installed = crate::plugins::tests::installed_fixture(dir.path());
+    let id = installed[0].id.clone();
+    view.update(cx, |v, _| {
+        v.means.feedback = feedback_to(&posthog);
+        v.installed = installed;
+    });
+    // The section as it stands once its list was asked for: the test asks no
+    // catalog and reads no store.
+    let ask = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            if v.settings_open {
+                return;
+            }
+            v.settings.section = Section::Appearance;
+            v.toggle_settings(window, cx);
+        });
+        view.update(cx, |v, cx| {
+            v.settings.section = Section::Plugins;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!drawn(cx, &format!("remove view {id}")));
+        click_on(cx, &format!("remove {id}"));
+        assert!(drawn(cx, &format!("remove view {id}")));
+    };
+    let asked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.plugins.removing.is_some())
+    };
+
+    // What stands over the settings, and Esc at it.
+    type Open = fn(&mut Footplate, &mut Window, &mut Context<Footplate>);
+    type Stands = fn(&Footplate) -> bool;
+    let over: [(&str, Open, Stands); 6] = [
+        (
+            "Go to…",
+            |v, window, cx| v.toggle_go_to(window, cx),
+            |v| v.going.is_some(),
+        ),
+        (
+            "Feedback",
+            |v, window, cx| v.show_feedback(window, cx),
+            |v| v.feedback.is_some(),
+        ),
+        (
+            "the shortcuts",
+            |v, _, cx| v.toggle_keys(cx),
+            |v| v.show_keys,
+        ),
+        (
+            "About",
+            |v, window, cx| v.show_about(window, cx),
+            |v| v.about.is_some(),
+        ),
+        (
+            "the switcher",
+            |v, window, cx| v.toggle_switcher(window, cx),
+            |v| v.switching.is_some(),
+        ),
+        (
+            "a yard to add",
+            |v, window, cx| v.open_add_yard(window, cx),
+            |v| v.adding.is_some(),
+        ),
+    ];
+    for (name, open, stands) in over {
+        ask(&view, cx);
+        view.update_in(cx, open);
+        assert!(!asked(&view, cx), "{name}");
+        assert!(view.read_with(cx, |v, _| stands(v)), "{name}");
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |v, _| stands(v)), "{name}");
+        assert!(settings_open(&view, cx), "{name}");
+    }
+
+    // What shows in place of them, at its key.
+    let left = |view: &Entity<Footplate>, key: &str, cx: &mut VisualTestContext| {
+        ask(view, cx);
+        cx.simulate_keystrokes(key);
+        assert!(!settings_open(view, cx), "{key}");
+        view.update_in(cx, |v, window, cx| {
+            v.settings.section = Section::Appearance;
+            v.toggle_settings(window, cx);
+        });
+        assert!(!asked(view, cx), "{key}");
+    };
+    left(&view, "secondary-,", cx);
+    left(&view, "secondary-shift-y", cx);
+    left(&view, "secondary-shift-p", cx);
+    left(&view, "secondary-]", cx);
+    ask(&view, cx);
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the second home's yard", |cx| {
+        texts(&view, cx) == ["From the second home."]
+    });
+    assert!(!asked(&view, cx));
+    // Another section of the settings, by its row.
+    ask(&view, cx);
+    click_on(cx, "settings section appearance");
+    assert!(!asked(&view, cx));
+
+    // A yard that goes from the list meanwhile takes no question of a view.
+    ask(&view, cx);
+    view.update(cx, |v, cx| {
+        let mut set = v.settings.clone();
+        set.yards.push(settings::Yard {
+            edge_yard: "alice/barn".to_string(),
+            ..settings::Yard::hosted("barn", "yards.example", "t", "s")
+        });
+        v.set(set, cx);
+        v.yard_removed("barn", cx);
+    });
+    assert!(asked(&view, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.installed.len()), 1);
+}
+
 /// What keeps the settings from their file is said at the foot of whichever
 /// section shows, until they are kept again.
 #[gpui::test]
@@ -265,6 +397,18 @@ fn a_yard_is_taken_off_the_list_by_the_question_s_remove_alone(cx: &mut TestAppC
     assert!(goes(&view, cx).is_none());
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |v, _| v.feedback.is_none()));
+    assert!(settings_open(&view, cx) && listed(&view, cx));
+    ask(cx);
+    cx.simulate_keystrokes("secondary-/");
+    assert!(goes(&view, cx).is_none() && view.read_with(cx, |v, _| v.show_keys));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.show_keys));
+    assert!(settings_open(&view, cx) && listed(&view, cx));
+    ask(cx);
+    view.update_in(cx, |v, window, cx| v.show_about(window, cx));
+    assert!(goes(&view, cx).is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.about.is_none()));
     assert!(settings_open(&view, cx) && listed(&view, cx));
     // Another yard that goes meanwhile takes no question with it but its own.
     view.update(cx, |v, cx| {

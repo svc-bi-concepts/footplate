@@ -6805,6 +6805,9 @@ impl Footplate {
         }
         self.about = None;
         self.show_keys = !self.show_keys;
+        if self.show_keys {
+            self.drop_removals();
+        }
         cx.notify();
     }
 
@@ -6818,6 +6821,7 @@ impl Footplate {
             return;
         }
         self.about = Some(About { seen: None });
+        self.drop_removals();
         cx.notify();
         let machine = self.means.machine.clone();
         cx.spawn(async move |this, cx| {
@@ -7246,11 +7250,20 @@ impl Footplate {
     }
 
     /// No menu stands open: no ⋯ menu of a yard's card, of the Agents
-    /// view or of Decide, nor the question a card's Remove… asked.
+    /// view or of Decide, nor a question of the settings.
     pub(crate) fn shut_menu(&mut self) {
-        self.yard_removing = None;
+        self.drop_removals();
         self.providers_menu = None;
         self.menu_select_first = false;
+    }
+
+    /// What Remove… asked in the settings, of a yard or of a view of Lines,
+    /// is asked no longer, and nothing is removed. Whatever opens over it
+    /// calls this: a question left standing there would take the first Esc,
+    /// and the first press as one outside itself.
+    pub(crate) fn drop_removals(&mut self) {
+        self.yard_removing = None;
+        self.plugins.removing = None;
     }
 
     /// At the start of each frame where the Voice settings stand with voice
@@ -7625,10 +7638,13 @@ impl Footplate {
         said: String,
         cx: &mut Context<Self>,
     ) {
-        // The question about another yard is still that yard's.
+        // The question about another yard is still that yard's, and one about
+        // a view of Lines is no yard's.
         let asked = self.yard_removing.take().filter(|asked| asked.yard != name);
+        let view = self.plugins.removing.take();
         self.shut_menu();
         self.yard_removing = asked;
+        self.plugins.removing = view;
         if matches!(&self.adding, Some(Adding::Again(at) | Adding::SignInAgain(at) | Adding::Rename(at)) if at == name)
         {
             self.shut_adding(cx);

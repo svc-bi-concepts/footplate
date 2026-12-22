@@ -104,8 +104,8 @@ impl Footplate {
             },
         )
         .detach();
-        // The question before a yard is removed is not left under the form.
-        self.yard_removing = None;
+        // No question of the settings is left under the form.
+        self.drop_removals();
         let back = window.focused(cx);
         let thanks_focus = cx.focus_handle();
         self.feedback = Some(Feedback {
