@@ -497,7 +497,17 @@ pub fn installed() -> Vec<Arc<Plugin>> {
         .unwrap_or_default()
 }
 
-fn lock(dir: &Path) -> Result<File> {
+struct ViewsLock(File);
+
+impl Drop for ViewsLock {
+    fn drop(&mut self) {
+        // A child forked by another thread can keep the file open until
+        // exec. Release the lock even while that descriptor still exists.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(dir: &Path) -> Result<ViewsLock> {
     fs::create_dir_all(dir)?;
     let file = File::options()
         .create(true)
@@ -506,7 +516,7 @@ fn lock(dir: &Path) -> Result<File> {
         .open(dir.join(".lock"))?;
     file.try_lock()
         .map_err(|_| "Another window is changing views. Try again.")?;
-    Ok(file)
+    Ok(ViewsLock(file))
 }
 
 pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
@@ -996,10 +1006,16 @@ pub(crate) mod tests {
     fn signed_install_update_and_remove() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
+        // Keep a duplicate open across the install, as a fork would.
+        let guard = lock(dir).unwrap();
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(lock(dir).is_err());
+        drop(guard);
         let path = dir.join("stops.fpview");
         let old = checked(OLD, TEST, "linux", "x86_64").unwrap().0;
         let new = checked(NEW, TEST, "linux", "x86_64").unwrap().0;
         let listed = installed_fixture(dir);
+        drop(inherited);
         let p = SOURCE.installed_at(&path).unwrap();
         assert!(p.enabled);
         assert_eq!(listed[0].entry, p.entry);
