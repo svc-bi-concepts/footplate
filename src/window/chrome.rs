@@ -3992,7 +3992,7 @@ impl Footplate {
             // The note for a parked bead's move stays with the bead, under
             // no ask: none has the number 0.
             Selected::Waiting(bead) => {
-                self.keep_noted_move(bead, !typed.is_empty());
+                self.keep_noted_move(bead, &typed);
                 self.ask_words.insert((bead.clone(), 0), typed);
             }
             // The Lines details of a bead with moves end with the same
@@ -4000,7 +4000,7 @@ impl Footplate {
             // no moves draws no line to type in. Moves read for the page
             // alone are gone by the time it is left, so they are not asked.
             Selected::Bead(bead) => {
-                self.keep_noted_move(bead, !typed.is_empty());
+                self.keep_noted_move(bead, &typed);
                 if !typed.is_empty() {
                     self.ask_words.insert((bead.clone(), 0), typed);
                 }

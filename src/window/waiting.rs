@@ -459,9 +459,13 @@ impl Footplate {
         });
     }
 
-    /// The card or the page of `bead` is left: with a note on it, the move
-    /// that note was written for is kept with it, and else nothing is.
-    pub(crate) fn keep_noted_move(&mut self, bead: &str, noted: bool) {
+    /// The card or the page of `bead` is left with `typed` in its line: where
+    /// it has a note, the move that was written for is kept with it, and else
+    /// nothing is. A page whose moves were not read again has its note kept
+    /// and not in the line.
+    pub(crate) fn keep_noted_move(&mut self, bead: &str, typed: &str) {
+        let kept = self.ask_words.get(&(bead.to_string(), 0));
+        let noted = !typed.is_empty() || kept.is_some_and(|kept| !kept.is_empty());
         let Some(model) = self.model.as_mut() else {
             return;
         };

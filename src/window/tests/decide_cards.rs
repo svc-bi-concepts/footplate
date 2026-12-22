@@ -982,6 +982,35 @@ fn a_note_goes_with_no_move_of_a_stage_somebody_moved_the_bead_to(cx: &mut TestA
     }
 }
 
+/// The note of a bead's page can be kept and not in the line, while its moves
+/// are read: left so, it is still a note for the move it was written for.
+#[gpui::test]
+fn a_note_that_is_not_in_the_line_keeps_its_move(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_decisions(&view, cx);
+    wait(cx, "the parked bead", |cx| drawn(cx, "decide row bead-q"));
+    view.update(cx, |v, _| {
+        let picked = |v: &Footplate| v.model.as_ref().unwrap().picked_move("bead-q");
+        let row = |stage: &str| crate::api::Parked {
+            bead: "bead-q".into(),
+            stage: stage.into(),
+            actions: vec![crate::api::Move::default()],
+            ..crate::api::Parked::default()
+        };
+        for (note, stands) in [("", Some(1)), ("the fares are missing", None)] {
+            v.model.as_mut().unwrap().waiting(vec![row("siding")]);
+            v.model.as_mut().unwrap().forget_move("bead-q");
+            v.ask_words.insert(("bead-q".into(), 0), note.into());
+            v.keep_noted_move("bead-q", "");
+            assert_eq!(picked(v), Some(1));
+            v.model.as_mut().unwrap().waiting(vec![row("draft")]);
+            assert_eq!(picked(v), stands, "{note}");
+        }
+    });
+}
+
 /// A parked bead's move goes on one press, and the next bead stands in its
 /// place with the same buttons: a toast says which bead moved and how, with
 /// the way to it.
