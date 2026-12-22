@@ -224,7 +224,7 @@ fn spot(wide: f32, high: f32) -> (f32, f32, f32) {
     (width, top, HIGH.min(high - MARGIN - top))
 }
 
-/// The glyph of the place a row leads to, or the dot of another yard.
+/// The glyph of the place a row leads to, or the mark of another yard.
 fn glyph(row: &Row, ink: Rgba, palette: Palette) -> AnyElement {
     let mode = |mode| match mode {
         Mode::Chat => ui::lamp_glyph(ink).into_any_element(),

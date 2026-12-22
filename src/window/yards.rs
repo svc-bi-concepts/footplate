@@ -1977,7 +1977,7 @@ impl Footplate {
             .into_any_element()
     }
     /// The switcher's list, which hangs under the yard's name: a row for each
-    /// yard of the settings, on two lines. The first has the yard's dot in
+    /// yard of the settings, on two lines. The first has the yard's mark in
     /// its colour, its name, what waits as a number, a check on the open one
     /// and its number key, the last three each in a column of its own; the
     /// second what kind of yard it is and how it is reached, dimmer. A yard

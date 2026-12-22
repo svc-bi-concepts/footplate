@@ -13859,7 +13859,7 @@ yardr.dev
         let long = bounds_of(cx, "pick words bead-d 11 1");
         assert!(long.size.height > line, "it wraps: {long:?}");
 
-        // The decided card's header names the yard, with its dot, once there
+        // The decided card's header names the yard, with its mark, once there
         // is another to tell it from.
         assert!(!drawn(cx, "in this machine bead-d 11"));
         cx.update(|_, cx| {
@@ -29514,7 +29514,7 @@ yardr.dev
         // not in view. Esc goes back, and the line has them again.
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
-        // Its list starts with the open yard's head, the dot and the name,
+        // Its list starts with the open yard's head, the mark and the name,
         // and under it how the yard stands, which this view always says.
         assert!(drawn(cx, "yard head dot") && drawn(cx, "yard head name"));
         let (head, row) = (bounds_of(cx, "list band"), bounds_of(cx, "status row"));
@@ -35842,7 +35842,7 @@ yardr.dev
                 "the list's head is {list_band:?}, not on the line over the list: {rows:?}"
             );
             assert!(rows.top() >= list_band.bottom(), "the rows are in the head");
-            // The yard's dot is clear of the last of the lights.
+            // The yard's mark is clear of the last of the lights.
             let dot = bounds_of(cx, "yard head dot");
             assert!(dot.left() >= px(titlebar::CLEAR - 0.5), "{dot:?}");
             // No tile stands under the lights, or past the rail's foot.
@@ -47257,7 +47257,7 @@ yardr.dev
         );
     }
 
-    /// Every card names the yard it is of, with its dot in its colour,
+    /// Every card names the yard it is of, with its mark in its colour,
     /// and a run ask's block and its control name it again; with one yard
     /// in the settings as with several. The approval goes to the yard the
     /// card names and to no

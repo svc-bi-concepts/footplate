@@ -1188,7 +1188,7 @@ mod tests {
                 assert_ne!(one, another, "{one:?} {another:?}");
             }
         }
-        // A yard's dot stands apart from the surface, and is neither the
+        // A yard's mark stands apart from the surface, and is neither the
         // running green nor the error.
         for look in [Look::Dark, Look::Light] {
             let palette = Palette::of(look, WindowAppearance::Dark);

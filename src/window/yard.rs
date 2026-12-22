@@ -615,7 +615,7 @@ impl Footplate {
             .flatten()
     }
 
-    /// The open yard, as the button that opens another: a dot in its own
+    /// The open yard, as the button that opens another: its mark in its own
     /// colour, as the switcher's rows have it, its name, and a chevron. Under
     /// the pointer it says how the yard is reached and how it stands. The one
     /// yard the environment names has no other to switch to: it is named

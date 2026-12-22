@@ -197,7 +197,7 @@ pub(crate) fn rail_label(rem: f32) -> f32 {
 pub(crate) const RAIL_DOT: f32 = 6.;
 
 /// How far in from the list column's leading edge the first item of its head
-/// stands, in pixels, on every system: the yard's dot, over the words of the
+/// stands, in pixels, on every system: the yard's mark, over the words of the
 /// rows under it. On a Mac it is what clears the traffic lights, which run 5
 /// pixels past the rail ([`titlebar::CLEAR`]). In pixels as the lights are,
 /// whatever the text.
