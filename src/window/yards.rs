@@ -1497,14 +1497,12 @@ impl Footplate {
         // button is theirs, beside the yard.
         if listed.member().is_some() {
             acts = acts.child(
-                in_row(button_bezel(
-                    format!("yard pair this {name}"),
-                    "Pair This Device\u{2026}",
-                ))
-                .on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.pair_this_device(&name, window, cx)
-                })),
+                in_row(button_bezel(format!("yard pair this {name}"), PAIR_DEVICE)).on_click(
+                    cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| this.pair_this_device(&name, window, cx)
+                    }),
+                ),
             );
         }
         // The ⋯ and, while it stands open, its kit menu hung under it.
@@ -1886,12 +1884,7 @@ impl Footplate {
             .child(status_mark(shape, color, palette).debug_selector(|| "switch dot".to_string()))
             .child(words)
             .children(status.fix.map(|fix| {
-                // Short enough here for the state to be read beside it.
-                let label = match fix.act {
-                    FixAct::PairThis => "Pair Device\u{2026}",
-                    _ => fix.label,
-                };
-                in_row(button_bezel(fix.selector, label))
+                in_row(button_bezel(fix.selector, fix.label))
                     .flex_none()
                     .on_click(
                         cx.listener(move |this, _, window, cx| {
@@ -2115,6 +2108,14 @@ impl Footplate {
             .child(foot);
         floating(list, Level::Pop, palette)
     }
+    /// What pairing this device with `yard` is called: again only where the
+    /// device has a token of it.
+    pub(crate) fn pair_label(&self, yard: &settings::Yard) -> &'static str {
+        match yard.has_token(self.kept.as_deref()) {
+            true => "Pair Again\u{2026}",
+            false => PAIR_DEVICE,
+        }
+    }
     /// One yard of the switcher, `place` in it, the one the arrows are on
     /// where `chosen`.
     fn switcher_row(
@@ -2284,7 +2285,7 @@ impl Footplate {
         let signs = why == session::SIGN_IN_AGAIN;
         let (what, label) = match signs {
             true => ("sign in", "Sign In Again\u{2026}"),
-            false if yard.is_far() => ("again", "Pair Again\u{2026}"),
+            false if yard.is_far() => ("again", self.pair_label(yard)),
             false => return None,
         };
         let button = in_row(button_bezel(format!("switch {what} {name}"), label)).flex_none();
@@ -3041,7 +3042,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
             ..said(
                 NOT_PAIRED,
                 asks,
-                fix("Pair This Device\u{2026}", "pair this", FixAct::PairThis),
+                fix(PAIR_DEVICE, "pair this", FixAct::PairThis),
             )
         },
     }
@@ -3064,6 +3065,10 @@ pub(crate) fn status_news(
 /// How a yard at an address stands that this device has no token for: why is
 /// a paragraph, which the away screen says whole and the row's tooltip too.
 const NOT_PAIRED: &str = "Not paired";
+
+/// The act that answers it, by one name wherever it stands: short enough for
+/// [`NOT_PAIRED`] to be read beside it in a list column.
+const PAIR_DEVICE: &str = "Pair Device\u{2026}";
 
 /// About how high the question before stopping stands, in pixels: what says
 /// on which side of its button it hangs.
@@ -3150,8 +3155,8 @@ pub(crate) fn removal(
 /// The entries of the ⋯ menu on the card of the yard `listed`, in the
 /// order the card offered them: pair again (a far yard paired by no
 /// member), sign in again (a hosted one) and rename; then, apart, remove,
-/// which asks first.
-pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
+/// which asks first. `pair` is what pairing with it is called.
+pub(crate) fn yard_card_entries(listed: &settings::Yard, pair: &str) -> Vec<MenuEntry> {
     let name = listed.name.clone();
     let entry = |what: &str, label: &str, act: MenuAct| MenuEntry {
         selector: format!("yard {what} {name}"),
@@ -3166,7 +3171,7 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
         let name = name.clone();
         entries.push(entry(
             "again",
-            "Pair Again\u{2026}",
+            pair,
             Box::new(move |this, window, cx| this.pair_again(Some(name.clone()), window, cx)),
         ));
     }
@@ -3288,6 +3293,8 @@ mod tests {
             assert_eq!(status.words, words, "{state:?}");
             assert_eq!(status.fix.map(|fix| fix.act), act, "{state:?}");
         }
+        let unpaired = status_line(&SwitchState::NoToken(why()), &standing(), palette());
+        assert_eq!(unpaired.fix.map(|fix| fix.label), Some(PAIR_DEVICE));
         // A yard elsewhere is asked again, since nothing here starts it.
         let far = Standing {
             near: false,

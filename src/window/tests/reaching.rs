@@ -284,12 +284,25 @@ fn a_yard_with_no_token_of_this_device_reads_as_not_paired(cx: &mut TestAppConte
         cx.simulate_keystrokes("escape");
         (row, listed)
     };
+    // What pairing it is called, in its row's menu and in the list of yards.
+    let pairs = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let south = v.settings.yard("south").unwrap();
+            let label = v.pair_label(south);
+            let entries = crate::window::yards::yard_card_entries(south, label);
+            assert_eq!(entries[0].selector, "yard again south");
+            assert_eq!(entries[0].label, label);
+            label
+        })
+    };
     let (row, listed) = says(cx);
     assert!(row.starts_with("Not paired \u{b7} "), "{row}");
     assert_eq!(listed, "Not paired \u{b7}");
+    assert_eq!(pairs(cx), "Pair Device\u{2026}");
     let token = dir.path().join("footplate/yard-south.token");
     yard::keep_token(&token, crate::fake::TOKEN).unwrap();
     let (row, listed) = says(cx);
     assert!(row.starts_with("Paired \u{b7} "), "{row}");
     assert_eq!(listed, "Paired \u{b7}");
+    assert_eq!(pairs(cx), "Pair Again\u{2026}");
 }

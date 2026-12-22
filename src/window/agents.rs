@@ -4601,7 +4601,7 @@ impl Footplate {
             let listed = self.settings.yard(name)?;
             return Some((
                 format!("yard menu {name}"),
-                super::yards::yard_card_entries(listed),
+                super::yards::yard_card_entries(listed, self.pair_label(listed)),
             ));
         }
         if let Some(card) = self.decide_menu_card() {
