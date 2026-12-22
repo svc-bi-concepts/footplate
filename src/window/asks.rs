@@ -1882,13 +1882,10 @@ impl Footplate {
         } else if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
             held.refused.remove(&at);
         }
-        if !taken.words.is_empty() {
+        // The yard has no words of an ask it put aside: they are with it since
+        // its card gave way, and what was typed after them too.
+        if !taken.words.is_empty() && taken.write != Write::Later {
             self.words_gone(session, &at, &taken.words, cx);
-            // The yard has no words of an ask it put aside: they are out of
-            // the line, which is another card's by now, and stay with theirs.
-            if taken.write == Write::Later {
-                self.words_kept(session, &at, taken.words, cx);
-            }
         }
         match taken.write {
             Write::Note { files } => self.files_gone(session, &at, &files),
@@ -1903,8 +1900,8 @@ impl Footplate {
     }
 
     /// What was typed on the ask `at` of the following `session` stays with
-    /// it now that it is put aside, where nothing newer is kept: in the line
-    /// where its card is open again, and else for when it is.
+    /// it now that it is put aside, before what was typed there since: in the
+    /// line where its card is open again, and else for when it is.
     fn words_kept(
         &mut self,
         session: u64,
@@ -1916,10 +1913,8 @@ impl Footplate {
             return;
         }
         if session == self.session && self.open_ask().as_ref() == Some(at) {
-            if self.line.read(cx).value().is_empty() {
-                self.set_line(words, cx);
-            }
-            return;
+            let since = self.line.read(cx).value().to_string();
+            return self.set_line(draft::rejoin(words, since), cx);
         }
         let yard = (self.held.iter())
             .find(|(_, held)| held.session == session)
@@ -1930,9 +1925,7 @@ impl Footplate {
             None => return,
         };
         let kept = kept.entry(at.clone()).or_default();
-        if kept.is_empty() {
-            *kept = words;
-        }
+        *kept = draft::rejoin(words, std::mem::take(kept));
     }
 
     /// The words for the ask `at` of the following `session`, which came

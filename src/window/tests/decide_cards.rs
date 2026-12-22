@@ -1484,6 +1484,52 @@ fn words_on_a_question_answered_while_another_yard_showed_are_told_of(cx: &mut T
     }
 }
 
+/// Put Aside keeps all that was typed on the card: what was there as it was
+/// pressed, and what was typed on until the yard said that it had taken it, or
+/// its queue did where its answer was lost.
+#[gpui::test]
+fn put_aside_keeps_what_is_typed_on_as_it_goes(cx: &mut TestAppContext) {
+    for lost in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = on_a_card(&yard, cx);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("not before May");
+        let aside = json!({"state": "put aside", "return_at": "2099-10-10T18:00:00Z"});
+        if !lost {
+            yard.answer("UserAsks", &links_queue_after(3, aside.clone()));
+        }
+        view.update(cx, |v, cx| {
+            v.later_now(cx);
+            if lost {
+                v.down = Some("away".into());
+            }
+        });
+        if lost {
+            // The words are back meanwhile, and typed on.
+            yard.answer_nothing("DeferAsk");
+            wait(cx, "the words back", |cx| {
+                typed(&view, cx) == "not before May"
+            });
+        }
+        view.update(cx, |v, cx| {
+            let line = v.line.read(cx).value().to_string();
+            v.set_line(crate::draft::rejoin(line, "or June".into()), cx);
+        });
+        if lost {
+            yard.answer("UserAsks", &links_queue_after(3, aside));
+            let state = session::load(&yard.client(), "jo").unwrap();
+            view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+        }
+        wait(cx, "the next card", |cx| {
+            current_ask_of(&view, cx) == 4 && sending_of(&view, cx, "bead-a", 3).is_none()
+        });
+        assert_eq!(typed(&view, cx), "", "lost: {lost}");
+        open_decided(&view, cx, "bead-a", 3);
+        assert_eq!(typed(&view, cx), "not before May or June", "lost: {lost}");
+        assert_eq!(yard.asked("DeferAsk").len(), 1);
+    }
+}
+
 /// Put Aside went out as the yard went away, and the yard took it: found
 /// again, the words that were typed are with the question that was put aside,
 /// and not on the one in its place.
