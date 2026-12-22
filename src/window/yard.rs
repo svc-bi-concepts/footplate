@@ -32,7 +32,7 @@ use super::providers::meta_line;
 use super::state::SwitchFor;
 use super::ui::{
     band, button_bezel, button_plain, group, group_row, input as kit_input, measure, segmented,
-    setting_note, switch, text_measured, tip_of, tip_words, tipped, tipped_row,
+    setting_note, switch, text_measured, tip_of, tip_words, tipped, tipped_row, yard_mark,
 };
 use super::words::{begun, capital};
 use super::yards::status_line;
@@ -40,10 +40,7 @@ use crate::api::{Address, Reach, TelemetryPreview};
 use crate::model::{self, Effect, Model, Selected};
 use crate::select;
 use crate::setup;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, yard_color};
-
-/// The open yard's dot in the view's head: the switcher's rows' size.
-const YARD_DOT: f32 = 8.;
+use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
 /// The view's entries: the operator's providers, groups and routes, then
 /// what a yard's settings were on this machine. Which one shows is the
@@ -645,14 +642,7 @@ impl Footplate {
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "yard head dot".to_string())
-                    .flex_none()
-                    .size(px(YARD_DOT))
-                    .rounded_full()
-                    .bg(yard_color(&self.yard, palette.dark)),
-            )
+            .child(yard_mark(&self.yard, palette).debug_selector(|| "yard head dot".to_string()))
             .child(
                 div()
                     .debug_selector(|| "yard head name".to_string())

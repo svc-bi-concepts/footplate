@@ -190,3 +190,60 @@ fn the_empty_rest_of_the_top_line_is_no_button(cx: &mut TestAppContext) {
     click_on(cx, "yard chip");
     assert!(switching(&view, cx).is_some());
 }
+
+/// The corner radius `selector` is painted with, in pixels: gpui paints the
+/// inside of a rounded ground as a square of its own, so the largest found.
+fn corner(cx: &mut VisualTestContext, selector: &str) -> f32 {
+    let at = bounds_of(cx, selector);
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let at = at.scale(scale);
+        let near = |a: gpui::ScaledPixels, b: gpui::ScaledPixels| (a.0 - b.0).abs() < 0.5;
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                near(quad.bounds.left(), at.left())
+                    && near(quad.bounds.top(), at.top())
+                    && near(quad.bounds.right(), at.right())
+                    && near(quad.bounds.bottom(), at.bottom())
+                    && !quad.background.is_transparent()
+            })
+            .map(|quad| quad.corner_radii.top_left.0 / scale)
+            .reduce(f32::max)
+            .unwrap_or_else(|| panic!("{selector} paints nothing"))
+    })
+}
+
+/// A yard's colour can be the accent's own, so its mark is square: only what
+/// waits on the person is a round one in it. Open on a yard this device is not
+/// paired with, both stand one under the other.
+#[gpui::test]
+fn a_yard_s_mark_is_not_the_one_of_what_needs_you(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (yard, far) = (Yard::start(), Yard::start_tcp());
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    view.update_in(cx, |v, window, cx| {
+        let mut set = v.settings.clone();
+        let (token, session) = ("yard-south.token", "yard-south.session");
+        let south = settings::Yard::hosted("south", far.address(), token, session);
+        set.yards.push(south);
+        v.set(set, cx);
+        v.switch_to("south", window, cx);
+    });
+    cx.simulate_keystrokes("secondary-,");
+    wait(cx, "that it is not paired", |cx| {
+        drawn(cx, "switch dot") && drawn(cx, "pair this")
+    });
+    let half = f32::from(bounds_of(cx, "switch dot").size.width) / 2.;
+    assert_eq!(corner(cx, "switch dot"), half);
+    assert_eq!(corner(cx, "yard head dot"), 2.);
+    // In the list of yards each has the head's.
+    click_on(cx, "yard chip");
+    for name in ["this machine", "south"] {
+        let mark = format!("switch dot {name}");
+        assert_eq!(corner(cx, &mark), 2., "{name}");
+    }
+}

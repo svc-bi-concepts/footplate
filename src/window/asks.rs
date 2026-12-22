@@ -56,7 +56,7 @@ use super::ui::{
     input as kit_input, keys_row, measure, outcome_glyph, promise_row, scrolls, section_label,
     segmented, semaphore_glyph_at, send_held, set_input_masked, set_input_placeholder,
     set_input_value, set_textarea_placeholder, set_textarea_value, textarea as kit_textarea,
-    tip_of, tip_words, tipped, tipped_row,
+    tip_of, tip_words, tipped, tipped_row, yard_mark,
 };
 use super::words::{begun, decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -70,7 +70,7 @@ use crate::model::{
 use crate::select::{self};
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_READ,
-    TYPE_TITLE, veiled, yard_color,
+    TYPE_TITLE, veiled,
 };
 use crate::unlock;
 
@@ -6515,7 +6515,7 @@ impl Footplate {
             )
         };
         // Where there are several yards the card's quiet line names its own,
-        // with the yard's dot: it is opened from histories and links of
+        // with the yard's mark: it is opened from histories and links of
         // other views too.
         let yard = self.several_yards().then(|| {
             div()
@@ -6525,12 +6525,8 @@ impl Footplate {
                 .items_center()
                 .gap_1()
                 .child(
-                    div()
-                        .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard))
-                        .flex_none()
-                        .size(px(ROW_LAMP))
-                        .rounded_full()
-                        .bg(yard_color(&self.yard, palette.dark)),
+                    yard_mark(&self.yard, palette)
+                        .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard)),
                 )
                 .child(self.yard.clone())
                 .into_any_element()

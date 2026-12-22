@@ -78,9 +78,9 @@ impl Look {
     }
 }
 
-/// A yard's colour, by its name: the chip at the rail's head, the dot
-/// in a card's header and in a switcher row are this, so the open yard
-/// is unmistakable. The shades come from the yard rust scale in the
+/// A yard's colour, by its name: the mark at the list's head, in a card's
+/// quiet line and in a switcher row (`ui::yard_mark`) is this, so the open
+/// yard is unmistakable. The shades come from the yard rust scale in the
 /// design system. It is stable: the same name is the same colour on
 /// every run and every machine, from a hash and not from the yard's
 /// place in the settings, which moving a yard would change. The name

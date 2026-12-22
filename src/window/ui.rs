@@ -33,6 +33,7 @@ use crate::model::Outcome;
 use crate::select::Tooltip;
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
+    yard_color,
 };
 
 /// A rail glyph's canvas: [`RAIL_GLYPH`] pixels, drawn from the mock's geometry
@@ -1353,6 +1354,17 @@ pub(crate) fn status_mark(shape: MarkShape, color: Rgba, palette: Palette) -> Di
             .size_full(),
         ),
     }
+}
+
+/// A yard's own mark, in its colour ([`yard_color`]), wherever its name stands:
+/// the size of a row's lamp and square, since a yard's colour can be the
+/// accent's own and a round mark in it says that something waits on the person.
+pub(crate) fn yard_mark(name: &str, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .size(px(ROW_LAMP))
+        .rounded(px(2.))
+        .bg(yard_color(name, palette.dark))
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:

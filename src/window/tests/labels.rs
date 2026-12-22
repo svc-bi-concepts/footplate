@@ -243,6 +243,17 @@ fn no_window_file_sizes_or_rounds_by_hand() {
     assert!(found.is_empty(), "by hand at:\n{}", found.join("\n"));
 }
 
+/// A yard's colour can be the accent's own, so nothing draws it by hand: every
+/// place that names a yard has the one mark, which is no dot.
+#[test]
+fn a_yard_s_colour_is_drawn_by_its_mark_alone() {
+    let found: Vec<String> = said_by_hand(&["yard_color(".to_string()])
+        .into_iter()
+        .filter(|at| !at.starts_with("ui.rs"))
+        .collect();
+    assert!(found.is_empty(), "by hand at:\n{}", found.join("\n"));
+}
+
 /// 7.2: the arrow stays an arrow over a row, a tile, a tab and a button, as a
 /// Mac's does; a hand is a link's, which the kit's `Link` and Markdown's links
 /// ask for themselves.

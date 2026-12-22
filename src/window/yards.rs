@@ -36,7 +36,7 @@ use super::state::{
 use super::ui::{
     self, Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
     in_row, keys_hint, kit_link, measure, pane_head, scrolls, set_input_value, setting_note,
-    status_mark, text_measured, tip_of, tip_words, tipped, tipped_row,
+    status_mark, text_measured, tip_of, tip_words, tipped, tipped_row, yard_mark,
 };
 use super::words::begun;
 use super::yard::LOGIN;
@@ -47,9 +47,7 @@ use crate::model::{self, Entry, Model};
 use crate::session;
 use crate::settings;
 use crate::setup;
-use crate::theme::{
-    LINE_QUESTION, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION, yard_color,
-};
+use crate::theme::{LINE_QUESTION, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION};
 use crate::yard;
 
 impl Footplate {
@@ -1634,13 +1632,7 @@ impl Footplate {
             .flex_wrap()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(ROW_LAMP))
-                    .rounded_full()
-                    .bg(yard_color(&name, palette.dark)),
-            )
+            .child(yard_mark(&name, palette))
             .child(
                 div()
                     .flex_1()
@@ -2228,16 +2220,10 @@ impl Footplate {
                 let name = name.clone();
                 move |this, _, window, cx| this.switch_to(&name, window, cx)
             }))
-            // The yard's dot, in its colour, as the head's button has it.
-            .child(
-                on_first_line(TYPE_BODY).child(
-                    div()
-                        .debug_selector(named(format!("switch dot {name}")))
-                        .size(px(ROW_LAMP))
-                        .rounded_full()
-                        .bg(yard_color(&yard.name, palette.dark)),
-                ),
-            )
+            // The yard's mark, in its colour, as the head's button has it.
+            .child(on_first_line(TYPE_BODY).child(
+                yard_mark(&yard.name, palette).debug_selector(named(format!("switch dot {name}"))),
+            ))
             .child(
                 div()
                     .flex_1()

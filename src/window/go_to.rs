@@ -240,11 +240,7 @@ fn glyph(row: &Row, ink: Rgba, palette: Palette) -> AnyElement {
         To::Pages => ui::file_glyph(RAIL_GLYPH, ink).into_any_element(),
         To::Yard | To::Command(_) => ui::yard_glyph(ink).into_any_element(),
         To::Settings | To::Section(_) => ui::gear_glyph(ink).into_any_element(),
-        To::Switch(name) => div()
-            .size(px(8.))
-            .rounded_full()
-            .bg(crate::theme::yard_color(name, palette.dark))
-            .into_any_element(),
+        To::Switch(name) => ui::yard_mark(name, palette).into_any_element(),
         To::Select(Selected::Conversation(_) | Selected::Yard) => mode(Mode::Chat),
         To::Select(_) => mode(Mode::Timetable),
         To::Ask { .. } => mode(Mode::Decisions),
