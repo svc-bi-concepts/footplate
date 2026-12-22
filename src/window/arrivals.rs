@@ -988,7 +988,7 @@ impl Footplate {
                 .when(
                     (model.arrival_rows().iter())
                         .any(|row| !matches!(row.expected.as_str(), "" | "—")),
-                    |el| el.child(expected.w(rems(3.5))),
+                    |el| el.child(expected.min_w(rems(3.5))),
                 )
                 .child(
                     div()
@@ -1210,11 +1210,14 @@ impl Footplate {
         let page = page_scroll("arrivals", &self.decision);
         let mut list = page_rows().gap_3();
         let (accent, quiet) = lines_waits_words(model, waits_head);
-        if accent.is_some() || quiet.is_some() {
+        let waits = accent.is_some() || quiet.is_some();
+        if waits {
             list = list.child(self.waits_banner(accent, quiet, palette, cx));
         }
         let rows = model.arrival_rows();
         if rows.is_empty() {
+            // What waits for the reader is said though nothing is under way.
+            let page = page.when(waits, |el| el.child(list));
             return match model.arrivals_too_old() {
                 true => page.child(lines_too_old(palette)),
                 false => page.child(nothing_under_way(palette)),
@@ -2285,9 +2288,22 @@ impl Footplate {
                 &format!("flow head {at}"),
                 flow_tip(flow),
             )
-            .when(crumbs_fit, |el| el.px_1p5())
+            .px_1p5()
             .into_any_element(),
         };
+        // The mark between the two goes with the flow's, so that none stands
+        // cut off against the views.
+        let here = div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(match building {
+                true => 6.,
+                false => 2.,
+            }))
+            .child(crumb_mark(palette).debug_selector(|| "flow crumb mark".to_string()))
+            .child(here)
+            .into_any_element();
         let mut tail = Some(here);
         let here = crumbs_fit.then(|| tail.take()).flatten();
         let head = match building {
@@ -2297,7 +2313,6 @@ impl Footplate {
                     .items_center()
                     .gap_1p5()
                     .child(self.build_depot_picker(depot))
-                    .child(crumb_mark(palette))
                     .children(here),
             ),
             false => {
@@ -2323,7 +2338,6 @@ impl Footplate {
                                 move |this, _, window, cx| this.select(to.clone(), window, cx),
                             )),
                         )
-                        .child(crumb_mark(palette))
                         .children(here),
                 )
             }
@@ -2390,9 +2404,11 @@ impl Footplate {
     }
 
     /// What the head's second row says of the flow Build draws: the changes
-    /// that wait, with Undo and their review, else what the flow is made of,
-    /// where its stage files come from and Copy Flows into Yard…. None while
-    /// the depot's line is not read.
+    /// that wait, with Undo and their review, else what the flow is made of;
+    /// and beside either, where the flow is not a plain one of the yard's,
+    /// where its stage files come from with Copy Flows into Yard…, whose
+    /// confirmation no waiting change hides. What the flow is needs the
+    /// depot's line read.
     #[allow(clippy::too_many_arguments)]
     fn build_line(
         &self,
@@ -2405,18 +2421,21 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (proposed, filed) = model.changes_count(depot);
-        if proposed + filed > 0 {
-            return Some(
-                self.build_changes(model, depot, palette, cx)
-                    .into_any_element(),
-            );
-        }
-        if !model.is_operator() || model.line_unserved() {
-            return None;
-        }
-        let read = (model.line_read_for(depot)?.flows.iter())
-            .find(|read| read.name == flow.name && read.flow_type == flow.flow_type)?;
-        let shown = model.build_flow(depot, read);
+        let changes = (proposed + filed > 0).then(|| {
+            self.build_changes(model, depot, palette, cx)
+                .into_any_element()
+        });
+        let shown = (model.is_operator() && !model.line_unserved())
+            .then(|| model.line_read_for(depot))
+            .flatten()
+            .and_then(|read| {
+                (read.flows.iter())
+                    .find(|read| read.name == flow.name && read.flow_type == flow.flow_type)
+            })
+            .map(|read| model.build_flow(depot, read));
+        let Some(shown) = shown else {
+            return changes;
+        };
         let copied = self.flows_copied.iter().any(|held| {
             held.depot == depot && held.flow == shown.name && held.flow_type == shown.flow_type
         });
@@ -2424,6 +2443,15 @@ impl Footplate {
             && shown.shadows.is_none()
             && !shown.differs_from_repo
             && !copied;
+        // A plain flow of the yard's own is said by what it is made of.
+        let source = (!plain)
+            .then(|| self.flow_source_line(depot, &shown, "build source", palette, cx))
+            .flatten()
+            .map(|source| source.min_w_0());
+        let line = div().flex().flex_wrap().items_center().gap_x_3().gap_y_1();
+        if let Some(changes) = changes {
+            return Some(line.child(changes).children(source).into_any_element());
+        }
         let key = model::line_flow_key(&shown);
         let open: HashSet<String> = (self.build_open.iter())
             .filter(|(at, which, _)| at == depot && *which == key)
@@ -2434,28 +2462,16 @@ impl Footplate {
             .filter(|stop| matches!(stop, model::BuildStop::Fold(_)))
             .count();
         Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x_3()
-                .gap_y_1()
-                .child(
-                    div()
-                        .debug_selector(|| "build meta".to_string())
-                        .flex_none()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(model::build_meta(&shown, folded)),
-                )
-                // A plain flow of the yard's own is said by the line before.
-                .children(
-                    (!plain)
-                        .then(|| self.flow_source_line(depot, &shown, "build source", palette, cx))
-                        .flatten()
-                        .map(|source| source.min_w_0()),
-                )
-                .into_any_element(),
+            line.child(
+                div()
+                    .debug_selector(|| "build meta".to_string())
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(model::build_meta(&shown, folded)),
+            )
+            .children(source)
+            .into_any_element(),
         )
     }
 

@@ -240,6 +240,20 @@ fn a_flow_s_head_leaves_the_usage_to_the_rail(cx: &mut TestAppContext) {
             assert!(drawn(cx, "rail usage meter 0"), "{at} {width}");
             let views = bounds_of(cx, at);
             assert!(views.right() <= px(width), "{at} {width} {views:?}");
+            if to == FlowView::Build {
+                continue;
+            }
+            // The mark between the crumbs stands before the flow's own, whole,
+            // on whichever row that is.
+            let (mark, here) = (
+                bounds_of(cx, "flow crumb mark"),
+                bounds_of(cx, "flow head yardr default"),
+            );
+            assert!(
+                mark.right() <= here.left(),
+                "{at} {width} {mark:?} {here:?}"
+            );
+            assert!(mark.top() < here.bottom() && here.top() < mark.bottom());
         }
     }
 }
@@ -293,4 +307,65 @@ fn zoom_to_fit_does_what_its_key_does(cx: &mut TestAppContext) {
         }
         wait(cx, "asked again", |cx| view.read_with(cx, |v, _| told(v)));
     }
+}
+
+/// What waits for the reader is counted over the arrivals though no bead is
+/// under way, as it is over the table, and opens Decide.
+#[gpui::test]
+fn the_board_counts_what_waits_with_nothing_under_way(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer(
+        "Arrivals",
+        &json!({"result": {"rows": [], "platforms": []}}).to_string(),
+    );
+    yard.answer("Flows", &flows_board());
+    yard.answer("UserAsks", &asks_about("yd-zulu", "yardmaster", "Land it?"));
+    let (view, cx) = on_lines(&yard, 1280., cx);
+    click_on(cx, "row arrivals board");
+    wait(cx, "the empty board", |cx| drawn(cx, "lines empty"));
+    let (banner, empty) = (bounds_of(cx, "waits banner"), bounds_of(cx, "lines empty"));
+    assert!(banner.bottom() < empty.top(), "{banner:?} {empty:?}");
+    click_on(cx, "waits banner");
+    wait(cx, "Decide", |cx| rail_mode(&view, cx) == Mode::Decisions);
+}
+
+/// A change that waits in the depot does not take away where a repository's
+/// flow comes from, nor its copy with the words of its confirmation.
+#[gpui::test]
+fn a_waiting_change_leaves_a_flow_s_source_and_its_copy_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "build stage merged");
+    wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
+    click_on(cx, "build cmd edit");
+    wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
+    click_on(cx, "build cmd editor");
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("scripts/land");
+    click_on(cx, "build cmd editor propose");
+    wait(cx, "the change", |cx| drawn(cx, "build undo"));
+    // The yard's own plain flow has nothing more to say.
+    assert!(!drawn(cx, "build source words"));
+    view.update_in(cx, |v, window, cx| {
+        let repo = Selected::Flow("yardr".into(), "repo".into(), "".into());
+        v.select(repo, window, cx)
+    });
+    wait(cx, "the repository's flow", |cx| {
+        drawn(cx, "build source words") && drawn(cx, "build source copy")
+    });
+    assert!(drawn(cx, "build undo") && drawn(cx, "build save"));
+    click_on(cx, "build source copy");
+    wait(cx, "the confirmation", |cx| {
+        drawn(cx, "build source copy weight") && drawn(cx, "build source copy confirm")
+    });
+    let (save, confirm) = (
+        bounds_of(cx, "build save"),
+        bounds_of(cx, "build source copy confirm"),
+    );
+    assert!(save.bottom() <= confirm.top(), "{save:?} {confirm:?}");
 }

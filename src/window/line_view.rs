@@ -870,7 +870,9 @@ impl Footplate {
                     _ => "Drawing the line…",
                 });
             // What went wrong has its mark; what is only so has none.
-            let wrong = panel.failure.is_some() || plugins::supported().is_err();
+            let wrong = panel.failure.is_some()
+                || plugins::supported().is_err()
+                || selected.is_some_and(|(d, _)| !d.error.is_empty());
             let status = div()
                 .debug_selector(|| "line view status".into())
                 .flex()
