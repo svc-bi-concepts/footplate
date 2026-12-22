@@ -210,6 +210,7 @@ pub const STATES: &[&str] = &[
     "toast-fault",
     "decide-unfolded",
     "decide-run",
+    "behind",
     "decide-many",
     "decide-ask-long",
     "decide-none",
@@ -2585,6 +2586,12 @@ pub(crate) fn view_refused() -> bool {
     )
 }
 
+/// Whether the state draws the window as one behind another, which no
+/// picture's window is.
+pub(crate) fn behind() -> bool {
+    std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("behind")
+}
+
 /// Whether the state stands an installed view in the pane: those two, and
 /// the one that fails on a system that could launch it, which the pane
 /// offers to draw again.
@@ -2603,6 +2610,8 @@ fn populate(yard: &Yard, state: &str) {
         }
         // The decide-ask yard, drawn with the window's key hints on.
         "key-hints" => "decide-ask",
+        // The decide-run yard, in a window behind another one.
+        "behind" => "decide-run",
         // The shared pieces, drawn beside a list that is full.
         "pieces" => "crew",
         _ => state,
@@ -8700,7 +8709,7 @@ mod tests {
                     }
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "toast-done"
-                | "toast-fault" | "decide-unfolded" | "decide-run" | "decide-many"
+                | "toast-fault" | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
                 | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the

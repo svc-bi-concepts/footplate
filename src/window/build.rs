@@ -38,10 +38,11 @@ use super::metrics::{
     BuildHead, build_floor, build_head, build_levels, build_margin, build_notch, build_panel_inner,
     build_room, build_sheet_wide, build_track, build_widths,
 };
+use super::motion;
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph, plus_glyph,
-    select as kit_select, terminal_glyph_at, text_measured,
+    self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph,
+    plus_glyph, select as kit_select, terminal_glyph_at, text_measured,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
@@ -1203,25 +1204,20 @@ impl Footplate {
         }
         let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
         let selector = format!("build delete {}", pick.stage);
+        let hang = (self.panel_spots).hang(&selector, super::agents::CONFIRM_TALL);
         let panel = if self.build_delete.as_ref() != Some(&pick) {
             None
         } else if let Some(why) = &reason {
-            let ok = Button::new("build held ok")
-                .debug_selector(|| "build held ok".into())
-                .outline()
-                .label("OK")
+            let ok = super::ui::button_bezel("build held ok", "Close")
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_build_delete(cx)));
-            Some(
-                super::agents::question_box(
-                    "build held".into(),
-                    why.clone(),
-                    div().flex().justify_end().child(ok),
-                    palette,
-                    cx,
-                    Self::cancel_build_delete,
-                )
-                .w(px(super::agents::EDIT_WIDE)),
-            )
+            Some(super::agents::question_box(
+                super::agents::Question::new("build held".into(), why.clone(), hang)
+                    .wide(super::agents::EDIT_WIDE),
+                div().flex().justify_end().child(ok),
+                palette,
+                cx,
+                Self::cancel_build_delete,
+            ))
         } else if !added {
             let question =
                 model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
@@ -1234,22 +1230,20 @@ impl Footplate {
                 text: model::line_flow_json(&read.stages),
                 after: model::line_flow_json(&model::without_stage(read, &pick.stage)?),
             };
-            Some(
-                super::agents::confirm_popover(
-                    "build confirm".into(),
-                    "delete",
-                    question,
-                    "Delete",
-                    palette,
-                    cx,
-                    Self::cancel_build_delete,
-                    move |this, cx| {
-                        this.cancel_build_delete(cx);
-                        this.build_set_flow(edit.clone(), false, cx);
-                    },
-                )
-                .w(px(super::agents::EDIT_WIDE)),
-            )
+            Some(super::agents::confirm_popover(
+                super::agents::Question::new("build confirm".into(), question, hang)
+                    .wide(super::agents::EDIT_WIDE),
+                "delete",
+                "Delete",
+                true,
+                palette,
+                cx,
+                Self::cancel_build_delete,
+                move |this, cx| {
+                    this.cancel_build_delete(cx);
+                    this.build_set_flow(edit.clone(), false, cx);
+                },
+            ))
         } else {
             None
         };
@@ -2492,7 +2486,7 @@ impl Footplate {
             self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette)
+        self.build_layer("build sheet", parts, true, floor, pane, palette, cx)
     }
 
     /// A layer over Build's pane under the line's name, named `name` in the
@@ -2503,6 +2497,7 @@ impl Footplate {
     /// view of the cards a Save lays out is as high as its cards are, up to
     /// the pane's own height as the kit's card is, and scrolls them between
     /// its words and its buttons.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_layer(
         &self,
         name: &'static str,
@@ -2511,6 +2506,7 @@ impl Footplate {
         floor: bool,
         pane: f32,
         palette: Palette,
+        cx: &App,
     ) -> AnyElement {
         let card = div()
             .id(name)
@@ -2527,7 +2523,7 @@ impl Footplate {
             // sheet's head and buttons and what stands between them.
             .when(floor, |el| el.gap_2().p_3())
             .when(!floor, |el| el.gap_3().p_4())
-            .bg(palette.raised)
+            .bg(palette.float)
             .children(parts);
         let overlay = div()
             .id(SharedString::from(format!("{name} overlay")))
@@ -2542,31 +2538,29 @@ impl Footplate {
             .track_scroll(&self.decision)
             .flex()
             .flex_col();
+        // At the floor it is the pane's own page and no float: nothing is
+        // seen behind it to darken, and it has no edge to lift.
         match floor {
             true => overlay.child(card.w_full()).into_any_element(),
             false => {
                 let margin = build_margin(pane);
-                overlay
+                let card = ui::floating(card, ui::Level::Sheet, palette)
+                    .w(px(build_sheet_wide(pane)))
+                    .when(fills, |el| el.max_h(px(BUILD_SHEET_HIGH)))
+                    .when(!fills, |el| el.max_h_full());
+                let layer = overlay
                     .px(px(margin))
                     .pt_4()
                     .pb(px(8.))
                     .items_center()
-                    .child(
-                        card.w(px(build_sheet_wide(pane)))
-                            .when(fills, |el| el.max_h(px(BUILD_SHEET_HIGH)))
-                            .when(!fills, |el| el.max_h_full())
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(palette.line)
-                            .shadow(vec![gpui::BoxShadow {
-                                color: palette.shadow.into(),
-                                offset: gpui::point(px(0.), px(6.)),
-                                blur_radius: px(20.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }]),
-                    )
-                    .into_any_element()
+                    .child(motion::enter(
+                        card,
+                        name,
+                        motion::Kind::Drop,
+                        motion::Side::Below,
+                        cx,
+                    ));
+                motion::darken(layer, format!("{name} scrim"), palette.scrim, cx).into_any_element()
             }
         }
     }
@@ -2615,7 +2609,7 @@ impl Footplate {
         let editor = self.prompt_sheet(depot, &owner, "build prompt", palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette)
+        self.build_layer("build sheet", parts, true, floor, pane, palette, cx)
     }
 
     /// The view of the cards a Save lays out, in the sheet's place: one card
@@ -2701,7 +2695,7 @@ impl Footplate {
             list.into_any_element(),
             foot.into_any_element(),
         ];
-        Some(self.build_layer("build cards", parts, false, floor, pane, palette))
+        Some(self.build_layer("build cards", parts, false, floor, pane, palette, cx))
     }
 
     /// One card of the view: its weight line in the accent's text, its

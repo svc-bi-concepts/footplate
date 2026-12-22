@@ -55,6 +55,7 @@ use super::metrics::{
     RAIL_LABEL, RAIL_LABEL_LINE, RAIL_TILE, ROW_LAMP, ROW_ONE, ROW_TWO, VOICE_LABEL,
     build_column_fits, build_pane, grown, list_cap, pane_width,
 };
+use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
@@ -8697,7 +8698,7 @@ impl Footplate {
     ) -> Option<impl IntoElement> {
         let bead = self.drawer.clone()?;
         let full = bead.clone();
-        Some(
+        Some(motion::enter(
             grown(DRAWER_WIDTH)
                 .flex_none()
                 .h_full()
@@ -8772,7 +8773,11 @@ impl Footplate {
                         .text_xs()
                         .child(keys_hint("keys hint drawer", cx))
                 })),
-        )
+            "drawer enters",
+            motion::Kind::Slide,
+            motion::Side::Below,
+            cx,
+        ))
     }
 }
 
@@ -8979,7 +8984,7 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("yd-p1js".into()));
         }
         Ok("decide-many") => return Some(Selected::Decision("yardr-55a8".into())),
-        Ok("decide-run") => return Some(Selected::Decision("yardr-qbhp".into())),
+        Ok("decide-run" | "behind") => return Some(Selected::Decision("yardr-qbhp".into())),
         Ok("held-message") | Ok("decide-several") => {
             return Some(Selected::Decision("bead-s".into()));
         }

@@ -13,7 +13,9 @@
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
 use super::Footplate;
-use super::agents::{Tone, confirm_popover, failed_edge, kit_hang, switch_control};
+use super::agents::{
+    CONFIRM_TALL, Question, Tone, confirm_popover, failed_edge, kit_hang, switch_control,
+};
 use super::providers::Lamp;
 use super::state::SwitchFor;
 use super::yard::{Thing, thing_band};
@@ -64,10 +66,14 @@ impl Footplate {
             );
             let popover = self.shell_cards_confirm.then(|| {
                 confirm_popover(
-                    "shell cards confirm".to_string(),
+                    Question::new(
+                        "shell cards confirm".to_string(),
+                        SHELL_CARDS_SENTENCE.to_string(),
+                        self.panel_spots.hang(SPOT, CONFIRM_TALL),
+                    ),
                     "turn on",
-                    SHELL_CARDS_SENTENCE.to_string(),
-                    "Turn on",
+                    "Turn On",
+                    false,
                     palette,
                     cx,
                     Footplate::shell_cards_cancel,

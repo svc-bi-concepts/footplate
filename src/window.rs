@@ -48,6 +48,7 @@ mod layout;
 mod line;
 mod line_view;
 mod metrics;
+mod motion;
 mod pages;
 mod painted;
 mod panel;
@@ -1120,6 +1121,9 @@ pub struct Footplate {
     burst_generation: u64,
     /// Whether the window is the one in front.
     front: bool,
+    /// Whether it has been: one that has not come to the front yet is not
+    /// drawn as behind another (`theme::behind`).
+    been_front: bool,
     /// How many things the dock's icon says wait ([`waiting`]).
     waiting: usize,
     /// The title and the menu bar the system was last told
@@ -1413,6 +1417,7 @@ impl Footplate {
                 });
             });
         }
+        Self::watch_front(window, cx);
         // What arrives on the open row of a window in front is read there,
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
@@ -1722,6 +1727,7 @@ impl Footplate {
             burst: Burst::default(),
             burst_generation: 0,
             front: window.is_window_active(),
+            been_front: false,
             waiting: 0,
             told_title: crate::NAME.to_string(),
             told_bar: None,
@@ -11654,8 +11660,8 @@ yardr.dev
             "the body {body:?} clips the test platform's row {test_row:?}"
         );
         assert!(
-            (card - (row + rem * 2. + px(2.))).abs() < px(0.5),
-            "the card {card:?} is not its row {row:?} with its padding and border"
+            (card - (row + rem * 2.)).abs() < px(0.5),
+            "the card {card:?} is not its row {row:?} with its padding"
         );
         assert_eq!(
             max.x,

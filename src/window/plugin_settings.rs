@@ -1,7 +1,7 @@
 //! Settings owns installation. Only the active rail view starts a process.
 use super::{
     Footplate,
-    agents::{confirm_popover, kit_hang, switch_control},
+    agents::{CONFIRM_TALL, Question, confirm_popover, kit_hang, switch_control},
 };
 use crate::{
     plugins::{self, Entry, Plugin},
@@ -215,10 +215,14 @@ impl Footplate {
             let confirm = removing.then(|| {
                 let plugin = p.clone();
                 confirm_popover(
-                    format!("remove view {id}"),
+                    Question::new(
+                        format!("remove view {id}"),
+                        format!("Remove {} from this computer?", p.label),
+                        self.panel_spots.hang(&remove, CONFIRM_TALL),
+                    ),
                     "remove",
-                    format!("Remove {} from this computer?", p.label),
                     "Remove",
+                    true,
                     palette,
                     cx,
                     Self::cancel_remove,

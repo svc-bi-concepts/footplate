@@ -13,6 +13,8 @@ use gpui_kit::component::button::Button;
 
 use super::Footplate;
 use super::metrics::IMAGE_MARGIN;
+use super::motion;
+use super::ui::{Level, floating};
 use crate::ansi::{self, Color, Span};
 use crate::model;
 use crate::select::{self, Tooltip};
@@ -307,7 +309,7 @@ impl Footplate {
             face.font_family = mono.clone();
         }
         face.color = dark.text.into();
-        // The card fits the longest line, with its padding and border: the
+        // The card fits the longest line, with its padding: the
         // pane's width, as the call omits it and the parse measures it. A
         // screen not there yet sizes to its line; a narrow one never
         // stands under the minimum, and none outgrows the window.
@@ -319,12 +321,12 @@ impl Footplate {
                 // view's own style, which still has gpui's 1 rem here: the
                 // root sets its size when its element lays out, after this.
                 let em = f32::from(rem) * select::ROOT_TEXT_REM;
-                // What the card's padding (`p_4`, a rem a side) and border
-                // (`border_1`, a pixel a side) leave of its width is the body
-                // a row stands in, and the layout takes a row's width up to
-                // whole pixels. With both counted, a row of the estimated
-                // width fits its body to the pixel.
-                let chrome = f32::from(rem) * 2. + 2.;
+                // What the card's padding (`p_4`, a rem a side) leaves of
+                // its width is the body a row stands in, and the layout takes
+                // a row's width up to whole pixels. With it counted, a row of
+                // the estimated width fits its body to the pixel. Its edge is
+                // a shadow and takes none.
+                let chrome = f32::from(rem) * 2.;
                 let w = chrome + (CHAR_ADVANCE * em * screen.width as f32).ceil();
                 w.clamp(
                     f32::from(rem) * CARD_MIN,
@@ -426,7 +428,17 @@ impl Footplate {
             }
         };
         let session = open.session.clone();
-        div()
+        let card = floating(
+            div()
+                .id(SharedString::from(format!("screen card {session}")))
+                .debug_selector({
+                    let session = session.clone();
+                    move || format!("screen card {session}")
+                }),
+            Level::Sheet,
+            dark,
+        );
+        let layer = div()
             .id("screen overlay")
             .debug_selector(|| "screen overlay".to_string())
             .block_mouse_except_scroll()
@@ -435,23 +447,14 @@ impl Footplate {
             .left(px(0.))
             .right(px(0.))
             .bottom(px(0.))
-            .bg(rgba(0x000000cc))
             .flex()
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _, window, cx| this.shut_screen(window, cx)))
-            .child(
-                div()
-                    .id(SharedString::from(format!("screen card {session}")))
-                    .debug_selector({
-                        let session = session.clone();
-                        move || format!("screen card {session}")
-                    })
-                    .w(px(card_w))
+            .child(motion::enter(
+                card.w(px(card_w))
                     .max_h(px(f32::from(avail.height) - 2. * margin))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(dark.line)
+                    // The terminal's own ground, not a sheet's.
                     .bg(dark.ground)
                     .p_4()
                     .flex()
@@ -514,7 +517,12 @@ impl Footplate {
                             })
                             .child(body),
                     ),
-            )
+                "screen card enters",
+                motion::Kind::Drop,
+                motion::Side::Below,
+                cx,
+            ));
+        motion::darken(layer, "screen scrim", rgba(0x000000cc), cx)
     }
 }
 

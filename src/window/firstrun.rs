@@ -141,6 +141,11 @@ pub struct Means {
     /// gain a frame from a resize, and in a debug build's shot, whose
     /// window has the size its pictures are taken at.
     pub place: bool,
+    /// Puts whether the system asks for less motion in `App::reduce_motion`,
+    /// which gpui and the kit draw by. Asked as the window opens and each
+    /// time it comes to the front, since a Mac and Windows say nothing when
+    /// it changes. A test and a picture have no motion.
+    pub motion: Rc<dyn Fn(&mut App)>,
     /// What only the system does for the menus' commands. Shut in a test,
     /// whose platform hides, minimizes and shows no file: one that asks for
     /// something stands in for it, and notes what it was asked.
@@ -292,6 +297,13 @@ impl Means {
             place: !super::place::posed(),
             #[cfg(test)]
             place: false,
+            // The kit asks the system: Reduce Motion on a Mac, Animation
+            // effects on Windows, the desktop's portal on Linux, each behind
+            // its cfg with the rule beside it (gpui-base's reduce_motion.rs).
+            motion: Rc::new(|cx| match cfg!(test) || super::place::posed() {
+                true => cx.set_reduce_motion(true),
+                false => gpui_kit::base::apply_system_reduce_motion(cx),
+            }),
             #[cfg(not(test))]
             system: Rc::new(system),
             #[cfg(test)]

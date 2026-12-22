@@ -606,13 +606,11 @@ fn button_of(id: SharedString, label: SharedString, color: Option<Rgba>) -> Butt
 }
 
 /// The one act of a view, filled.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn button_filled(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     button_of(id.into(), label.into(), None).primary()
 }
 
 /// Any other act: a raised ground with the strong edge.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn button_bezel(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     button_of(id.into(), label.into(), None)
 }
@@ -625,7 +623,6 @@ pub(crate) fn button_plain(id: impl Into<SharedString>, label: impl Into<SharedS
 
 /// An act that takes something away: a bezel with its words in the error
 /// red, which they keep under the pointer.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn button_danger(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -669,7 +666,6 @@ pub(crate) fn in_row(mut button: Button) -> Button {
 
 /// How high a thing stands over the window's content.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Level {
     /// What hangs from a control and leaves the rest in use: a popover, a
     /// menu, a toast.
@@ -681,7 +677,6 @@ pub(crate) enum Level {
 /// `el` as what floats at `level`: the floating ground, a radius, and the
 /// lift, whose edge is a shadow of one pixel's spread, so that no bounds
 /// move by it. An element that had an edge of its own gives it up.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
     let (radius, drop, blur) = match level {
         Level::Pop => (RADIUS_CARD, 8., 24.),

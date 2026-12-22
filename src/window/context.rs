@@ -17,6 +17,7 @@ use gpui::{
 use super::Footplate;
 use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
+use super::motion;
 use super::stagefile::StageAt;
 use super::ui::{file_glyph, kit_link};
 use crate::api::{
@@ -806,7 +807,13 @@ impl Footplate {
                 .child(body),
         );
         drawer = drawer.children(footer);
-        Some(drawer)
+        Some(motion::enter(
+            drawer,
+            "context drawer enters",
+            motion::Kind::Slide,
+            motion::Side::Below,
+            cx,
+        ))
     }
 
     /// The drawer's head: what it stands on — the depot, the flow

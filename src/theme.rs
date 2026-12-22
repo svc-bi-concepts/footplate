@@ -278,6 +278,26 @@ pub fn veiled(veil: Rgba, ground: Rgba) -> Rgba {
     mix(Rgba { a: 1., ..veil }, veil.a, ground)
 }
 
+/// Whether the window is drawn as one in front: false while it stands behind
+/// another one, and true where nobody has said.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Front(pub bool);
+
+impl Global for Front {}
+
+impl Front {
+    pub fn of(cx: &App) -> bool {
+        cx.try_global::<Front>().is_none_or(|front| front.0)
+    }
+}
+
+/// Whether a window is drawn as one behind another: one that is not in front
+/// and has been. A window that has not come to the front yet is drawn as it
+/// will be there.
+pub fn behind(front: bool, been_front: bool) -> bool {
+    been_front && !front
+}
+
 impl Palette {
     /// A way back's stroke on Build's track: the faint text at 55%, which
     /// the kit mixes with transparent, so it stands on any ground.
@@ -329,9 +349,6 @@ impl Palette {
     /// and the selection go grey, and the chosen row stands at half its
     /// step. What tells the person something (the waiting dots, the counts,
     /// the signals, the lamps) keeps its colour.
-    // The window that goes behind is drawn by a package of its own (the
-    // spec's 6.10), which drops the allowance with its first call.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn behind(self) -> Palette {
         let (button, on_button, selection) = match self.dark {
             true => (rgb(0x55575c), rgb(0xe3e5e8), rgba(0x80808055)),
@@ -349,10 +366,16 @@ impl Palette {
     }
 
     /// The colours `window` is drawn in now: those of the look that was
-    /// chosen, auto where none was, as this system draws them.
+    /// chosen, auto where none was, as this system draws them, and as they
+    /// are in a window behind another one while it is ([`Front`]). The kit's
+    /// theme is built from them ([`kit_follow`]), and goes with them.
     pub fn now(window: &Window, cx: &App) -> Palette {
         let look = cx.try_global::<Look>().copied().unwrap_or_default();
-        Palette::of(look, window.appearance()).on(cfg!(target_os = "macos"))
+        let palette = Palette::of(look, window.appearance()).on(cfg!(target_os = "macos"));
+        match Front::of(cx) {
+            true => palette,
+            false => palette.behind(),
+        }
     }
 
     /// The colours for what the person chose, on a desktop that is
@@ -1066,6 +1089,15 @@ mod tests {
             // What has a ground of its own keeps it under a Mac's pointer.
             assert_eq!(veiled(mac.hover, palette.raised), palette.raised, "{look}");
         }
+    }
+
+    /// A window is behind another once it has been in front and is not.
+    #[test]
+    fn a_window_is_behind_once_it_has_been_in_front() {
+        assert!(!behind(false, false), "it opens");
+        assert!(!behind(true, false));
+        assert!(!behind(true, true));
+        assert!(behind(false, true));
     }
 
     /// A window behind another one: the filled button and the selection are

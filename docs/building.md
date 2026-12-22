@@ -551,7 +551,9 @@ open),
 (33 parked issues and three asks, the core question open), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-run` (the security review's run open, its real one-line
-command, and a line the clerk signed onto it under the clerk's name), `decide-many` (the last of the three asks open, above the parked
+command, and a line the clerk signed onto it under the clerk's name), `behind`
+(that card in a window behind another one: Approve and the selection grey,
+what waits in its colour), `decide-many` (the last of the three asks open, above the parked
 queue), `toast-done` and `toast-fault` (the core question with the previous
 approval's command and result above its answer buttons), `decide-ask-long`
 (the core question with its context told four times, its foot below the

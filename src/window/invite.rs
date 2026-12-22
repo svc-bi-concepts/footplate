@@ -14,15 +14,15 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, ThemeStyled as _,
-    button::{Button, ButtonGroup, ButtonVariants as _},
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
     input::{InputEvent, InputState},
 };
 
 use super::Footplate;
-use super::agents::{EDIT_LABEL, kit_hang, switch_control};
+use super::agents::{EDIT_LABEL, EDIT_TALL, kit_hang, popped, switch_control};
 use super::keys::{MAC, spell};
-use super::ui::{input as kit_input, key_tip, set_input_value};
+use super::ui::{self, input as kit_input, key_tip, set_input_value};
 use crate::api::Invite;
 use crate::model::{self, Effect, Selected, Width};
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
@@ -471,21 +471,16 @@ impl Footplate {
         let lines = lines.child(said);
         let typed = !self.invite_name.read(cx).value().trim().is_empty()
             && !self.invite_email.read(cx).value().trim().is_empty();
-        let cancel = Button::new("teammates invite cancel")
-            .debug_selector(|| "teammates invite cancel".to_string())
-            .outline()
-            .label("Cancel")
+        let cancel = ui::button_bezel("teammates invite cancel", "Cancel")
             .tab_stop(false)
             .on_click(cx.listener(|this, _, window, cx| this.shut_invite(Some(window), cx)));
-        let review = Button::new("teammates invite review")
-            .debug_selector(|| "teammates invite review".to_string())
-            .primary()
-            .label("Review")
+        let review = ui::button_filled("teammates invite review", "Review")
             .tab_stop(false)
             .disabled(!typed || draft.filing)
             .loading(draft.filing)
             .on_click(cx.listener(|this, _, _, cx| this.review_invite(cx)));
         let foot = div()
+            .flex_none()
             .flex()
             .flex_col()
             .gap_1p5()
@@ -509,10 +504,9 @@ impl Footplate {
                     .child(cancel)
                     .child(review),
             );
-        div()
+        let el = div()
             .debug_selector(|| "teammates invite panel".to_string())
             .occlude()
-            .popover_style(cx)
             .w(px(INVITE_WIDE))
             .flex()
             .flex_col()
@@ -522,8 +516,10 @@ impl Footplate {
             .on_mouse_down_out(
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_invite(None, cx)),
             )
-            .child(lines)
-            .child(foot)
+            .child(lines.id("lines").min_h_0().overflow_y_scroll())
+            .child(foot);
+        let hang = self.panel_spots.hang(INVITE_SPOT, EDIT_TALL);
+        popped(el, "teammates invite panel", hang, palette, cx)
     }
 }
 

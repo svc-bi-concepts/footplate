@@ -20,7 +20,8 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    EDIT_KEY, EditShell, UNDO_KEY, confirm_popover, edit_line, edit_shell, routed, shown_stage,
+    CONFIRM_TALL, EDIT_KEY, EDIT_TALL, EditShell, Question, UNDO_KEY, WHY_TALL, confirm_popover,
+    edit_line, edit_shell, routed, shown_stage,
 };
 use super::keys::{MAC, Row, row, spell};
 use super::ui::{
@@ -979,13 +980,18 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let spot = format!("agents route {id} edit");
         if self.agents_route_confirm.as_deref() == Some(id) {
             let deleted = id.to_string();
             return Some(confirm_popover(
-                format!("agents route {id} confirm"),
+                Question::new(
+                    format!("agents route {id} confirm"),
+                    DELETE_QUESTION.to_string(),
+                    self.panel_spots.hang(&spot, CONFIRM_TALL),
+                ),
                 "delete",
-                DELETE_QUESTION.to_string(),
                 "Delete",
+                true,
                 palette,
                 cx,
                 Footplate::cancel_delete_route,
@@ -1000,6 +1006,7 @@ impl Footplate {
                 heading.clone(),
                 words,
                 None,
+                self.panel_spots.hang(&spot, WHY_TALL),
                 palette,
                 cx,
             ));
@@ -1212,6 +1219,11 @@ impl Footplate {
         Some(
             edit_shell(
                 EditShell {
+                    title: match draft.read {
+                        Some(_) => "Edit Links".to_string(),
+                        None => "New Route".to_string(),
+                    },
+                    hang: self.panel_spots.hang(&selector, EDIT_TALL),
                     selector,
                     wide: ROUTE_WIDE,
                     changes,

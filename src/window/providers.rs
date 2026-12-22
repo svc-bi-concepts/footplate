@@ -27,8 +27,9 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    BAND_GAP, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge,
-    kit_hang, menu_frame, menu_on_right_press, own_press, switch_control, why_panel,
+    BAND_GAP, CONFIRM_TALL, Hang, MenuEntry, PanelSpots, Question, Tone, WHY_TALL, band_shell,
+    confirm_popover, dots_control, failed_edge, kit_hang, menu_frame, menu_on_right_press,
+    own_press, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, status_mark, text_measured};
@@ -1686,13 +1687,23 @@ pub(crate) fn provider_menu_entries(
 /// The popover of Remove <Label>'s sign-in…, at the control that opened it:
 /// the one question, with Cancel and Remove in red, which acts at once. A
 /// press outside it shuts it, asking nothing.
-fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+fn confirm_panel(
+    kind: &str,
+    label: &str,
+    hang: Hang,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
     let removed = kind.to_string();
     confirm_popover(
-        format!("providers {kind} confirm"),
+        Question::new(
+            format!("providers {kind} confirm"),
+            remove_question(label),
+            hang,
+        ),
         "remove",
-        remove_question(label),
         "Remove",
+        true,
         palette,
         cx,
         |this, cx| {
@@ -2324,7 +2335,12 @@ fn band_end(
             acts.removes
                 .iter()
                 .find(|(held, _)| held == kind)
-                .map(|(kind, label)| confirm_panel(kind, label, palette, cx))
+                .map(|(kind, label)| {
+                    let hang = page
+                        .spots
+                        .hang(&format!("providers menu {key}"), CONFIRM_TALL);
+                    confirm_panel(kind, label, hang, palette, cx)
+                })
         });
         let menu = open
             .then_some(page.menu.cloned())
@@ -2498,7 +2514,8 @@ pub(crate) fn providers_available(
     }
     rows.extend(alone.into_iter().map(|row| (row, None)));
     // The popover of a refused step, for the band that holds its kind.
-    let why_for = |kinds: &[&ProviderKind], cx: &mut Context<Footplate>| -> Option<Div> {
+    // It hangs from a control of the band's end, which `end` names.
+    let why_for = |kinds: &[&ProviderKind], end: &str, cx: &mut Context<Footplate>| {
         let (kind, step, words) = page.failed?;
         let held = kinds.iter().find(|held| held.kind == kind)?;
         Some(why_panel(
@@ -2506,6 +2523,7 @@ pub(crate) fn providers_available(
             stayed(label(held), step),
             words,
             kind_fix(held, needing, status, &cards),
+            page.spots.hang(end, WHY_TALL),
             palette,
             cx,
         ))
@@ -2548,7 +2566,6 @@ pub(crate) fn providers_available(
             let state = band_lamp(&row.needs, failed || over, off);
             counts.count(state);
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
-            let why = why_for(&kinds, cx);
             let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
             let pressed = band.is_some_and(|band| page.pressed == Some(band.key.as_str()));
             let head = row.head.to_string();
@@ -2557,6 +2574,7 @@ pub(crate) fn providers_available(
                 _ => format!("providers block {head}"),
             };
             let end_spot = format!("{selector} end");
+            let why = why_for(&kinds, &end_spot, cx);
             let shell = band_shell(
                 selector,
                 match off {
@@ -2654,8 +2672,12 @@ pub(crate) fn providers_available(
                 .find(|band| band.key == format!("offer {word}"))
                 .is_some_and(|band| band.holds(&word));
             if removes {
-                let confirm = (page.confirm == Some(word.as_str()))
-                    .then(|| confirm_panel(&word, label(offer.kind), palette, cx));
+                let confirm = (page.confirm == Some(word.as_str())).then(|| {
+                    let hang = page
+                        .spots
+                        .hang(&format!("providers offer {word} remove"), CONFIRM_TALL);
+                    confirm_panel(&word, label(offer.kind), hang, palette, cx)
+                });
                 let next = next(&word, ProviderStep::Remove, &cards);
                 end.push(
                     kit_hang(
@@ -2687,7 +2709,7 @@ pub(crate) fn providers_available(
                 )
                 .into_any_element()
             }));
-            let why = why_for(&[offer.kind], cx);
+            let why = why_for(&[offer.kind], &format!("providers offer {word} end"), cx);
             bands = bands.child(
                 shell.child(
                     face()

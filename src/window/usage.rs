@@ -17,10 +17,9 @@ use gpui::{
     Context, Div, FontWeight, InteractiveElement, MouseDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative, rems,
 };
-use gpui_kit::component::ThemeStyled as _;
 
 use super::Footplate;
-use super::agents::kit_hang;
+use super::agents::{EDIT_TALL, kit_hang, popped};
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
 use super::ui::kit_link;
 use super::yard::YardEntry;
@@ -619,10 +618,9 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(words)
         };
-        let mut panel = div()
+        let panel = div()
             .debug_selector(|| "usage panel".to_string())
             .occlude()
-            .popover_style(cx)
             .w(px(USAGE_WIDE))
             .px_3()
             .py_2p5()
@@ -636,6 +634,13 @@ impl Footplate {
                 this.usage_open = false;
                 cx.notify();
             }));
+        let mut blocks = div()
+            .id("blocks")
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3();
         for (at, row) in rows.iter().enumerate() {
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
             // The windows every model draws from, then each model's own
@@ -670,9 +675,10 @@ impl Footplate {
                     ));
                 }
             }
-            panel = panel.child(
+            blocks = blocks.child(
                 div()
                     .debug_selector(move || format!("usage provider {at}"))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -732,14 +738,18 @@ impl Footplate {
                     .child(windows),
             );
         }
-        panel.child(div().flex().justify_end().child(
-            kit_link("usage providers".to_string(), "Providers →").on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.usage_open = false;
-                    this.open_providers(window, cx);
-                },
-            )),
-        ))
+        let panel = panel
+            .child(blocks)
+            .child(div().flex_none().flex().justify_end().child(
+                kit_link("usage providers".to_string(), "Providers →").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.usage_open = false;
+                        this.open_providers(window, cx);
+                    },
+                )),
+            ));
+        let hang = self.panel_spots.hang(USAGE_SPOT, EDIT_TALL);
+        popped(panel, "usage panel", hang, palette, cx)
     }
 
     /// Opens the Yard view on its Providers page.

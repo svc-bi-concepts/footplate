@@ -22,22 +22,22 @@
 //! plain task. The rules are plain functions of the reads, tested with no
 //! screen.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
-    Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px,
-    rems,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, ElementId,
+    Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred, div, font,
+    prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled, WindowExt as _,
+    ActiveTheme, Disableable, IconName, Selectable, Sizable, WindowExt as _,
     button::{Button, ButtonVariants},
     input::{InputEvent, InputState},
     kbd::Kbd,
@@ -53,11 +53,14 @@ use super::metrics::{
     PANE_HEAD, RADIUS_CARD, RADIUS_FLOAT, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP,
     SUB_ROW_INDENT, ledger_fits,
 };
+use super::motion;
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PageActs, Use, blocks, counted, crew,
     kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available, quiet, when,
 };
-use super::ui::{Choice, Picker, input as kit_input, key_tip, promise_row, select as kit_select};
+use super::ui::{
+    self, Choice, Picker, input as kit_input, key_tip, promise_row, select as kit_select,
+};
 use super::yard::{YardEntry, step};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
@@ -65,7 +68,9 @@ use crate::api::{
 use crate::model::{self, Model, Need, StepCard};
 use crate::select::{self, Tooltip};
 use crate::settings::Section;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
+use crate::theme::{
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, mix,
+};
 
 /// What a group's prompt says where it names none.
 const NO_PROMPT: &str = "none";
@@ -130,6 +135,14 @@ const GROUP_NAMES: f32 = (26. + 196. - 16.) / 16.;
 /// clear of the notch.
 pub(crate) const WHY_WIDE: f32 = 290.;
 const HANG: f32 = 10.;
+const HANG_MARGIN: f32 = 8.;
+
+/// About how high a popover is, in pixels, which says on which side of its
+/// control it will stand ([`PanelSpots::hang`]): one that says why, one that
+/// asks, and one with fields.
+pub(crate) const WHY_TALL: f32 = 110.;
+pub(crate) const CONFIRM_TALL: f32 = 120.;
+pub(crate) const EDIT_TALL: f32 = 330.;
 
 /// The key hint bar at the page's foot, in pixels (look.md's 32).
 pub(crate) const FOOT_HIGH: f32 = 32.;
@@ -3095,72 +3108,133 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[Row], palette: Palette)
         )
 }
 
-/// The popover that asks before what cannot be undone, at the control that
-/// opened it (look.md: confirm only what cannot be undone, as a popover):
-/// the one question, with Cancel and the act in red, which acts at once.
-/// Cancel and a press outside it call `cancel`, asking nothing; the act
-/// calls `confirm`. Its selectors stand under `selector` (`<selector>
-/// cancel`, `<selector> <word>`). Remove sign-in… and Delete route… are
-/// this one popover.
+/// What a popover asks: the name its selectors stand under, the question in
+/// words, and where it hangs ([`PanelSpots::hang`]). It is [`WHY_WIDE`] wide
+/// and holds its question alone, but where a caller says otherwise.
+pub(crate) struct Question {
+    selector: String,
+    question: String,
+    body: Option<AnyElement>,
+    wide: f32,
+    hang: Hang,
+}
+
+impl Question {
+    pub(crate) fn new(selector: String, question: String, hang: Hang) -> Question {
+        Question {
+            selector,
+            question,
+            body: None,
+            wide: WHY_WIDE,
+            hang,
+        }
+    }
+
+    /// Another width, in pixels.
+    pub(crate) fn wide(mut self, wide: f32) -> Question {
+        self.wide = wide;
+        self
+    }
+
+    /// What stands under the question, where one string does not say it all.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn body(mut self, body: impl IntoElement) -> Question {
+        self.body = Some(body.into_any_element());
+        self
+    }
+}
+
+/// The popover that asks before what cannot be undone or needs the person's
+/// word, at the control that opened it (look.md: confirm only what cannot be
+/// undone, as a popover): the one question, with Cancel and the act, which
+/// acts at once: in red where it takes something away (`danger`), filled
+/// where it does not. Cancel and a press outside it call `cancel`, asking
+/// nothing; the act calls `confirm`. Its selectors stand under the
+/// question's (`<selector> cancel`, `<selector> <word>`). Remove sign-in…,
+/// Delete route… and Shell cards' Turn on… are this one popover.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn confirm_popover(
-    selector: String,
+    ask: Question,
     word: &'static str,
-    question: String,
     verb: &'static str,
+    danger: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
     cancel: fn(&mut Footplate, &mut Context<Footplate>),
     confirm: impl Fn(&mut Footplate, &mut Context<Footplate>) + 'static,
 ) -> Div {
-    let cancel_selector = format!("{selector} cancel");
-    let act_selector = format!("{selector} {word}");
+    let act = format!("{} {word}", ask.selector);
+    let act = match danger {
+        true => ui::button_danger(act, verb, palette),
+        false => ui::button_filled(act, verb),
+    };
     let buttons = div()
         .flex()
         .justify_end()
         .gap_2()
         .child(
-            Button::new(SharedString::from(cancel_selector.clone()))
-                .debug_selector(move || cancel_selector.clone())
-                .outline()
-                .label("Cancel")
+            ui::button_bezel(format!("{} cancel", ask.selector), "Cancel")
                 .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
         )
-        .child(
-            Button::new(SharedString::from(act_selector.clone()))
-                .debug_selector(move || act_selector.clone())
-                .danger()
-                .label(verb)
-                .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
-        );
-    question_box(selector, question, buttons, palette, cx, cancel)
+        .child(act.on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))));
+    question_box(ask, buttons, palette, cx, cancel)
 }
 
+/// A question over `buttons`, floating from the control it is about. A
+/// press outside it calls `cancel`.
 pub(crate) fn question_box(
-    selector: String,
-    question: String,
+    ask: Question,
     buttons: Div,
     palette: Palette,
     cx: &mut Context<Footplate>,
     cancel: fn(&mut Footplate, &mut Context<Footplate>),
 ) -> Div {
-    div()
-        .debug_selector(move || selector.clone())
-        .occlude()
-        .popover_style(cx)
-        .w(px(WHY_WIDE))
-        .px_3()
-        .py_2p5()
+    let selector = ask.selector;
+    let id = SharedString::from(selector.clone());
+    let words = div()
+        .id("words")
+        .min_h_0()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap_2p5()
+        .text_color(palette.text)
+        .child(div().flex_none().child(ask.question))
+        .children(ask.body.map(|body| div().flex_none().child(body)));
+    let el = div()
+        .debug_selector(move || selector.clone())
+        .occlude()
+        .w(px(ask.wide))
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .px_3()
+        .py_2p5()
         .text_size(rems(TYPE_BODY))
         .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             cancel(this, cx);
             cx.stop_propagation();
         }))
-        .child(div().text_color(palette.text).child(question))
-        .child(buttons)
+        .child(words)
+        .child(buttons.flex_none());
+    popped(el, id, ask.hang, palette, cx)
+}
+
+/// `el` as a popover that hangs as `hang` says (look.md's float): its
+/// ground and lift, no higher and no wider than the window leaves, so that
+/// what of it scrolls does, and entering toward its control. Its frame is
+/// `el`'s own, in an element that keeps its place while it enters.
+pub(crate) fn popped(
+    el: Div,
+    id: impl Into<ElementId>,
+    hang: Hang,
+    palette: Palette,
+    cx: &App,
+) -> Div {
+    let el = ui::floating(el, ui::Level::Pop, palette)
+        .max_w(hang.most.width)
+        .max_h(hang.most.height);
+    div().child(motion::enter(el, id, motion::Kind::Pop, hang.side, cx))
 }
 
 /// The "Agent groups" entry: a band for each group an agent runs in, in the
@@ -3377,6 +3451,8 @@ impl Footplate {
                 self.refused_heading(&name, on),
                 words,
                 fix,
+                self.panel_spots
+                    .hang(&format!("agents group {name} why"), WHY_TALL),
                 palette,
                 cx,
             )
@@ -3430,14 +3506,16 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
 }
 
 /// What an Edit panel is made of besides its lines (a group's and a
-/// route's are the one panel): what its selectors stand under, its width,
-/// the rows of its foot (each change by its label, as it was and as it is),
+/// route's are the one panel): what its selectors stand under, its title
+/// (what it edits), where it hangs, its width, the rows of its foot (each change by its label, as it was and as it is),
 /// the weight line where the save is weighty, what the last save that did
 /// not go says (in red where the yard refused it), whether Save takes a
 /// press, whether a save is with the yard, and what Save and Cancel (or
 /// esc, or a press outside) do.
 pub(crate) struct EditShell {
     pub selector: String,
+    pub title: String,
+    pub hang: Hang,
     pub wide: f32,
     pub changes: Vec<(&'static str, String, String)>,
     pub weight: Option<&'static str>,
@@ -3449,12 +3527,12 @@ pub(crate) struct EditShell {
 }
 
 /// The Edit panel, floating from the control that opened it (look.md's
-/// float, by [`kit_hang`]) on the kit's popover surface: `lines` under one
-/// another, then its foot: each change as it was → as it is, what the last
-/// save that did not go says, the weight line, and Cancel and Save, the
-/// kit's outline and primary buttons, Save disabled while the shell says it
-/// takes no press and loading while a save is with the yard. A press
-/// outside it shuts it with nothing saved.
+/// float, by [`kit_hang`]): its title, `lines` under one another, which
+/// scroll where the window has no room for them, then its foot: each change
+/// as it was → as it is, what the last save that did not go says, the
+/// weight line, and Cancel and Save, the filled one, disabled while the
+/// shell says it takes no press and loading while a save is with the yard.
+/// A press outside it shuts it with nothing saved.
 pub(crate) fn edit_shell(
     shell: EditShell,
     lines: Div,
@@ -3504,19 +3582,14 @@ pub(crate) fn edit_shell(
             .child(words)
     });
     let (save_act, cancel_act) = (shell.save, shell.cancel);
-    let save = Button::new("agents edit save")
-        .debug_selector(|| "agents edit save".to_string())
-        .primary()
-        .label("Save")
+    let save = ui::button_filled("agents edit save", "Save")
         .disabled(!shell.can_save)
         .loading(shell.sending)
         .on_click(cx.listener(move |this, _, _, cx| save_act(this, cx)));
-    let cancel = Button::new("agents edit cancel")
-        .debug_selector(|| "agents edit cancel".to_string())
-        .outline()
-        .label("Cancel")
+    let cancel = ui::button_bezel("agents edit cancel", "Cancel")
         .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
     let foot = div()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1p5()
@@ -3537,10 +3610,21 @@ pub(crate) fn edit_shell(
                 .child(save),
         );
     let selector = shell.selector;
-    div()
+    let id = SharedString::from(selector.clone());
+    let title_selector = format!("{selector} title");
+    let title = div()
+        .debug_selector(move || title_selector.clone())
+        .flex_none()
+        .px_3p5()
+        .pt_3()
+        .truncate()
+        .text_size(rems(TYPE_SECTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.text)
+        .child(shell.title);
+    let el = div()
         .debug_selector(move || selector.clone())
         .occlude()
-        .popover_style(cx)
         .w(px(shell.wide))
         .flex()
         .flex_col()
@@ -3556,27 +3640,78 @@ pub(crate) fn edit_shell(
                 cancel_act(this, None, cx);
             }
         }))
-        .child(lines.flex().flex_col().gap_2p5().px_3p5().py_3())
-        .child(foot)
+        .child(title)
+        .child(
+            lines
+                .id("lines")
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .px_3p5()
+                .pt_2p5()
+                .pb_3(),
+        )
+        .child(foot);
+    popped(el, id, shell.hang, palette, cx)
 }
 
 /// Where each control an Edit panel floats from stood when last drawn, in
 /// the window, by the panel's selector: the kit's anchored layer places a
 /// panel by its control's bounds, as the kit's Select places its list by
-/// its field's.
+/// its field's. And how large the window was then, which bounds the panel.
 #[derive(Clone, Default)]
-pub(crate) struct PanelSpots(Rc<RefCell<HashMap<String, Bounds<Pixels>>>>);
+pub(crate) struct PanelSpots {
+    at: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    room: Rc<Cell<Size<Pixels>>>,
+}
+
+/// How a popover hangs from its control: on which side of it, and the most
+/// it may measure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hang {
+    pub side: motion::Side,
+    pub most: Size<Pixels>,
+}
+
+/// How far what floats stays from the window's edges, together 16 a side.
+const FLOAT_MARGIN: f32 = 16.;
+
+/// How a popover about `tall` pixels high hangs from the control at `at` in
+/// a window of `room`: under it where that has room for it, else over it
+/// where that has, else where there is more, as the kit's layer places it
+/// ([`kit_hang`]).
+fn hang_in(at: Bounds<Pixels>, room: Size<Pixels>, tall: f32) -> Hang {
+    let edge = px(HANG_MARGIN);
+    let (above, below) = (at.top() - edge, room.height - edge - at.bottom());
+    let side = match () {
+        _ if px(tall) <= below => motion::Side::Below,
+        _ if px(tall) <= above || below < above => motion::Side::Above,
+        _ => motion::Side::Below,
+    };
+    let most = room.map(|side| (side - px(2. * FLOAT_MARGIN)).max(px(0.)));
+    Hang { side, most }
+}
 
 impl PanelSpots {
     /// Whether the control for `selector` has stood drawn, so its floating
     /// panel draws in the current frame.
     pub(crate) fn drawn(&self, selector: &str) -> bool {
-        self.0.borrow().contains_key(selector)
+        self.at.borrow().contains_key(selector)
     }
 
     /// Where the control for `selector` stood when last drawn, if it has.
     pub(crate) fn spot(&self, selector: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().get(selector).copied()
+        self.at.borrow().get(selector).copied()
+    }
+
+    /// How the panel for `selector`, about `tall` pixels high, hangs from
+    /// its control. The panel is not drawn before the control has been
+    /// ([`kit_hang`]), so what is said of one that has not is never seen.
+    pub(crate) fn hang(&self, selector: &str, tall: f32) -> Hang {
+        let at = self.spot(selector).unwrap_or_default();
+        hang_in(at, self.room.get(), tall)
     }
 }
 
@@ -3604,16 +3739,18 @@ pub(crate) fn kit_hang_aligned(
     panel: Option<Div>,
     align: Align,
 ) -> Div {
-    let at = spots.0.borrow().get(&selector).copied();
+    let at = spots.spot(&selector);
     let wanted = panel.is_some();
     let spots = spots.clone();
     control
         .child(
             canvas(
                 move |bounds, window, _| {
+                    let room = window.viewport_size();
+                    let resized = spots.room.replace(room) != room;
                     let moved =
-                        spots.0.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
-                    if moved && wanted {
+                        spots.at.borrow_mut().insert(selector.clone(), bounds) != Some(bounds);
+                    if (moved || resized) && wanted {
                         window.request_animation_frame();
                     }
                 },
@@ -3628,7 +3765,7 @@ pub(crate) fn kit_hang_aligned(
                     .placement(Placement::Bottom)
                     .align(align)
                     .offset(px(HANG))
-                    .margin(px(8.))
+                    .margin(px(HANG_MARGIN))
                     .occlude()
                     .child(panel),
             ))
@@ -3788,7 +3925,11 @@ impl Footplate {
             .child(edit_line("Prompt", prompt, palette));
         Some(edit_shell(
             EditShell {
+                hang: self
+                    .panel_spots
+                    .hang(&format!("agents group {name} edit"), EDIT_TALL),
                 selector: format!("agents group {name} edit"),
+                title: format!("Edit {name}"),
                 wide: EDIT_WIDE,
                 changes: edit_rows(&draft.read, &now),
                 weight: (edit.as_ref().is_some_and(|edit| edit.weighed)).then_some(WEIGHT_LINE),
@@ -4466,15 +4607,12 @@ pub(crate) fn why_panel(
     heading: String,
     words: &str,
     fix: Option<(String, Next, String)>,
+    hang: Hang,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
     let fix = fix.map(|(kind, next, label)| {
-        let fix_selector = format!("{selector} fix");
-        let button = Button::new(SharedString::from(fix_selector.clone()))
-            .debug_selector(move || fix_selector.clone())
-            .outline()
-            .label(label);
+        let button = ui::button_bezel(format!("{selector} fix"), label);
         match next.card {
             Some((bead, ask)) => button.on_click(cx.listener(move |this, _, _, cx| {
                 this.next_act();
@@ -4491,10 +4629,10 @@ pub(crate) fn why_panel(
     });
     let panel_selector = format!("{selector} why");
     let words_selector = format!("{selector} why words");
-    div()
+    let id = SharedString::from(panel_selector.clone());
+    let el = div()
         .debug_selector(move || panel_selector.clone())
         .occlude()
-        .popover_style(cx)
         .w(px(WHY_WIDE))
         .px_3()
         .py_2p5()
@@ -4505,18 +4643,24 @@ pub(crate) fn why_panel(
         .text_size(rems(TYPE_BODY))
         .child(
             div()
-                .font_weight(FontWeight::MEDIUM)
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_size(rems(TYPE_LABEL))
                 .text_color(palette.warn)
                 .child(heading),
         )
         .child(
             div()
+                .id("words")
                 .debug_selector(move || words_selector.clone())
+                .min_h_0()
+                .max_w_full()
+                .overflow_y_scroll()
                 .text_color(palette.text)
                 .child(words.to_string()),
         )
-        .children(fix.map(|button| div().pt_1().child(button)))
+        .children(fix.map(|button| div().flex_none().pt_1().child(button)));
+    popped(el, id, hang, palette, cx)
 }
 
 /// What a route band's number stands in, and its "Takes" column at the
@@ -4937,6 +5081,27 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+
+    /// A popover hangs under its control where the window has the room, over
+    /// it where only that has, and where neither has on the side with more;
+    /// it is at most the window less 16 on each side.
+    #[test]
+    fn a_popover_hangs_where_the_window_has_room_for_it() {
+        let room = gpui::size(px(1000.), px(600.));
+        let hang = |top: f32, tall: f32| {
+            let at = Bounds::new(gpui::point(px(900.), px(top)), gpui::size(px(24.), px(24.)));
+            hang_in(at, room, tall)
+        };
+        assert_eq!(hang(40., 330.).side, motion::Side::Below);
+        assert_eq!(hang(450., 120.).side, motion::Side::Above);
+        assert_eq!(hang(440., 120.).side, motion::Side::Below);
+        assert_eq!(hang(200., 580.).side, motion::Side::Below);
+        assert_eq!(hang(400., 580.).side, motion::Side::Above);
+        assert_eq!(hang(40., 330.).most, gpui::size(px(968.), px(568.)));
+        // No window is so small that a float has less than nothing.
+        let none = hang_in(Bounds::default(), gpui::size(px(10.), px(10.)), 120.);
+        assert_eq!(none.most, gpui::size(px(0.), px(0.)));
     }
 
     #[test]
