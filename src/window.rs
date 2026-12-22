@@ -2163,6 +2163,7 @@ impl Render for Footplate {
         let root = self.listen(root, window, cx);
         let top = metrics::PANE_HEAD;
         self.panel_spots.stand_in(window.viewport_size());
+        self.panel_spots.under_lights(self.means.titlebar.is_some());
         // One place stands in the window. A function of
         // src/window/layout.rs gives its elements, the rail first, and the
         // first arm that holds picks it.

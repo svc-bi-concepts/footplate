@@ -376,6 +376,24 @@ fn a_question_about_a_route_stands_at_its_row(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(editing(&view, cx).as_deref(), Some("r-7"));
     within(cx);
+    // Where the window has room for the panel on neither side of the row it
+    // stands whole in the window, and on a Mac under the traffic lights,
+    // which would be drawn over its title.
+    let lights: crate::window::firstrun::Strip = std::rc::Rc::new(|_, _, _| {});
+    for top in [8., crate::titlebar::LIGHTS] {
+        if top > 8. {
+            view.update(cx, |v, cx| {
+                v.means.titlebar = Some(lights.clone());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        let panel = bounds_of(cx, "agents route r-7 edit");
+        assert!(
+            panel.top() >= px(top) && panel.bottom() <= px(418. - 8.),
+            "{panel:?} under {top}"
+        );
+    }
 }
 
 /// A yard with no default route says so in the middle of the page, under the

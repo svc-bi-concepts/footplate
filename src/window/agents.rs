@@ -3836,6 +3836,9 @@ pub(crate) fn edit_shell(
 pub(crate) struct PanelSpots {
     at: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     room: Rc<Cell<Size<Pixels>>>,
+    /// How far down a Mac's traffic lights keep the window's top, nothing
+    /// where it has none.
+    lights: Rc<Cell<Pixels>>,
 }
 
 /// How a popover hangs from its control: on which side of it, and the most
@@ -3871,6 +3874,16 @@ impl PanelSpots {
         self.room.set(room);
     }
 
+    /// Whether traffic lights stand over the window's top, told at the start
+    /// of each frame: they are drawn over all that floats, so what hangs
+    /// from a control keeps under them.
+    pub(crate) fn under_lights(&self, there: bool) {
+        self.lights.set(match there {
+            true => px(crate::titlebar::LIGHTS + HANG_MARGIN),
+            false => px(0.),
+        });
+    }
+
     /// What the window measured at the start of this frame.
     pub(crate) fn window(&self) -> Size<Pixels> {
         self.room.get()
@@ -3892,7 +3905,13 @@ impl PanelSpots {
     /// ([`kit_hang`]), so what is said of one that has not is never seen.
     pub(crate) fn hang(&self, selector: &str, tall: f32) -> Hang {
         let at = self.spot(selector).unwrap_or_default();
-        hang_in(at, self.room.get(), tall)
+        let (room, lights) = (self.room.get(), self.lights.get());
+        let Hang { side, most } = hang_in(at, room, tall);
+        let under = (room.height - lights - px(HANG_MARGIN)).max(px(0.));
+        Hang {
+            side,
+            most: gpui::size(most.width, most.height.min(under)),
+        }
     }
 }
 
@@ -3951,6 +3970,13 @@ fn kit_hang_placed(
 ) -> Div {
     let at = spots.spot(&selector);
     let wanted = panel.is_some();
+    // One that grows upward from the window's side does so to its top.
+    let top = match placement {
+        Placement::Right => px(0.),
+        _ => spots.lights.get(),
+    };
+    let mut within = Bounds::new(gpui::point(px(0.), top), spots.window());
+    within.size.height -= top;
     let spots = spots.clone();
     control
         .child(
@@ -3976,6 +4002,7 @@ fn kit_hang_placed(
                     .align(align)
                     .offset(px(HANG))
                     .margin(px(HANG_MARGIN))
+                    .boundary(within)
                     .occlude()
                     .child(panel),
             ))
