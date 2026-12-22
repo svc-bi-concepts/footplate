@@ -1718,8 +1718,10 @@ impl Footplate {
             stage: stage.stage.clone(),
         };
         // Where the stage's worker can be changed here, a tile is a way
-        // into Who works it: it lists that kind's groups alone.
-        let worker_here = self.build_worker.as_ref().is_some_and(|e| e.pick == pick);
+        // into Who works it: it lists that kind's groups alone. Not while one
+        // chosen is with the yard, as the picker itself.
+        let worker_here = (self.build_worker.as_ref())
+            .is_some_and(|edit| edit.pick == pick && !edit.fields.sending);
         let choosing = self
             .build_worker
             .as_ref()
@@ -3073,6 +3075,8 @@ impl Footplate {
             }
             (Some(rows), None) => rows,
         };
+        // Off with the form's other fields while it is with the yard.
+        let sending = (self.build_plus.as_ref()).is_some_and(|open| open.fields.sending);
         let lines = model::ready_by_line(rows);
         if lines
             .iter()
@@ -3104,6 +3108,7 @@ impl Footplate {
                     ListItem::new(SharedString::from(at.clone()))
                         .debug_selector(move || at.clone())
                         .accessibility_label(ready_accessibility_label(row, first.as_deref()))
+                        .disabled(sending)
                         // Set back by its own padding, so that its words
                         // stand under the line's.
                         .mx(px(-8.))

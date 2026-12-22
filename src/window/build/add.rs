@@ -49,16 +49,23 @@ pub(super) enum StationForm {
 
 /// A write of a station that did not go: what was said of it, and the group
 /// that was made before the refusal and stays, which the form then has as
-/// who works the stage.
-#[derive(Debug)]
+/// who works the stage. `half` where some of it was written and could not be
+/// put back: the line reads otherwise from then on, so the form may not stand
+/// to say it.
+#[derive(Clone, Debug)]
 pub(super) struct Refused {
     pub(super) why: String,
     pub(super) made: Option<String>,
+    pub(super) half: bool,
 }
 
 impl From<String> for Refused {
     fn from(why: String) -> Self {
-        Self { why, made: None }
+        Self {
+            why,
+            made: None,
+            half: false,
+        }
     }
 }
 
@@ -251,6 +258,7 @@ impl Addition {
             return Err(Refused {
                 why: format!("{}. {stays}", why.trim_end_matches('.')),
                 made: self.options.is_some().then(|| group.clone()),
+                half: false,
             });
         }
         Ok(self.edit.applied())
@@ -719,7 +727,8 @@ impl Footplate {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = &mut self.build_plus {
+        // What is with the yard is not typed over.
+        if let Some(p) = self.build_plus.as_mut().filter(|p| !p.fields.sending) {
             p.field.update(cx, |f, cx| f.set_value(row.stage, w, cx));
             p.fields.said = None;
             p.fields.worker = row
@@ -798,20 +807,21 @@ impl Footplate {
     /// The answer of a write made from `form`: where it went the form has
     /// done its work and shuts, and where it was refused it stands as it was
     /// typed, with `said` in it. The group made before a refusal is the one
-    /// the form has then, since a second of its name is refused. A form shut
-    /// meanwhile, or one opened since, is left. Whether the form says it, in
-    /// view.
+    /// the form has then, since a second of its name is refused. What was half
+    /// written is not said in the form, which may not stand once the line is
+    /// read again. A form shut meanwhile, or one opened since, is left.
+    /// Whether the form says it, in view.
     fn station_answered(
         &mut self,
         form: StationForm,
-        refused: Option<(String, Option<String>)>,
+        refused: Option<(String, Refused)>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(fields) = self.station_fields(form).filter(|fields| fields.sending) else {
             return false;
         };
         fields.sending = false;
-        let Some((said, made)) = refused else {
+        let Some((said, Refused { made, half, .. })) = refused else {
             match form {
                 StationForm::Add => self.build_plus = None,
                 StationForm::Worker => self.build_worker = None,
@@ -819,11 +829,11 @@ impl Footplate {
             }
             return false;
         };
-        fields.said = Some(said);
+        fields.said = (!half).then_some(said);
         if let Some(made) = made {
             fields.worker = made;
         }
-        let shown = self.station_form_shown(form);
+        let shown = !half && self.station_form_shown(form);
         // The keys left the form as it was sent: a new stage's name has them
         // back where they went nowhere else since.
         if shown && let Some(p) = self.build_plus.as_ref() {
@@ -876,7 +886,7 @@ impl Footplate {
             move |this, result, cx| {
                 let result = result.map_err(|refused| {
                     let said = format!("{failure}: {}.", refused.why.trim_end_matches('.'));
-                    (said, refused.made)
+                    (said, refused)
                 });
                 let mut told = false;
                 if this.session == session {

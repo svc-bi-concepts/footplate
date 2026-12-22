@@ -271,7 +271,9 @@ impl ChangeWorker {
                 Ok(id) => undo.routes.push(inverse(&r, id, &undo.group)),
                 Err(why) => {
                     let mut message = format!("{depot}: {}.", why.trim_end_matches('.'));
+                    let mut half = false;
                     if let Err(error) = restore(cli, &undo) {
+                        half = true;
                         message.push_str(&format!(" {error}"));
                     } else if !undo.routes.is_empty() {
                         message.push_str(" Earlier routes restored.");
@@ -282,6 +284,7 @@ impl ChangeWorker {
                     return Err(Refused {
                         why: message,
                         made: self.options.is_some().then(|| undo.group.clone()),
+                        half,
                     });
                 }
             }
@@ -393,7 +396,8 @@ impl Footplate {
 
     /// A press on a Type tile: Who works it lists that kind's groups alone,
     /// opened, and New group… makes one of that kind. A press on the
-    /// station's own type lists every kind again.
+    /// station's own type lists every kind again. Not while a worker chosen
+    /// is with the yard: its answer is said where it was chosen.
     pub(super) fn build_pick_kind(
         &mut self,
         runner: &'static str,
@@ -401,7 +405,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = &mut self.build_worker else {
+        let Some(edit) = (self.build_worker.as_mut()).filter(|edit| !edit.fields.sending) else {
             return;
         };
         edit.fields.worker.clear();

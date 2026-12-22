@@ -739,6 +739,116 @@ fn a_drawer_and_a_board_stand_as_a_yard_is_found_again(cx: &mut TestAppContext) 
     assert!(drawn(cx, "context stage file"));
 }
 
+/// While a form is with the yard nothing in it is picked anew, so that a
+/// refusal finds what it is of: not a type or a worker, and not a ready-made
+/// stage.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_form_with_the_yard_is_not_changed_under_its_answer(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    yard.answer(
+        "ReadyStages",
+        &json!({"result": [{"line": "starter", "flow": "default", "stage": "polish",
+                            "text": "Polish it."}]})
+        .to_string(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    assembly_chosen(cx);
+    let chosen = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let fields = &v.build_worker.as_ref().unwrap().fields;
+            (fields.worker.clone(), fields.kind)
+        })
+    };
+    let worker_sending = |on: bool| {
+        move |v: &mut Footplate, cx: &mut Context<Footplate>| {
+            v.build_worker.as_mut().unwrap().fields.sending = on;
+            cx.notify();
+        }
+    };
+    view.update(cx, worker_sending(true));
+    click_on(cx, "build type manual off");
+    assert_eq!(chosen(&view, cx), ("assembly".to_string(), Some("exec")));
+    view.update(cx, worker_sending(false));
+    click_on(cx, "build type manual off");
+    assert_eq!(chosen(&view, cx), (String::new(), Some("manual")));
+    cx.simulate_keystrokes("escape");
+
+    click_on(cx, "build plus 1");
+    wait(cx, "the ready-made ones", |cx| {
+        drawn(cx, "build ready starter default polish")
+    });
+    let named = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let form = v.build_plus.as_ref().unwrap();
+            form.field.read(cx).value().to_string()
+        })
+    };
+    cx.simulate_input("approve");
+    let sending = |on: bool| {
+        move |v: &mut Footplate, cx: &mut Context<Footplate>| {
+            v.build_plus.as_mut().unwrap().fields.sending = on;
+            cx.notify();
+        }
+    };
+    view.update(cx, sending(true));
+    click_on(cx, "build ready starter default polish");
+    assert_eq!(named(&view, cx), "approve");
+    view.update(cx, sending(false));
+    click_on(cx, "build ready starter default polish");
+    assert_eq!(named(&view, cx), "polish");
+}
+
+/// A change of worker the yard refused halfway, and whose first half could
+/// not be put back, is said in the toast: the line then has another worker,
+/// and the form it was chosen in is gone with the one it stood on.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_worker_change_left_half_done_is_said_where_it_stays(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let route = |id: &str, label: &str| {
+        json!({"id": id, "stage": "review", "depot": "yardr", "group": "reviewers",
+               "label": label})
+    };
+    let routes = json!({"result": [route("r0", "urgent"), route("r1", "")]});
+    yard.answer("Routes", &routes.to_string());
+    view.update(cx, |v, cx| v.change(cx, Model::reread_groups));
+    wait_reread(cx, "both routes", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().routes().unwrap().len() == 2
+        })
+    });
+    assembly_chosen(cx);
+    let locked = json!({"error": "the store is locked"});
+    for (call, status, answer) in [(1, 0, &json!({})), (2, 1, &locked), (3, 1, &locked)] {
+        standin::answers(&program, &format!("route-set.{call}"), status, answer);
+    }
+    let mut line = panel_line(&numbered("the check", 12));
+    line["result"]["flows"][0]["stages"][1]["route"]["chain"][0]["name"] = json!("assembly");
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    click_on(cx, "build worker save");
+    wait(cx, "the line read again", |cx| {
+        view.read_with(cx, |v, _| !v.line_held()) && standin::calls(&program).len() == 3
+    });
+    assert!(drawn(cx, "notice") && !drawn(cx, "build form refused"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.model.as_ref().unwrap().notice.text,
+            "Couldn’t change worker: yardr: the store is locked. \
+             Couldn’t restore r0 in yardr: the store is locked."
+        );
+    });
+}
+
 /// The words for who works a stage are the Type tiles' where the Served-by
 /// picker names a group that runs a command.
 #[test]
