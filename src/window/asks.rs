@@ -129,6 +129,22 @@ pub(crate) struct InlineCard {
     pub(super) words: Option<Entity<TextareaState>>,
 }
 
+impl InlineCard {
+    /// Whether `focus` is the card's own or one of its fields', drawn or not.
+    pub(super) fn holds(&self, focus: &gpui::FocusHandle, cx: &gpui::App) -> bool {
+        let number = self.number.as_ref().map(|field| field.focus_handle(cx));
+        let words = self.words.as_ref().map(|field| field.focus_handle(cx));
+        self.focus == *focus || [number, words].iter().flatten().any(|f| f == focus)
+    }
+
+    /// The words typed on it.
+    #[cfg(test)]
+    pub(super) fn typed(&self, cx: &gpui::App) -> String {
+        let words = self.words.as_ref();
+        words.map_or(String::new(), |field| field.read(cx).value().to_string())
+    }
+}
+
 impl Footplate {
     pub(super) fn inline_focused(&self, window: &Window, cx: &gpui::App) -> Option<&InlineCard> {
         self.inline_cards
@@ -298,6 +314,15 @@ impl Footplate {
                 });
             }
             self.inline_cards.insert(at, card);
+        }
+        // A yard found again has its beads and its mail read again: a card
+        // whose question stands open keeps its words and the keys meanwhile,
+        // or the rest of what is typed on it would go into the mail.
+        for (at, card) in std::mem::take(&mut previous) {
+            match model.card_reading(&at.0, at.1) {
+                true => self.inline_cards.insert(at, card),
+                false => previous.insert(at, card),
+            };
         }
         // A live read can replace the focused card with its outcome.
         if previous

@@ -5639,6 +5639,12 @@ impl Model {
         self.line_notice.as_deref()
     }
 
+    /// Whether no line stands, and no word of why: it is being read, as after
+    /// a yard was away.
+    pub fn line_reading(&self) -> bool {
+        self.line.is_none() && self.line_notice.is_none() && !self.line_unserved
+    }
+
     /// Whether the yard has no Line call: one from before it, which the
     /// drawer and Build say and which is asked no more.
     pub fn line_unserved(&self) -> bool {
@@ -7630,6 +7636,29 @@ impl Model {
     /// Whether the bead was read: the card reads its options with it.
     pub fn has_bead(&self, bead: &str) -> bool {
         self.beads.contains_key(bead)
+    }
+
+    /// Whether the open row is a bead's and the bead is not read yet: what
+    /// its card draws, its line among it, comes with the read.
+    pub fn row_reading(&self) -> bool {
+        match &self.selected {
+            Some(
+                Selected::Decision(bead)
+                | Selected::Waiting(bead)
+                | Selected::Decided(bead, _)
+                | Selected::Bead(bead),
+            ) => !self.has_bead(bead),
+            _ => false,
+        }
+    }
+
+    /// Whether an ask that stands open has no card in the conversation only
+    /// because its bead, or the mail it stands under, is not read yet.
+    pub fn card_reading(&self, bead: &str, ask: u64) -> bool {
+        let mail_read = self.thread().is_none_or(|sel| {
+            (self.sources(&sel).iter()).all(|source| self.loaded.contains(source))
+        });
+        self.asks_still(bead, ask) && !(mail_read && self.has_bead(bead))
     }
 
     /// The bead could not be read: the card says why.

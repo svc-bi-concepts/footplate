@@ -1509,9 +1509,10 @@ impl Footplate {
             .detach();
         // What had the keys is drawn no longer: an editor shut with its field
         // in use, or a view that went from under it. The window has them, or
-        // no key but the application's would do anything until a click.
-        // Something stands for the line where the yard is away
-        // ([`Footplate::away_place`]), so that it keeps them there.
+        // no key but the application's would do anything until a click. What
+        // comes back keeps them: something stands for it meanwhile
+        // ([`Footplate::keys_held`]), as for the line where the yard is away
+        // ([`Footplate::away_place`]).
         cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
             .detach();
         // The settings and the rest of what answers in every state are the
@@ -2189,7 +2190,8 @@ impl Render for Footplate {
             (None, Some(model)) => self.main_place(model, palette, top, window, cx),
             (None, None) => vec![self.rail(palette, top, cx).into_any_element()],
         };
-        let shown = root.children(place);
+        let held = self.keys_held(window, cx);
+        let shown = root.children(held).children(place);
         // The row it names brings itself in view as it is drawn; one that is
         // on no page is asked for no longer.
         if let Some(name) = self.agents_group_scroll_to.as_ref() {

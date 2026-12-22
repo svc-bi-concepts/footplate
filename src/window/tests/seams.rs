@@ -42,6 +42,151 @@ fn return_sends_the_option_picked_before_the_yard_went_away(cx: &mut TestAppCont
     );
 }
 
+/// The yard goes away while words are typed on Decide's card: found again,
+/// the line has the keys as soon as the card is read, and the rest of the
+/// words goes on in it. No letter of theirs is one of the card's keys.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn words_typed_on_a_card_go_on_when_the_yard_is_found_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer("Bead", &bead_three());
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    wait(cx, "the card", |cx| {
+        to_decisions(&view, cx);
+        has_bead(&view, cx, "bead-a")
+    });
+    assert!(window_has_keys(&view, cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("Wait");
+    let _yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the bead read again", |cx| {
+        has_bead(&view, cx, "bead-a")
+    });
+    cx.run_until_parked();
+    cx.simulate_input(" 2 days");
+    assert_eq!(typed(&view, cx), "Wait 2 days");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
+    // Esc leaves the line, and the card has its keys.
+    cx.simulate_keystrokes("escape 2");
+    assert_eq!(typed(&view, cx), "Wait 2 days");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}
+
+/// Words typed on a card in a conversation stay there, and the keys with
+/// them: the card scrolled out of view and back, and the yard lost and found.
+/// Nothing of them goes into the mail under it.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn words_typed_on_a_card_in_a_conversation_go_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut said: Vec<String> = (1..=40).map(|n| format!("Line {n} of the talk.")).collect();
+    said.push("bead-a ask 4 waits for you".to_string());
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer("Bead", &bead_three());
+        let said: Vec<&str> = said.iter().map(String::as_str).collect();
+        mails(&yard, &said);
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
+    cx.run_until_parked();
+    let at = Some(("bead-a".to_string(), 4));
+    let card = "inline card bead-a 4";
+    let stands = |cx: &mut VisualTestContext, words: &str| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            assert_eq!(v.inline_focused_at(window, cx), at);
+            assert_eq!(v.inline_cards[at.as_ref().unwrap()].typed(cx), words);
+        });
+        assert_eq!(typed(&view, cx), "");
+    };
+    cx.simulate_keystrokes("f6 i");
+    cx.simulate_input("Wait");
+    stands(cx, "Wait");
+    let wheel = |cx: &mut VisualTestContext, y: f32| {
+        let position = view.read_with(cx, |v, _| v.mail.viewport_bounds().center());
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(y))),
+            ..Default::default()
+        });
+        frames(cx);
+    };
+    wheel(cx, 900.);
+    assert!(!drawn(cx, card));
+    stands(cx, "Wait");
+    wheel(cx, -900.);
+    assert!(drawn(cx, card));
+    cx.simulate_input(" for");
+    stands(cx, "Wait for");
+    // The keys that walk the cards go on from it there, and bring it back.
+    wheel(cx, 900.);
+    assert!(!drawn(cx, card));
+    cx.simulate_keystrokes("f6 shift-f6");
+    frames(cx);
+    assert!(drawn(cx, card));
+    stands(cx, "Wait for");
+    cx.simulate_keystrokes("i");
+
+    let _yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the card again", |cx| drawn(cx, card));
+    cx.simulate_input(" me");
+    stands(cx, "Wait for me");
+}
+
+/// A group's prompt half edited over the Yard view has the keys still when a
+/// yard that went away is found again.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn a_group_s_prompt_is_typed_on_when_the_yard_is_found_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &stage_file_flows());
+        let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+        yard.answer_for("Line", "depot", "yardr", &line);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Routes", &routes_answer());
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    wait(cx, "the reads", |cx| {
+        groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+    });
+    click_on(cx, "agents tile");
+    click_on(cx, "agents entry groups");
+    view.update(cx, |v, cx| v.edit_group_prompt("builders", cx));
+    wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    cx.simulate_input("First. ");
+    let _yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the editor again", |cx| {
+        drawn(cx, "agents prompt editor")
+    });
+    cx.run_until_parked();
+    cx.simulate_input("Then. ");
+    let text = stage_typed(&view, cx).unwrap();
+    assert!(text.contains("First. Then. "), "{text}");
+}
+
 /// The yard goes away under Build, with a new stage half named and words for
 /// the yardmaster beside it: found again, Build stands as it was, and the
 /// form and the words with it.
@@ -89,6 +234,14 @@ fn build_stands_as_it_was_when_the_yard_is_found_again(cx: &mut TestAppContext) 
     stands(cx);
     // Once: what the row reads as it opens is all that is asked.
     assert_eq!(yard.asked("Line").len(), 1);
+    // The field has the keys still, though it was not drawn until the line
+    // was read.
+    cx.simulate_input("ed");
+    let name = view.read_with(cx, |v, cx| {
+        let form = v.build_plus.as_ref().unwrap();
+        form.field.read(cx).value().to_string()
+    });
+    assert_eq!(name, "checked");
 }
 
 /// The yard goes away under a crew member's Context, with its role being
@@ -128,6 +281,10 @@ fn the_context_drawer_stands_when_the_yard_is_found_again(cx: &mut TestAppContex
         Some("Mind the yard well.\n")
     );
     assert_eq!(yard.asked("Line").len(), 1);
+    // What is typed goes on in it, with no click first.
+    cx.simulate_input("Often.");
+    let longer = stage_typed(&view, cx).unwrap();
+    assert!(longer.contains("Often.") && longer.contains("Mind the yard well."));
     // The button that shows it stands for it, and shuts it at one press.
     click_on(cx, "talk context yardmaster");
     assert!(!drawn(cx, "context drawer"));

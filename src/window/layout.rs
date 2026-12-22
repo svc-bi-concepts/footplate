@@ -177,6 +177,44 @@ impl Footplate {
         }
     }
 
+    /// Whether what stands in the window is on its way: a yard has not
+    /// answered yet or is tried again, or the bead of the open row or the
+    /// line under an editor is read, as each is again once a yard answers
+    /// after it was away. A field in it is not drawn until then.
+    fn coming_back(&self, window: &Window, cx: &App) -> bool {
+        self.model.is_none()
+            || self.reconnecting()
+            || (self.model.as_ref()).is_some_and(|model| {
+                model.row_reading()
+                    || model.line_reading()
+                        && (self.stage_field_focused(window, cx)
+                            || self.build_field_focused(window, cx))
+            })
+    }
+
+    /// What stands for the field that has the keys while it is not drawn and
+    /// comes back, so that they are its own again then: what is typed until
+    /// then is no card's key. So it stands for a card in a conversation that
+    /// is scrolled out of view, which its list does not draw. The window has
+    /// the keys of what is gone for good. It is drawn before the place, so
+    /// that a field drawn there is the one that has them.
+    pub(crate) fn keys_held(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let focused = (window.focused(cx)).filter(|focused| *focused != self.focus)?;
+        let held = div().absolute().size_0();
+        let card = (self.inline_cards.values()).find(|card| card.holds(&focused, cx));
+        match card {
+            // Its fields stand in it, and answer to its keys. The key for the
+            // next card brings it back into view.
+            Some(card) => {
+                let field = (card.focus != focused).then(|| div().track_focus(&focused));
+                let held = held.key_context(keys::THREAD_CONTEXT);
+                Some(held.track_focus(&card.focus).children(field))
+            }
+            None => (self.coming_back(window, cx)).then(|| held.track_focus(&focused)),
+        }
+        .map(IntoElement::into_any_element)
+    }
+
     /// What stands over the place, the later over the earlier.
     pub(crate) fn layers(
         &mut self,
