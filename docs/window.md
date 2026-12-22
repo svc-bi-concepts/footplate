@@ -147,7 +147,7 @@ After an answer or a move the next older card of the group opens, or with none
 after it the first card. A card you open takes your answer at once. One that
 opens by itself takes none for half a second, nor while you are still typing a
 sentence meant for the card before it, and a key still held down does nothing
-until you let it go.
+until you let it go. An arrow kept down walks the cards.
 
 While a card is taller than the pane its buttons stand again at the pane's
 foot, with the next card's question over them (a press opens it) and, while
@@ -157,11 +157,11 @@ alone. Where the card wants words or a value that is not typed yet, the button
 there leads to the field (**Write Answer…**, **Enter BOOKS_TOKEN…**). What the
 yard said against your last answer stands over the buttons, and scrolls where
 it is long. Where you have gone on to another card, the window's notice says
-it instead, with the question and its bead. `.`, the ⋯ at the end of the
-card's first line, or a right-click on the card's row opens its menu: **Show
-Bead**, **Copy ID**, and **Put Aside** on a question. `cmd+z` opens the last
-question this window answered, where it can be picked again: the yard reopens
-no answered one.
+it instead, with the question and its bead. How a run's approval stands is
+said under the buttons. `.`, the ⋯ at the end of the card's first line, or a
+right-click on the card's row opens its menu: **Show Bead**, **Copy ID**, and
+**Put Aside** on a question. `cmd+z` opens the last question this window
+answered, where it can be picked again: the yard reopens no answered one.
 
 #### A question's card
 
@@ -205,7 +205,8 @@ Under the card stand the newest note a member of the yard's crew wrote on the
 bead, in one quiet line; **About** the bead, its text folded to the first
 paragraph until **Show Whole Bead** (`e`) opens the rest with its design
 document, named by path and branch, and the beads it is about; and
-**Activity**, its notes newest first, three of them until **Show All 9**.
+**Activity**, its notes newest first, three of them until **Show All 9**, by
+day in a column at the left, or in a narrow pane with the day before the time.
 
 An ask that takes several (`yardr bead ask --several`) wants one or more of
 its options, never all of them. "Pick one or more" stands over its options,
@@ -452,11 +453,12 @@ own): `cmd+enter`, which no other card answers to. Enter alone approves
 nothing, and the card says so. Nor is a command approved that was not in view
 to its end: while it runs below the pane, **Show Command** stands in Approve's
 place at the pane's foot, and it or `cmd+enter` scrolls through the command a
-page at a time before the next press approves. Approving calls `ApproveAsk`,
-which names the ask and nothing of the command: the yard runs what it stored.
-The notice says `Approved, command ran`, with the command and what it printed,
-or `Approved, being carried out` where the yard will run it after the call.
-Its **Show** opens the card among the decided, where the command and what it
+page at a time before the next press approves. A card put aside has no Show
+Command, but the key does the same there. Approving calls `ApproveAsk`, which
+names the ask and nothing of the command: the yard runs what it stored. The
+notice says `Approved, command ran`, with the command and what it printed, or
+`Approved, being carried out` where the yard will run it after the call. Its
+**Show** opens the card among the decided, where the command and what it
 printed can still be read once the notice has gone. A command that fails says
 `Approval failed`, in red. A refusal stays on the card in the yard's words.
 
@@ -519,7 +521,7 @@ whoever you wrote to, as your own mail under the name you wrote it by, and
 answers nobody: what you type in that row goes to the one it is with. The
 empty line says where before you type (`Write to mckean@north`), or `Reading
 mckean` until all of the row is read, and Enter sends nothing until then. When
-the yard refuses it, the window says so with that address (`not sent to
+the yard refuses it, the window says so with that address (`Not sent to
 mckean@north: …`), keeps what you typed, and writes nothing to the user in
 this yard instead.
 
@@ -620,10 +622,11 @@ The mail draft stays in its own line, and what you type on the card stays with
 its question, so it stands in Decide too. Depot pushes, commands and
 follow-ons have the same controls as in Decide, a weighty approval asks for
 the system unlock or for the card's number as it does there, and `cmd+enter`
-shows a command that was not in view before it approves it. **Open in Decide**
-opens the whole card for the other moves. A secret, a sign-in code and an
-identity mapping are answered in Decide alone: their card here has only that
-button.
+shows a command that was not in view before it approves it. Approve names that
+key only while the card has the keys. An Enter pressed right after one that
+answered a card sends nothing from your draft. **Open in Decide** opens the
+whole card for the other moves. A secret, a sign-in code and an identity
+mapping are answered in Decide alone: their card here has only that button.
 
 From the mail draft, `F6` goes to the first card you can answer and `shift+F6`
 to the last. Press again to move through the cards. The card with the outline
@@ -669,7 +672,8 @@ A flow opens as a **List**, a **Board** or **Build**. The List has a head for
 each stage with who works it, and its beads under it; a press folds a stage,
 and the stages with no bead fold into one line. The Board has a column for
 each stage. A bead that waits for you says so on its row and its card, with a
-dot. [Build](#build) is the flow itself.
+dot; the card has what else the yard remarks of it too (`late`).
+[Build](#build) is the flow itself.
 
 #### A bead's page
 
@@ -871,7 +875,7 @@ back (a prompt has no Restore), and that a session already running keeps the
 prompt it started with. The line stands while the prompt reads as the one
 saved, and goes with the next edit.
 
-A yard from before the call, which has no `PutPrompt`, says `this yard is
+A yard from before the call, which has no `PutPrompt`, says `This yard is
 older than saving a prompt in place; update yardr`, with the text kept: there
 is no mail to fall back to.
 
@@ -901,7 +905,7 @@ line under it says `Filed yd-abc in yardr: the new text applies once it
 lands.`, the bead's id a link that opens the bead as a bead's id does in mail.
 The line stands while the line reads the file at the commit the bead was filed
 from, and goes with the next edit; the window does not follow the bead to its
-landing. What the yard refuses is said in its words (`not filed: …`). A
+landing. What the yard refuses is said in its words (`Not filed: …`). A
 directory depot's role file has no commit, and nothing lands from a directory
 depot, so it has no Edit: the read's reason stands there.
 
@@ -1033,11 +1037,11 @@ read says it, as above). Where the drawer has no top line, the line under the
 stage says the flows were copied and the file saved.
 
 - A copy the yard refuses writes nothing. The editor says so in the yard's
-  words (`not copied, so nothing was saved: …`), over the repository's flow,
+  words (`Not copied, so nothing was saved: …`), over the repository's flow,
   with the review and the text as they were.
 - A copy that went with a save the yard refuses (the file moved, or any
   refusal) leaves the copy standing. The editor stays open over the copy, with
-  the text typed, and says `the flows are copied into the yard; the save did
+  the text typed, and says `The flows are copied into the yard; the save did
   not go: ` and the yard's words. A save from there is a plain one that copies
   nothing again. A save that got no answer says what the yard does not know,
   after the words that the flows are copied.
@@ -1156,7 +1160,8 @@ stage, the form names it.
 The last line shows where beads will go. **Cancel** or Esc leaves the yard
 alone. **Add** or Enter applies the change immediately. Every move from review
 to merged now goes to the new stage, whose `done` leads to merged. Review's
-other outcomes stay as they were. No stage file is required.
+other outcomes stay as they were. No stage file is required. A form you have
+begun waits here while you look at another place.
 
 If several depots use this flow, the stage appears in all of them. Build
 checks their routes before making any changes. It creates any new group first,
@@ -1164,15 +1169,15 @@ then adds a route in each depot that needs one. An AI group can use an
 existing yard default. People and scripts need a route in each depot. Build
 never creates a yard default.
 
-Build writes the flow last. The form stays until the yard has answered. A
-refusal stops the remaining steps, and stands in the form with what you typed:
-it gives the reason and names any new group and routes that remain, and a
-group that was made is then the one picked. Where the form is out of view the
-notice says it. **Undo** in the notice of an added stage restores the previous
-flow, then removes only the routes Add created. The group stays available. If
-a bead has already entered the stage, the yard can refuse to restore the flow
-and the route stays in place. The last change made in Build can be undone once
-with `cmd+z` after its notice has gone too.
+Build writes the flow last. The form stays until the yard has answered, and
+takes no change meanwhile. A refusal stops the remaining steps, and stands in
+the form with what you typed: it gives the reason and names any new group and
+routes that remain, and a group that was made is then the one picked. Where
+the form is out of view the notice says it. **Undo** in the notice of an added
+stage restores the previous flow, then removes only the routes Add created.
+The group stays available. If a bead has already entered the stage, the yard
+can refuse to restore the flow and the route stays in place. The last change
+made in Build can be undone once with `cmd+z` after its notice has gone too.
 
 At the window's floor, where the pane is at its narrowest (the 560 pixels the
 window's 624 leaves it), the track is one row of 100 pixel steps, which holds
@@ -1215,11 +1220,11 @@ one for the operator's beads only. The track shows the new worker when Build
 reads the line again.
 
 **Undo** restores the previous groups and removes the routes this save added.
-A new group stays available. If a depot refuses a change, Build stops, tries
-to restore the earlier routes and says beside Save what stayed. Stages that
-close a bead have no picker. On repository flows and remote yards, the panel
-still shows the serving group under `Works it`, `Runs it`, `Answered by` or
-`Served by`.
+A new group stays available. If a depot refuses a change, Build stops, puts
+the earlier routes back and says so in the form, which keeps what you picked.
+Where one could not be put back, a notice names it. Stages that close a bead
+have no picker. On repository flows and remote yards, the panel still shows
+the serving group under `Works it`, `Runs it`, `Answered by` or `Served by`.
 
 What the stage reads stands under that, each text in place and folded at eight
 lines, with how many more there are and **Show All**, which opens that text
