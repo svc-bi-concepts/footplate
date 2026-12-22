@@ -824,23 +824,26 @@ impl Footplate {
     /// Words for the ask `at` of `yard` that the yard did not take are
     /// back with what was typed since: in the line where its card is still
     /// the open one, and else with the ask they were written for, in its own
-    /// yard: another card's line would send them with its own answer. Why
-    /// they are back is the caller's to say, which is answered whether that
-    /// yard is still the open one, as it was opened then.
+    /// yard: another card's line would send them with its own answer. A yard
+    /// that was left and is open again by now has its card's line for them as
+    /// before: kept behind an empty one they would go with nothing, and be
+    /// gone once that is left. The caller has seen that the yard of that name
+    /// is the one they were written in. Why they are back is the caller's to
+    /// say, which is answered whether that yard is the open one.
     pub(crate) fn words_back(
         &mut self,
-        (yard, opening): (&str, u64),
+        yard: &str,
         at: (String, u64),
         words: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let here = opening == self.opening;
+        let here = yard == self.yard;
         if here && self.open_ask().as_ref() == Some(&at) {
             let back = draft::rejoin(words, self.line.read(cx).value().to_string());
             self.set_line(back, cx);
             return true;
         }
-        let kept = match yard == self.yard {
+        let kept = match here {
             true => &mut self.ask_words,
             false => self.kept_words.entry(yard.to_string()).or_default(),
         };
@@ -2511,20 +2514,17 @@ impl Footplate {
                 shown > 0 || m.identity(&bead, ask).is_some() || !m.weight(&bead, ask).is_empty()
             });
         // The yard the pick was pressed in: what came of it is that
-        // yard's, and is said there, wherever the window is by then.
-        let (yard, opening, session) = (
-            self.yard.clone(),
-            self.card().map(|_| self.opening),
-            self.session,
-        );
+        // yard's, and is said there, wherever the window is by then. Its words
+        // are the line's in Decide alone.
+        let (yard, lined, session) = (self.yard.clone(), self.card().is_some(), self.session);
         if !gated {
             return self.send_answer_in(
-                session, bead, ask, picks, words, false, shown, yard, opening, cx,
+                session, bead, ask, picks, words, false, shown, yard, lined, cx,
             );
         }
         match self.card_approval(&bead, ask) {
             Approval::Direct => self.send_answer_in(
-                session, bead, ask, picks, words, false, shown, yard, opening, cx,
+                session, bead, ask, picks, words, false, shown, yard, lined, cx,
             ),
             // The number field holds the ask's number or the pick sends
             // nothing: the card stays as it is, and says so.
@@ -2534,7 +2534,7 @@ impl Footplate {
                 }
                 self.clear_typeback(&bead, ask, cx);
                 self.send_answer_in(
-                    session, bead, ask, picks, words, true, shown, yard, opening, cx,
+                    session, bead, ask, picks, words, true, shown, yard, lined, cx,
                 );
             }
             // The Mac's unlock first: its cancel sends nothing, and the
@@ -2556,7 +2556,7 @@ impl Footplate {
                             return;
                         }
                         this.send_answer_in(
-                            session, bead, ask, picks, words, true, shown, yard, opening, cx,
+                            session, bead, ask, picks, words, true, shown, yard, lined, cx,
                         )
                     },
                     move |_, _, _| {},
@@ -2591,8 +2591,9 @@ impl Footplate {
     /// `weighed` goes where the person passed the Mac's unlock for a
     /// weighty mapping pick, or typed its number back where no unlock is
     /// offered. `shown` is how many follow-ons the card drew when the pick
-    /// was pressed. `yard` with `opening` is where the pick was pressed:
-    /// what the yard refuses is back there.
+    /// was pressed. `yard` is where it was pressed, and `lined` whether that
+    /// was in Decide, whose line had the words: what the yard refuses is back
+    /// there.
     #[allow(clippy::too_many_arguments)]
     fn send_answer_in(
         &mut self,
@@ -2604,18 +2605,18 @@ impl Footplate {
         weighed: bool,
         shown: usize,
         yard: String,
-        opening: Option<u64>,
+        lined: bool,
         cx: &mut Context<Self>,
     ) {
         // The line is cleared only where this yard is still open and this ask's
         // Decide card owns the line: an inline pick in a conversation leaves
         // the conversation's composer draft untouched.
         if session == self.session {
-            if opening.is_some() && self.card().as_ref() == Some(&(bead.clone(), ask)) {
+            if lined && self.card().as_ref() == Some(&(bead.clone(), ask)) {
                 self.set_line(String::new(), cx);
                 self.keys_from_line(cx);
             }
-            if opening.is_some() {
+            if lined {
                 self.ask_words.remove(&(bead.clone(), ask));
             }
             self.notice(String::new(), cx);
@@ -2652,7 +2653,7 @@ impl Footplate {
                 Ok(()) => {
                     // A card in a letter or on its page kept its words while
                     // they were sent, for a yard that would refuse them.
-                    if opening.is_none() && !words.is_empty() {
+                    if !lined && !words.is_empty() {
                         this.words_gone(session, &(bead.clone(), ask), &words, cx);
                     }
                     this.change_in(session, cx, |m| m.picked(&bead, ask, &picks, &words));
@@ -2691,8 +2692,8 @@ impl Footplate {
                     // The inline field still holds its words, or they are
                     // kept with the ask. A refusal must never put them in
                     // the conversation composer.
-                    if let Some(opening) = opening && !words.is_empty() {
-                        this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                    if lined && !words.is_empty() {
+                        this.words_back(&yard, at.clone(), words.clone(), cx);
                     }
                     let why = format!("not answered: {err}");
                     this.write_failed_in(session, at, write, lost, words, why, cx);
@@ -2723,7 +2724,7 @@ impl Footplate {
         self.refused.remove(&at);
         self.notice(String::new(), cx);
         let (call_bead, call_words) = (bead.clone(), words.clone());
-        let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
+        let (yard, session) = (self.yard.clone(), self.session);
         let identity = self.yard_identity(&yard);
         let attached: Vec<u64> = files.iter().map(|file| file.id).collect();
         self.write_out_in(
@@ -2760,7 +2761,7 @@ impl Footplate {
                 ),
                 Err(unsent) => {
                     let write = Write::Note { files: attached };
-                    this.note_back(session, &yard, opening, (bead, ask), write, unsent, cx)
+                    this.note_back(session, &yard, (bead, ask), write, unsent, cx)
                 }
             },
         );
@@ -2775,9 +2776,8 @@ impl Footplate {
 
     /// Words for the ask `at` of `yard` that the yard did not take are
     /// back with what was typed since, and their files before what was
-    /// attached since, the file that kept them marked: in the line while
-    /// that yard is still the open one, as it was opened then, and else
-    /// with the ask they were written for, in its own yard. A note whose
+    /// attached since, the file that kept them marked: where
+    /// [`Footplate::words_back`] puts an answer's. A note whose
     /// call got no answer has them back the same, and the card waits for
     /// what the bead says of it ([`Footplate::write_lost_in`]) where a
     /// refusal says why, as `notice`.
@@ -2786,7 +2786,6 @@ impl Footplate {
         &mut self,
         session: u64,
         yard: &str,
-        opening: u64,
         at: (String, u64),
         write: Write,
         unsent: UnsentNote,
@@ -2806,7 +2805,7 @@ impl Footplate {
             }
         }
         let words = unsent.words.clone();
-        let in_line = self.words_back((yard, opening), at.clone(), unsent.words, cx);
+        let in_line = self.words_back(yard, at.clone(), unsent.words, cx);
         if unsent.lost {
             return self.write_lost_in(session, at, write, words, cx);
         }
@@ -2843,7 +2842,7 @@ impl Footplate {
         self.refused.remove(&at);
         self.notice(String::new(), cx);
         let call_bead = bead.clone();
-        let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
+        let (yard, session) = (self.yard.clone(), self.session);
         let identity = self.yard_identity(&yard);
         let from = self.filed_here(session, &bead, ask);
         self.write_out_in(session, &at, Write::Later, cx);
@@ -2867,7 +2866,7 @@ impl Footplate {
                         false => String::new(),
                     };
                     if !words.is_empty() {
-                        this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                        this.words_back(&yard, at.clone(), words.clone(), cx);
                     }
                     if model::answer_lost(&err) {
                         return this.write_lost_in(session, at, Write::Later, words, cx);
@@ -2909,7 +2908,7 @@ impl Footplate {
         }
         self.notice(String::new(), cx);
         let (call_bead, call_words) = (bead.clone(), words.clone());
-        let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
+        let (yard, session) = (self.yard.clone(), self.session);
         let identity = self.yard_identity(&yard);
         let from = self.filed_here(session, &bead, ask);
         self.write_out_in(session, &at, Write::Decline, cx);
@@ -2932,7 +2931,7 @@ impl Footplate {
                             cx,
                         );
                     }
-                    let in_line = this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                    let in_line = this.words_back(&yard, at.clone(), words.clone(), cx);
                     if model::answer_lost(&err) {
                         return this.write_lost_in(session, at, Write::Decline, words, cx);
                     }

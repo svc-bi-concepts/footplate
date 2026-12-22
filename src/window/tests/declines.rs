@@ -331,3 +331,30 @@ fn an_unlock_passed_late_runs_nothing_that_was_put_aside(cx: &mut TestAppContext
     passes(&prompt, cx);
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
+
+/// The words of a pick that its yard refuses are in the line of their card
+/// where that yard was left and is open again by then, and go nowhere from it
+/// by opening another card and coming back.
+#[gpui::test]
+fn words_that_come_back_are_in_the_line_of_their_card_after_another_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    near.answer("AnswerAsk", AWAY);
+    to_card(&view, "bead-a", cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("because");
+    // The refusal is heard once the yard is open again: no turn is between the
+    // keys.
+    cx.simulate_keystrokes("enter secondary-2 secondary-1");
+    wait(cx, "why it did not go", |cx| {
+        refused_of(&view, cx, "bead-a", 3) == "not answered: the yard is away"
+    });
+    assert_eq!(near.asked("AnswerAsk").len(), 1);
+    assert_eq!(typed(&view, cx), "because");
+    there_and_back(false, &view, "bead-a", cx, |_| {});
+    assert_eq!(typed(&view, cx), "because");
+}
