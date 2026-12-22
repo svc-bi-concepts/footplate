@@ -99,22 +99,6 @@ fn laid_out(cx: &mut VisualTestContext, frame: &str, entries: &[String]) -> Vec<
     parts
 }
 
-/// Whether the band `selector` has an edge of `colour`, as last painted.
-fn edged(cx: &mut VisualTestContext, selector: &str, colour: gpui::Rgba) -> bool {
-    let band = bounds_of(cx, selector);
-    cx.update(|window, _| {
-        let scale = window.scale_factor();
-        let colour: gpui::Hsla = colour.into();
-        window.painted_quads().into_iter().any(|quad| {
-            let near = |a: f32, b: Pixels| (a / scale - f32::from(b)).abs() < 1.;
-            quad.border_color == colour
-                && near(quad.bounds.origin.x.0, band.left())
-                && near(quad.bounds.origin.y.0, band.top())
-                && near(quad.bounds.size.width.0, band.size.width)
-        })
-    })
-}
-
 /// Opens the ⋯ menu `dots` and then, by a right press on `band`, the menu
 /// at the pointer, `frame`: both hold `entries`, in the same places, the one
 /// under the ⋯ and the other with its top left corner where the pointer is.
@@ -244,7 +228,7 @@ fn a_right_press_on_a_route_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAp
 }
 
 /// A provider's band, the same: the menu holds every entry its ⋯ holds, the
-/// sign-in's too, Ask its limits again asks the yard, and Show its groups
+/// sign-in's too, Refresh Limits asks the yard, and Show Groups
 /// goes there.
 #[gpui::test]
 fn a_right_press_on_a_provider_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAppContext) {
@@ -275,17 +259,20 @@ fn a_right_press_on_a_provider_s_band_opens_its_menu_at_the_pointer(cx: &mut Tes
         "providers menu list block word claude",
     );
     holds_what_its_dots_hold(&view, cx, band, under, frame, &entries);
-    let palette = palette(cx);
-    assert!(edged(cx, band, palette.strong), "the band is not marked");
+    let open = palette(cx).open;
+    assert!(
+        super::colours::fills(cx, band).contains(&open.into()),
+        "the row is not marked"
+    );
 
-    // Ask its limits again asks the yard, and the menu goes.
+    // Refresh Limits asks the yard, and the menu goes.
     let reads = yard.asked("ProviderStatus").len();
     click_on(cx, "providers menu item block word claude limits");
     wait(cx, "the limits asked again", |_| {
         yard.asked("ProviderStatus").len() > reads
     });
     assert_eq!(open_of(&view, cx), (None, None));
-    assert!(!drawn(cx, frame) && !edged(cx, band, palette.strong));
+    assert!(!drawn(cx, frame) && !super::colours::fills(cx, band).contains(&open.into()));
 
     let at = on_band(cx, band);
     right_press_at(cx, at);

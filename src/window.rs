@@ -1014,12 +1014,15 @@ pub struct Footplate {
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
     agents_band: Option<String>,
-    /// The group a Providers menu sent to the Agent groups page. Its row can
+    /// The row to bring in view: the one walked to, on Agent groups or on
+    /// Providers, or the group a Providers menu sent to Agent groups. It can
     /// be below the pane, so the first draw scrolls it into view.
     agents_group_scroll_to: Option<String>,
     /// The Agent groups page's scroll, which a provider's menu can move to
     /// the first group its band uses.
     agents_groups_scroll: ScrollHandle,
+    /// The Providers page's, which brings the row the keys walk to in view.
+    agents_providers_scroll: ScrollHandle,
     /// The Providers twin of `agents_pulled`: the harness kind whose band's
     /// switch was pulled, and the way, while the yard has not answered.
     providers_pulled: Option<(String, bool)>,
@@ -1128,6 +1131,14 @@ pub struct Footplate {
     operator_busy: Option<OperatorBusy>,
     operator_read: bool,
     operator_said: Option<String>,
+    /// Whether that refuses a change, and whether it is of the line about
+    /// the operator, not of the style.
+    operator_refused: bool,
+    operator_about_said: bool,
+    /// What the yard keeps of the two, as last read or saved.
+    operator_kept: setup::OperatorSettings,
+    /// The style pressed while a save was on its way, saved after it.
+    operator_next: Option<usize>,
     /// Telemetry in the Yard view: the switch's change underway, if one
     /// is, what came of the last press, and the install id as last
     /// copied, if it still stands. The preview itself is the model's,
@@ -1361,32 +1372,44 @@ impl Footplate {
         // Enter in the web view's address keeps it: a note's pages open
         // through it.
         let view = cx.new(|cx| InputState::new(window, cx).placeholder(settings::WEB_VIEW));
-        cx.subscribe_in(&view, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(
-                event,
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
+                } => this.submit_view(window, cx),
+                // Leaving the field keeps it; the window's going behind
+                // another is no leaving.
+                InputEvent::Blur if window.is_window_active() && this.view_typed(cx) => {
+                    this.submit_view(window, cx)
                 }
-            ) {
-                this.submit_view(window, cx);
-            }
-        })
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
         // Enter in the run base keeps it: a note's pages run through
         // it. Empty is the view's host on the sandbox port.
         let run = cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:8789/"));
-        cx.subscribe_in(&run, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(
-                event,
+        cx.subscribe_in(
+            &run,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
+                } => this.submit_run(window, cx),
+                // Leaving the field keeps it; the window's going behind
+                // another is no leaving.
+                InputEvent::Blur if window.is_window_active() && this.run_typed(cx) => {
+                    this.submit_run(window, cx)
                 }
-            ) {
-                this.submit_run(window, cx);
-            }
-        })
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
         // Enter in the voice key keeps it beside the settings and clears
         // the field. The key shows marks, as the Kratos password does:
@@ -1412,24 +1435,24 @@ impl Footplate {
             },
         )
         .detach();
-        // Enter in the line about the operator saves it with the chosen
-        // style: the next session picks both up.
+        // Enter in the line about the operator saves it, and so does leaving
+        // the field: the next session picks it up.
         let operator_about = cx.new(|cx| {
             InputState::new(window, cx).placeholder("I teach history and do not read code")
         });
         cx.subscribe_in(
             &operator_about,
             window,
-            |this, _, event: &InputEvent, _, cx| {
-                if matches!(
-                    event,
-                    InputEvent::PressEnter {
-                        secondary: false,
-                        shift: false,
-                    }
-                ) {
-                    this.save_operator(cx);
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.save_operator_about(cx),
+                InputEvent::Blur if window.is_window_active() && this.operator_about_typed(cx) => {
+                    this.save_operator_about(cx)
                 }
+                InputEvent::Change => cx.notify(),
+                _ => {}
             },
         )
         .detach();
@@ -1720,6 +1743,7 @@ impl Footplate {
             agents_band: None,
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
+            agents_providers_scroll: ScrollHandle::new(),
             providers_pulled: None,
             providers_failed: None,
             providers_confirm: None,
@@ -1767,6 +1791,10 @@ impl Footplate {
             operator_busy: None,
             operator_read: false,
             operator_said: None,
+            operator_refused: false,
+            operator_about_said: false,
+            operator_kept: setup::OperatorSettings::default(),
+            operator_next: None,
             telemetry_busy: None,
             telemetry_said: None,
             shell_cards_confirm: false,
@@ -2088,7 +2116,11 @@ impl Render for Footplate {
         // The row it names brings itself in view as it is drawn; one that is
         // on no page is asked for no longer.
         let groups = self.model.as_ref().and_then(Model::groups).is_some();
-        if !self.agent_groups_shown() {
+        if self.providers_shown() {
+            let acts = self.provider_band_acts();
+            self.agents_group_scroll_to
+                .take_if(|key| !acts.iter().any(|band| band.key == *key));
+        } else if !self.agent_groups_shown() {
             self.agents_group_scroll_to = None;
         } else if groups && let Some(name) = self.agents_group_scroll_to.as_ref() {
             let names = self.agent_group_names();
@@ -12847,36 +12879,25 @@ yardr.dev
             .unwrap_or_else(|| panic!("nothing is drawn for {selector}"))
     }
 
-    /// Asserts that the Yard view's moved page draws `bands` as look.md's
-    /// bands, in this order: each 48 high at least, 6 apart, and the names
-    /// of all of them starting at one place, as the Agent groups page's do.
+    /// Asserts that the Yard view's page draws `bands` as the rows of a form,
+    /// in this order: each 32 high at least, one under the other, and all of
+    /// them starting at one place.
     fn bands_stand_as_rows(cx: &mut VisualTestContext, bands: &[&str]) {
         let first = bounds_of(cx, bands[0]);
-        let left = bounds_now(cx, &format!("{} name", bands[0])).left();
         let mut above: Option<Bounds<Pixels>> = None;
         for band in bands {
             let at = bounds_now(cx, band);
             assert!(
-                at.size.height >= px(48.),
+                at.size.height >= px(32.),
                 "{band} is {:?} high",
                 at.size.height
             );
-            assert_eq!(
-                at.left(),
-                first.left(),
-                "{band} starts where the first does"
-            );
-            assert_eq!(
-                bounds_now(cx, &format!("{band} name")).left(),
-                left,
-                "{band}'s name starts where the first's does"
+            assert!(
+                at.left() == first.left() && at.right() == first.right(),
+                "{band} does not stand in the first's column: {at:?} {first:?}"
             );
             if let Some(above) = above {
-                assert_eq!(
-                    at.top() - above.bottom(),
-                    px(6.),
-                    "{band} is 6 under the last"
-                );
+                assert!(at.top() >= above.bottom(), "{band} is under the last");
             }
             above = Some(at);
         }
@@ -15730,7 +15751,9 @@ yardr.dev
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry connection");
         assert!(drawn(cx, "view address") && drawn(cx, "view effect"));
-        // No override, no reset: only the address in effect, the default.
+        // No override, no reset, and nothing typed, no Save: only the
+        // address in effect, the default.
+        assert!(!drawn(cx, "view save"));
         assert!(!drawn(cx, "view reset"));
         // What is no address is said, and nothing changed.
         view.update_in(cx, |v, window, cx| {
@@ -15764,7 +15787,7 @@ yardr.dev
             "{said}"
         );
         // Kept, it is the yard's, and the file has it on its entry, with
-        // a reset beside the save from now on.
+        // Use Default at its end from now on.
         let base = view_up();
         view.update_in(cx, |v, window, cx| {
             v.view
@@ -15776,7 +15799,7 @@ yardr.dev
             Settings::read(&file).yard(settings::HERE).unwrap().web_view,
             base
         );
-        assert!(drawn(cx, "view reset"));
+        assert!(drawn(cx, "view reset") && !drawn(cx, "view save"));
         // Said no longer: the test frame's bounds only ever grow, so
         // what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.view_said.clone()), None);
@@ -15834,7 +15857,9 @@ yardr.dev
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry connection");
         assert!(drawn(cx, "run address") && drawn(cx, "run effect"));
-        // No override, no reset: only the address in effect, the default.
+        // No override, no reset, and nothing typed, no Save: only the
+        // address in effect, the default.
+        assert!(!drawn(cx, "run save"));
         assert!(!drawn(cx, "run reset"));
         // What is no address is said, and nothing changed.
         view.update_in(cx, |v, window, cx| {
@@ -15849,7 +15874,7 @@ yardr.dev
             "plantime"
         );
         // Kept, it is the yard's, and the file has it on its entry, with
-        // a reset beside the save from now on.
+        // Use Default at its end from now on.
         let base = view_up();
         view.update_in(cx, |v, window, cx| {
             v.run
@@ -15861,7 +15886,7 @@ yardr.dev
             Settings::read(&file).yard(settings::HERE).unwrap().run_base,
             base
         );
-        assert!(drawn(cx, "run reset"));
+        assert!(drawn(cx, "run reset") && !drawn(cx, "run save"));
         // Said no longer: the test frame's bounds only ever grow, so
         // what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.run_said.clone()), None);
@@ -15988,7 +16013,8 @@ yardr.dev
         for key in ["guide", "show", "work", "report"] {
             assert!(drawn(cx, &format!("agents style {key}")), "{key}");
         }
-        assert!(drawn(cx, "agents about") && drawn(cx, "agents save"));
+        // The line is as it is kept, so there is nothing to save.
+        assert!(drawn(cx, "agents about") && !drawn(cx, "agents save"));
         bands_stand_as_rows(cx, &["agents style band", "agents about band"]);
         assert!(drawn(cx, "agents entry agents-you count"));
         // While a read is underway the page says it is asking, and nothing
@@ -16007,18 +16033,37 @@ yardr.dev
         });
         assert_eq!(
             view.read_with(cx, |v, _| v.agents_you_words()).as_deref(),
-            Some("Work with me \u{b7} shell cards off")
+            Some("Work with me, shell cards off")
         );
         // A space and the view's own keys typed in the line are text.
+        cx.update(|window, _| window.activate_window());
         click_on(cx, "agents about");
         cx.simulate_input(" n g.");
         assert_eq!(operator_about(&view, cx), "I read code n g.");
         assert_eq!(view.read_with(cx, |v, _| v.agents_band.clone()), None);
         assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents save"));
 
-        // Another style and another line are the two commands, and the
-        // next session picks them up.
+        // A style is saved as it is picked, with the line as the yard keeps
+        // it: what is typed there and not saved stays, with its Save.
+        let calls = standin::calls(&program).len();
         click_on(cx, "agents style report");
+        wait(cx, "the style saved", |cx| {
+            standin::calls(&program).len() == calls + 2
+                && operator_said(&view, cx) == "Saved. The next session picks it up."
+        });
+        assert_eq!(
+            standin::calls(&program)[calls..],
+            [
+                "[settings] [set] [--json] [--] [operator_style] [report]".to_string(),
+                "[settings] [set] [--json] [--] [operator_note] [I read code]".to_string(),
+            ]
+        );
+        assert_eq!(view.read_with(cx, |v, _| v.operator_style), 3);
+        assert_eq!(operator_about(&view, cx), "I read code n g.");
+        assert!(drawn(cx, "agents save"));
+
+        // Another line is saved with the style as it stands.
         view.update_in(cx, |v, window, cx| {
             v.operator_about.update(cx, |input, cx| {
                 input.set_value("I review every merge myself", window, cx)
@@ -16231,7 +16276,7 @@ yardr.dev
         assert!(!drawn(cx, "add near") && !drawn(cx, "add far") && !drawn(cx, "add hosted"));
         click_on(cx, "yard add");
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
-        assert!(!drawn(cx, "login off") && !drawn(cx, "login on"));
+        assert!(!drawn(cx, "login switch"));
         assert!(!drawn(cx, "yard rename this machine"));
         click_on(cx, "yard menu this machine");
         assert!(drawn(cx, "yard rename this machine"));
@@ -19879,8 +19924,8 @@ yardr.dev
         assert!(drawn(cx, "agents entry telemetry"));
         click_on(cx, "agents entry telemetry");
         // On: the state, the consent words, the id with its copy, the
-        // next request and payload as the yard returns them, and Turn
-        // off.
+        // next request and payload as the yard returns them, and the
+        // switch on.
         assert!(drawn(cx, "telemetry state"));
         assert!(drawn(cx, "telemetry consent"));
         assert!(drawn(cx, "telemetry id"));
@@ -19889,8 +19934,7 @@ yardr.dev
         assert!(drawn(cx, "telemetry payload"));
         assert!(!drawn(cx, "telemetry no batch"));
         assert!(drawn(cx, "telemetry deletion"));
-        assert!(drawn(cx, "telemetry off"));
-        assert!(!drawn(cx, "telemetry on"));
+        assert!(drawn(cx, "telemetry switch on"));
         bands_stand_as_rows(
             cx,
             &["telemetry band", "telemetry id band", "telemetry next band"],
@@ -19918,8 +19962,10 @@ yardr.dev
         // Turn off sends the off call with the operator, and reads the
         // preview again: off, with the switch off.
         yard.answer("TelemetryShow", &off());
-        click_on(cx, "telemetry off");
-        wait(cx, "the switch turned off", |cx| drawn(cx, "telemetry on"));
+        click_on(cx, "telemetry switch");
+        wait(cx, "the switch turned off", |cx| {
+            drawn(cx, "telemetry switch off")
+        });
         assert_eq!(
             yard.asked("TelemetrySet"),
             vec![json!({"on": false, "actor": "jo"})]
@@ -19936,7 +19982,7 @@ yardr.dev
             "TelemetrySet",
             r#"{"result": {"telemetry": "on", "changed": true}}"#,
         );
-        click_on(cx, "telemetry on");
+        click_on(cx, "telemetry switch");
         wait(cx, "the switch turned on", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
@@ -19961,8 +20007,8 @@ yardr.dev
             })
         });
         assert_eq!(yard.asked("TelemetryShow").len(), 4);
-        // Off from the start: the consent words and Turn on, with no id,
-        // no payload and no Turn off.
+        // Off from the start: the consent words and the switch off, with
+        // no id and no payload.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("TelemetryShow", &off());
@@ -19973,11 +20019,11 @@ yardr.dev
         click_on(cx, "agents entry telemetry");
         assert!(drawn(cx, "telemetry state"));
         assert!(drawn(cx, "telemetry consent"));
-        assert!(drawn(cx, "telemetry on"));
+        assert!(drawn(cx, "telemetry switch off"));
         assert!(!drawn(cx, "telemetry id"));
         assert!(!drawn(cx, "telemetry next"));
         assert!(!drawn(cx, "telemetry payload"));
-        assert!(!drawn(cx, "telemetry off"));
+        assert!(!drawn(cx, "telemetry switch on"));
         assert_eq!(notice(&view, cx), "");
         // The yard away: the entry goes with the answers it is drawn
         // from, and the view falls to the first entry left.
@@ -20394,7 +20440,7 @@ yardr.dev
         wait(cx, "the preview read again", |cx| {
             drawn(cx, "telemetry state")
         });
-        assert!(drawn(cx, "telemetry on"));
+        assert!(drawn(cx, "telemetry switch off"));
         assert_eq!(notice(&view, cx), "");
     }
 
@@ -20450,8 +20496,7 @@ yardr.dev
         assert!(drawn(cx, "telemetry payload"));
         assert!(drawn(cx, "telemetry read only"));
         assert!(!drawn(cx, "telemetry open"));
-        assert!(!drawn(cx, "telemetry on"));
-        assert!(!drawn(cx, "telemetry off"));
+        assert!(!drawn(cx, "telemetry switch"));
         assert_eq!(notice(&view, cx), "");
         // Where the view answers: Open takes the telemetry page to the
         // browser. The refused change is made no second time.
@@ -20481,9 +20526,9 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_keystrokes("secondary-shift-y");
         click_on(cx, "agents entry telemetry");
-        click_on(cx, "telemetry off");
+        click_on(cx, "telemetry switch");
         wait(cx, "the refusal said", |cx| drawn(cx, "telemetry said"));
-        assert!(drawn(cx, "telemetry off"));
+        assert!(drawn(cx, "telemetry switch on"));
         assert!(!drawn(cx, "telemetry read only"));
         assert_eq!(yard.asked("TelemetrySet").len(), 1);
         assert_eq!(notice(&view, cx), "");
@@ -25471,8 +25516,8 @@ yardr.dev
         click_on(cx, "agents tile");
         wait(cx, "the button", |cx| drawn(cx, "providers step claude"));
         assert!(drawn(cx, "providers cause Anthropic"));
-        // The step is at the band's right end, before its ⋯ and its switch;
-        // the cause is under the name, and the lamp is red.
+        // The step is at the end of the cause's line, under the row's switch,
+        // and the lamp is red.
         let (band, cause, again, switch) = (
             bounds_of(cx, "providers block Anthropic"),
             bounds_of(cx, "providers cause Anthropic"),
@@ -25480,11 +25525,14 @@ yardr.dev
             bounds_of(cx, "providers switch claude"),
         );
         assert!(
-            cause.right() < again.left()
-                && again.right() < switch.left()
-                && (band.right() - switch.right()) < px(20.),
-            "the steps are not at the band's right end: {again:?} {switch:?} in {band:?}"
+            cause.right() <= again.left()
+                && switch.bottom() <= again.top()
+                && again.bottom() <= band.bottom()
+                && (band.right() - switch.right()) < px(20.)
+                && (switch.right() - again.right()).abs() < px(2.),
+            "the step is not at the end of its cause: {cause:?} {again:?} {switch:?} in {band:?}"
         );
+        assert!(drawn(cx, "providers lamp Anthropic Failed"));
         // At the window's usual size the step widens the band's end, and the
         // end still stands clear of the harness.
         cx.simulate_resize(gpui::size(px(960.), px(640.)));
@@ -25610,7 +25658,10 @@ yardr.dev
             providers_of(&view, cx).is_some()
         });
         click_on(cx, "agents tile");
-        wait(cx, "the line", |cx| drawn(cx, "providers unstaged codex"));
+        // The one row not in use says so in its state, once (`offer_words`).
+        wait(cx, "the line", |cx| drawn(cx, "providers state codex"));
+        assert!(!drawn(cx, "providers installs codex"));
+        assert!(!drawn(cx, "providers unstaged codex"));
         assert!(!drawn(cx, "providers step codex"));
         assert!(!drawn(cx, "providers build codex"));
         assert!(yard.asked("ProviderStep").is_empty());
@@ -26131,27 +26182,16 @@ yardr.dev
             "the mark is a small dot: {dot:?}, not the modes' badge"
         );
 
-        // The head's count pills (the frame's H1): a lamp and a number for
-        // each state, green, red, hollow, in that order at the head's right,
-        // adding up to the bands: Anthropic's is green, OpenAI's an accent
-        // ring since Codex lists no models.
-        let (title, green, red, hollow) = (
-            bounds_of(cx, "agents title"),
-            bounds_of(cx, "providers pill on 1"),
-            bounds_of(cx, "providers pill red 0"),
-            bounds_of(cx, "providers pill off 1"),
-        );
-        assert!(
-            title.right() <= green.left()
-                && green.right() <= red.left()
-                && red.right() <= hollow.left()
-                && (hollow.right() - sheet.right()).abs() < px(30.),
-            "the pills are not at the head's right in order: {title:?} {green:?} {red:?} {hollow:?}"
-        );
-        // No paragraph, legend or head row over the bands: the bands say it.
+        // The head counts what needs the person, quietly, and each row's
+        // mark says how it stands: Anthropic's is fine, OpenAI's asks, since
+        // Codex lists no models.
+        assert!(drawn(cx, "agents quiet"));
+        assert!(drawn(cx, "providers lamp Anthropic Ok"));
+        assert!(drawn(cx, "providers lamp OpenAI Next"));
+        // No paragraph or legend over the rows: the columns are named once.
         assert!(!drawn(cx, "providers explain"));
         assert!(!drawn(cx, "providers key"));
-        assert!(!drawn(cx, "providers columns"));
+        assert!(drawn(cx, "providers heads"));
         // One band for each provider that a kind in use reaches: Anthropic's,
         // then OpenAI's, by the maker the yard's table names for each word;
         // none for xAI, whose kind is not in use. What needs the person is
@@ -26200,9 +26240,8 @@ yardr.dev
                 && openai.bottom() <= idle.top(),
             "the pane is out of order: {anthropic:?} {openai:?} {idle:?}"
         );
-        // A band is one line, the frame's 52: the lamp, the name, the
-        // harness and the groups' count left to right, and the cause under
-        // the name.
+        // A row is one line: the mark, the name, the harness and the
+        // groups' count left to right, and what needs the person under them.
         let (lamp, cause, harness, uses, open_harness) = (
             bounds_of(cx, "providers dot Anthropic"),
             bounds_of(cx, "providers cause OpenAI"),
@@ -26215,16 +26254,16 @@ yardr.dev
                 && harness.bottom() <= anthropic.bottom()
                 && lamp.right() < harness.left()
                 && harness.right() <= uses.left()
-                && (harness.bottom() - uses.bottom()).abs() < px(2.),
+                && (harness.center().y - uses.center().y).abs() < px(2.),
             "the cells are not in the frame's order on one line: {lamp:?} {harness:?} {uses:?} in {anthropic:?}"
         );
         assert!(
-            anthropic.size.height <= px(53.),
-            "a band in use is more than its line: {anthropic:?}"
+            anthropic.size.height <= px(56.),
+            "a row in use is more than its line: {anthropic:?}"
         );
         assert!(
-            openai.top() <= cause.top() && cause.right() < open_harness.left(),
-            "the cause is not under the name in its band: {cause:?} {openai:?}"
+            open_harness.bottom() <= cause.top() && cause.bottom() <= openai.bottom(),
+            "the cause is not under the cells in its row: {cause:?} {openai:?}"
         );
 
         // At the window's floor a band has no room for its line: it wraps,
@@ -26257,8 +26296,9 @@ yardr.dev
         click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block OpenAI"));
         assert!(drawn(cx, "agents entry providers"));
-        assert!(drawn(cx, "providers pill on 2"));
-        assert!(drawn(cx, "providers pill red 0"));
+        assert!(!drawn(cx, "agents quiet"));
+        assert!(drawn(cx, "providers lamp Anthropic Ok"));
+        assert!(drawn(cx, "providers lamp OpenAI Ok"));
         assert!(!drawn(cx, "providers cause OpenAI"));
         assert!(!drawn(cx, "agents entry dot"));
     }
@@ -26461,7 +26501,7 @@ yardr.dev
         );
         let (words, _) = measured_text("providers usage opencode words");
         let reach = measured_reach("providers usage opencode words");
-        assert!(words.starts_with("no source of this yard reads"));
+        assert!(words.starts_with("No source of this yard reads"));
         assert!(
             reach <= line.right() && !line.intersects(&harness),
             "the limits line runs out of its cell to {reach:?}: {line:?}, {harness:?}"
@@ -26469,8 +26509,7 @@ yardr.dev
 
         // A plan longer than the name's cell, at the window's floor: it is
         // cut inside the cell (footplate-2bty: it ran under the first
-        // window), and where the red cause shares its line the plan gives
-        // way first. The tooltip holds it whole (`name_tip`'s test).
+        // window), and the red cause has a line of its own. The tooltip holds it whole (`name_tip`'s test).
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -26528,7 +26567,7 @@ yardr.dev
                 bounds_now(cx, "providers cause OpenAI"),
             );
             assert!(
-                plan.right() <= cause.left() && cause.size.width > plan.size.width,
+                plan.bottom() <= cause.top() && cause.size.width > plan.size.width,
                 "the plan took the cause's room at {width}: {plan:?} {cause:?}"
             );
             // The name's cell keeps a gap before the windows' where they
@@ -26539,14 +26578,14 @@ yardr.dev
                 bounds_now(cx, "providers window claude 0 0"),
             );
             assert!(
-                first.top() >= name.bottom() || name.right() + px(agents::BAND_GAP) <= first.left(),
+                first.top() >= name.bottom() || name.right() + px(8.) <= first.left(),
                 "the name's cell keeps no gap before the windows at {width}: {name:?} {first:?}"
             );
         }
     }
 
     /// Each cause of needing the person raises the rail's dot, the
-    /// "Providers" entry's dot, the head's count and the cause in the row of
+    /// "Providers" entry's dot, the head's quiet count and the cause in the row of
     /// the provider it is about: a sign-in lost (once, though the kind's
     /// agent lists no models either), a window used up, a kind that lists no
     /// models; and a sign-in lost of a kind the read has not stands in a row
@@ -26638,7 +26677,10 @@ yardr.dev
             click_on(cx, "agents tile");
             wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
             assert!(drawn(cx, "agents entry dot"), "{row}");
-            assert!(drawn(cx, &format!("providers pill red {red}")), "{row}");
+            assert!(drawn(cx, "agents quiet"), "{row}");
+            let head = row.rsplit(' ').next().unwrap();
+            let lamp = if red == 1 { "Failed" } else { "Next" };
+            assert!(drawn(cx, &format!("providers lamp {head} {lamp}")), "{row}");
             assert!(drawn(cx, row), "{row}");
             if red == 0 {
                 let plan = bounds_of(cx, "providers plan OpenAI");
@@ -26685,9 +26727,9 @@ yardr.dev
         // Claude's 5h window is past its pace, which needs no one but turns
         // its band's lamp red and says so after its plan; the bar stays grey.
         assert!(drawn(cx, "providers over Anthropic"));
-        assert!(drawn(cx, "providers pill on 1"));
-        assert!(drawn(cx, "providers pill red 1"));
-        assert!(drawn(cx, "providers pill off 0"));
+        assert!(drawn(cx, "providers lamp Anthropic Failed"));
+        assert!(drawn(cx, "providers lamp OpenAI Ok"));
+        assert!(!drawn(cx, "agents quiet"));
     }
 
     /// The yard's events that change what the status says make the window
@@ -28016,7 +28058,7 @@ yardr.dev
         // and none of the other entry's bands is drawn yet.
         assert!(drawn(cx, "agents entry groups count"));
         assert!(!drawn(cx, "agents group builders"));
-        assert!(!drawn(cx, "agents quiet"));
+        assert!(drawn(cx, "providers cause OpenAI"));
 
         // A press on the second entry chooses it and shows its bands.
         click_on(cx, "agents entry groups");
@@ -29126,9 +29168,9 @@ yardr.dev
             drawn(cx, "providers need used up claude 5h")
         });
         assert!(drawn(cx, "agents entry dot"));
-        // The one band, red, is all the pills count.
-        assert!(drawn(cx, "providers pill red 1"));
-        assert!(drawn(cx, "providers pill on 0"));
+        // The one row, red, is all the head counts.
+        assert!(drawn(cx, "agents quiet"));
+        assert!(drawn(cx, "providers lamp claude Failed"));
         assert!(drawn(cx, "providers notice"));
         // No provider's row, since none of the providers' kinds is known.
         assert!(!drawn(cx, "providers block Anthropic"));
@@ -42896,8 +42938,7 @@ yardr.dev
         // "Start at login" is a switch of the Yard view, off here, and
         // listed while the yard is stopped.
         open_start_at_login(&view, cx);
-        assert!(drawn(cx, "login off"));
-        assert!(drawn(cx, "login on"));
+        assert!(drawn(cx, "login switch off"));
         bands_stand_as_rows(cx, &["login band"]);
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(!agents_open(&view, cx));
@@ -43353,8 +43394,7 @@ yardr.dev
         assert!(agents_open(&view, cx));
         assert!(drawn(cx, "agents entry connection"));
         assert!(!drawn(cx, "agents entry start-at-login"));
-        assert!(!drawn(cx, "login on"));
-        assert!(!drawn(cx, "login off"));
+        assert!(!drawn(cx, "login switch"));
         assert!(standin::calls(&program).is_empty());
     }
 
@@ -43394,7 +43434,7 @@ yardr.dev
         click_on(cx, "settings");
         click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row remote") && drawn(cx, "yard row this machine"));
-        assert!(!drawn(cx, "login on") && !drawn(cx, "login off"));
+        assert!(!drawn(cx, "login switch"));
         // Opening the local yard lists the entry, last, and its card in the
         // settings still holds no switch.
         let (means, program, _) = stand_in_means(dir.path(), false);
@@ -43406,13 +43446,13 @@ yardr.dev
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
         assert!(drawn(cx, "yard row this machine"));
-        assert!(!drawn(cx, "login on") && !drawn(cx, "login off"));
+        assert!(!drawn(cx, "login switch"));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries().last().copied()),
             Some(YardEntry::StartAtLogin)
         );
         open_start_at_login(&view, cx);
-        assert!(drawn(cx, "login off") && drawn(cx, "login on"));
+        assert!(drawn(cx, "login switch off"));
         assert!(drawn(cx, "agents entry start-at-login"));
         // A system yardr says has no service manager to write to lists no
         // such entry, and the view falls to the first that is.
@@ -43434,7 +43474,7 @@ yardr.dev
                 })
         });
         assert!(!drawn(cx, "agents entry start-at-login"));
-        assert!(!drawn(cx, "login off") && !drawn(cx, "login on"));
+        assert!(!drawn(cx, "login switch"));
         assert_ne!(agents_entry(&view, cx), YardEntry::StartAtLogin);
     }
 
@@ -43469,8 +43509,7 @@ yardr.dev
         assert!(!drawn(cx, "switch stop"), "{socket}");
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(!drawn(cx, "agents entry start-at-login"), "{socket}");
-        assert!(!drawn(cx, "login on"), "{socket}");
-        assert!(!drawn(cx, "login off"), "{socket}");
+        assert!(!drawn(cx, "login switch"), "{socket}");
         assert!(standin::calls(&program).is_empty());
     }
 
@@ -43558,14 +43597,13 @@ yardr.dev
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
         open_start_at_login(&view, cx);
-        assert!(drawn(cx, "login off"));
-        assert!(drawn(cx, "login on"));
+        assert!(drawn(cx, "login switch off"));
         assert!(view.read_with(cx, |v, _| {
             !v.switch_status.as_ref().unwrap().starts_at_login()
         }));
 
         // Switching on installs both halves.
-        click_on(cx, "login on");
+        click_on(cx, "login switch");
         wait(cx, "up with login", |cx| {
             settled(&view, cx)
                 && standin::calls(&program)
@@ -43590,7 +43628,7 @@ yardr.dev
 
         // Switching off removes the daemon's, and says herdr's shared
         // service is left. Nothing runs to start again here.
-        click_on(cx, "login off");
+        click_on(cx, "login switch");
         wait(cx, "the daemon's service removed", |cx| {
             settled(&view, cx)
                 && standin::calls(&program)
@@ -43626,7 +43664,7 @@ yardr.dev
 
         // Switching on where installing fails says what could not be done,
         // and the switch stays off.
-        click_on(cx, "login on");
+        click_on(cx, "login switch");
         wait(cx, "the failed install said", |cx| {
             settled(&view, cx)
                 && view.read_with(cx, |v, _| {
@@ -44005,7 +44043,7 @@ yardr.dev
                 })
         });
         open_start_at_login(&view, cx);
-        click_on(cx, "login off");
+        click_on(cx, "login switch");
         wait(cx, "the daemon started again", |cx| {
             settled(&view, cx)
                 && standin::calls(&program)

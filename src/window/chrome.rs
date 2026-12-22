@@ -318,7 +318,7 @@ const SETTING_WORDS: f32 = 9.;
 /// Whether a setting's wide control stands under its words and not beside
 /// them, in a pane `pane` pixels wide at a rem of `rem` pixels: where a group
 /// has no room for the control and the least its words need.
-fn setting_stacks(pane: f32, rem: f32) -> bool {
+pub(crate) fn setting_stacks(pane: f32, rem: f32) -> bool {
     let row = (pane - 2. * PANE_SIDE).min(FORM_WIDTH / 16. * rem) - 2. * GROUP_SIDE;
     row < (SETTING_CONTROL + SETTING_WORDS) * rem
 }
@@ -371,7 +371,7 @@ pub(crate) fn field_row(
 
 /// A row that has a note under it: as high as its words and its control, so
 /// that the two read as one.
-fn noted(row: Stateful<Div>) -> Stateful<Div> {
+pub(crate) fn noted(row: Stateful<Div>) -> Stateful<Div> {
     row.min_h_0().pt_3().pb_1()
 }
 

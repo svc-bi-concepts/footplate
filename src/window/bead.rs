@@ -2432,12 +2432,12 @@ impl Footplate {
         let refused = !unset && self.view_up_now() == Some(Reach::Refused);
         let words = match (unset, refused) {
             (true, _) => format!(
-                "this yard's web view is not set: set it in Yard, Connection, \"web view of {}\"",
-                self.yard
+                "this yard's web view is not set: set it in Yard, Connection, \"{}\"",
+                super::yard::WEB_VIEW
             ),
             (false, true) => format!(
-                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"web view of {}\"",
-                self.yard
+                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"{}\"",
+                super::yard::WEB_VIEW
             ),
             (false, false) => {
                 "the web view is not reached: start it with yardr web start".to_string()

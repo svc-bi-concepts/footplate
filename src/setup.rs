@@ -1161,13 +1161,6 @@ pub const STYLES: [(&str, &str, &str); 4] = [
     ),
 ];
 
-/// The name of the style at `at` on the four-step scale: its number and
-/// its label, from "1 · Guide me" to "4 · Just report". The setup and
-/// the settings show the same scale.
-pub fn style_name(at: usize) -> String {
-    format!("{} · {}", at + 1, STYLES[at].1)
-}
-
 /// The place on the scale of the style called `key`, if it names one.
 pub fn style_at(key: &str) -> Option<usize> {
     STYLES.iter().position(|style| style.0 == key)
@@ -2766,19 +2759,14 @@ mod tests {
         );
     }
 
-    /// The four styles are a numbered scale: each number with its
+    /// The four styles are a scale, from the most guidance to the least: each
     /// label, and each key with its place. The setup and the settings
     /// show the same row.
     #[test]
     fn the_styles_are_a_numbered_scale() {
         assert_eq!(
-            (0..STYLES.len()).map(style_name).collect::<Vec<_>>(),
-            [
-                "1 · Guide me",
-                "2 · Show me",
-                "3 · Work with me",
-                "4 · Just report",
-            ]
+            STYLES.map(|(_, label, _)| label),
+            ["Guide me", "Show me", "Work with me", "Just report",]
         );
         assert_eq!(style_at("guide"), Some(0));
         assert_eq!(style_at("report"), Some(3));

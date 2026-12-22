@@ -75,17 +75,15 @@ pub(crate) fn pane_width_at(list: f32, window: Pixels, rem: f32) -> f32 {
     f32::from(window) - RAIL - list
 }
 
-/// The least pane the Providers entry's bands stand on one line in, in
-/// rems: the pane's sides (24 pixels each), the band's padding (12 each),
-/// its cells (the frame's lamp, name, windows and harness) and the right
-/// end. A narrower pane lets the name and the windows take what the line
-/// leaves, and each band wraps, as the window's floor leaves it; at 1280
-/// the pane is 996, and holds them (at 1200 it is 916, which held them
-/// until a window's cell took room for `used up`, footplate-4ffe).
-pub(crate) const LEDGER_LEAST: f32 = 3. + 1.5 + providers::BAND_CELLS + providers::END_LEAST;
+/// The least pane the Providers entry's rows stand on one line in, in
+/// rems: the pane's sides (24 pixels each), a row's own, its cells (mark,
+/// name, windows and harness) and the right end. In a narrower pane each
+/// row stacks. At 1280 the pane is 996, and holds them.
+pub(crate) const LEDGER_LEAST: f32 =
+    3. + providers::ROW_EDGES + providers::BAND_CELLS + providers::END_LEAST;
 
 /// Whether a pane `pane` pixels wide, at a rem of `rem` pixels, holds the
-/// providers' bands on one line ([`LEDGER_LEAST`]).
+/// providers' rows on one line ([`LEDGER_LEAST`]).
 pub(crate) fn ledger_fits(pane: f32, rem: f32) -> bool {
     pane >= LEDGER_LEAST * rem
 }

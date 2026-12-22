@@ -31,8 +31,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, ElementId,
     Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred, div, font,
-    prelude::*, px, rems,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred,
+    div, font, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
@@ -46,7 +46,7 @@ use gpui_kit::component::{
     tag::Tag,
 };
 
-use super::chrome::{RAIL_AWAY, rail_tile, row_shell};
+use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::metrics::{
     HEAD_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, SUB_ROW_INDENT, TABLE_MAX,
@@ -54,8 +54,9 @@ use super::metrics::{
 };
 use super::motion;
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PageActs, Use, blocks, counted, crew,
-    kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available, quiet, when,
+    ASKING, DEFAULT_MODEL, Lamp, Next, PageActs, Use, blocks, counted, crew, kind_fix, label, lamp,
+    ledger_layout, meta_line, provider_bar_keys, provider_menu_entries, providers_available, quiet,
+    when,
 };
 use super::ui::{
     self, Choice, Picker, Tip, input as kit_input, key_tip, promise_row, select as kit_select,
@@ -93,29 +94,24 @@ const CREW: &str = "Crew";
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
 
-/// The gap between a band's cells, in pixels: 2 below the design's 14 to
-/// keep the longest group name whole at the comparison window's width.
-pub(crate) const BAND_GAP: f32 = 12.;
-
 /// A field's caption over its value, in rems: the design's 11 pixels, a
 /// step under the meta size, so that it is read as the value's label. The
 /// lines of a band's text are the design's too, in rems (14 for a caption,
-/// 17 for a value, 18 for a name): gpui's own is taller, and a band of two
+/// 17 for a value): gpui's own is taller, and a band of two
 /// lines would stand higher than the design's.
 pub(crate) const CAPTION: f32 = 11. / 16.;
 pub(crate) const CAPTION_LINE: f32 = 14. / 16.;
 pub(crate) const VALUE_LINE: f32 = 17. / 16.;
-pub(crate) const NAME_LINE: f32 = 18. / 16.;
 
 /// The room at a band's right end, in rems: an agent group's ⋯ and its
 /// switch with the gap between them (28, 10 and the kit's small switch, 28).
 /// A band that has neither (a crew member's) keeps it empty, so that its
 /// columns stand where a group's do.
-const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
+pub(crate) const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
 /// A band's ⋯ room, in pixels, and the gap between it and the switch.
 const DOTS: f32 = 28.;
-const END_GAP: f32 = 10.;
+pub(crate) const END_GAP: f32 = 10.;
 
 /// A band's switch width, in pixels: the kit's small `Switch` (28 by 16).
 const SWITCH_WIDE: f32 = 28.;
@@ -238,7 +234,7 @@ fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
 
 /// A count line as the column draws it: with a capital, whichever page the
 /// words are from.
-fn capital(words: String) -> String {
+pub(crate) fn capital(words: String) -> String {
     let mut chars = words.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -1182,24 +1178,11 @@ pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String, bool);
     ]
 }
 
-/// How a band stands among the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tone {
-    /// A piece in use: the raised ground.
-    Plain,
-    /// A piece that is paused or off: the raised ground, its words quiet
-    /// (look.md: a paused or off band's words are faint).
-    Quiet,
-    /// A kind the yard can bring in and does not run: the window's ground
-    /// inside a dashed edge.
-    Spare,
-}
-
-/// A band's shell: full width, in the ground and edge its tone gives. The
+/// A band's shell: full width, on the raised ground with its edge. The
 /// face goes inside it, and under the face whatever the piece holds besides
 /// (a route's ladder, the menu of a provider's row).
-pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div {
-    let shell = div()
+pub(crate) fn band_shell(selector: String, palette: Palette) -> Div {
+    div()
         .debug_selector(move || selector.clone())
         .relative()
         .flex_none()
@@ -1208,12 +1191,9 @@ pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div 
         .flex_col()
         .rounded(px(RADIUS_CARD))
         .border_1()
-        .overflow_hidden();
-    match tone {
-        Tone::Plain => shell.bg(palette.raised).border_color(palette.line),
-        Tone::Quiet => shell.bg(palette.raised).border_color(palette.line),
-        Tone::Spare => shell.border_color(palette.strong).border_dashed(),
-    }
+        .overflow_hidden()
+        .bg(palette.raised)
+        .border_color(palette.line)
 }
 
 /// How a row of a page stands among the others.
@@ -1358,9 +1338,9 @@ const ROW_SIDE: f32 = 16.;
 
 /// In rems: the gap between two cells, the box a row's mark stands in, and
 /// that box with the gap after it.
-const CELL_GAP: f32 = 0.75;
-const MARK_BOX: f32 = ROW_LAMP / 16.;
-const MARK_ROOM: f32 = MARK_BOX + CELL_GAP;
+pub(crate) const CELL_GAP: f32 = 0.75;
+pub(crate) const MARK_BOX: f32 = ROW_LAMP / 16.;
+pub(crate) const MARK_ROOM: f32 = MARK_BOX + CELL_GAP;
 
 /// An agent group or a crew member as a row of its page.
 struct GroupRow<'a> {
@@ -1531,52 +1511,6 @@ fn group_heads_drawn(layout: GroupLayout, palette: Palette) -> Option<Div> {
     Some(ui::group_heads(cells, palette))
 }
 
-/// A page's name column: its width in rems (holding the longest name whole
-/// where the band has the room, else the room left to it).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct NameColumn {
-    pub width: f32,
-}
-
-/// The least name column, in rems: a lamp and a dozen chars.
-const NAME_LEAST: f32 = 7.;
-
-/// The name column of a page whose longest name is `longest` chars, each
-/// `share` of a rem at a rem's size, in a band that leaves `room` rems for
-/// it: the lamp and its gap, then the longest name whole, where that fits;
-/// else the room (and no less than [`NAME_LEAST`]), where gpui's `truncate()`
-/// ends a longer name in an ellipsis and the whole stands under the pointer.
-/// A band that put a long name whole past its room would wrap its fields to
-/// a line of their own, in every band of the page.
-pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
-    let lamp = (ROW_LAMP + LAMP_GAP) / 16. + 0.25;
-    let char_width = share * TYPE_LABEL;
-    let whole = lamp + longest as f32 * char_width;
-    let width = match whole <= room {
-        true => whole,
-        false => room.max(NAME_LEAST),
-    };
-    NameColumn { width }
-}
-
-/// The name column of a page whose bands name `names` in a band with `room`
-/// rems for it ([`fit_names`]): the code face's every char is as wide as
-/// another, and the text system says how wide, so that the column is what
-/// the face draws.
-pub(crate) fn name_column<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-    room: f32,
-    mono: Option<&SharedString>,
-    cx: &App,
-) -> NameColumn {
-    let longest = names
-        .into_iter()
-        .map(|name| name.chars().count())
-        .max()
-        .unwrap_or(0);
-    fit_names(longest, mono_share(mono, cx), room)
-}
-
 /// A cell of a row: the value alone, since its column's head says what it is,
 /// or its file's extension and its maker's name do. It ends in an ellipsis
 /// where the column is narrower, and the whole stands under the pointer. A
@@ -1710,6 +1644,11 @@ impl Footplate {
     /// bands and pull their switches.
     pub(crate) fn agent_groups_shown(&self) -> bool {
         self.agents_shown() && self.yard_entry() == YardEntry::Groups
+    }
+
+    /// Whether the Providers entry stands in the view.
+    pub(crate) fn providers_shown(&self) -> bool {
+        self.agents_shown() && self.yard_entry() == YardEntry::Providers
     }
 
     /// The names of the bands the keys walk, in the page's order.
@@ -2831,7 +2770,10 @@ impl Footplate {
             )
             | (_, None) => {
                 let (entry, page) = match entry {
-                    YardEntry::AgentsYou => (entry, self.agents_you_page(palette, cx)),
+                    YardEntry::AgentsYou => {
+                        let listed = setting_stacks(pane, rem);
+                        (entry, self.agents_you_page(listed, palette, cx))
+                    }
                     YardEntry::Telemetry => (entry, self.telemetry_page(palette, cx)),
                     YardEntry::StartAtLogin => (entry, self.start_at_login_page(palette, cx)),
                     _ => (YardEntry::Connection, self.connection_page(palette, cx)),
@@ -2846,15 +2788,19 @@ impl Footplate {
         let needing = model.providers_needing(&now.with_timezone(&Utc));
         let providers = model.providers();
         let status = model.provider_status();
-        // The Providers head's pills count the bands its page draws, and come
-        // with them, below.
-        let mut pills: Vec<Div> = Vec::new();
         let mut head = ui::pane_head("agents", entry.title(), palette);
         if let (YardEntry::Groups, Some(groups)) = (entry, model.groups()) {
             let (agents, paused) = agent_counts(groups, status);
             if let Some(words) = groups_count(agents, paused) {
                 head = head.quiet(words);
             }
+        }
+        if entry == YardEntry::Providers {
+            head = match needing.len() {
+                0 => head,
+                1 => head.quiet("1 needs you"),
+                n => head.quiet(format!("{n} need you")),
+            };
         }
         // Beside the title, on Routing: the stage shown in the code face and
         // who takes a plain task in it now (the frame's H4); at the right,
@@ -2930,13 +2876,13 @@ impl Footplate {
                     let words = model.provider_step_refused(kind)?;
                     Some((kind.as_str(), *step, words))
                 });
-                let (body, counts) = providers_available(
+                providers_available(
                     body,
                     model,
                     &needing,
                     providers,
                     status,
-                    narrow,
+                    ledger_layout(pane, rem),
                     PageActs {
                         open: self
                             .providers_menu
@@ -2953,28 +2899,15 @@ impl Footplate {
                         pulled: self.providers_pulled.as_ref(),
                         focused: self.agents_band.as_deref(),
                     },
+                    |key, cx| {
+                        (self.agents_group_scroll_to.as_deref() == Some(key)).then(|| {
+                            self.brought_in_view(&self.agents_providers_scroll, cx)
+                                .into_any_element()
+                        })
+                    },
                     palette,
                     cx,
-                );
-                // The head's count pills (the frame's H1): green, red and
-                // hollow, adding up to the bands.
-                // Each pill's selector carries its number, so that a test
-                // reads the count the head draws.
-                if providers.is_some() || counts != LampCounts::default() {
-                    for (word, count, state) in [
-                        ("on", counts.green, Lamp::Ok),
-                        ("red", counts.red, Lamp::Failed),
-                        ("off", counts.hollow, Lamp::Off),
-                    ] {
-                        pills.push(count_pill(
-                            format!("providers pill {word} {count}"),
-                            count,
-                            state,
-                            palette,
-                        ));
-                    }
-                }
-                body
+                )
             }
             YardEntry::Groups => {
                 let names = (model.groups().unwrap_or_default().iter())
@@ -3001,17 +2934,11 @@ impl Footplate {
             YardEntry::Groups => (model.groups())
                 .is_some_and(|groups| groups.iter().any(agent_group))
                 .then(|| key_bar(&self.group_bar_keys(cx), palette)),
-            YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
-                key_bar(
-                    &[
-                        row("tab", "switch", MAC),
-                        row("space", "pull", MAC),
-                        row(".", "menu", MAC),
-                        row("g", "its groups", MAC),
-                    ],
-                    palette,
-                )
-            }),
+            YardEntry::Providers => {
+                let acts = self.provider_band_acts();
+                let keys = provider_bar_keys(&acts, self.acted_band().as_deref(), MAC);
+                (!keys.is_empty()).then(|| key_bar(&keys, palette))
+            }
             YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
                 || self.agents_route_editing.is_some()
                 || self.agents_route_saved.is_some())
@@ -3022,9 +2949,6 @@ impl Footplate {
             | YardEntry::StartAtLogin => None,
         };
         let foot = foot.map(|foot| self.foot_clear(foot));
-        if !pills.is_empty() {
-            head = head.trail(div().flex().items_center().gap_2().children(pills));
-        }
         self.pane_frame(head, body, foot)
     }
 
@@ -3065,15 +2989,17 @@ impl Footplate {
             .when(entry == YardEntry::Groups, |el| {
                 el.track_scroll(&self.agents_groups_scroll)
             })
+            .when(entry == YardEntry::Providers, |el| {
+                el.track_scroll(&self.agents_providers_scroll)
+            })
             .px(px(PANE_SIDE))
             .py_5()
             .flex()
             .flex_col()
-            // The rows of the groups stand in one container, and each other
-            // page's bands apart; Providers' further.
+            // The rows of the groups and of the providers stand in one
+            // container, and each other page's bands apart.
             .map(|el| match entry {
-                YardEntry::Groups => el,
-                YardEntry::Providers => el.gap_4(),
+                YardEntry::Groups | YardEntry::Providers => el,
                 _ => el.gap(px(CARDS_GAP)),
             })
     }
@@ -3092,22 +3018,6 @@ impl Footplate {
             .child(body)
             .children(foot)
     }
-}
-
-/// A count of the page head, as look.md's head has it: a lamp and its
-/// number in the meta role, green for what runs and a hollow ring for what
-/// is paused (`● 14  ○ 9`).
-fn count_pill(selector: String, count: usize, state: Lamp, palette: Palette) -> Div {
-    div()
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .child(lamp(state, palette))
-        .child(count.to_string())
 }
 
 /// The page's foot where the window draws no key hints and the last save
@@ -3443,7 +3353,7 @@ impl Footplate {
                 )
                 .when(
                     self.agents_group_scroll_to.as_deref() == Some(name.as_str()),
-                    |row| row.child(self.brought_in_view(cx)),
+                    |row| row.child(self.brought_in_view(&self.agents_groups_scroll, cx)),
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     match event.click_count() {
@@ -3505,8 +3415,12 @@ impl Footplate {
     /// What stands in the row of the group asked for (`show_group`, a walk)
     /// for the frame it is first drawn in: it moves the page's scroll by as
     /// little as brings the row in view, and is then done.
-    fn brought_in_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let scroll = self.agents_groups_scroll.clone();
+    fn brought_in_view(
+        &self,
+        scroll: &ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let scroll = scroll.clone();
         let view = cx.entity().downgrade();
         canvas(
             move |row: Bounds<Pixels>, window, cx| {
@@ -4437,12 +4351,6 @@ pub(crate) fn menu_key(group: &str) -> String {
     format!("group {group}")
 }
 
-/// A band's edge where its last act failed: red at half strength over the
-/// raised ground (look.md's failure at the row).
-pub(crate) fn failed_edge(palette: Palette) -> gpui::Rgba {
-    mix(palette.warn, 0.55, palette.raised)
-}
-
 /// The point a menu stands at in this frame: `kept`, the one a right press
 /// left, while the menu it was left for is the open one, `open` by its key.
 /// None where no menu is open, and where another took its place since the
@@ -5159,7 +5067,7 @@ impl Footplate {
                 &self.panel_spots,
                 panel.or(float).or(menu),
             ));
-        band_shell(selector.clone(), Tone::Plain, palette)
+        band_shell(selector.clone(), palette)
             .when(open, |el| el.bg(palette.open).border_color(palette.strong))
             .when(focused, |el| el.border_color(palette.accent))
             .child(
@@ -5569,7 +5477,7 @@ mod tests {
             (
                 "codex",
                 crate::model::ProviderStep::SignIn,
-                "Sign in to Codex\u{2026}"
+                "Sign In to Codex\u{2026}"
             )
         );
         // Not installed, with a file to fetch: Install.
@@ -5582,7 +5490,7 @@ mod tests {
         providers.kinds[0].ways = vec!["Claude subscription".into()];
         let defaults = herdr("defaults", "", "", "", 1);
         let fix = group_fix(&defaults, Some(&providers), &[], None, &[]).unwrap();
-        assert_eq!(fix.2, "Sign in to Claude Code\u{2026}");
+        assert_eq!(fix.2, "Sign In to Claude Code\u{2026}");
         // Signed in: nothing to offer.
         providers.kinds[0].signed_in = "Claude subscription".into();
         assert_eq!(group_fix(&defaults, Some(&providers), &[], None, &[]), None);
@@ -5861,22 +5769,6 @@ mod tests {
             stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
             ["alpha", "draft", "new", "review", "zebra"]
         );
-    }
-
-    /// A page's names stand whole in a column as wide as the longest needs,
-    /// where the band leaves it the room; past that the column is the room
-    /// (and no less than `NAME_LEAST`), so that no band wraps its fields under
-    /// its name.
-    #[test]
-    fn the_name_column_holds_the_longest_name_where_the_band_has_the_room() {
-        // A mono face's char is 0.6 of a rem: 13 chars at the name size.
-        let short = fit_names(13, 0.6, 20.);
-        assert!((short.width - (17. / 16. + 0.25 + 13. * 0.6 * TYPE_LABEL)).abs() < 1e-4);
-        // A long name in a narrow room: the room.
-        let long = fit_names(34, 0.6, 10.);
-        assert_eq!(long.width, 10.);
-        // No room at all: the least column.
-        assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
     }
 
     /// The groups' cells stand in one place down the page: on one line where

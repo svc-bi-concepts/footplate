@@ -9,41 +9,36 @@ use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, SharedString, Window, div, prelude::*, px,
     relative, rems,
 };
-use gpui_kit::component::{
-    Icon, IconName, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-};
+use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _, button::Button};
 
 use super::Footplate;
 use super::agents::{
-    MenuAct, MenuEntry, Tone, dots_control, kit_hang, kit_hang_aligned, menu_frame_through,
+    MenuAct, MenuEntry, dots_control, kit_hang, kit_hang_aligned, menu_frame_through,
     menu_on_right_press,
 };
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
-use super::chrome::LeaveStep;
+use super::chrome::{LeaveStep, fault_line, field_row, noted, setting_help, under_row};
 use super::keys::{self, MAC, spell};
 use super::metrics::{
     ALONE_WIDTH, HEAD_INSET, HEAD_TRAIL, LIST, PANE_HEAD, PANE_SIDE, RADIUS_CONTROL, RAIL,
     ROW_LAMP, ROW_ONE, STATUS_ROW,
 };
 use super::number_key;
-use super::providers::Lamp;
 use super::state::{
     Adding, Away, Counts, Fix, FixAct, LoginDid, OperatorBusy, Standing, Status, SwitchBusy,
     SwitchFor, SwitchRead, SwitchState, YardIdentity, channel_of, code_of, pairing_failure,
     yard_of,
 };
 use super::ui::{
-    Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
+    self, Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
     in_row, keys_hint, kit_link, measure, pane_head, scrolls, set_input_value, setting_note,
     status_mark, tip_of, tip_words, tipped, tipped_row,
 };
-use super::yard::{LOGIN, Thing};
+use super::yard::LOGIN;
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
 use crate::model::{self, Entry, Model};
-use crate::select::Tooltip;
 use crate::session;
 use crate::settings::{self, Section};
 use crate::setup;
@@ -558,7 +553,9 @@ impl Footplate {
                         // Unset, or newer than this footplate: the setup's
                         // default, the most guidance.
                         this.operator_style = setup::style_at(&operator.style).unwrap_or(0);
-                        set_input_value(this.handle, &this.operator_about, operator.note, cx);
+                        let note = operator.note.clone();
+                        set_input_value(this.handle, &this.operator_about, note, cx);
+                        this.operator_kept = operator;
                         this.operator_read = true;
                     }
                     Err(why) => this.operator_said = Some(why),
@@ -569,10 +566,50 @@ impl Footplate {
         })
         .detach();
     }
-    /// Saves Agents & you: the chosen style and the line about the
-    /// operator. An emptied line unsets the note. What came of it stands
-    /// under the section: a change reaches the next session.
-    pub(crate) fn save_operator(&mut self, cx: &mut Context<Self>) {
+    /// A press on a style: it stands chosen and is saved at once, with the
+    /// line about the operator as the yard keeps it. While a save is
+    /// underway it waits for its end; the style that is kept asks nothing.
+    pub(crate) fn pick_operator_style(&mut self, at: usize, cx: &mut Context<Self>) {
+        let key = setup::STYLES[at].0;
+        if !self.operator_read || self.operator_busy == Some(OperatorBusy::Reading) {
+            return;
+        }
+        // The press can be what took the person out of the line about them,
+        // whose save is then on its way: the style follows it.
+        if self.operator_busy == Some(OperatorBusy::Saving) {
+            self.operator_style = at;
+            self.operator_next = Some(at);
+            cx.notify();
+            return;
+        }
+        if self.operator_kept.style == key {
+            return;
+        }
+        let settings = setup::OperatorSettings {
+            style: key.to_string(),
+            note: self.operator_kept.note.clone(),
+        };
+        self.save_operator(settings, false, cx);
+    }
+    /// Saves the line about the operator that is typed, with the style as it
+    /// stands. An emptied line unsets the note.
+    pub(crate) fn save_operator_about(&mut self, cx: &mut Context<Self>) {
+        let settings = setup::OperatorSettings {
+            style: setup::STYLES[self.operator_style].0.to_string(),
+            note: self.operator_about.read(cx).value().trim().to_string(),
+        };
+        self.save_operator(settings, true, cx);
+    }
+    /// Saves the operator's settings, `about` where it is the line that was
+    /// changed. What came of it stands under what was changed: a change
+    /// reaches the next session, and a refused style goes back to the one
+    /// the yard keeps, while a refused line stays as it was typed.
+    fn save_operator(
+        &mut self,
+        settings: setup::OperatorSettings,
+        about: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.operator_busy.is_some()
             || !self.operator_read
             || !self.model.as_ref().is_some_and(Model::is_operator)
@@ -582,26 +619,40 @@ impl Footplate {
         let Some(yardr) = self.switch_yardr() else {
             return;
         };
-        let style = setup::STYLES[self.operator_style].0.to_string();
-        let note = self.operator_about.read(cx).value().trim().to_string();
+        self.operator_style = setup::style_at(&settings.style).unwrap_or(0);
         self.operator_busy = Some(OperatorBusy::Saving);
         self.operator_said = None;
         cx.notify();
         let opening = self.opening;
         cx.spawn(async move |this, cx| {
-            let saved = cx
+            let (saved, settings) = cx
                 .background_executor()
-                .spawn(async move { yardr.set_operator(&style, &note) })
+                .spawn(async move {
+                    let saved = yardr.set_operator(&settings.style, &settings.note);
+                    (saved, settings)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.opening != opening {
                     return;
                 }
                 this.operator_busy = None;
+                this.operator_about_said = about;
+                this.operator_refused = saved.is_err();
                 this.operator_said = Some(match saved {
-                    Ok(()) => "Saved. The next session picks it up.".to_string(),
-                    Err(why) => why,
+                    Ok(()) => {
+                        this.operator_kept = settings;
+                        "Saved. The next session picks it up.".to_string()
+                    }
+                    Err(why) => {
+                        this.operator_style =
+                            setup::style_at(&this.operator_kept.style).unwrap_or(0);
+                        why
+                    }
                 });
+                if let Some(at) = this.operator_next.take() {
+                    this.pick_operator_style(at, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -626,6 +677,8 @@ impl Footplate {
         self.operator_busy = None;
         self.operator_read = false;
         self.operator_said = None;
+        self.operator_kept = setup::OperatorSettings::default();
+        self.operator_next = None;
         // The Shell cards switch's confirm and change are that yard's.
         self.shell_cards_confirm = false;
         self.shell_cards_busy = None;
@@ -1632,82 +1685,77 @@ impl Footplate {
         menu_on_right_press(row, key, cx)
     }
     /// "Start at login" on the Yard view's Start at login, which is listed
-    /// for a yard of this machine alone (`Footplate::login_offered`), as
-    /// its one band: the yard's daemon starts at login, and herdr's server
-    /// with it, by the one service every yard on this machine shares. On is
-    /// the yard starting at login, both halves, with its lamp lit. A yard at
-    /// an address starts nothing on this machine, so it has no such entry.
-    /// The switch stands at the band's right end, its help line under the
-    /// pointer on the name and on the switch, and under the face one faint
-    /// line for what came of a switch.
-    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Thing {
-        let mut thing = Thing::new("login band", LOGIN, palette);
-        match self.switch_status.as_ref() {
+    /// for a yard of this machine alone (`Footplate::login_offered`): the
+    /// yard's daemon starts at login, and herdr's server with it, by the one
+    /// service every yard on this machine shares. On is the yard starting at
+    /// login, both halves. A yard at an address starts nothing on this
+    /// machine, so it has no such entry. The switch has its help under its
+    /// label, and what yardr said under the row.
+    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let quiet = |words: &str| setting_help("login help", words.to_string(), palette);
+        let mut unread = false;
+        let (help, control) = match self.switch_status.as_ref() {
             Some(status) if status.daemon_service().supported => {
                 let on = status.starts_at_login();
-                let help = self.login_help(status);
-                thing.tip = Some(help.clone());
-                thing.lamp = Some(match on {
-                    true => Lamp::Ok,
-                    false => Lamp::Off,
-                });
-                thing.tone = match on {
-                    true => Tone::Plain,
-                    false => Tone::Quiet,
+                let tip = match on {
+                    true => "Turn Off",
+                    false => "Turn On",
                 };
-                thing.right.push(
-                    div()
-                        .id("login help")
-                        .child(ButtonGroup::new("login").outline().small().children(
-                            [("off", false), ("on", true)].map(|(name, want)| {
-                                Button::new(SharedString::from(format!("login {name}")))
-                                    .label(name)
-                                    .selected(want == on)
-                                    .tab_stop(false)
-                                    .debug_selector(move || format!("login {name}"))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.set_login(want, cx)),
-                                    )
-                            }),
-                        ))
-                        .when(self.switch_busy.is_some(), |el| el.opacity(0.5))
-                        .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
-                        .into_any_element(),
-                );
+                let busy = self.switch_busy.is_some();
+                let control = div().when(busy, |el| el.opacity(0.5)).child(ui::switch(
+                    "login",
+                    on,
+                    Some(tip_of(tip, None)),
+                    cx.listener(move |this, _: &bool, window, cx| {
+                        // The kit's Switch takes the focus with a press:
+                        // the window's keys go back to the window.
+                        window.focus(&this.focus, cx);
+                        this.set_login(!on, cx);
+                    }),
+                ));
+                (self.login_help(status), control)
             }
-            Some(_) => {
-                thing = thing.quiet_value(
-                    "this system has no service manager yardr writes to: nothing starts at login",
-                    palette,
-                );
-            }
+            Some(_) => (
+                "This system has no service manager yardr writes to: nothing starts at login"
+                    .to_string(),
+                div(),
+            ),
             None => {
-                thing = thing.quiet_value(
-                    match (&self.switch_note, self.switch_reading) {
-                        (Some(_), false) => "yardr could not be read.",
-                        _ => "asking yardr what starts at login…",
-                    },
-                    palette,
-                );
+                unread = self.switch_note.is_some() && !self.switch_reading;
+                let words = match unread {
+                    true => "yardr could not be read",
+                    false => "Asking yardr what starts at login\u{2026}",
+                };
+                (words.to_string(), div())
             }
-        }
-        thing.below.extend(self.switch_note.as_ref().map(|note| {
-            div()
-                .debug_selector(|| "switch note".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .truncate()
-                .child(note.clone())
-                .into_any_element()
-        }));
-        thing
+        };
+        let row = field_row(
+            "login band",
+            LOGIN,
+            Some(quiet(&help)),
+            control,
+            (true, false),
+            palette,
+        );
+        let note = self.switch_note.as_ref().map(|note| {
+            under_row(match unread {
+                true => fault_line("switch note", note.clone(), palette),
+                false => setting_note("switch note", note.clone(), palette),
+            })
+        });
+        group("login rows", palette)
+            .child(match note.is_some() {
+                true => noted(row),
+                false => row,
+            })
+            .children(note)
     }
     /// The one line of help under "start at login". Where the yard is
     /// stopped and the switch is off, switching on starts the yard now
     /// as well as at every login (`up --login` starts a stopped yard),
     /// so it says so before the click.
     pub(crate) fn login_help(&self, status: &setup::Status) -> String {
-        let help = "the yard's daemon and herdr's shared server start at login";
+        let help = "The yard's daemon and herdr's shared server start at login";
         // While the switch is busy a click starts nothing, so the help
         // names only login then.
         match !status.starts_at_login() && self.yard_is_stopped() && self.switch_busy.is_none() {
