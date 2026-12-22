@@ -47,6 +47,7 @@ fn arms() -> Vec<Arm> {
             s.plugin_removal = true;
         }),
         arm(LeaveStep::Feedback, |s| s.feedback = true),
+        arm(LeaveStep::Adding, |s| s.adding = true),
         arm(LeaveStep::Screen, |s| s.screen = true),
         arm(LeaveStep::PictureMenu, |s| s.picture_menu = true),
         arm(LeaveStep::Image, |s| s.image = true),
@@ -98,10 +99,6 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::Yard, |s| s.yard = true),
         arm(LeaveStep::Pages, |s| s.pages = true),
         arm(LeaveStep::FirstRun, |s| s.first_run = true),
-        arm(LeaveStep::Adding, |s| {
-            s.away = true;
-            s.adding = true;
-        }),
         // What the view has open.
         arm(LeaveStep::Declining, |s| s.declining = true),
         arm(LeaveStep::Filter, |s| s.in_filter = true),
@@ -162,30 +159,30 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::About => 1,
         LeaveStep::PluginRemoval => 2,
         LeaveStep::Feedback => 3,
-        LeaveStep::Screen => 4,
-        LeaveStep::PictureMenu => 5,
-        LeaveStep::Image => 6,
-        LeaveStep::StopQuestion => 7,
-        LeaveStep::Switcher => 8,
-        LeaveStep::GoTo => 9,
-        LeaveStep::BuildPlus => 10,
-        LeaveStep::BuildDelete => 11,
-        LeaveStep::BuildRename => 12,
-        LeaveStep::Usage => 13,
-        LeaveStep::Invite => 14,
-        LeaveStep::GroupPrompt => 15,
-        LeaveStep::GroupEdit => 16,
-        LeaveStep::RouteEdit => 17,
-        LeaveStep::RouteDelete => 18,
-        LeaveStep::ShellCards => 19,
-        LeaveStep::BandPopover => 20,
-        LeaveStep::Menu => 21,
-        LeaveStep::Toast { .. } => 22,
-        LeaveStep::Settings => 23,
-        LeaveStep::Yard => 24,
-        LeaveStep::Pages => 25,
-        LeaveStep::FirstRun => 26,
-        LeaveStep::Adding => 27,
+        LeaveStep::Adding => 4,
+        LeaveStep::Screen => 5,
+        LeaveStep::PictureMenu => 6,
+        LeaveStep::Image => 7,
+        LeaveStep::StopQuestion => 8,
+        LeaveStep::Switcher => 9,
+        LeaveStep::GoTo => 10,
+        LeaveStep::BuildPlus => 11,
+        LeaveStep::BuildDelete => 12,
+        LeaveStep::BuildRename => 13,
+        LeaveStep::Usage => 14,
+        LeaveStep::Invite => 15,
+        LeaveStep::GroupPrompt => 16,
+        LeaveStep::GroupEdit => 17,
+        LeaveStep::RouteEdit => 18,
+        LeaveStep::RouteDelete => 19,
+        LeaveStep::ShellCards => 20,
+        LeaveStep::BandPopover => 21,
+        LeaveStep::Menu => 22,
+        LeaveStep::Toast { .. } => 23,
+        LeaveStep::Settings => 24,
+        LeaveStep::Yard => 25,
+        LeaveStep::Pages => 26,
+        LeaveStep::FirstRun => 27,
         LeaveStep::Declining => 28,
         LeaveStep::Filter => 29,
         LeaveStep::Field => 30,
@@ -246,15 +243,14 @@ fn leave_takes_the_first_step_that_applies() {
 
 /// What is open where it is not in view is not Esc's, and the press goes on
 /// to what is: a sheet's popovers, menus and questions once the sheet is
-/// shut or another entry of it shows, Build's forms under a sheet, and the
-/// fields of a way to a yard while the yard is there.
+/// shut or another entry of it shows, and Build's forms under a sheet.
 #[test]
 fn esc_passes_over_what_is_open_out_of_view() {
     let words = LeaveStep::Words {
         bead: "bead-a".into(),
         ask: 3,
     };
-    let left: [(&str, Stand); 9] = [
+    let left: [(&str, Stand); 8] = [
         ("a plugin's Remove", |s| s.plugin_removal = true),
         ("a group's Edit panel", |s| s.group_edit = true),
         ("a route's panel", |s| s.route_edit = true),
@@ -262,7 +258,6 @@ fn esc_passes_over_what_is_open_out_of_view() {
         ("Shell cards' question", |s| s.shell_cards = true),
         ("a band's popover", |s| s.band_popover = true),
         ("a sheet's menu", |s| s.menu = true),
-        ("a way's fields", |s| s.adding = true),
         ("text in an editor", |s| s.prompt_typed = true),
     ];
     for (what, stand) in left {
@@ -299,19 +294,14 @@ fn esc_passes_over_what_is_open_out_of_view() {
         assert_eq!(leave_step(&state), step);
     }
 
-    // Agents & you is an entry of the Yard view, and the away screen the
-    // whole window: with no question and no fields in them they are no step.
+    // Agents & you is an entry of the Yard view: with no question in it it is
+    // no step.
     let entry = LeaveState {
         yard: true,
         agents_you: true,
         ..LeaveState::default()
     };
     assert_eq!(leave_step(&entry), LeaveStep::Yard);
-    let away = LeaveState {
-        away: true,
-        ..LeaveState::default()
-    };
-    assert_eq!(leave_step(&away), LeaveStep::Nothing);
 }
 
 /// Text typed in a group's prompt is Cancel's to drop. The press does
@@ -901,7 +891,7 @@ fn esc_leaves_the_field_of_a_script_s_command(cx: &mut TestAppContext) {
 fn esc_leaves_a_way_s_fields_and_what_was_said_of_them(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = no_yard(dir.path(), cx);
-    click_on(cx, "way far");
+    add_way(cx, "far");
     cx.simulate_keystrokes("enter");
     assert!(drawn(cx, "yard address") && drawn(cx, "yard said"));
 
@@ -912,22 +902,21 @@ fn esc_leaves_a_way_s_fields_and_what_was_said_of_them(cx: &mut TestAppContext) 
     assert!(view.read_with(cx, |v, _| v.down.is_some()));
 }
 
-/// Esc in a way's fields opens the yard that answered under them, as the
-/// screen says, with the keys in its line. The next time that yard is away
-/// its rows stay in view, as at any other time.
+/// Esc in a way's fields leaves them over the yard that answered under them,
+/// with the keys in its line. The next time that yard is away its rows stay
+/// in view, as at any other time.
+#[cfg(unix)]
 #[gpui::test]
 fn esc_opens_the_yard_that_answered_under_a_way_s_fields(cx: &mut TestAppContext) {
-    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    add_way(cx, "far");
+    let yard = Yard::start_at(&dir.path().join("yard.sock"));
     a_yard_of_jo(&yard);
-    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-    view.update_in(cx, |v, window, cx| {
-        v.down = Some("gone".into());
-        v.adding = Some(Adding::Far);
-        v.answered_while_adding = true;
-        window.focus(&v.yard_name.focus_handle(cx), cx);
-        cx.notify();
+    wait(cx, "that the yard answers", |cx| {
+        view.read_with(cx, |v, _| v.down.is_none())
     });
-    assert!(drawn(cx, "away answers") && drawn(cx, "yard address"));
+    assert!(drawn(cx, "yard address") && drawn(cx, "rows"));
 
     cx.simulate_keystrokes("escape");
     assert!(!drawn(cx, "yard address"));

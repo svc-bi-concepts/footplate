@@ -247,6 +247,7 @@ pub const STATES: &[&str] = &[
     "settings-appearance",
     "settings-yards",
     "settings-yards-rename",
+    "add-yard",
     "yard-agents-you",
     "yard-agents-you-member",
     "settings-notifications",
@@ -3139,6 +3140,7 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-catalog-down"
         | "settings-yards"
         | "settings-yards-rename"
+        | "add-yard"
         | "yard-agents-you"
         | "yard-agents-you-member"
         | "settings-notifications"
@@ -7904,6 +7906,7 @@ mod tests {
                 | "settings-catalog-down"
                 | "settings-yards"
                 | "settings-yards-rename"
+                | "add-yard"
                 | "yard-agents-you"
                 | "yard-agents-you-member"
                 | "settings-notifications"

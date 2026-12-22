@@ -30,6 +30,7 @@ use crate::yard::Env;
 
 mod access;
 mod acts;
+mod add_yard;
 mod agents;
 mod app_menu;
 mod arrivals;
@@ -548,15 +549,11 @@ pub struct Footplate {
     /// The away screen's details are open: the socket, the error and the
     /// hint at yardr status, where no yard was ever made. Closed at first.
     away_details: bool,
-    /// Whether the settings' yards show the ways to add one.
-    yards_adding: bool,
     /// The away screen's scroll, where the window is too low for it.
     away_scroll: gpui::ScrollHandle,
-    /// The yard answered while a way's fields stood open on the away
-    /// screen: the screen and the fields stand until the person leaves
-    /// them, though the yard may be away again since. While it answers
-    /// under them, the screen says so, and leaving them opens it.
-    answered_while_adding: bool,
+    /// Where the keys go back to once what is asked for a yard has shut:
+    /// some while that stands in its dialog.
+    adding_back: Option<FocusHandle>,
     /// Of a yard at an address: who it says this device is.
     said: Option<api::Me>,
     line: Entity<TextareaState>,
@@ -1615,9 +1612,8 @@ impl Footplate {
             down: None,
             away: Away::Stopped,
             away_details: false,
-            yards_adding: false,
             away_scroll: gpui::ScrollHandle::new(),
-            answered_while_adding: false,
+            adding_back: None,
             said: None,
             line,
             conversation: ScrollHandle::new(),
@@ -2047,11 +2043,7 @@ impl Render for Footplate {
                     },
                 }),
             )
-            .on_action(
-                cx.listener(|this, _: &AddYard, window, cx| {
-                    this.add_yard_from_switcher(window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &AddYard, window, cx| this.open_add_yard(window, cx)))
             .on_action(cx.listener(|this, _: &Approve, _, cx| this.approve(cx)))
             .on_action(cx.listener(Self::decline))
             .on_action(cx.listener(Self::ask_about))
@@ -12884,6 +12876,13 @@ yardr.dev
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     }
 
+    /// "Add Yard…" on the away screen, at the way called `way` (`near`,
+    /// `far` or `hosted`).
+    fn add_way(cx: &mut VisualTestContext, way: &str) {
+        click_on(cx, "way add");
+        click_on(cx, &format!("add {way}"));
+    }
+
     /// Presses the right button where `selector` is drawn, and lets it go.
     fn right_click_on(cx: &mut VisualTestContext, selector: &str) {
         cx.run_until_parked();
@@ -15461,15 +15460,22 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
             bind_keys(cx);
         });
         let (client, file) = (yard.client(), file.to_path_buf());
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view =
-                Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let view =
+                    Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), window, cx);
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
         });
+        let view = built.expect("opened_kept built Footplate");
         wait(cx, "the yardmaster's conversation", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
         });
@@ -16327,8 +16333,11 @@ yardr.dev
         assert!(!drawn(cx, "yard count this machine"));
         // The ways to add one stand behind the one button for it.
         assert!(!drawn(cx, "add near") && !drawn(cx, "add far") && !drawn(cx, "add hosted"));
+        assert!(!drawn(cx, "yard pair"));
         click_on(cx, "yard add");
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "add far") && settings_open(&view, cx));
         assert!(!drawn(cx, "login switch"));
         assert!(!drawn(cx, "yard rename this machine"));
         click_on(cx, "yard menu this machine");
@@ -35856,20 +35865,16 @@ yardr.dev
         wait(cx, "the switch read after the yard went away", |cx| {
             settled(&view, cx)
         });
-        let (down, reconnecting, answers_under_adding, counts) = view.read_with(cx, |v, _| {
+        let (down, reconnecting, counts) = view.read_with(cx, |v, _| {
             (
                 v.down.is_some(),
                 v.reconnecting(),
-                v.answers_under_adding(),
-                rail_counts(
-                    v.model.as_ref(),
-                    v.down.is_some() && !v.answers_under_adding(),
-                ),
+                rail_counts(v.model.as_ref(), v.down.is_some()),
             )
         });
         assert!(
-            down && reconnecting && !answers_under_adding && counts.is_none(),
-            "away state: down={down}, reconnecting={reconnecting}, answers_under_adding={answers_under_adding}"
+            down && reconnecting && counts.is_none(),
+            "away state: down={down}, reconnecting={reconnecting}"
         );
     }
 
@@ -35947,22 +35952,17 @@ yardr.dev
         wait(cx, "the switch read after the yard went away", |cx| {
             settled(&view, cx)
         });
-        let (down, reconnecting, answers_under_adding, kept, carried) =
-            view.read_with(cx, |v, _| {
-                (
-                    v.down.is_some(),
-                    v.reconnecting(),
-                    v.answers_under_adding(),
-                    v.model.as_ref().map(|m| m.timetable_news()),
-                    rail_counts(
-                        v.model.as_ref(),
-                        v.down.is_some() && !v.answers_under_adding(),
-                    ),
-                )
-            });
+        let (down, reconnecting, kept, carried) = view.read_with(cx, |v, _| {
+            (
+                v.down.is_some(),
+                v.reconnecting(),
+                v.model.as_ref().map(|m| m.timetable_news()),
+                rail_counts(v.model.as_ref(), v.down.is_some()),
+            )
+        });
         assert!(
-            down && reconnecting && !answers_under_adding && kept == Some(1) && carried.is_none(),
-            "away state: down={down}, reconnecting={reconnecting}, answers_under_adding={answers_under_adding}, kept={kept:?}, carried={carried:?}"
+            down && reconnecting && kept == Some(1) && carried.is_none(),
+            "away state: down={down}, reconnecting={reconnecting}, kept={kept:?}, carried={carried:?}"
         );
     }
 
@@ -37320,21 +37320,29 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         let file = file.to_path_buf();
         cx.update(|cx| {
+            crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
             bind_keys(cx);
         });
-        cx.add_window_view(|window, cx| {
-            let view = Footplate::watching(
-                env,
-                "jo".into(),
-                Some(file),
-                session::WATCH,
-                Duration::from_millis(20),
-                window,
-                cx,
-            );
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
-        })
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let view = Footplate::watching(
+                    env,
+                    "jo".into(),
+                    Some(file),
+                    session::WATCH,
+                    Duration::from_millis(20),
+                    window,
+                    cx,
+                );
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (built.expect("watching_at built Footplate"), cx)
     }
 
     /// The environment a window is opened on `yard` with, as this machine's
@@ -37963,9 +37971,9 @@ yardr.dev
             PAIRING_GIVES,
             "A paired yard is called with this device's own token, so your picks and approvals there count as yours, where over a peer link you only see what the link carries and an approval never crosses."
         );
+        assert!(!drawn(cx, "yard pair"));
         click_on(cx, "yard add");
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
-        assert!(!drawn(cx, "yard pair"));
         click_on(cx, "add far");
         assert!(drawn(cx, "yard name") && drawn(cx, "yard address") && drawn(cx, "yard code"));
         assert!(drawn(cx, "yard pair"));
@@ -38083,7 +38091,7 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         assert!(drawn(cx, "pair again"));
         click_on(cx, "pair again");
-        assert!(settings_open(&view, cx));
+        assert!(!settings_open(&view, cx));
         assert!(drawn(cx, "yard pair"));
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
@@ -38105,6 +38113,8 @@ yardr.dev
 
         // This machine's yard again: the socket, as before. The far yard
         // and its token stay, to go back to.
+        cx.simulate_keystrokes("secondary-,");
+        click_on(cx, "settings section yards");
         click_on(cx, "yard open this machine");
         wait(cx, "this machine's yard again", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
@@ -38493,40 +38503,29 @@ yardr.dev
             "the keys stand in one column: {one:?} {two:?}"
         );
 
-        // The footer's button adds a yard: the list shuts, and the
-        // settings stand at their yards, with the open yard as it was.
+        // The footer's button adds a yard: the list shuts, and what is asked
+        // for one stands over the window, with the open yard as it was.
+        let asked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            assert_eq!(switching(view, cx), None);
+            assert!(!settings_open(view, cx));
+            assert!(view.read_with(cx, |v, _| v.adding.is_some()));
+            assert!(drawn(cx, "yard form"));
+        };
         assert!(drawn(cx, "switch add"));
         click_on(cx, "switch add");
-        assert_eq!(switching(&view, cx), None);
-        assert!(settings_open(&view, cx));
-        assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
-        );
+        asked(&view, cx);
         assert_eq!(open_yard(&view, cx), "this machine");
 
         // So does the footer's key, as `+` and as the `=` it shares its
         // key with.
-        cx.simulate_keystrokes("escape");
-        assert!(!settings_open(&view, cx));
-        cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(0));
-        cx.simulate_keystrokes("+");
-        assert_eq!(switching(&view, cx), None);
-        assert!(settings_open(&view, cx));
-        assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
-        );
-        cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("secondary-y");
-        cx.simulate_keystrokes("=");
-        assert_eq!(switching(&view, cx), None);
-        assert!(settings_open(&view, cx));
-        assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
-        );
+        for key in ["+", "="] {
+            cx.simulate_keystrokes("escape");
+            assert!(!drawn(cx, "yard form"));
+            cx.simulate_keystrokes("secondary-y");
+            assert_eq!(switching(&view, cx), Some(0));
+            cx.simulate_keystrokes(key);
+            asked(&view, cx);
+        }
     }
 
     /// The switcher's list holds its hint and every yard's number key: the
@@ -39756,22 +39755,22 @@ yardr.dev
         assert!(!drawn(cx, "switch sign in far"));
         click_on(cx, "switch again shop");
         assert_eq!(switching(&view, cx), None);
-        assert!(settings_open(&view, cx));
+        assert!(!settings_open(&view, cx));
         assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
+            view.read_with(cx, |v, _| v.adding.clone()),
+            Some(Adding::Again("shop".into()))
         );
         assert!(drawn(cx, "yard pair"));
-        // Prove the toast is real overlay work: its first Escape dismisses
-        // only the toast. The next Escape leaves settings.
+        // What is asked for stands over the window's toast: the first
+        // Escape shuts it alone, and the next dismisses the toast.
         view.update(cx, |v, cx| v.notice("forced refusal".to_string(), cx));
         cx.run_until_parked();
         assert_eq!(open_yard(&view, cx), "far");
         cx.simulate_keystrokes("escape");
-        assert!(settings_open(&view, cx));
-        assert_eq!(notice(&view, cx), "");
+        assert!(!drawn(cx, "yard pair"));
+        assert_eq!(notice(&view, cx), "forced refusal");
         cx.simulate_keystrokes("escape");
-        assert!(!settings_open(&view, cx));
+        assert_eq!(notice(&view, cx), "");
         // Esc leaves the list, and the yard stays as it is.
         cx.simulate_keystrokes("secondary-y");
         assert!(drawn(cx, "switcher"));
@@ -39884,15 +39883,15 @@ yardr.dev
         assert!(!drawn(cx, "switch again south"));
         click_on(cx, "switch sign in south");
         assert_eq!(switching(&view, cx), None);
-        assert!(settings_open(&view, cx));
+        assert!(!settings_open(&view, cx));
         assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
+            view.read_with(cx, |v, _| v.adding.clone()),
+            Some(Adding::SignInAgain("south".into()))
         );
         assert!(drawn(cx, "yard sign in"));
         assert_eq!(open_yard(&view, cx), "this machine");
         cx.simulate_keystrokes("escape");
-        assert!(!settings_open(&view, cx));
+        assert!(!drawn(cx, "yard sign in"));
         click_on(cx, "yard chip");
         click_on(cx, "switch south");
         wait(cx, "the hosted yard signed out", |cx| {
@@ -39984,12 +39983,8 @@ yardr.dev
 
         // The settings' list rows stand under their local names, marked as
         // the switcher marks them.
-        click_on(cx, "switch add");
-        assert!(settings_open(&view, cx));
-        assert_eq!(
-            view.read_with(cx, |v, _| v.settings.section),
-            Section::Yards
-        );
+        cx.simulate_keystrokes("escape secondary-,");
+        click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row own"));
         assert!(drawn(cx, "yard row south"));
     }
@@ -40328,10 +40323,10 @@ yardr.dev
         });
         // The away screen's own button stands clear of the ways, and its
         // centre pairs this yard again: not a way, and no settings first.
-        let (way, again) = (bounds_of(cx, "way far"), bounds_of(cx, "pair again"));
-        assert!(again.bottom() <= way.top(), "{again:?} {way:?}");
+        let (way, again) = (bounds_of(cx, "way add"), bounds_of(cx, "pair again"));
+        assert!(again.right() <= way.left(), "{again:?} {way:?}");
         click_on(cx, "pair again");
-        assert!(settings_open(&view, cx));
+        assert!(!settings_open(&view, cx));
         assert!(drawn(cx, "yard pair"));
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
@@ -40573,7 +40568,7 @@ yardr.dev
         let token = dir.path().join("footplate/yard-south.token");
         let session = dir.path().join("footplate/yard-south.session");
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way hosted");
+        add_way(cx, "hosted");
         type_sign_in(
             &view,
             cx,
@@ -40602,8 +40597,11 @@ yardr.dev
         assert_eq!(mode_of(&session), 0o600);
         assert!(!token.exists());
 
-        // The card opens the QR form. A blank submission tells the member
-        // what to do and reaches neither the edge nor the yard.
+        // The sign-in went on to the pairing; left, the yard's row opens the
+        // QR form too. A blank submission tells the member what to do and
+        // reaches neither the edge nor the yard.
+        assert!(drawn(cx, "yard again for") && drawn(cx, "yard code"));
+        cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section yards");
         click_on(cx, "yard pair this south");
@@ -40671,14 +40669,13 @@ yardr.dev
         assert_eq!(open_yard(&view, cx), "south — member of alice's yard");
     }
 
-    /// On the away screen of a yard at an address, the ways and pair
-    /// again share the text column's left edge; with a way's fields
-    /// open, the pair-again row stands fully below the help text: with
-    /// the short help and the long, at the window's size and a narrow
-    /// one.
+    /// On the away screen of a yard at an address, pairing again is the
+    /// first act, on the text column's left edge. With a way's fields open
+    /// the help stands whole, fully above the button that sends them: the
+    /// short help and the long, at the window's size and a narrow one.
     #[cfg(unix)]
     #[gpui::test]
-    fn the_away_screen_s_pair_again_stands_below_the_help(cx: &mut TestAppContext) {
+    fn a_way_s_help_is_whole_above_its_button(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let near = Yard::start();
         a_yard_of_jo(&near);
@@ -40722,47 +40719,34 @@ yardr.dev
         // drew the text over the rows below.
         let lead = bounds_of(cx, "away lead").size.height;
         assert!(lead > px(30.), "the away lead is one line tall: {lead:?}");
-        for way in ["way near", "way far"] {
-            click_on(cx, way);
-            assert!(drawn(cx, "yard help"), "{way}");
-            let help = bounds_of(cx, "yard help");
-            let again = bounds_of(cx, "pair again");
-            // The help wraps to its lines: one line's height here means
-            // the rest of its text spills over the pair-again row, past
-            // its bounds. One line stands near 20px; the short help
-            // wraps to three.
-            assert!(
-                help.size.height > px(30.),
-                "the help stands one line tall ({way}): {help:?}"
-            );
-            assert!(
-                again.bottom() <= help.top(),
-                "pair again stands on the help's lines ({way}): {again:?} {help:?}"
-            );
-        }
-        // And at a narrow window, where the help wraps further.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(900.)));
-        for way in ["way near", "way far"] {
-            click_on(cx, way);
-            assert!(drawn(cx, "yard help"), "{way}");
-            let help = bounds_of(cx, "yard help");
-            let again = bounds_of(cx, "pair again");
-            assert!(
-                help.size.height > px(30.),
-                "the help stands one line tall ({way}, narrow): {help:?}"
-            );
-            assert!(
-                again.bottom() <= help.top(),
-                "pair again stands on the help's lines ({way}, narrow): {again:?} {help:?}"
-            );
+        for width in [px(1280.), px(WINDOW_MIN)] {
+            cx.simulate_resize(gpui::size(width, px(900.)));
+            click_on(cx, "way add");
+            for way in ["near", "far"] {
+                click_on(cx, &format!("add {way}"));
+                let help = bounds_of(cx, "yard help");
+                let act = bounds_of(cx, "yard pair");
+                // The help wraps to its lines: one line's height here means
+                // the rest of its text spills over the buttons, past its
+                // bounds. One line stands near 20px; the short help wraps to
+                // three.
+                assert!(
+                    help.size.height > px(30.),
+                    "the help stands one line tall ({way}, {width}): {help:?}"
+                );
+                assert!(
+                    help.bottom() <= act.top(),
+                    "the help stands on its button ({way}, {width}): {help:?} {act:?}"
+                );
+                assert!(act.bottom() < px(900.) && act.right() < width);
+            }
+            cx.simulate_keystrokes("escape");
         }
     }
 
     /// A hosted yard the edge turns away before it was ever reached: the
-    /// away screen's words are short, and the ways and pair again still
-    /// share the text column's left edge, one block centred as one.
-    // Unix: asserts the way to a yard of this machine by its socket, which
-    // Windows does not offer.
+    /// away screen's words are short, and its acts still stand on the text
+    /// column's left edge, on one line.
     #[cfg(unix)]
     #[gpui::test]
     fn a_hosted_yard_the_edge_turns_away_shares_one_left_edge(cx: &mut TestAppContext) {
@@ -40820,22 +40804,19 @@ yardr.dev
         }
     }
 
-    /// The away screen's words, its act (`act`) and the ways under it stand
-    /// on one left edge, and the ways on one line.
+    /// The away screen's words and its act (`act`) stand on one left edge,
+    /// and the way to another yard after the act: on its line, or where the
+    /// line is full under it on that edge.
     fn away_column_is_one(cx: &mut VisualTestContext, act: &str) {
         let text = bounds_of(cx, "away lead");
-        let near = bounds_now(cx, "way near");
-        for at in [act, "way near"] {
-            let el = bounds_now(cx, at);
-            assert!(
-                (el.left() - text.left()).abs() < px(1.),
-                "{at} stands off the text column: {el:?} {text:?}"
-            );
-        }
-        assert!(bounds_now(cx, act).bottom() < near.top());
-        for at in ["way far", "way hosted"] {
-            assert_eq!(bounds_now(cx, at).top(), near.top(), "{at}");
-        }
+        let (el, add) = (bounds_now(cx, act), bounds_now(cx, "way add"));
+        assert!(
+            (el.left() - text.left()).abs() < px(1.),
+            "{act} stands off the text column: {el:?} {text:?}"
+        );
+        let after = el.right() <= add.left() && el.top() == add.top();
+        let under = el.bottom() <= add.top() && (add.left() - text.left()).abs() < px(1.);
+        assert!(after || under, "{act} {el:?} {add:?}");
     }
 
     /// From no yard, the hosted road ends in the yard's conversations:
@@ -40865,7 +40846,7 @@ yardr.dev
 
         // The fourth way, with the origin, which of the account's
         // yards and the account's email and password to type.
-        click_on(cx, "way hosted");
+        add_way(cx, "hosted");
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
             Some(Adding::Hosted)
@@ -40991,7 +40972,7 @@ yardr.dev
         let edge = Router::start(&far, "kratos-dev-other");
         let file = dir.path().join("footplate/settings.json");
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way hosted");
+        add_way(cx, "hosted");
 
         far.pair("K7QM-2XPD");
         type_sign_in(
@@ -41085,10 +41066,10 @@ yardr.dev
         // The away screen's own button stands clear of the ways, and its
         // centre signs this yard in again: not a way, and no settings
         // first.
-        let (way, again) = (bounds_of(cx, "way far"), bounds_of(cx, "sign in again"));
-        assert!(again.bottom() <= way.top(), "{again:?} {way:?}");
+        let (way, again) = (bounds_of(cx, "way add"), bounds_of(cx, "sign in again"));
+        assert!(again.right() <= way.left(), "{again:?} {way:?}");
         click_on(cx, "sign in again");
-        assert!(settings_open(&view, cx));
+        assert!(!settings_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
             Some(Adding::SignInAgain("south".to_string()))
@@ -41428,8 +41409,7 @@ yardr.dev
         assert!(drawn(cx, "away why") && drawn(cx, "settings"));
         assert!(drawn(cx, "yard chip"));
         // Nor a way to another yard: it is the one there is.
-        assert!(!drawn(cx, "way near") && !drawn(cx, "way far") && !drawn(cx, "way hosted"));
-        assert!(!drawn(cx, "way here"));
+        assert!(!drawn(cx, "way add") && !drawn(cx, "way here"));
         cx.simulate_keystrokes("secondary-y");
         assert_eq!(switching(&view, cx), None);
         // The rail stands with the chip and the three modes, dimmed
@@ -41485,8 +41465,11 @@ yardr.dev
         assert!(!view.read_with(cx, |v, _| v.sets_up_here()));
         assert!(view.read_with(cx, |v, _| matches!(v.switch_for(), SwitchFor::Far)));
         assert!(drawn(cx, "away why") && drawn(cx, "away lead"));
-        assert!(drawn(cx, "way far") && drawn(cx, "way hosted"));
-        assert!(!drawn(cx, "way here") && !drawn(cx, "way near"));
+        assert!(drawn(cx, "way add") && !drawn(cx, "way here"));
+        click_on(cx, "way add");
+        assert!(drawn(cx, "add far") && drawn(cx, "add hosted"));
+        assert!(drawn(cx, "yard address") && !drawn(cx, "add near"));
+        cx.simulate_keystrokes("escape");
         assert_eq!(away_why(&view, cx), "this machine · cannot be opened");
 
         // The settings open on General: the key hints, and no item in a
@@ -41539,18 +41522,18 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.away), Away::Trying);
         assert!(drawn(cx, "away why"));
         // The ways, and nothing asked until one is taken.
-        assert!(drawn(cx, "way near") && drawn(cx, "way far") && drawn(cx, "way hosted"));
+        assert!(drawn(cx, "way add"));
         assert!(!drawn(cx, "yard name") && !drawn(cx, "yard pair"));
         let adding = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.adding.clone())
         };
 
-        click_on(cx, "way near");
+        add_way(cx, "near");
         assert_eq!(adding(&view, cx), Some(Adding::Near));
         assert!(drawn(cx, "yard name") && drawn(cx, "yard socket") && drawn(cx, "yard pair"));
-        // The fields have room for a path, under the buttons and inside
-        // the window.
-        let (field, way) = (bounds_of(cx, "yard socket"), bounds_of(cx, "way near"));
+        // The fields have room for a path, under the ways and inside the
+        // window.
+        let (field, way) = (bounds_of(cx, "yard socket"), bounds_of(cx, "add near"));
         assert!(field.size.width > px(200.), "{field:?}");
         assert!(field.top() > way.bottom(), "{field:?} {way:?}");
         let window = cx.update(|window, _| window.viewport_size());
@@ -41573,7 +41556,7 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.down.is_some()));
 
         // No name: said, and nothing changed.
-        click_on(cx, "way near");
+        add_way(cx, "near");
         cx.simulate_keystrokes("enter");
         assert!(
             yard_said(&view, cx).starts_with("A yard wants a name"),
@@ -42506,12 +42489,7 @@ yardr.dev
         standin::answers(&program, "doctor", 1, &standin::doctor_bare(&home));
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
-        assert!(
-            drawn(cx, "way here")
-                && drawn(cx, "way near")
-                && drawn(cx, "way far")
-                && drawn(cx, "way hosted")
-        );
+        assert!(drawn(cx, "way here") && drawn(cx, "way add"));
         assert!(!drawn(cx, "setup step"));
 
         // What this needs: doctor's rows, each with how it comes.
@@ -43924,23 +43902,11 @@ yardr.dev
         assert!(drawn(cx, "away details"));
         assert!(!drawn(cx, "away details why"));
         assert!(!drawn(cx, "away details place"));
-        // The four ways, setting one up first.
+        // Setting one up comes first, and beside it adding one that is there.
+        let (here, add) = (bounds_of(cx, "way here"), bounds_of(cx, "way add"));
         assert!(
-            drawn(cx, "way here")
-                && drawn(cx, "way near")
-                && drawn(cx, "way far")
-                && drawn(cx, "way hosted")
-        );
-        let (here, near, far) = (
-            bounds_of(cx, "way here"),
-            bounds_of(cx, "way near"),
-            bounds_of(cx, "way far"),
-        );
-        assert!(
-            here.top() <= near.top() + px(2.)
-                && here.top() <= far.top() + px(2.)
-                && here.left() <= near.left(),
-            "{here:?} {near:?} {far:?}"
+            here.top() == add.top() && here.right() <= add.left(),
+            "{here:?} {add:?}"
         );
         // The screen names the yard with its short why.
         assert_eq!(away_why(&view, cx), "this machine · nothing answers");
@@ -44247,7 +44213,7 @@ yardr.dev
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way far");
+        add_way(cx, "far");
         assert!(drawn(cx, "yard name") && drawn(cx, "yard address") && drawn(cx, "yard code"));
         assert!(!drawn(cx, "yard socket"));
         // No pairing is open at the yard: said under the fields.
@@ -44303,7 +44269,7 @@ yardr.dev
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way far");
+        add_way(cx, "far");
         far.pair("K7QM-2XPD");
         // The QR's text whole, with its third field empty: a yard reached
         // direct has no edge to name one of an account's yards.
@@ -44347,7 +44313,7 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way far");
+        add_way(cx, "far");
         type_in(
             &view,
             cx,
@@ -44363,12 +44329,12 @@ yardr.dev
             "{said}"
         );
         assert!(drawn(cx, "yard said"));
-        // The line stands directly under the button, above the help: where
-        // a person looks the moment pair is pressed.
-        let pair = bounds_of(cx, "yard pair").origin.y;
-        let said = bounds_of(cx, "yard said").origin.y;
-        let help = bounds_of(cx, "yard help").origin.y;
-        assert!(said > pair && help > said);
+        // The line stands directly under the fields it is about, above the
+        // help, and in view with the button that was pressed.
+        let code = bounds_of(cx, "yard code").bottom();
+        let (said, help) = (bounds_of(cx, "yard said"), bounds_of(cx, "yard help"));
+        assert!(said.top() >= code && help.top() >= said.bottom());
+        assert!(said.bottom() < bounds_of(cx, "yard pair").top());
         // Nothing was sent: no pairing is in flight, no yard was kept.
         view.read_with(cx, |v, _| assert!(!v.pairing));
         assert!(!file.exists());
@@ -44395,7 +44361,7 @@ yardr.dev
         let address = far.address().to_string();
         far.stop();
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way far");
+        add_way(cx, "far");
         type_in(&view, cx, "droplet", &address, "K7QM-2XPD");
         click_on(cx, "yard pair");
         wait(cx, "that the yard does not answer", |cx| {
@@ -44410,39 +44376,34 @@ yardr.dev
     }
 
     /// The window goes on asking for the yard that is away while a way's
-    /// fields are open: started, it answers under them. The fields and
-    /// the screen stand until esc leaves them, and the screen says the
-    /// yard answers again. What is typed stays in the field; esc opens
-    /// the yard, and the line has the keys.
+    /// fields are open: started, it opens under them. The fields stand, with
+    /// the keys and what is typed, until esc leaves them, and the line has
+    /// the keys then.
     #[cfg(unix)]
     #[gpui::test]
     fn no_yard_is_tried_again_while_a_way_is_open(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
-        // The switch last read a stopped yard. Once the socket answers,
-        // its status is up even though the away screen stays for the form.
+        // The switch last read a stopped yard.
         view.update(cx, |v, cx| {
             v.switch_status =
                 Some(serde_json::from_value(crate::setup::standin::status(false, false)).unwrap());
             cx.notify();
         });
         assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
-        click_on(cx, "way near");
+        add_way(cx, "near");
         cx.simulate_input("second home");
         let near = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&near);
         wait(cx, "that the yard answers again", |cx| {
-            drawn(cx, "away answers")
+            view.read_with(cx, |v, _| v.down.is_none())
         });
-        // The fields and the screen stand: the yard is not opened by
-        // itself under the fingers.
+        // The yard is there, and the fields stand over it.
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
             Some(Adding::Near)
         );
-        assert!(view.read_with(cx, |v, _| v.down.is_some()));
-        assert!(drawn(cx, "yard name"));
-        assert!(!drawn(cx, "rows"));
+        assert!(drawn(cx, "yard name") && drawn(cx, "rows"));
         assert!(view.read_with(cx, |v, _| !v.yard_is_stopped() && !v.sets_up_here()));
         // What is typed now is the field's, not the line's, and the
         // yard that came back has no mail.
@@ -44452,10 +44413,10 @@ yardr.dev
         });
         assert_eq!(typed(&view, cx), "");
         assert_eq!(near.asked("Mail"), Vec::<Value>::new());
-        // Esc leaves the fields, and the yard that answered opens: the
-        // line has the keys.
+        // Esc leaves the fields: the line of the yard that answered has the
+        // keys.
         cx.simulate_keystrokes("escape");
-        assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
+        assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
         assert_eq!(open_yard(&view, cx), "this machine");
         assert_eq!(texts(&view, cx), ["Shall I land it?"]);
         cx.simulate_input("hello");
@@ -44463,33 +44424,26 @@ yardr.dev
         assert_eq!(near.asked("Mail"), Vec::<Value>::new());
     }
 
-    /// If the yard goes away again under the still-open form, the answer
-    /// notice clears and retrying returns. A later answer still preserves
-    /// the form and its focus.
+    /// Through a yard that answers, goes and answers again, the form stands
+    /// with its focus and what was typed.
     #[cfg(unix)]
     #[gpui::test]
     fn no_yard_keeps_its_fields_through_a_flap(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way near");
+        add_way(cx, "near");
         cx.simulate_input("second home");
         let near = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&near);
         wait(cx, "that the yard answers again", |cx| {
-            drawn(cx, "away answers")
+            view.read_with(cx, |v, _| v.down.is_none())
         });
-        assert!(view.read_with(cx, |v, _| v.answers_under_adding()));
         assert!(view.read_with(cx, |v, _| { !v.unreached.contains_key(&v.yard) }));
 
         near.stop();
         wait(cx, "that the yard is away again", |cx| {
-            view.read_with(cx, |v, _| {
-                v.unreached.contains_key(&v.yard) && !v.answers_under_adding()
-            })
+            view.read_with(cx, |v, _| v.unreached.contains_key(&v.yard))
         });
-        assert!(view.read_with(cx, |v, _| {
-            v.unreached.contains_key(&v.yard) && !v.answers_under_adding()
-        }));
         assert!(view.read_with(cx, |v, _| {
             v.adding == Some(Adding::Near) && v.down.is_some()
         }));
@@ -44497,9 +44451,8 @@ yardr.dev
         let near = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&near);
         wait(cx, "that the yard answers after the flap", |cx| {
-            view.read_with(cx, |v, _| v.answers_under_adding())
+            view.read_with(cx, |v, _| v.down.is_none())
         });
-        assert!(view.read_with(cx, |v, _| v.answers_under_adding()));
         cx.simulate_input("hello");
         view.read_with(cx, |v, cx| {
             assert_eq!(v.yard_name.read(cx).value().to_string(), "second homehello");
@@ -44521,14 +44474,14 @@ yardr.dev
         let address = far.address().to_string();
         far.stop();
         let (view, cx) = no_yard(dir.path(), cx);
-        click_on(cx, "way far");
+        add_way(cx, "far");
         type_in(&view, cx, "droplet", &address, "");
         click_on(cx, "yard code");
         cx.simulate_input("K7QM-");
         let near = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&near);
         wait(cx, "that the yard answers again", |cx| {
-            drawn(cx, "away answers")
+            view.read_with(cx, |v, _| v.down.is_none())
         });
         // The tail of the code is the field's, and enter is the field's:
         // the code goes to the yard at the address, which says no, and

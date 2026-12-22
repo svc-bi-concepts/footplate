@@ -47,9 +47,9 @@ use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
 
 use super::Footplate;
+use super::add_yard::{in_dialog, yard_field, yard_help, yard_submit};
 use super::agents::{Hang, Question, question_box};
 use super::ask::group_head;
-use super::asks::{yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
@@ -713,15 +713,17 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("member-pair") {
             this.pair_this_device("south", window, cx);
         }
-        // The answered and away shots stand with a way's fields open:
-        // the first screen's when the yard answers under them, and the
-        // away screen's of a yard that no longer lets the device in. A
-        // debug build's alone, as above.
+        // The add-yard shot is what "Add Yard…" opens, over a yard that
+        // answers. A debug build's alone, as above.
         #[cfg(debug_assertions)]
-        if matches!(
-            std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("answered") | Ok("away")
-        ) {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("add-yard") {
+            this.open_add_yard(window, cx);
+        }
+        // The answered shot stands with a way's fields open and filled,
+        // over the yard that answered under them. A debug build's alone, as
+        // above.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("answered") {
             this.adding = Some(Adding::Near);
             this.yard_name
                 .update(cx, |input, cx| input.set_value("second home", window, cx));
@@ -1452,14 +1454,6 @@ impl Footplate {
         if self.approval_pairing.take().is_some() {
             self.selection
                 .update(cx, |selection, cx| selection.clear(cx));
-        }
-        // A yard that answered under a way's fields is held as up: it
-        // answered, and goes on being followed.
-        if self.answered_while_adding {
-            self.answered_while_adding = false;
-            if !self.unreached.contains_key(&self.yard) {
-                self.down = None;
-            }
         }
         // A selection over a sign-in code goes with the code, which is not
         // kept for the yard's return.
@@ -2542,20 +2536,11 @@ impl Footplate {
                 // The yard answers: the away screen's details are shut,
                 // for the next time it is away.
                 self.away_details = false;
-                // Where a way's fields stand open on the away screen, they
-                // and the screen stand: what is typed stays in the field,
-                // and the screen says the yard answers again. Shutting
-                // them would give the keys to the line, and the rest of a
-                // pairing's code to the yard that came back.
-                if self.down.is_some() && self.adding.is_some() && !self.settings_open {
-                    self.answered_while_adding = true;
-                } else {
-                    // The fields of a way to a yard stood where this yard is
-                    // drawn now: they are asked for no longer, and the line
-                    // has the keys, not a field that is not in view.
-                    if self.down.take().is_some() && self.adding.is_some() && !self.settings_open {
-                        self.shut_adding(cx);
-                    }
+                // What is asked for a yard over the away screen stands on, with
+                // the keys in it and what is typed: the yard opens under it.
+                // Its line has the keys once that is left.
+                if self.down.take().is_some() && self.adding_back.is_some() && !self.sheet_open() {
+                    self.adding_back = Some(self.line.focus_handle(cx));
                 }
                 self.unreached.remove(&self.yard);
                 if fresh {
@@ -5718,6 +5703,8 @@ pub(crate) struct LeaveState {
     pub plugin_removal: bool,
     /// The Feedback form.
     pub feedback: bool,
+    /// What is asked for a yard, in its dialog.
+    pub adding: bool,
     /// A session's screen, over the window.
     pub screen: bool,
     /// The menu of a picture.
@@ -5771,10 +5758,6 @@ pub(crate) struct LeaveState {
     pub pages: bool,
     /// The first run.
     pub first_run: bool,
-    /// The fields of a way to a yard.
-    pub adding: bool,
-    /// The yard is not there.
-    pub away: bool,
     /// A decline that waits for its words.
     pub declining: bool,
     /// The history's filter.
@@ -5892,6 +5875,8 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.about => LeaveStep::About,
         _ if state.plugin_removal && state.settings => LeaveStep::PluginRemoval,
         _ if state.feedback => LeaveStep::Feedback,
+        // What is asked for a yard stands over all that is under it here.
+        _ if state.adding => LeaveStep::Adding,
         _ if state.screen => LeaveStep::Screen,
         _ if state.picture_menu => LeaveStep::PictureMenu,
         _ if state.image => LeaveStep::Image,
@@ -5940,8 +5925,6 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.yard => LeaveStep::Yard,
         _ if state.pages => LeaveStep::Pages,
         _ if state.first_run => LeaveStep::FirstRun,
-        // The fields of a way to a yard, where there is none.
-        _ if state.adding && state.away => LeaveStep::Adding,
         _ if state.declining => LeaveStep::Declining,
         // Esc in the history's filter leaves it, and what is typed stays.
         _ if state.in_filter => LeaveStep::Filter,
@@ -6020,6 +6003,7 @@ impl Footplate {
             about: self.about.is_some(),
             plugin_removal: self.plugins.removing.is_some(),
             feedback: self.feedback.is_some(),
+            adding: in_dialog(self.adding.as_ref()),
             screen: self.screen_open.is_some(),
             picture_menu: self.picture_menu.is_some(),
             image: self.image_open.is_some(),
@@ -6052,8 +6036,6 @@ impl Footplate {
             yard: self.agents_shown(),
             pages: self.pages_shown(),
             first_run: self.first_run.is_some(),
-            adding: self.adding.is_some(),
-            away: self.down.is_some(),
             declining: self.declining.is_some(),
             in_filter: self.filter.focus_handle(cx).is_focused(window),
             in_editor: self.stage_field_focused(window, cx),
@@ -6106,6 +6088,7 @@ impl Footplate {
             LeaveStep::About => self.shut_about(cx),
             LeaveStep::PluginRemoval => self.cancel_remove(cx),
             LeaveStep::Feedback => self.shut_feedback(window, cx),
+            LeaveStep::Adding => self.leave_adding(window, cx),
             LeaveStep::Screen => self.shut_screen(window, cx),
             LeaveStep::PictureMenu => self.shut_picture_menu(cx),
             LeaveStep::Image => self.shut_image(window, cx),
@@ -6151,22 +6134,6 @@ impl Footplate {
                 if let Some(first_run) = self.first_run.clone() {
                     first_run.update(cx, |first_run, cx| first_run.leave(cx));
                 }
-            }
-            // Where the yard answers under the fields, it opens, and the
-            // line has the keys, as when a yard is switched to.
-            LeaveStep::Adding => {
-                self.yard_said = None;
-                self.adding = None;
-                let answers = self.answers_under_adding();
-                self.answered_while_adding = false;
-                if answers {
-                    self.down = None;
-                    self.refresh_switch(cx);
-                    window.focus(&self.line.focus_handle(cx), cx);
-                } else {
-                    window.focus(&self.focus.clone(), cx);
-                }
-                cx.notify();
             }
             LeaveStep::Declining => self.leave_decline(window, cx),
             // What is typed stays, and the window has the keys.
@@ -6714,20 +6681,6 @@ impl Footplate {
         }
     }
 
-    /// From the switcher's list, by its key or its footer's button: the
-    /// list shuts, and the settings stand at their yards, where a further
-    /// yard is added.
-    pub(crate) fn add_yard_from_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.switching = None;
-        if !self.settings_open {
-            self.toggle_settings(window, cx);
-        }
-        // The yards section, whatever stood open.
-        self.pick_section(Section::Yards, cx);
-        self.yards_adding = true;
-        cx.notify();
-    }
-
     /// Whether a yard can be set up from here: the yard that is away is
     /// this run's own, at its socket, and nothing answers there. Another
     /// home's yard, and one at an address, are not footplate's to make.
@@ -6745,7 +6698,6 @@ impl Footplate {
             && self.away == Away::Trying
             && self.unreached.get(&self.yard) == Some(&session::NOTHING_ANSWERS)
             && !self.yard_is_stopped()
-            && !self.answers_under_adding()
     }
 
     /// "Set up a yard here": the first run begins, where the window said
@@ -6754,15 +6706,6 @@ impl Footplate {
     pub(crate) fn set_up_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing || self.first_run.is_some() || !self.sets_up_here() {
             return;
-        }
-        // A yard that answered under the fields is left with them: where
-        // it answers, it opens under the first run.
-        if self.answered_while_adding {
-            self.answered_while_adding = false;
-            if !self.unreached.contains_key(&self.yard) {
-                self.down = None;
-                self.refresh_switch(cx);
-            }
         }
         self.adding = None;
         self.yard_said = None;
@@ -6821,13 +6764,6 @@ impl Footplate {
         self.wanted_row = None;
         self.shut_sheets();
         self.change(cx, |m| m.select(row));
-    }
-
-    /// Whether the yard answers under a way's open fields: it answered
-    /// while they stood open, and is not away again since. The screen
-    /// says so, and leaving the fields opens it.
-    pub(crate) fn answers_under_adding(&self) -> bool {
-        self.answered_while_adding && !self.unreached.contains_key(&self.yard)
     }
 
     /// Start in the status row: `yardr up`. Safe to repeat, so starting
@@ -6991,7 +6927,6 @@ impl Footplate {
         self.shut_menu();
         // Each section stands from its top.
         self.settings_scroll.set_offset(gpui::Point::default());
-        self.yards_adding = false;
         self.set(
             Settings {
                 section,
@@ -7005,38 +6940,6 @@ impl Footplate {
         if section == Section::Voice {
             self.read_inputs(cx);
         }
-    }
-
-    /// A yard is to be added, in the settings or from where there is no
-    /// yard: its fields are asked for, with the focus in its name. They
-    /// are empty but for the socket of a yard of this machine, where this
-    /// run's stands: the path to change for another home's yard.
-    pub(crate) fn add_yard(&mut self, adding: Adding, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pairing || self.signing_in || self.env.yard.is_some() {
-            return;
-        }
-        self.shut_menu();
-        let near = adding == Adding::Near;
-        self.adding = Some(adding);
-        self.yard_said = None;
-        for field in [
-            &self.yard_name,
-            &self.socket,
-            &self.address,
-            &self.edge_yard,
-            &self.code,
-            &self.email,
-            &self.password,
-        ] {
-            field.update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        if near {
-            let socket = self.env.socket.to_string_lossy().into_owned();
-            self.socket
-                .update(cx, |input, cx| input.set_value(&socket, window, cx));
-        }
-        window.focus(&self.yard_name.focus_handle(cx), cx);
-        cx.notify();
     }
 
     /// The ⋯ menu of the yard called `name` stands open on its card, or
@@ -7304,11 +7207,14 @@ impl Footplate {
     /// them, as when a yard is switched to: the yard they added is opened.
     pub(crate) fn shut_adding(&mut self, cx: &mut Context<Self>) {
         self.adding = None;
-        self.yards_adding = false;
         let focus = match self.settings_open {
             true => self.focus.clone(),
             false => self.line.focus_handle(cx),
         };
+        // Where the fields stood in the dialog, once that has shut.
+        if self.adding_back.is_some() {
+            self.adding_back = Some(focus.clone());
+        }
         let handle = self.handle;
         // Afterwards: the window is not to be had while a key or click
         // that came through it is still on its way.
@@ -7828,7 +7734,7 @@ impl Footplate {
                 .child(format!("Another name for {name}"))
                 .into_any_element(),
             yard_field("name", &self.yard_name).into_any_element(),
-            yard_submit("Rename", "yard rename save", busy, true, cx).into_any_element(),
+            yard_submit("Rename", "yard rename save", busy, cx).into_any_element(),
         ];
         if let Some(said) = &self.yard_said {
             asked.push(self.yard_told(said, palette).into_any_element());
@@ -8307,7 +8213,7 @@ impl Footplate {
         // What waits in the open yard, for the tiles' dots. A reconnecting
         // yard keeps its model for its rows, but it is away and has nothing
         // current to show.
-        let away = self.down.is_some() && !self.answers_under_adding();
+        let away = self.down.is_some();
         let counts = rail_counts(self.model.as_ref(), away);
         let mut tiles = div()
             .id("rail modes")

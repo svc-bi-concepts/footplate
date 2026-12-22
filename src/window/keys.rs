@@ -50,6 +50,8 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
         all("secondary-k", super::GoTo),
         // A painted page keeps the keys it had.
         at("secondary-k", gpui::NoAction, PAGE_WEB_CONTEXT),
+        all("secondary-n", super::NewYard),
+        at("secondary-n", gpui::NoAction, PAGE_WEB_CONTEXT),
         at("secondary-f", super::Find, NO_LINE_CONTEXT),
         at("secondary-f", super::Find, DECIDE_HISTORY_CONTEXT),
         at("tab", super::FocusNext, FORM_CONTEXT),

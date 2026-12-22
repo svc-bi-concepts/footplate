@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _,
+    Icon, Sizable as _,
     checkbox::Checkbox,
     input::{
         Copy as InputCopy, Cut as InputCut, Enter, InputEvent, InputState, RopeExt as _,
@@ -38,7 +38,6 @@ use super::ask::{
     texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
-use super::chrome::LeaveStep;
 use super::commands::{self, Id};
 use super::decide::{about_title, column_press, segment_lines, whole_act};
 use super::expanded_text_key;
@@ -49,13 +48,13 @@ use super::metrics::{
     THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
-use super::state::{Adding, ApprovalPairing};
+use super::state::ApprovalPairing;
 use super::ui::{
-    MarkShape, button_bezel, button_filled, button_plain, button_symbol, empty_state, focus_ring,
-    fold_chevron, group, group_row, in_row, input as kit_input, key_tip, keys_row, measure,
-    outcome_glyph, promise_row, scrolls, section_label, segmented, semaphore_glyph_at, send_held,
-    set_input_masked, set_input_placeholder, set_input_value, set_textarea_placeholder,
-    setting_note, status_mark, textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row,
+    button_bezel, button_symbol, empty_state, focus_ring, fold_chevron, group, group_row, in_row,
+    input as kit_input, key_tip, keys_row, measure, outcome_glyph, promise_row, scrolls,
+    section_label, segmented, semaphore_glyph_at, send_held, set_input_masked,
+    set_input_placeholder, set_input_value, set_textarea_placeholder, textarea as kit_textarea,
+    tip_of, tip_words, tipped, tipped_row,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -2963,201 +2962,6 @@ impl Footplate {
             m.toggle_expand(&bead, ask);
             Vec::new()
         });
-    }
-
-    /// The fields of the yard that is being added, signed in or
-    /// paired again, with the button under them, what came of the last
-    /// change to the yards under that, and the help under it: under the
-    /// yards in the settings, and under the ways to a yard where there
-    /// is none. Renaming stands in the renamed card instead, said beside
-    /// its form.
-    pub(crate) fn yard_asked(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut asked: Vec<AnyElement> = Vec::new();
-        let busy = self.pairing || self.signing_in;
-        // Where the yard answers under these fields, opening it is the act.
-        let filled = !self.answers_under_adding();
-        let pair = match self.pairing {
-            true => "Asking the Yard…",
-            false => "Pair",
-        };
-        let sign = match self.signing_in {
-            true => "Signing In…",
-            false => "Sign In",
-        };
-        const OPERATOR: &str = "The yard's operator opens a pairing on the yard's own screen. Paste the full QR, including its fourth field, to seal this device. At a hosted yard, its own-screen code, typed or read aloud, seals it through a PAKE the edge cannot read. A code from the edge's own page is known to it, and does not seal this device.";
-        // What came of the last change stands directly under the button,
-        // where a person looks the moment it is pressed: the help stands
-        // under that. Below the help, a refusal falls off a short window
-        // while the button stays in it, and the press looks silent.
-        let mut help: Option<AnyElement> = None;
-        match &self.adding {
-            None => {}
-            Some(Adding::Near) => {
-                asked.extend([
-                    yard_field("name", &self.yard_name).into_any_element(),
-                    yard_field("socket", &self.socket).into_any_element(),
-                    yard_submit("Add Yard", "yard pair", busy, filled, cx).into_any_element(),
-                ]);
-                help = Some(
-                    yard_help(
-                        "A yard of this machine is reached by its socket: no token or pairing. This field starts at this run's socket; change it to another home's yard socket (<its home>/.yardr/yard.sock)."
-                            .to_string(),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
-            }
-            Some(Adding::Far) => {
-                asked.extend([
-                    yard_field("name", &self.yard_name).into_any_element(),
-                    yard_field("address", &self.address).into_any_element(),
-                    yard_field("code", &self.code).into_any_element(),
-                    yard_submit(pair, "yard pair", busy, filled, cx).into_any_element(),
-                ]);
-                help = Some(
-                    yard_help(
-                        "This form pairs directly with an address. A typed code goes to that address; a QR with a fourth field seals it and pins the yard's key. For a hosted yard, use its sign-in flow instead: a code from the yard's own screen can be typed or read aloud through a PAKE. A member code from the edge's page is known to it and does not seal this device. With no name it is called by its address's host. The device's token is kept in a file of this yard's own beside the settings, for you alone, and never with the settings."
-                            .to_string(),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
-            }
-            Some(Adding::Again(name)) => {
-                let (whose, address) = match &self.env.yard {
-                    Some(address) => ("the yard".to_string(), address.clone()),
-                    None => {
-                        let listed = self.settings.yard(name);
-                        let address = listed.map(|yard| yard.address.clone());
-                        (name.clone(), address.unwrap_or_default())
-                    }
-                };
-                let token = match self
-                    .env
-                    .token_of(&self.settings, name, self.kept.as_deref())
-                {
-                    Ok(file) => format!(
-                        "The device's token is kept in {}, for you alone, and never with the settings.",
-                        file.display()
-                    ),
-                    Err(why) => why,
-                };
-                // A member pairs from the operator-opened QR on the yard's
-                // own screen. The edge's own pairing page can read or
-                // rewrite a code, so it cannot establish the pinned key.
-                let member = self
-                    .settings
-                    .yard(name)
-                    .filter(|_| self.env.yard.is_none())
-                    .filter(|yard| yard.member().is_some());
-                let (line, explained) = match member {
-                    Some(yard) => (
-                        format!("Pair this device with {}, at {address}", yard.title()),
-                        format!(
-                            "Pairing from this page cannot seal the app: the edge reads the code it gives a member, so a typed code does not seal this device. Ask the yard's operator to open a pairing QR on the yard's own screen, then paste the full QR here. {token}"
-                        ),
-                    ),
-                    None => (
-                        format!("A code for {whose}, at {address}"),
-                        format!("{OPERATOR} {token}"),
-                    ),
-                };
-                asked.extend([
-                    div()
-                        .debug_selector(|| "yard again for".to_string())
-                        .child(line)
-                        .into_any_element(),
-                    yard_field("code", &self.code).into_any_element(),
-                    yard_submit(pair, "yard pair", busy, filled, cx).into_any_element(),
-                ]);
-                help = Some(yard_help(explained, palette).into_any_element());
-            }
-            Some(Adding::Hosted) => {
-                asked.extend([
-                    yard_field("name", &self.yard_name).into_any_element(),
-                    yard_field("address", &self.address).into_any_element(),
-                    yard_field("yard", &self.edge_yard).into_any_element(),
-                    yard_field("email", &self.email).into_any_element(),
-                    yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, filled, cx).into_any_element(),
-                ]);
-                help = Some(
-                    yard_help(
-                        "The edge's one origin, as the ready page shows it, which of the account's yards there, and the Kratos account's email and password. Empty is the account's own yard. Signing in keeps the session in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen."
-                            .to_string(),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
-            }
-            Some(Adding::SignInAgain(name)) => {
-                let listed = self.settings.yard(name);
-                let address = listed.map(|yard| yard.address.clone()).unwrap_or_default();
-                let session = match self
-                    .env
-                    .session_of(&self.settings, name, self.kept.as_deref())
-                {
-                    Ok(Some(file)) => format!(
-                        "The session is kept in {}, for you alone, and never with the settings.",
-                        file.display()
-                    ),
-                    Ok(None) => format!("The yard {name} is no hosted yard."),
-                    Err(why) => why,
-                };
-                asked.extend([
-                    div()
-                        .debug_selector(|| "yard sign in for".to_string())
-                        .child(format!("A sign-in for {name}, at {address}"))
-                        .into_any_element(),
-                    yard_field("email", &self.email).into_any_element(),
-                    yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, filled, cx).into_any_element(),
-                ]);
-                help = Some(
-                    yard_help(
-                        format!("The Kratos account's email and password. {session}"),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
-            }
-            // Renaming stands in the renamed card, where its menu stood,
-            // not here under the cards: nothing of it is asked for here.
-            Some(Adding::Rename(_)) => {}
-        }
-        // What came of the last change, except while a yard is renamed:
-        // that is said in its card, beside the form.
-        if !matches!(self.adding, Some(Adding::Rename(_)))
-            && let Some(said) = &self.yard_said
-        {
-            asked.push(self.yard_told(said, palette).into_any_element());
-        }
-        asked.extend(help);
-        asked
-    }
-
-    /// What came of the last change to the yards: a refusal with the mark of
-    /// one, while the fields it is about stand.
-    pub(crate) fn yard_told(&self, said: &str, palette: Palette) -> Div {
-        let refused = self.adding.is_some() && !said.starts_with("Signed in as ");
-        div()
-            .flex()
-            .items_start()
-            .gap_2()
-            .text_size(rems(TYPE_BODY))
-            .children(refused.then(|| {
-                super::yards::on_first_line(TYPE_BODY).child(status_mark(
-                    MarkShape::Triangle,
-                    palette.warn,
-                    palette,
-                ))
-            }))
-            .child(
-                div()
-                    .debug_selector(|| "yard said".to_string())
-                    .min_w_0()
-                    .child(said.to_string()),
-            )
     }
 
     pub(crate) fn toggle_decided(&mut self, cx: &mut Context<Self>) {
@@ -6914,76 +6718,6 @@ fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), word
         true => kept.remove(at),
         false => kept.insert(at.clone(), rest),
     };
-}
-
-/// How wide the names of a yard's fields stand, so that the fields share a
-/// left edge, and what is under them with it.
-const YARD_NAMES: f32 = 4.5;
-
-/// A field of a yard that is asked for, with its name beside it: the
-/// focus moves to it on a click. Under the yards with the other
-/// fields, or in the renamed row with its form.
-pub(crate) fn yard_field(name: &'static str, field: &Entity<InputState>) -> Div {
-    let label = match name {
-        "name" => "Name",
-        "socket" => "Socket",
-        "address" => "Address",
-        "code" => "Code",
-        "yard" => "Yard",
-        "email" => "Email",
-        "password" => "Password",
-        other => other,
-    };
-    let control = div()
-        .flex_1()
-        .min_w_0()
-        .debug_selector(move || format!("yard {name}"))
-        .child(kit_input(field));
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_size(rems(TYPE_LABEL))
-        .child(div().w(rems(YARD_NAMES)).flex_none().child(label))
-        .child(control)
-}
-
-/// The buttons under a yard's fields, on the fields' left edge: the act,
-/// which Enter in a field is too, and Cancel, which Esc is. Disabled while a
-/// pairing or a sign-in is away.
-pub(crate) fn yard_submit(
-    text: &'static str,
-    id: &'static str,
-    busy: bool,
-    filled: bool,
-    cx: &mut Context<Footplate>,
-) -> Div {
-    let submit = match filled {
-        true => button_filled(id, text),
-        false => button_bezel(id, text),
-    };
-    div()
-        .pl(rems(YARD_NAMES + 0.5))
-        .flex()
-        .gap_2()
-        .child(
-            submit
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, window, cx| this.submit_yard(window, cx))),
-        )
-        .child(
-            button_plain("yard cancel", "Cancel")
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.perform_leave(LeaveStep::Adding, window, cx)
-                })),
-        )
-}
-
-/// The help under a yard's fields: what is asked for and where it is kept,
-/// always whole.
-pub(crate) fn yard_help(text: String, palette: Palette) -> Div {
-    setting_note("yard help", text, palette)
 }
 
 /// The QR string `qr` as a PNG of dark modules on a light ground:

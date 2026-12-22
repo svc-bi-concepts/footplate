@@ -329,7 +329,7 @@ pub(crate) const TABLE: &[Command] = {
         row(Quit, "Quit footplate").on(App, 3).key("secondary-q"),
         row(OpenAppMenu, "Menu").on(App, 3).key("f10").others(),
 
-        row(NewYard, "Add Yard…").on(File, 0),
+        row(NewYard, "Add Yard…").on(File, 0).key("secondary-n"),
         row(AttachFiles, "Attach Files…").on(File, 1).key("secondary-shift-a"),
         row(ToggleVoice, "Start Voice").on(File, 1),
         row(SavePicture, "Save Image").on(File, 2).key("secondary-s"),

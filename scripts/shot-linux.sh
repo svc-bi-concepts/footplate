@@ -75,7 +75,8 @@
 # together), `voice-ready` and `voice-draft` (that
 # conversation with voice on and no session: the composer's button
 # saying Voice, and Send with a line typed), `settings-yards-rename` (the yards
-# with the far yard's rename form open in its card), `reconnecting` (a
+# with the far yard's rename form open in its card), `add-yard` (what
+# "Add Yard..." opens, over a yard that answers), `reconnecting` (a
 # running yard whose server
 # is then stopped, with a draft in the composer, its Send held),
 # `draft-over-edge` (the yardmaster's conversation with a screenshot of about
@@ -86,8 +87,8 @@
 # first screen's way to a yard at an address, with a pairing's http
 # address refused under its fields), `undelivered` (the conversation
 # with one of a linked yard whose mail was refused over the hour),
-# `answered` (the first screen with a way's fields open after the yard
-# answered, with the line that esc opens it), `setup` (step 2 of
+# `answered` (a way's fields open and filled over the yard that answered
+# under them), `setup` (step 2 of
 # setting up a yard here, posed: a canned doctor of two providers and
 # their model offers, and the working styles as a numbered scale),
 # `setup-terminal` (the step that asks whether the line that puts
@@ -102,7 +103,7 @@
 # `hosted` (the first screen with the hosted way's fields open and
 # filled), `signedout` (the away screen of a hosted yard that is
 # signed out), `away` (the away screen of a yard at an address that
-# no longer lets the device in, with a way's fields open),
+# no longer lets the device in),
 # `arrivals` (the arrivals panel open on the arrivals
 # row, with its tracks, chips and the quiet depots folded),
 # `departures` (the departures board open under the toggle, with its

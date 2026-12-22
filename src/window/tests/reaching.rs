@@ -20,13 +20,7 @@ fn until_the_first_try_has_ended_the_yard_is_looked_for(cx: &mut TestAppContext)
         assert!(!v.sets_up_here());
     });
     assert!(drawn(cx, "away why") && !drawn(cx, "away lead"));
-    for at in [
-        "way here",
-        "way near",
-        "way far",
-        "away try",
-        "away details",
-    ] {
+    for at in ["way here", "way add", "away try", "away details"] {
         assert!(!drawn(cx, at), "{at}");
     }
 }
@@ -38,22 +32,21 @@ fn the_screen_of_a_yard_away_says_its_act_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = no_yard(dir.path(), cx);
     assert!(!drawn(cx, "status row"));
-    // With a way's fields open the ways stay, the one taken marked, and the
-    // fields' Cancel is Esc.
-    click_on(cx, "way far");
+    // What is asked for another yard stands over it, and its Cancel is Esc.
+    add_way(cx, "far");
     assert!(drawn(cx, "yard address") && drawn(cx, "yard cancel"));
     click_on(cx, "yard cancel");
     assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
-    assert!(!drawn(cx, "yard address") && drawn(cx, "way far"));
+    assert!(!drawn(cx, "yard address") && drawn(cx, "way add"));
 }
 
 /// Where the window is too low for the away screen it scrolls, from its
-/// first line, and the last line of what a way asks for comes in view.
+/// first line, and its acts come in view.
 #[gpui::test]
 fn the_away_screen_scrolls_in_a_low_window(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = no_yard(dir.path(), cx);
-    click_on(cx, "way hosted");
+    click_on(cx, "away details");
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
     view.update(cx, |v, cx| {
         let set = Settings {
@@ -65,38 +58,13 @@ fn the_away_screen_scrolls_in_a_low_window(cx: &mut TestAppContext) {
     let (screen, title) = (bounds_of(cx, "away"), bounds_of(cx, "away why"));
     assert!(title.top() >= screen.top(), "{title:?} {screen:?}");
     let over = view.read_with(cx, |v, _| v.away_scroll.max_offset().y);
-    assert!(over > px(40.), "the away screen does not scroll: {over:?}");
+    assert!(over > px(0.), "the away screen does not scroll: {over:?}");
     view.update(cx, |v, cx| {
         v.away_scroll.scroll_to_bottom();
         cx.notify();
     });
-    let help = bounds_of(cx, "yard help");
-    assert!(help.bottom() <= screen.bottom(), "{help:?} {screen:?}");
-}
-
-/// The one button under "… answers again" is Esc: the fields go, and
-/// the yard that answered opens.
-// Unix: starts a yard at the socket the window looks at.
-#[cfg(unix)]
-#[gpui::test]
-fn the_yard_that_answers_under_open_fields_is_opened_by_a_button(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let (view, cx) = no_yard(dir.path(), cx);
-    click_on(cx, "way near");
-    let near = Yard::start_at(&dir.path().join("yard.sock"));
-    a_yard_of_jo(&near);
-    wait(cx, "that the yard answers again", |cx| {
-        drawn(cx, "away answers")
-    });
-    // It stands under the words as any act of this screen does.
-    let (title, open) = (bounds_of(cx, "away why"), bounds_of(cx, "away open"));
-    let ways = bounds_of(cx, "way near");
-    assert!(open.top() - title.bottom() >= px(16.), "{title:?} {open:?}");
-    assert!(ways.top() > open.bottom());
-    click_on(cx, "away open");
-    assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
-    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
-    assert!(line_focused(&view, cx));
+    let add = bounds_of(cx, "way add");
+    assert!(add.bottom() <= screen.bottom(), "{add:?} {screen:?}");
 }
 
 /// The question before stopping hangs under the Yard view's Stop, wherever
@@ -206,27 +174,6 @@ fn a_yard_s_row_says_what_waits_where_something_does(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-,");
     click_on(cx, "settings section yards");
     assert!(drawn(cx, "yard count this machine"));
-}
-
-/// The settings' one "Add Yard…" shows the ways and puts them away again,
-/// with the fields of the one that was taken.
-#[gpui::test]
-fn add_yard_shows_the_ways_and_puts_them_away(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("footplate/settings.json");
-    let yard = Yard::start();
-    a_yard_of_jo(&yard);
-    let (view, cx) = opened_kept(&yard, &file, cx);
-    cx.simulate_keystrokes("secondary-,");
-    click_on(cx, "settings section yards");
-    assert!(drawn(cx, "yard add") && !drawn(cx, "add far"));
-    click_on(cx, "yard add");
-    click_on(cx, "add far");
-    assert!(drawn(cx, "yard address"));
-    click_on(cx, "yard add");
-    assert!(!drawn(cx, "add far") && !drawn(cx, "yard address"));
-    assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
-    assert!(settings_open(&view, cx));
 }
 
 /// A row of the switcher is a comfortable target, on one line or two, and

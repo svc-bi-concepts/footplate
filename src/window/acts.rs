@@ -8,6 +8,7 @@
 use gpui::{Action, App, ClipboardItem, Context, Div, Focusable, InteractiveElement, Window};
 use gpui_kit::base::input;
 
+use super::add_yard::in_dialog;
 use super::ask::Approval;
 use super::commands::{self, Bar, Id};
 use super::firstrun::SystemAct;
@@ -318,7 +319,7 @@ impl Footplate {
             Id::HideApp => self.system(SystemAct::Hide, window, cx),
             Id::HideOthers => self.system(SystemAct::HideOthers, window, cx),
             Id::ShowAll => self.system(SystemAct::ShowAll, window, cx),
-            Id::NewYard => self.add_yard_from_switcher(window, cx),
+            Id::NewYard => self.open_add_yard(window, cx),
             Id::AttachFiles => self.choose_attachments(cx),
             Id::ToggleVoice => self.toggle_voice(cx),
             Id::SavePicture => {
@@ -471,6 +472,7 @@ impl Footplate {
             || self.switching.is_some()
             || self.switch_question.is_some()
             || self.feedback.is_some()
+            || in_dialog(self.adding.as_ref())
             || self.first_run.is_some()
             || (self.down.is_some() && !self.reconnecting())
     }

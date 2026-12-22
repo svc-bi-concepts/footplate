@@ -11,6 +11,7 @@
 
 use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rems};
 
+use super::add_yard::in_dialog;
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
 use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
 use super::metrics::{CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
@@ -34,6 +35,9 @@ impl Footplate {
             _ if self.app_menu.is_open() || self.open_menu.is_some() => CONTEXT,
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
+            // What is asked for a yard stands over whatever has keys of its
+            // own, and its fields take any letter.
+            _ if in_dialog(self.adding.as_ref()) => CONTEXT,
             // The question before stopping hangs over the Yard view, whose
             // keys act on nothing under it: it is answered with a click, or
             // left with esc.

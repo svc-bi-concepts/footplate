@@ -45,6 +45,7 @@ use gpui_kit::component::{
     switch::Switch,
 };
 
+use super::add_yard::in_dialog;
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::metrics::{
@@ -4740,9 +4741,11 @@ impl Footplate {
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
+            self.sync_adding(window, cx);
             return;
         }
-        let want = self.about.is_some() || self.feedback.is_some();
+        let want =
+            self.about.is_some() || self.feedback.is_some() || in_dialog(self.adding.as_ref());
         let open = window.has_active_dialog(cx);
         if want && !open {
             let weak = cx.entity().downgrade();
@@ -4773,11 +4776,15 @@ impl Footplate {
                 } else if let Some(form) = this.feedback.as_ref() {
                     this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
                 } else {
-                    dialog
+                    this.yard_dialog(dialog, weak.clone(), palette, window)
                 }
             });
-            if let Some(focus) = focus_message {
-                window.focus(&focus, cx);
+            // A yard's fields have the keys back from the dialog, which takes
+            // them as it opens.
+            match focus_message {
+                Some(focus) => window.focus(&focus, cx),
+                None if self.about.is_none() => window.blur(cx),
+                None => {}
             }
         } else if !want && open {
             window.close_dialog(cx);
@@ -4785,6 +4792,7 @@ impl Footplate {
                 window.focus(&self.focus, cx);
             }
         }
+        self.sync_adding(window, cx);
     }
 }
 
