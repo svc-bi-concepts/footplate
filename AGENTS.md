@@ -311,8 +311,8 @@ The window, its state and the yard:
     `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
     editor of `stagefile.rs`, whole) as a layer over the track and panel,
     below the line's name, 756 by 584 at the most; the track and panel
-    stand under it (`build_layer` is that layer for each sheet
-    and the cards' view below, with `sheet_head` and `sheet_from` its head
+    stand under it (`build_layer` is that layer for each sheet,
+    with `sheet_head` and `sheet_from` its head
     and where its text comes from). Esc, Cancel, Save…, the review and Confirm
     save are that editor's, and a repository flow's file has the same Edit,
     whose first save copies the depot's flows (`stagefile.rs`). The head
@@ -320,22 +320,25 @@ The window, its state and the yard:
     `flow_source_line`, with Copy flows into yard… and its confirmation.
     At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
-    command has an Edit too (`build_command`), whose editor stands in the
-    panel in the read's place: the kit's `Input` (`ui::input`) in the code face
-    (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
-    `model::build_cmd_held` (several words are taken: a general card files
-    them). A prompt a card can carry, or a depot's own role file, has an Edit
+    command is `src/window/build/command.rs`'s (`build_command`): for the
+    local operator an Edit, whose editor stands in the panel in the read's
+    place, the kit's `Input` (`ui::input`) in the code face
+    (`Footplate::build_cmd`, `BuildCmd`), Save held by
+    `model::build_cmd_held`. Save writes at once (`build_save_cmd`, no
+    mail, card or gate) by the switch's `setup::Yardr::set_command` (`group
+    set`, since `PutGroupSettings` takes no `cmd`), after the depot's
+    `Line`, read again, still names the command the editor stands over
+    (`write`). A refusal stands under the field over the text typed. The
+    toast's Undo (`build_undo_cmd`, `Notice::restore_command`, a
+    `model::CommandRestore`) writes the old one back under the same check.
+    A prompt a card can carry, or a depot's own role file, has an Edit
     as well (`build_prompt_read`, by `model::prompt_editable`):
     it opens `stagefile.rs`'s editor over the prompt (`Footplate::edit_prompt`)
     and `build_prompt_sheet` draws it in a sheet, as `build_sheet` draws a
     stage file's, over the flow that has a stage the group serves; its Save…,
     review and Confirm save are that editor's, and the save is `PutPrompt`
-    (no change on the line, no mail), or for a role file a bead filed in the
-    depot (`FileBead`, below). What Propose keeps of a command is a
-    `model::Change` (below): every stage its group serves stands dashed with a
-    `proposed` pill (`proposed_tag`, `border_dashed`) and the command's read in
-    a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
-    beside the segmented) says how many wait with Undo and Save. The "+" is
+    (no mail), or for a role file a bead filed in the
+    depot (`FileBead`, below). The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
     swaps its colour with the fill) between connected neighbours on a
     local operator's store flow. `src/window/build/add.rs` holds the inline
@@ -398,17 +401,9 @@ The window, its state and the yard:
     runner (`build_pick_kind`, `WorkerFields::kind`), whose New group…
     then makes a group of it (`command_group_options` for a command
     group). The shot's yardr
-    answers `flow set-stage` and `route set` (`ShotStageSet`,
-    `ShotRouteSet`), and `shot_route_line` serves the line's stages from
-    the routes after each route write. Save (`build_save`) opens the cards' view
-    (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
-    by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
-    yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
-    the changes mailed once the mail has gone and closes the view; under the
-    line's name `build_filed` says so in the filing's words (`line.rs`'s
-    `filed_said`) with Read again, which reads the line again, and Clear, and
-    `build_flow_moved` says where a flow's change moved. No type change or
-    yardmaster's column is drawn here: those are later beads'.
+    answers `flow set-stage`, `route set` and `group set` (`ShotStageSet`,
+    `ShotRouteSet`, `ShotGroupSet`), and `shot_route_line` serves the line's
+    stages from the routes after each route write.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
     badge. The root draws one `notice_toast` from the yard's `Model::notice`,
@@ -554,20 +549,17 @@ The window, its state and the yard:
     optional three-slot IOSurface ring. Each frame returns its slot on
     last CoreVideo release, including gpui's scene and Metal command. The `lines-flow` shot serves a
     bead for each wagon. See `docs/line-views.md`.
-  - `src/window/line.rs`: what the drawer and Build file by mail. The
+  - `src/window/line.rs`: what the drawer files by mail. The
     Served-by picker (`line_served`), which the context drawer's Group tab
     draws under its stage's rule, naming the rule, its scope and filters
     first: a pick only marks (`Footplate::line_served_marks`), and Send
     mails the route card of a depot's own rule, the set-aside of a yard-wide
     one, or a route card for a stage no rule serves (`file_served_pick`,
     with `model::line_route_mail` and its neighbours composing each).
-    `file_line_mail` is the door for any filing, and Build's Mail the
-    yardmaster goes through it too, with the changes the mail files
-    (`build.rs`); the hand-off and the yardmaster's answer stand as
+    `file_line_mail` sends it; the hand-off and the yardmaster's answer stand as
     `LineFiled` (`line_filed_row`, `filed_said`, `line_hears`). No approval
     is drawn here: every approval is Decide's. Each filing carries the `on`
-    line of the view it was made in: `context_on` in `context.rs` for the
-    picker, `build_on` in `build.rs` for Build's. The debug build's shot
+    line of the drawer (`context_on` in `context.rs`). The debug build's shot
     posing of Build and of the drawer's stage file review is here too
     (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
@@ -835,9 +827,7 @@ The window, its state and the yard:
     good with the fallback of `model::line_source` when no such yard is in
     use. The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
-    typed, and the review (`model::line_diff`, drawn by `change_box`, which
-    the cards of Build's Save draw their change with too, at one line of
-    context where the review shows three) where Confirm save passes
+    typed, and the review (`model::line_diff`, drawn by `change_box`) where Confirm save passes
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
     `PutStageFile` over the digest the file was read at, with `weighed`.
@@ -980,10 +970,7 @@ The window, its state and the yard:
   stages fold into one stop from each stage's `next` and outcomes, and only
   once the pane has no room for them (`build_runs`, `build_stops`), what it
   draws of the outcomes (`build_routes`), and what stands under a disc
-  (`build_who`, `build_fold_words`, `build_meta`). Build's proposed command
-  changes (`Change`) are held per depot and survive a reconnect. Save
-  opens `build_cards`, Mail the yardmaster sends `build_save_mail` and
-  `line_read` checks what landed. Direct station edits bypass that list.
+  (`build_who`, `build_fold_words`, `build_meta`).
   So are the rules of
   a stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or

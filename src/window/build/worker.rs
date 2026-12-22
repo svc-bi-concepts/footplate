@@ -485,7 +485,7 @@ impl Footplate {
         )
     }
 
-    fn worker_cli(&self) -> Option<Yardr> {
+    pub(super) fn station_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return None;
@@ -497,7 +497,7 @@ impl Footplate {
 
     fn save_worker(&mut self, cx: &mut Context<Self>) {
         let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
-            self.worker_cli(),
+            self.station_cli(),
             &self.build_worker,
             &self.model,
             self.worker_stage(),
@@ -545,7 +545,9 @@ impl Footplate {
     }
 
     pub(crate) fn undo_worker(&mut self, undo: WorkerRestore, cx: &mut Context<Self>) {
-        let Some(cli) = self.worker_cli() else { return };
+        let Some(cli) = self.station_cli() else {
+            return;
+        };
         self.write_station(
             undo.depot.clone(),
             "Couldn’t undo",

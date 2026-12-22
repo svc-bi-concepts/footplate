@@ -1093,7 +1093,6 @@ impl Footplate {
         self.build_new_line = None;
         self.usage_open = false;
         self.build_delete = None;
-        self.build_cards = None;
         self.stage_edit = None;
         self.agents_prompt = None;
         self.stage_copy = None;
@@ -3860,6 +3859,16 @@ impl Footplate {
                         ),
                 )
             })
+            .when_some(notice.restore_command.clone(), |el, saved| {
+                el.child(
+                    card_kit_button("toast undo command".into(), true)
+                        .outline()
+                        .label("Undo")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.build_undo_cmd(*saved.clone(), cx)
+                        })),
+                )
+            })
             .when_some(notice.restore_flow.clone(), |el, edit| {
                 el.child(
                     card_kit_button("toast undo deletion".into(), true)
@@ -5228,12 +5237,6 @@ impl Footplate {
         // name its review takes back and in Build's command field.
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             window.focus(&self.focus.clone(), cx);
-            return;
-        }
-        // Esc shuts Build's view of the cards a Save laid out: it holds no
-        // text, and nothing in it was mailed.
-        if self.build_cards.take().is_some() {
-            cx.notify();
             return;
         }
         // Esc shuts the bead drawer: the focus is in it or the reading
@@ -8582,7 +8585,7 @@ fn shot_selected() -> Option<Selected> {
         }
         // The typed Build shots stand on the design flow, a flow of a bead
         // type, as the others stand on yardr's default.
-        Ok("build-typed") | Ok("build-typed-added") => {
+        Ok("build-typed") => {
             return Some(Selected::Flow(
                 "yardr".into(),
                 "design.design".into(),

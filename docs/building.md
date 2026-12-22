@@ -753,19 +753,15 @@ bullet put in, the yardmaster's column readable beside it;
 `SHOT_SIZE=624x389` shoots either of the two at the floor),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
-kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
-(that command proposed: the disc and the read marked `proposed`, the head with
-`1 change`, Undo and Save), `build-person` (approved picked, which a person
+kit's `scripts/land` typed in the field in the panel) and `build-command-saved`
+(that command saved: the panel and the track show it, with Undo in the toast), `build-person` (approved picked, which a person
 works: its members and its stage file with its `## Ask`), `build-hover` (the
 five-stage line with the "+" after review held in the fill the pointer gives it,
-since a shot has no pointer), `build-added` (a stage, `security`, added there:
-dashed and proposed, with no moves, the head with `1 change`),
+since a shot has no pointer),
 `build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
 kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
-`build-command-card` (the script's command proposed as `scripts/land` and Save
-pressed), `build-flow-card` (the stage added and Save pressed: the flow card
-with the stage's change box and the flow as a route strip), `build-delete-confirm`
+`build-delete-confirm`
 (the question under approved, with beads going from review to merged),
 `build-delete-confirm-shared` (the same question naming the footplate
 depot too), `build-delete-held` (three beads in review, with OK),
@@ -776,9 +772,7 @@ depot too), `build-delete-held` (three beads in review, with OK),
 of a new line for the drafts depot, which has none, as a copy of yardr's
 default flow), `build-new-line-made` (the drafts depot's new line of three
 stages, with Undo in the toast), `build-typed`
-(the design flow, a flow of a bead type, open in Build: the "+" between connected stages) and `build-typed-added` (a stage,
-`brand`, added there after `critique`: dashed and proposed, the head with
-`1 change`),
+(the design flow, a flow of a bead type, open in Build: the "+" between connected stages),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

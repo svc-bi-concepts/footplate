@@ -1390,6 +1390,7 @@ pub struct Notice {
     pub approval: Option<ApprovalNotice>,
     pub restore_flow: Option<Box<FlowRestore>>,
     pub restore_worker: Option<Box<WorkerRestore>>,
+    pub restore_command: Option<Box<CommandRestore>>,
     pub restore_line: Option<Box<LineRestore>>,
 }
 
@@ -1415,6 +1416,31 @@ impl LineRestore {
 
     pub fn undone(&self) -> Notice {
         Notice::done(format!("{} removed from {}.", self.flow, self.depot))
+    }
+}
+
+/// A command saved in Build, as its Undo needs it: the group that runs it,
+/// the depot whose line it was read in, the command it had and the one it
+/// has now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandRestore {
+    pub depot: String,
+    pub group: String,
+    pub was: String,
+    pub is: String,
+}
+
+impl CommandRestore {
+    pub fn applied(self) -> Notice {
+        Notice {
+            text: format!("{} runs {} now.", self.group, self.is),
+            restore_command: Some(Box::new(self)),
+            ..Notice::default()
+        }
+    }
+
+    pub fn undone(&self) -> Notice {
+        Notice::done(format!("{} runs {} again.", self.group, self.was))
     }
 }
 
@@ -2828,11 +2854,6 @@ pub struct Model {
     /// line held and opening Build anew reads again, as the context
     /// drawer's reading does.
     build_read: Option<String>,
-    /// Build's pending changes: each names its depot, and Build shows,
-    /// undoes and saves those of the depot it stands on, so that a pick of
-    /// another depot in its head drops nothing. They live while the window
-    /// runs, through a yard lost and found, and are kept nowhere else.
-    changes: Vec<Change>,
     /// The flows whose empty stages stand unfolded in the flow's list,
     /// by depot, flow name and flow type.
     empty_open: HashSet<(String, String, String)>,
@@ -3223,9 +3244,6 @@ impl Model {
         // What the yard said of the ids mail names stays true: asking
         // them again for every reconnection would make a call each.
         m.looked = self.looked.clone();
-        // What Build holds proposed is the window's own, which a yard lost
-        // and found does not take away.
-        m.changes = self.changes.clone();
         // What the providers and their status last said stands while they
         // are asked for again, so that the rail's item and its mark do not
         // blink out on a yard found again; a former operator's window keeps
@@ -5427,7 +5445,6 @@ impl Model {
         self.line = Some(line);
         self.line_notice = None;
         self.line_unserved = false;
-        self.settle_changes(depot);
     }
 
     /// The line could not be read. A yard without the call has none
@@ -9891,183 +9908,6 @@ impl Model {
         }]
     }
 
-    /// Build's changes of `depot`, oldest first.
-    pub fn changes(&self, depot: &str) -> impl Iterator<Item = &Change> {
-        self.changes
-            .iter()
-            .filter(move |change| change.depot == depot)
-    }
-
-    /// The change of `depot` to `key`, where one is pending.
-    pub fn change_of(&self, depot: &str, key: &ChangeKey) -> Option<&Change> {
-        self.changes(depot).find(|change| change.key == *key)
-    }
-
-    /// The change that marks `stage`'s disc, where one stands: one to the
-    /// command of the group that serves the stage, on the line or mailed and
-    /// waiting for its card.
-    pub fn marked_change(&self, depot: &str, stage: &LineStage) -> Option<&Change> {
-        let group = stage.route.as_ref()?.chain.first()?;
-        self.changes(depot)
-            .find(|change| change.marked() && change.key.group() == Some(group.name.as_str()))
-    }
-
-    /// The change that adds stages to `flow`, where one is on the line or
-    /// mailed and waiting for its card.
-    pub fn flow_change(&self, depot: &str, flow: &LineFlow) -> Option<&Change> {
-        self.changes(depot)
-            .find(|change| change.marked() && change.key.is_flow(flow))
-    }
-
-    /// `flow` as the line shows it: as the yard read it, with the stages
-    /// added to it that are on the line or mailed and waiting, each where it
-    /// was put. A flow with none is the flow itself.
-    pub fn build_flow<'a>(
-        &self,
-        depot: &str,
-        flow: &'a LineFlow,
-    ) -> std::borrow::Cow<'a, LineFlow> {
-        match self.flow_change(depot, flow) {
-            None => std::borrow::Cow::Borrowed(flow),
-            Some(change) => {
-                let mut shown = flow.clone();
-                shown.stages = build_flow_added(flow, change);
-                std::borrow::Cow::Owned(shown)
-            }
-        }
-    }
-
-    /// Adds a stage `name`, after the stage `after`, to `flow` (as the line
-    /// shows it, over the yard's read): the one change to the flow, which
-    /// holds every stage added to it, in place of the one that stood. Held,
-    /// and nothing changes, where the name is not one the flow may have.
-    #[cfg(any(test, debug_assertions))]
-    pub fn build_add_stage(
-        &mut self,
-        depot: &str,
-        flow: &LineFlow,
-        after: &str,
-        name: &str,
-    ) -> bool {
-        let shown = self.build_flow(depot, flow);
-        if build_stage_held(name, &shown.stages).is_some() {
-            return false;
-        }
-        let proposed = line_stage_added(&shown.stages, after, name.trim());
-        let moves = self
-            .flow_change(depot, flow)
-            .map_or(Vec::new(), |change| change.moves.clone());
-        self.propose_with(
-            depot,
-            ChangeKey::of_flow(flow),
-            &line_flow_names(&flow.stages),
-            &line_flow_names(&proposed),
-            moves,
-        )
-    }
-
-    /// Adds the ready stage `pick` to `flow` after the stage `after`: the
-    /// stage with its moves on the flow's change, its stage file where the
-    /// line's stage has one, the line's group as a new group where that was
-    /// chosen, and the route card where no rule of the line sends a stage of
-    /// that name to the group that works it. Held, and nothing changes,
-    /// where the stage's name or a new group's is held.
-    #[cfg(test)]
-    pub fn build_add_ready(
-        &mut self,
-        depot: &str,
-        flow: &LineFlow,
-        after: &str,
-        pick: &ReadyPick,
-    ) -> bool {
-        let Some(line) = self.line_read_for(depot).cloned() else {
-            return false;
-        };
-        let shown = self.build_flow(depot, flow).into_owned();
-        if build_stage_held(&pick.name, &shown.stages).is_some() {
-            return false;
-        }
-        if let ReadyWorks::New(group) = &pick.works
-            && self.build_group_held(depot, &line, &group.name).is_some()
-        {
-            return false;
-        }
-        let name = pick.name.trim().to_string();
-        let mut moves = self
-            .flow_change(depot, flow)
-            .map_or(Vec::new(), |change| change.moves.clone());
-        // A destination may have been taken back while the picker was open.
-        let mut ready = ready_stage_moves(&name, &pick.outcomes);
-        ready.next.retain(|to| {
-            shown
-                .stages
-                .iter()
-                .chain(&flow.stages)
-                .any(|s| s.stage == *to)
-        });
-        ready.outcomes.retain(|o| ready.next.contains(&o.to));
-        moves.push(ready);
-        let proposed = line_stage_added(&shown.stages, after, &name);
-        self.propose_with(
-            depot,
-            ChangeKey::of_flow(flow),
-            &line_flow_names(&flow.stages),
-            &line_flow_names(&proposed),
-            moves,
-        );
-        let at = |stage: &str| (flow.name.clone(), stage.to_string());
-        if !pick.stage_file.trim().is_empty() {
-            let (flow, stage) = at(&name);
-            self.propose(
-                depot,
-                ChangeKey::StageFile { flow, stage },
-                "",
-                &pick.stage_file,
-            );
-        }
-        let group = match &pick.works {
-            ReadyWorks::Group(group) => group.clone(),
-            ReadyWorks::New(group) => {
-                self.propose(
-                    depot,
-                    ChangeKey::GroupAdd {
-                        name: group.name.trim().to_string(),
-                        runner: group.runner.clone(),
-                        kind: group.kind.clone(),
-                        cmd: group.cmd.clone(),
-                    },
-                    "",
-                    &group.prompt,
-                );
-                group.name.trim().to_string()
-            }
-        };
-        if !line_routes_to(&line, &name, &group) {
-            let (flow, stage) = at(&name);
-            self.propose(depot, ChangeKey::Route { flow, stage }, "", &group);
-        }
-        true
-    }
-
-    /// Why the name typed for a new group is held, or `None` where the yard
-    /// may add a group of it: held while blank, where it breaks the yard's
-    /// rule for a name, and where a group of the line, or a new group on the
-    /// line, has it.
-    #[cfg(test)]
-    pub fn build_group_held(&self, depot: &str, line: &Line, typed: &str) -> Option<StageNameHeld> {
-        let name = typed.trim();
-        match build_stage_held(name, &[]) {
-            Some(held) => return Some(held),
-            None if name.contains('/') => return Some(StageNameHeld::Malformed),
-            None => {}
-        }
-        let pending = self
-            .changes(depot)
-            .any(|change| matches!(&change.key, ChangeKey::GroupAdd { name: n, .. } if n == name));
-        (pending || line_groups(line).iter().any(|(n, _)| n == name))
-            .then_some(StageNameHeld::Taken)
-    }
-
     /// How many open beads stand in `stage` of `flow`, in every depot the
     /// flow is shared with. Flows follows bead events while the line stays
     /// open; a store flow is shared across depots, a repository file is
@@ -10099,7 +9939,7 @@ impl Model {
 
     /// Why the stage `from` of the store flow `flow` cannot be renamed
     /// `typed` from Build, at the row, or `None` where it can. Held while the
-    /// flow has a change proposed or filed, while the name is blank, breaks
+    /// name is blank, breaks
     /// the yard's rule or is another stage's, while beads stand in the stage
     /// (the yard would refuse the flow), while a yard default serves it
     /// (other flows share it, so it cannot move with the rename) and while a
@@ -10113,14 +9953,8 @@ impl Model {
         from: &str,
         typed: &str,
     ) -> Option<String> {
-        if line_flow_door(flow) == FlowDoor::Closed || flow.source != "store" {
+        if flow.source != "store" {
             return Some("This flow can't be changed from footplate.".into());
-        }
-        if let Some(change) = self.flow_change(depot, flow) {
-            return Some(match change.now {
-                ChangeNow::Filed => "A change to this flow is waiting for a decision. Rename again once it's decided.".into(),
-                _ => "This flow has changes that aren't saved. Save or undo them first.".into(),
-            });
         }
         let Some(stage) = flow.stages.iter().find(|s| s.stage == from) else {
             return Some("This flow can't be changed from footplate.".into());
@@ -10185,19 +10019,11 @@ impl Model {
         None
     }
 
-    /// A proposed addition can simply be taken back. For an existing
-    /// station, check the remaining flow and the yard's last occupancy.
+    /// Why the station `name` of `flow` can't be deleted, by the flow that
+    /// would remain and the yard's last occupancy; `None` where it can.
     pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
-        if line_flow_door(flow) == FlowDoor::Closed {
+        if flow.source != "store" {
             return Some("This flow can't be changed from footplate.".into());
-        }
-        if let Some(change) = self.flow_change(depot, flow) {
-            if change.now == ChangeNow::Filed {
-                return Some("A change to this flow is waiting for a decision. Delete again once it's decided.".into());
-            }
-            if build_flow_new(change).contains(&name) {
-                return None;
-            }
         }
         let stages = &flow.stages;
         let Some(at) = stages.iter().position(|s| s.stage == name) else {
@@ -10236,67 +10062,6 @@ impl Model {
             ))
         } else {
             None
-        }
-    }
-
-    /// Takes the stage `stage` back off the flow `flow`'s change, with what
-    /// came with it: its stage file, its route and the new group the route
-    /// sends it to (where no other stage's route does). A change mailed
-    /// stays; the flow's change goes where it then adds nothing. The flow is
-    /// named as the yard names it, whatever bead type it governs (a store
-    /// flow that serves several types is read once for each, and they share
-    /// the one change): of the changes to it, the one that adds the stage is
-    /// the one.
-    pub fn build_remove_stage(&mut self, depot: &str, flow: &str, stage: &str) {
-        let proposed = |change: &Change| change.depot == depot && change.now == ChangeNow::Proposed;
-        if let Some(change) = self.changes.iter_mut().find(|change| {
-            proposed(change)
-                && matches!(&change.key, ChangeKey::Flow { flow: f, .. } if f == flow)
-                && build_flow_new(change).contains(&stage)
-        }) {
-            let kept: Vec<&str> = change
-                .proposed
-                .lines()
-                .filter(|name| *name != stage)
-                .collect();
-            change.proposed = kept.join("\n");
-            change.moves.retain(|moved| moved.stage != stage);
-            // An addition has no original exit to redirect through. Return
-            // outcomes that picked it to the ready picker's None.
-            for moved in &mut change.moves {
-                moved.next.retain(|to| to != stage);
-                moved.outcomes.retain(|o| o.to != stage);
-            }
-        }
-        let routed = self
-            .changes
-            .iter()
-            .find(|change| {
-                proposed(change)
-                    && matches!(&change.key, ChangeKey::Route { flow: f, stage: s } if f == flow && s == stage)
-            })
-            .map(|change| change.proposed.clone());
-        self.changes.retain(|change| {
-            !proposed(change)
-                || match &change.key {
-                    ChangeKey::Flow { .. } => change.proposed != change.over,
-                    ChangeKey::StageFile { flow: f, stage: s }
-                    | ChangeKey::Route { flow: f, stage: s } => f != flow || s != stage,
-                    _ => true,
-                }
-        });
-        if let Some(group) = routed {
-            let still = self.changes.iter().any(|change| {
-                proposed(change)
-                    && matches!(change.key, ChangeKey::Route { .. })
-                    && change.proposed == group
-            });
-            if !still {
-                self.changes.retain(|change| {
-                    !proposed(change)
-                        || !matches!(&change.key, ChangeKey::GroupAdd { name, .. } if *name == group)
-                });
-            }
         }
     }
 
@@ -10353,241 +10118,6 @@ impl Model {
             }
             false => self.ready_notice = Some(format!("the ready stages could not be read: {err}")),
         }
-    }
-
-    /// The changes of `depot` a Save mails: those on the line and not mailed,
-    /// whose mail the line can still make (a flow gone from the read, or one
-    /// no door files, has none).
-    pub fn build_to_file(&self, depot: &str) -> Vec<Change> {
-        let Some(line) = self.line_read_for(depot) else {
-            return Vec::new();
-        };
-        let proposed: Vec<Change> = self
-            .changes(depot)
-            .filter(|change| change.now == ChangeNow::Proposed)
-            .cloned()
-            .collect();
-        proposed
-            .iter()
-            .filter(|change| {
-                build_change_mail(depot, change, line, &proposed).is_some()
-                    || build_rides(change, line, &proposed)
-            })
-            .cloned()
-            .collect()
-    }
-
-    /// How many changes of `depot` wait for Save, and how many were mailed
-    /// and wait for their cards.
-    /// A stage file that rides in a repository flow's bead is no card of
-    /// its own, and is not counted.
-    pub fn changes_count(&self, depot: &str) -> (usize, usize) {
-        let all: Vec<Change> = self.changes(depot).cloned().collect();
-        let rides = |change: &Change| {
-            self.line_read_for(depot)
-                .is_some_and(|line| build_rides(change, line, &all))
-        };
-        let count = |now: ChangeNow| {
-            self.changes(depot)
-                .filter(|c| c.now == now && !rides(c))
-                .count()
-        };
-        (count(ChangeNow::Proposed), count(ChangeNow::Filed))
-    }
-
-    /// Puts the change of `depot` that sets `key` to `proposed`, read over
-    /// `over` as the line has it, on the line: the newest, in place of the
-    /// change to the same key that stood. Held where the text is blank or is
-    /// what stands (a command also where it breaks across lines), and then
-    /// nothing changes; says whether it was taken. A command is its line
-    /// trimmed; any other text is kept as typed, to the last line break.
-    pub fn propose(&mut self, depot: &str, key: ChangeKey, over: &str, proposed: &str) -> bool {
-        self.propose_with(depot, key, over, proposed, Vec::new())
-    }
-
-    /// `propose`, with the stages a change to a flow adds with their moves
-    /// (`Change::moves`). A stage file and a route are held while blank; a
-    /// new group's prompt may be (an exec group has none).
-    fn propose_with(
-        &mut self,
-        depot: &str,
-        key: ChangeKey,
-        over: &str,
-        proposed: &str,
-        moves: Vec<LineStage>,
-    ) -> bool {
-        let blank = || proposed.trim().is_empty().then_some(TextHeld::Blank);
-        let (proposed, held) = match &key {
-            ChangeKey::Cmd(_) => (proposed.trim(), build_cmd_held(proposed, &[over])),
-            ChangeKey::Flow { .. } => (proposed, (proposed == over).then_some(TextHeld::Stands)),
-            ChangeKey::StageFile { .. } | ChangeKey::Route { .. } => (proposed, blank()),
-            ChangeKey::GroupAdd { .. } => (proposed, None),
-        };
-        if held.is_some() {
-            return false;
-        }
-        self.changes
-            .retain(|change| change.depot != depot || change.key != key);
-        self.changes.push(Change {
-            depot: depot.to_string(),
-            key,
-            over: over.to_string(),
-            proposed: proposed.to_string(),
-            now: ChangeNow::Proposed,
-            moves,
-        });
-        true
-    }
-
-    /// Drops the newest change of `depot` that is not mailed, which is what
-    /// Undo does, and says which. One mailed cannot be taken back here.
-    /// A change that came with a ready stage takes the stage back with all
-    /// that came with it (`build_remove_stage`), and a flow's change the
-    /// stage files and routes of the stages it adds.
-    pub fn undo(&mut self, depot: &str) -> Option<Change> {
-        let at = self
-            .changes
-            .iter()
-            .rposition(|change| change.depot == depot && change.now == ChangeNow::Proposed)?;
-        let newest = self.changes[at].clone();
-        let stages: Vec<(String, String)> = match &newest.key {
-            ChangeKey::StageFile { flow, stage } | ChangeKey::Route { flow, stage } => {
-                vec![(flow.clone(), stage.clone())]
-            }
-            ChangeKey::GroupAdd { name, .. } => self
-                .changes(depot)
-                .filter(|change| change.now == ChangeNow::Proposed && change.proposed == *name)
-                .filter_map(|change| match &change.key {
-                    ChangeKey::Route { flow, stage } => Some((flow.clone(), stage.clone())),
-                    _ => None,
-                })
-                .collect(),
-            ChangeKey::Flow { flow, .. } => build_flow_new(&newest)
-                .into_iter()
-                .map(|stage| (flow.clone(), stage.to_string()))
-                .collect(),
-            _ => Vec::new(),
-        };
-        if stages.is_empty() {
-            self.changes.remove(at);
-        } else {
-            for (flow, stage) in &stages {
-                self.build_remove_stage(depot, flow, stage);
-            }
-            // A change the stages did not take (a group no route names any
-            // more) goes as Undo's own.
-            if let Some(at) = self.changes.iter().position(|change| *change == newest) {
-                self.changes.remove(at);
-            }
-        }
-        Some(newest)
-    }
-
-    /// The mail of `sent` went: each change of `depot` that is still on the
-    /// line as it was sent stands mailed, and stays marked until the line
-    /// is read again. A change put anew while the mail was on its way is
-    /// another, and goes with the next Save.
-    pub fn filed(&mut self, depot: &str, sent: &[Change]) {
-        for change in self.changes.iter_mut().filter(|c| c.depot == depot) {
-            if sent.iter().any(|sent| {
-                sent.key == change.key
-                    && sent.over == change.over
-                    && sent.proposed == change.proposed
-            }) && change.now == ChangeNow::Proposed
-            {
-                change.now = ChangeNow::Filed;
-            }
-        }
-    }
-
-    /// Lets go of the changes of `depot` that were mailed or moved, all of
-    /// them or those to `key`: what Clear does. A change on the line, not
-    /// mailed, stays.
-    pub fn forget(&mut self, depot: &str, key: Option<&ChangeKey>) {
-        self.changes.retain(|change| {
-            change.depot != depot
-                || change.now == ChangeNow::Proposed
-                || key.is_some_and(|key| change.key != *key)
-        });
-    }
-
-    /// Judges what was mailed of `depot` by the line as it was read: a
-    /// command that reads as proposed landed, so its change and its mark
-    /// go; one that reads as it did stays marked; one that reads another
-    /// moved, and stands as words until let go. A line that is not the
-    /// depot's judges nothing.
-    fn settle_changes(&mut self, depot: &str) {
-        let Some(line) = self.line.as_ref().filter(|line| line.depot == depot) else {
-            return;
-        };
-        self.changes.retain_mut(|change| {
-            if change.depot != depot || change.now != ChangeNow::Filed {
-                return true;
-            }
-            // What the line reads now of the thing, as the words that tell
-            // it apart: a command whole, a flow's names.
-            let (judged, now) = match &change.key {
-                ChangeKey::Cmd(group) => {
-                    let now = line_group_cmd(line, group);
-                    (
-                        line_cmd_now(&change.over, &change.proposed, now),
-                        now.map(str::to_string),
-                    )
-                }
-                ChangeKey::Flow { .. } => {
-                    let now = line
-                        .flows
-                        .iter()
-                        .find(|flow| change.key.is_flow(flow))
-                        .map(|flow| line_flow_names(&flow.stages));
-                    (
-                        line_cmd_now(&change.over, &change.proposed, now.as_deref()),
-                        now,
-                    )
-                }
-                // A stage the line does not read yet has no file and no
-                // route: its flow's card waits, and so does this one.
-                ChangeKey::StageFile { flow, stage } => {
-                    let now = line_stage_named(line, flow, stage)
-                        .and_then(|stage| stage.stage_file.as_ref())
-                        .map_or(String::new(), |file| file.text.clone());
-                    (
-                        line_cmd_now(&change.over, &change.proposed, Some(&now)),
-                        Some(now),
-                    )
-                }
-                ChangeKey::Route { flow, stage } => {
-                    let now = line_stage_named(line, flow, stage)
-                        .and_then(|stage| stage.route.as_ref())
-                        .and_then(|route| route.chain.first())
-                        .map_or(String::new(), |group| group.name.clone());
-                    (
-                        line_cmd_now(&change.over, &change.proposed, Some(&now)),
-                        Some(now),
-                    )
-                }
-                // A group the line names is added; one it does not may be
-                // still, since a group serves no stage until its route does.
-                ChangeKey::GroupAdd { name, .. } => {
-                    let named = line_groups(line).iter().any(|(n, _)| n == name);
-                    (
-                        match named {
-                            true => EditNow::Landed,
-                            false => EditNow::Waiting,
-                        },
-                        None,
-                    )
-                }
-            };
-            match judged {
-                EditNow::Waiting => true,
-                EditNow::Landed => false,
-                EditNow::Moved => {
-                    change.now = ChangeNow::Moved(now);
-                    true
-                }
-            }
-        });
     }
 
     /// Stands the context drawer, where it is on the stage of the flow
@@ -12745,6 +12275,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
         fault: ran.failed,
         restore_flow: None,
         restore_worker: None,
+        restore_command: None,
         restore_line: None,
         approval: Some(ApprovalNotice {
             headline,
@@ -13531,166 +13062,21 @@ pub fn build_path_words(path: &str, parts: usize) -> String {
     line_path_words(&names[from..].join("/"))
 }
 
-/// What a pending change of Build's line changes: the thing itself, so
-/// that a second change to it replaces the first.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ChangeKey {
-    /// A group's `cmd`: every stage the group serves runs what it is set to.
-    Cmd(String),
-    /// A flow's stages, by its name and source (the source says how it is
-    /// filed): the stages added to it stand as one change, since the card
-    /// carries the whole flow. Not by the bead type it governs: the line
-    /// reads a store flow once as the depot's own and again for each type
-    /// that points at it, and every reading is the one flow, whose card the
-    /// second change would set without the first's stages.
-    Flow { flow: String, source: String },
-    /// The stage file of a stage a ready stage added to the flow `flow` (by
-    /// its name, whatever bead type it governs): the text proposed whole,
-    /// over none.
-    StageFile { flow: String, stage: String },
-    /// A new group, the line's group of a ready stage: its name, runner,
-    /// kind and command, with its prompt (its role, never a stage file) as
-    /// the text proposed.
-    #[cfg_attr(not(test), allow(dead_code))]
-    GroupAdd {
-        name: String,
-        runner: String,
-        kind: String,
-        cmd: String,
-    },
-    /// A route card that sends a stage a ready stage added to `flow` to the
-    /// group named as the text proposed, where no rule of the line does.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Route { flow: String, stage: String },
-}
-
-impl ChangeKey {
-    /// The change to the stages of `flow`.
-    pub fn of_flow(flow: &LineFlow) -> Self {
-        ChangeKey::Flow {
-            flow: flow.name.clone(),
-            source: flow.source.clone(),
-        }
-    }
-
-    /// The group a change is to, where it is to one: a command.
-    pub fn group(&self) -> Option<&str> {
-        match self {
-            ChangeKey::Cmd(group) => Some(group),
-            _ => None,
-        }
-    }
-
-    /// Whether this is the change to the stages of `flow`.
-    pub fn is_flow(&self, flow: &LineFlow) -> bool {
-        *self == ChangeKey::of_flow(flow)
-    }
-
-    /// Where a change to a flow is filed; none for a change to a group.
-    pub fn door(&self) -> Option<FlowDoor> {
-        match self {
-            ChangeKey::Flow { source, .. } => Some(flow_door(source)),
-            _ => None,
-        }
-    }
-}
-
-/// Where a change to a flow's stages is filed, by the flow's source.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FlowDoor {
-    /// A store flow, or a pack's (a store flow its pack brought): the flow
-    /// card, set on the operator's approval.
-    Card,
-    /// A git depot's repository flow: a bead in the depot that carries the
-    /// flow file, which lands through its review.
-    Bead,
-    /// No card or bead is filed from here: a directory depot's flow is the
-    /// folder's file, and a source this version does not know has no door.
-    Closed,
-}
-
-/// The door of a flow that comes from `source`. The source says where the
-/// flow is kept, and so how a change to it is filed; the bead type it
-/// governs does not, so a type's flow has the door its source has, as the
-/// depot's own flow does.
-pub fn flow_door(source: &str) -> FlowDoor {
-    match source {
-        "store" => FlowDoor::Card,
-        source if source.starts_with("pack ") => FlowDoor::Card,
-        source if source.starts_with("repo@") => FlowDoor::Bead,
-        // Unknown sources have no filing door. In particular, they
-        // must not be treated as repository flows by default.
-        _ => FlowDoor::Closed,
-    }
-}
-
-/// The door of `flow`.
-pub fn line_flow_door(flow: &LineFlow) -> FlowDoor {
-    flow_door(&flow.source)
-}
-
-/// Where a pending change stands.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChangeNow {
-    /// On the line and not mailed: Save takes it, Undo drops it.
-    Proposed,
-    /// Mailed: its card is to stand in Decide, and it stays marked until a
-    /// read of the line says what became of it.
-    Filed,
-    /// A read found another thing than the one it was read over and the one
-    /// proposed (none, where the line reads no such group or flow): the
-    /// command or the flow's names it reads now.
-    /// No card of it can be approved, and it stands as words, not as a
-    /// mark, until let go.
-    Moved(Option<String>),
-}
-
-/// One change Build holds for a depot until its card is approved: what it
-/// changes, the text it was read over (as the line read it, never the text
-/// of another change before it) and the text proposed. A command is its
-/// line, and a flow its stage names, one a line, so that the card's change
-/// box is the lines of one over the other. The
-/// list of them lives in the model while the window runs and is kept
-/// nowhere else.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Change {
-    pub depot: String,
-    pub key: ChangeKey,
-    pub over: String,
-    pub proposed: String,
-    pub now: ChangeNow,
-    /// The stages a change to a flow adds with their moves, as they will
-    /// stand: a ready stage's, whose outcomes were each led somewhere when
-    /// it was picked. A stage written new stands in none of them, and has
-    /// no moves yet.
-    pub moves: Vec<LineStage>,
-}
-
-impl Change {
-    /// Whether the line draws it marked, dashed and rust with "proposed":
-    /// it is on the line, or mailed and waiting for its card.
-    pub fn marked(&self) -> bool {
-        matches!(self.now, ChangeNow::Proposed | ChangeNow::Filed)
-    }
-}
-
-/// Why Propose is held for the text typed.
+/// Why Save is held for the command typed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TextHeld {
     /// Nothing is typed.
     Blank,
-    /// It is what stands already, on the yard or on the line.
+    /// It is what stands already.
     Stands,
     /// A command is one line, and a line break was pasted into it.
     Lines,
 }
 
-/// Why Propose is held for the command `typed`, or `None` where it takes
-/// it: held while the line is blank, breaks across lines, or is one of
-/// `stands`, the commands that stand already. Several words are taken: a
-/// card carries a command of one word, and the yardmaster files a longer
-/// one as a general card.
-pub fn build_cmd_held(typed: &str, stands: &[&str]) -> Option<TextHeld> {
+/// Why Save is held for the command `typed`, or `None` where it takes it:
+/// held while the line is blank, breaks across lines, or is `stands`, the
+/// command the editor stands over.
+pub fn build_cmd_held(typed: &str, stands: &str) -> Option<TextHeld> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Some(TextHeld::Blank);
@@ -13698,16 +13084,7 @@ pub fn build_cmd_held(typed: &str, stands: &[&str]) -> Option<TextHeld> {
     if typed.contains(['\n', '\r']) {
         return Some(TextHeld::Lines);
     }
-    stands
-        .iter()
-        .any(|text| text.trim() == typed)
-        .then_some(TextHeld::Stands)
-}
-
-/// Whether the command `typed` is filed as a general card: it has more
-/// than one word, which no group set card carries.
-pub fn build_cmd_general(typed: &str) -> bool {
-    typed.split_whitespace().nth(1).is_some()
+    (stands.trim() == typed).then_some(TextHeld::Stands)
 }
 
 /// The command the line reads for `group`, whole: where its first chain
@@ -13721,341 +13098,6 @@ pub fn line_group_cmd<'a>(line: &'a Line, group: &str) -> Option<&'a str> {
         .flat_map(|route| &route.chain)
         .find(|served| served.name == group && served.runner == "exec")
         .map(|served| served.cmd.as_str())
-}
-
-/// What Build's head says of its changes: how many wait for Save, else how
-/// many were mailed and wait in Decide, else that there are none.
-pub fn build_changes_words(proposed: usize, filed: usize) -> String {
-    match (proposed, filed) {
-        (0, 0) => "No changes".to_string(),
-        (0, 1) => "Filed · waits in Decide".to_string(),
-        (0, filed) => format!("Filed · {filed} cards wait in Decide"),
-        (1, _) => "1 change".to_string(),
-        (proposed, _) => format!("{proposed} changes"),
-    }
-}
-
-/// The mail that asks for the card of one change, as its own kind of mail
-/// has it, over `line` as the yard read it: a command by `line_cmd_mail`, a
-/// flow's stages by the flow card's mail or the depot bead's, by the flow's
-/// door. `None` where the line cannot make it: a flow the line no longer
-/// reads, or one no door files.
-///
-/// `with` are the changes mailed beside it: a
-/// repository flow's bead carries the stage files of the stages it adds
-/// that stand among them, and a stage file that so rides makes no mail of
-/// its own. A stage file of a store flow is the `flow set-stage` card's,
-/// over no file; a new group is the group card's, a route the route card's.
-pub fn build_change_mail(
-    depot: &str,
-    change: &Change,
-    line: &Line,
-    with: &[Change],
-) -> Option<String> {
-    match &change.key {
-        ChangeKey::Cmd(group) => Some(line_cmd_mail(depot, group, &change.over, &change.proposed)),
-        ChangeKey::Flow { .. } => {
-            let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
-            let stages = build_flow_added(flow, change);
-            match line_flow_door(flow) {
-                FlowDoor::Card => Some(line_flow_mail(depot, &flow.name, &line_flow_json(&stages))),
-                FlowDoor::Bead => {
-                    let files: Vec<(String, String)> = build_flow_new(change)
-                        .into_iter()
-                        .filter_map(|stage| {
-                            let file = with.iter().find(|other| {
-                                other.key
-                                    == ChangeKey::StageFile {
-                                        flow: flow.name.clone(),
-                                        stage: stage.to_string(),
-                                    }
-                            })?;
-                            Some((
-                                line_stage_file_path(&flow.name, stage),
-                                file.proposed.clone(),
-                            ))
-                        })
-                        .collect();
-                    Some(line_flow_bead_mail(
-                        depot,
-                        &flow.name,
-                        &line_flow_file(&flow.name),
-                        &line_flow_file_text(&stages),
-                        None,
-                        &files,
-                    ))
-                }
-                FlowDoor::Closed => None,
-            }
-        }
-        ChangeKey::StageFile { flow, stage } => {
-            let read = line_flow_named(line, flow)?;
-            match line_flow_door(read) {
-                FlowDoor::Card => Some(line_stage_set_mail(depot, flow, stage, &change.proposed)),
-                FlowDoor::Bead | FlowDoor::Closed => None,
-            }
-        }
-        ChangeKey::GroupAdd {
-            name,
-            runner,
-            kind,
-            cmd,
-        } => Some(line_group_mail(
-            depot,
-            &NewGroup {
-                name: name.clone(),
-                runner: runner.clone(),
-                kind: kind.clone(),
-                cmd: cmd.clone(),
-                prompt: change.proposed.clone(),
-            },
-        )),
-        ChangeKey::Route { flow, stage } => {
-            line_flow_named(line, flow)?;
-            Some(line_route_add_mail(depot, stage, &change.proposed))
-        }
-    }
-}
-
-/// Whether `change` is a stage file that rides in its repository flow's
-/// bead, beside the flow's change in `with`, and so is no card of its own.
-pub fn build_rides(change: &Change, line: &Line, with: &[Change]) -> bool {
-    let ChangeKey::StageFile { flow, stage } = &change.key else {
-        return false;
-    };
-    line_flow_named(line, flow).is_some_and(|read| {
-        line_flow_door(read) == FlowDoor::Bead
-            && with.iter().any(|other| {
-                other.key.is_flow(read) && build_flow_new(other).contains(&stage.as_str())
-            })
-    })
-}
-
-/// The flow the line reads as `flow`, whatever bead type it governs: the one
-/// a "+" adds stages to. A flow is named as the yard names it, and the yard
-/// names a stage's file and its route by that name alone, so a store flow
-/// that serves several types, which the line reads once for each, is one
-/// flow here, and the first reading stands for it.
-pub fn line_flow_named<'a>(line: &'a Line, flow: &str) -> Option<&'a LineFlow> {
-    line.flows.iter().find(|read| read.name == flow)
-}
-
-/// The stage `stage` of the flow `flow`, as the line reads it.
-pub fn line_stage_named<'a>(line: &'a Line, flow: &str, stage: &str) -> Option<&'a LineStage> {
-    line_flow_named(line, flow)?
-        .stages
-        .iter()
-        .find(|read| read.stage == stage)
-}
-
-/// Whether any rule of the line can send a stage of the name `stage` to
-/// `group`: the representative route's chain or another effective route.
-/// A rule serves a stage by its name, so a stage added under a name the line
-/// serves is served as that one is.
-#[cfg(test)]
-pub fn line_routes_to(line: &Line, stage: &str, group: &str) -> bool {
-    line.flows
-        .iter()
-        .flat_map(|flow| &flow.stages)
-        .filter(|read| read.stage == stage)
-        .any(|read| {
-            read.route
-                .as_ref()
-                .is_some_and(|route| route.chain.iter().any(|routed| routed.name == group))
-                || read.other_routes.iter().any(|other| other.group == group)
-        })
-}
-
-/// The mail that files the `flow set-stage` card of a store flow's new
-/// stage: the depot, the flow and the stage, then its stage file whole, as
-/// a flow card carries its flow. Over no file, since the stage is new.
-pub fn line_stage_set_mail(depot: &str, flow: &str, stage: &str, text: &str) -> String {
-    format!(
-        "depot: {depot}\nflow: {flow}\nstage: {stage}\n\nFile the stage file card flow set-stage {flow} {stage} --digest none with the text below, whole, as the stage file of the new stage. The card will stand in Decide; nothing changes until it is approved there.\n\n{text}"
-    )
-}
-
-/// Where a change's part stands in a Save's mail: a new group before the
-/// flow that names it, the flow before the stage files and routes of the
-/// stages it adds. A command stands where a flow does.
-fn build_part_order(change: &Change) -> u8 {
-    match change.key {
-        ChangeKey::GroupAdd { .. } => 0,
-        ChangeKey::Cmd(_) | ChangeKey::Flow { .. } => 1,
-        ChangeKey::StageFile { .. } => 2,
-        ChangeKey::Route { .. } => 3,
-    }
-}
-
-/// What a part of a Save's mail needs filed before it, among `with`: a
-/// stage file or a route of a stage the flow's card adds needs that card
-/// approved first, and a route to a new group needs the group's card.
-fn build_part_needs(change: &Change, with: &[Change]) -> Option<String> {
-    let (flow, stage) = match &change.key {
-        ChangeKey::StageFile { flow, stage } | ChangeKey::Route { flow, stage } => (flow, stage),
-        _ => return None,
-    };
-    let mut needs = Vec::new();
-    if with.iter().any(|other| {
-        matches!(&other.key, ChangeKey::Flow { flow: f, .. } if f == flow)
-            && build_flow_new(other).contains(&stage.as_str())
-    }) {
-        needs.push(format!(
-            "the flow card for flow {flow}, which adds the stage {stage}"
-        ));
-    }
-    if matches!(change.key, ChangeKey::Route { .. })
-        && with.iter().any(|other| {
-            matches!(&other.key, ChangeKey::GroupAdd { name, .. } if *name == change.proposed)
-        })
-    {
-        needs.push(format!("the group card for {}", change.proposed));
-    }
-    (!needs.is_empty()).then(|| {
-        format!(
-            "File this one after {} above: it is approved only once that is.",
-            build_names(&needs.iter().map(String::as_str).collect::<Vec<_>>())
-        )
-    })
-}
-
-/// The one mail a Save sends for `changes`, each as its own mail has it
-/// (`build_change_mail`); where there are several, a line says first that
-/// each is filed on its own, and a change the line cannot make a mail of
-/// is left out.
-///
-/// The parts stand in the order they are filed in: a new group, then the
-/// flow, then the stage files and routes of the stages it adds, each of
-/// those saying what it needs filed before it.
-pub fn build_save_mail(depot: &str, changes: &[Change], line: &Line) -> String {
-    let mut ordered: Vec<&Change> = changes.iter().collect();
-    ordered.sort_by_key(|change| build_part_order(change));
-    let each: Vec<String> = ordered
-        .iter()
-        .filter_map(|change| {
-            let mail = build_change_mail(depot, change, line, changes)?;
-            Some(match build_part_needs(change, changes) {
-                Some(needs) => format!("{needs}\n\n{mail}"),
-                None => mail,
-            })
-        })
-        .collect();
-    match each.as_slice() {
-        [one] => one.clone(),
-        each => format!(
-            "depot: {depot}\n{} changes to the line, each filed on its own, as its own part below says.\n\n{}",
-            each.len(),
-            each.join("\n\n---\n\n")
-        ),
-    }
-}
-
-/// What the window says once a Save's mail went: what was asked for, that
-/// the cards will stand in Decide and that this window approves nothing.
-pub fn build_filed_words(depot: &str, changes: &[Change]) -> String {
-    const CARD: &str = "The card will stand in Decide; this window approves nothing.";
-    let beads = changes
-        .iter()
-        .filter(|change| change.key.door() == Some(FlowDoor::Bead))
-        .count();
-    // A stage file that rides in a repository flow's bead is no card: the
-    // bead carries it.
-    let rides = |change: &Change| {
-        matches!(&change.key, ChangeKey::StageFile { flow, .. } if changes.iter().any(|other| {
-            other.key.door() == Some(FlowDoor::Bead)
-                && matches!(&other.key, ChangeKey::Flow { flow: f, .. } if f == flow)
-        }))
-    };
-    let cards: Vec<&Change> = changes.iter().filter(|change| !rides(change)).collect();
-    match cards.as_slice() {
-        [change] => match &change.key {
-            ChangeKey::Cmd(group) if build_cmd_general(&change.proposed) => format!(
-                "Mailed the yardmaster to file a general card for the command of group {group}, which shows it whole and unchecked. {CARD}"
-            ),
-            ChangeKey::Cmd(group) => format!(
-                "Mailed the yardmaster to file the group set card for the command of group {group}. {CARD}"
-            ),
-            ChangeKey::Flow { flow, .. } if beads == 1 => format!(
-                "Mailed the yardmaster to file a bead in depot {depot} for flow {flow}. It travels the depot's own flow and lands through its review; this window approves nothing."
-            ),
-            ChangeKey::Flow { flow, .. } => {
-                format!("Mailed the yardmaster to file the flow card for flow {flow}. {CARD}")
-            }
-            ChangeKey::StageFile { stage, .. } => format!(
-                "Mailed the yardmaster to file the stage file card for stage {stage}. {CARD}"
-            ),
-            ChangeKey::GroupAdd { name, .. } => {
-                format!("Mailed the yardmaster to file the group card for {name}. {CARD}")
-            }
-            ChangeKey::Route { stage, .. } => {
-                format!("Mailed the yardmaster to file the route card for stage {stage}. {CARD}")
-            }
-        },
-        cards if beads > 0 => format!(
-            "Mailed the yardmaster to file {} changes of the line, a bead in depot {depot} among them. The cards will stand in Decide, and the bead lands through its review; this window approves nothing.",
-            cards.len()
-        ),
-        cards => format!(
-            "Mailed the yardmaster to file {} cards, one for each change of the line. The cards will stand in Decide; this window approves nothing.",
-            cards.len()
-        ),
-    }
-}
-
-/// What the panel says of a change that moved since it was proposed, where
-/// `change` has: what it was read as, what was proposed and what stands
-/// now, with why no card of it is approved.
-pub fn build_moved_words(change: &Change) -> Option<String> {
-    let ChangeNow::Moved(now) = &change.now else {
-        return None;
-    };
-    Some(match &change.key {
-        ChangeKey::Cmd(_) => {
-            let stands = match now {
-                Some(now) => format!("reads {now} now"),
-                None => "reads no such group now".to_string(),
-            };
-            format!(
-                "The command changed since it was proposed. It read {} when you proposed {}, and the line {stands}. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands.",
-                change.over, change.proposed
-            )
-        }
-        ChangeKey::Flow { flow, .. } => {
-            let words = |names: &str| names.lines().collect::<Vec<_>>().join(", ");
-            let stands = match now {
-                Some(now) => format!("reads {} now", words(now)),
-                None => "reads no such flow now".to_string(),
-            };
-            format!(
-                "The flow {flow} changed since a stage was added to it. It read {} when you proposed {}, and the line {stands}. The yard refuses to set a flow over the old stages as stale, so add the stage again over the stages that stand.",
-                words(&change.over),
-                words(&change.proposed)
-            )
-        }
-        ChangeKey::StageFile { stage, .. } => format!(
-            "The stage file of {stage} changed since it was proposed: the line reads another text for it now. The yard refuses to write it over a file it did not expect, so edit the file that stands."
-        ),
-        ChangeKey::Route { stage, .. } => {
-            let stands = now.as_deref().unwrap_or_default();
-            format!(
-                "The stage {stage} is served by {stands} now, where {} was proposed. Choose its group again on the stage's Group tab.",
-                change.proposed
-            )
-        }
-        // A new group stands added or waits; it never moves.
-        ChangeKey::GroupAdd { name, .. } => format!("The group {name} is to be added."),
-    })
-}
-
-/// A flow's stage names, one a line in the order the flow has them: the
-/// text a change to a flow's stages is over and proposes, so that the card's
-/// change box is the lines of one over the other.
-pub fn line_flow_names(stages: &[LineStage]) -> String {
-    stages
-        .iter()
-        .map(|stage| stage.stage.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn build_success(stage: &LineStage) -> Option<&str> {
@@ -14282,67 +13324,6 @@ fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
     }
 }
 
-/// `flow` read by the yard with the stages `change` adds to it, each one
-/// after the stage before it in the stages proposed, with no moves (a ready
-/// stage's own moves out, from `Change::moves`), no stage file and no route
-/// yet, as a stage added on a card stands. A stage
-/// the change was read over is not added (one the flow lost since is not
-/// put back), nor is one the flow has already (it landed); one whose
-/// predecessor is gone from the flow is put at its end.
-pub fn build_flow_added(flow: &LineFlow, change: &Change) -> Vec<LineStage> {
-    let proposed: Vec<&str> = change.proposed.lines().collect();
-    let mut stages = flow.stages.clone();
-    for (at, name) in proposed.iter().enumerate() {
-        let stood = change.over.lines().any(|over| over == *name);
-        if stood || stages.iter().any(|stage| stage.stage == *name) {
-            continue;
-        }
-        stages = match at.checked_sub(1) {
-            Some(before) => line_stage_added(&stages, proposed[before], name),
-            None => {
-                let mut first = stages;
-                first.insert(
-                    0,
-                    LineStage {
-                        stage: name.to_string(),
-                        ..LineStage::default()
-                    },
-                );
-                first
-            }
-        };
-        if let Some(moved) = change.moves.iter().find(|moved| moved.stage == *name)
-            && let Some(stage) = stages.iter_mut().find(|stage| stage.stage == *name)
-        {
-            stage.next = moved.next.clone();
-            stage.outcomes = moved.outcomes.clone();
-        }
-    }
-    stages
-}
-
-/// A ready stage as the "+" adds it: its name (the line's, or another the
-/// person typed), where each of its outcomes leads (a stage of the flow, or
-/// none), its stage file and who works it.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg(test)]
-pub struct ReadyPick {
-    pub name: String,
-    pub outcomes: Vec<(String, Option<String>)>,
-    /// The stage's ask, its template, whole: never the group's prompt.
-    pub stage_file: String,
-    pub works: ReadyWorks,
-}
-
-/// Who works a ready stage: a group the yard has, or the line's group
-/// added as a new group.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg(test)]
-pub enum ReadyWorks {
-    Group(String),
-    New(NewGroup),
-}
-
 /// The stage `name` with a move out for each outcome led to a stage, as
 /// `Change::moves` holds it: an outcome led nowhere is left out.
 pub fn ready_stage_moves(name: &str, outcomes: &[(String, Option<String>)]) -> LineStage {
@@ -14391,39 +13372,6 @@ pub fn ready_first_line(row: &ReadyStage) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The line's group of a ready stage as a new group, where the "+" may
-/// offer it: a card can carry it, it is an agents' group with a prompt
-/// read or a script's with a command, never a person's or another yard's
-/// (the card carries no members and no peer). `None` where it is not
-/// offered. The prompt is the group's role, and never the stage file.
-#[cfg(test)]
-pub fn ready_new_group(row: &ReadyStage) -> Option<NewGroup> {
-    let group = row.group.as_ref()?;
-    let offered = group.card
-        && match group.runner.as_str() {
-            "herdr" => group.prompt_error.is_empty() && !group.prompt.trim().is_empty(),
-            "exec" => !group.cmd.trim().is_empty(),
-            _ => false,
-        };
-    offered.then(|| NewGroup {
-        name: group.name.clone(),
-        runner: group.runner.clone(),
-        kind: group.kind.clone(),
-        cmd: group.cmd.clone(),
-        prompt: group.prompt.clone(),
-    })
-}
-
-/// The stages `change` adds to the flow it is to: the names it proposes that
-/// it was not read over.
-pub fn build_flow_new(change: &Change) -> Vec<&str> {
-    change
-        .proposed
-        .lines()
-        .filter(|name| !change.over.lines().any(|over| over == *name))
-        .collect()
-}
-
 /// Why a new stage's name is held, where the yard would refuse it or the
 /// flow has a stage of it already.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14461,113 +13409,6 @@ pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHe
         .then_some(StageNameHeld::Taken)
 }
 
-/// The flow file a git depot's repository flow `flow` is, as the depot
-/// bead's mail names it.
-pub fn line_flow_file(flow: &str) -> String {
-    format!(".yardr/flows/{flow}.flow")
-}
-
-/// A repository flow's file as `stages` write it, whole, and under it a
-/// line for each stage that stands in no line of it (a stage with no moves
-/// stands in none), which says it was added there with no moves yet.
-pub fn line_flow_file_text(stages: &[LineStage]) -> String {
-    let mut text = line_flow_text(stages);
-    for stage in stages {
-        let stands = text.lines().any(|line| {
-            line.strip_prefix(&stage.stage)
-                .is_some_and(|rest| rest.starts_with(" ->") || rest == " terminal")
-        });
-        if !stands {
-            text.push_str(&format!(
-                "# stage {}: added here, with no moves yet\n",
-                stage.stage
-            ));
-        }
-    }
-    text
-}
-
-/// A command as a terminal takes it when the line is pasted, as the yard's
-/// cards print theirs: `yardr` and the words, a word with a bracket, a
-/// space, a semicolon, a parenthesis or a quote single-quoted with its
-/// quotes escaped, every other word bare.
-pub fn line_typed_command(words: &[&str]) -> String {
-    let typed: Vec<String> = words
-        .iter()
-        .map(
-            |word| match word.contains(['[', ']', ';', '(', ')', '\'', ' ']) {
-                true => format!("'{}'", word.replace('\'', "'\\''")),
-                false => word.to_string(),
-            },
-        )
-        .collect();
-    format!("yardr {}", typed.join(" "))
-}
-
-/// The words of `group set <group> cmd=<command>`, the command one word of
-/// them whatever it holds: what a general card is filed with, one `G:` line
-/// for each.
-pub fn build_cmd_words(group: &str, command: &str) -> Vec<String> {
-    vec![
-        "group".to_string(),
-        "set".to_string(),
-        group.to_string(),
-        format!("cmd={command}"),
-    ]
-}
-
-/// One card of a Save's view: what the card the yardmaster is asked to file
-/// for a change will read, as the yard words it (its weight line, the
-/// command approving runs, its sentences) and as it will show the change.
-/// Nothing is filed yet: this is a draft of the card, which the person
-/// reads before the mail goes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BuildCard {
-    pub key: ChangeKey,
-    /// The weight line as `yardr bead ask` prints it; none where no card
-    /// weighs it (a bead the depot files).
-    pub weight: Option<String>,
-    pub question: String,
-    /// What the card is, under its question.
-    pub context: Vec<String>,
-    /// A flow's stages in order and the places of the ones added, which its
-    /// route strip stands on.
-    pub strip: Option<(Vec<String>, Vec<usize>)>,
-    /// What approving runs, whole, or what is filed where nothing runs.
-    pub command: String,
-    /// What the change box says of itself over its lines.
-    pub words: String,
-    /// The change, a line either side of what changes.
-    pub rows: Vec<DiffRow>,
-    /// The yard's sentences for what approving does.
-    pub does: Vec<String>,
-}
-
-/// How many lines a card's change box shows either side of a change: one,
-/// where the review of a stage file shows three.
-const CARD_CONTEXT: usize = 1;
-
-/// The change box's words: the lines taken out and put in.
-pub fn build_change_words(taken: usize, put: usize) -> String {
-    let lines = |n: usize| match n {
-        1 => "1 line".to_string(),
-        n => format!("{n} lines"),
-    };
-    format!("{} taken out, {} put in", lines(taken), lines(put))
-}
-
-/// The change from `over` to `proposed` as a card's change box shows it,
-/// with its words.
-fn build_change_rows(over: &str, proposed: &str) -> (Vec<DiffRow>, String) {
-    let diff = line_diff(&line_breaks(over), proposed);
-    let count = |keep: fn(&LineDiff) -> bool| diff.iter().filter(|line| keep(line)).count();
-    let words = build_change_words(
-        count(|line| matches!(line, LineDiff::Removed(_))),
-        count(|line| matches!(line, LineDiff::Added(_))),
-    );
-    (line_diff_rows(&diff, CARD_CONTEXT), words)
-}
-
 /// Names as a sentence has them: `a`, `a and b`, `a, b and c`.
 pub(crate) fn build_names(names: &[&str]) -> String {
     match names {
@@ -14575,310 +13416,6 @@ pub(crate) fn build_names(names: &[&str]) -> String {
         [one] => one.to_string(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
-}
-
-/// The stages of the line a group serves, by name, first one first: the
-/// stages whose representative route's first group it is.
-fn line_group_stages<'a>(line: &'a Line, group: &str) -> Vec<&'a str> {
-    let mut names: Vec<&str> = Vec::new();
-    for stage in line.flows.iter().flat_map(|flow| &flow.stages) {
-        let serves = stage
-            .route
-            .as_ref()
-            .and_then(|route| route.chain.first())
-            .is_some_and(|first| first.name == group);
-        if serves && !names.contains(&stage.stage.as_str()) {
-            names.push(&stage.stage);
-        }
-    }
-    names
-}
-
-/// The card a change is to be filed as, drawn from the line as the yard
-/// read it, in the yard's words for it: kept in one place so that what the
-/// view says is what the yardmaster is asked for. `None` where the line
-/// cannot make a mail of the change (`build_change_mail`).
-///
-/// `with` are the changes mailed beside it (`build_change_mail`): a stage
-/// file that rides in its flow's bead
-/// is no card, and the bead's card names it.
-pub fn build_card(depot: &str, change: &Change, line: &Line, with: &[Change]) -> Option<BuildCard> {
-    build_change_mail(depot, change, line, with)?;
-    let lines = |text: &str| format!("{text}\n");
-    Some(match &change.key {
-        ChangeKey::Cmd(group) => {
-            let general = build_cmd_general(&change.proposed);
-            let served = line_group_stages(line, group);
-            let mut context = Vec::new();
-            if general {
-                context.push(
-                    "No group set card carries a command of several words, so the yardmaster files a general card for it."
-                        .to_string(),
-                );
-            }
-            match served.as_slice() {
-                [] => {}
-                [one] => context.push(format!(
-                    "The {one} stage runs this command in the depot, as sh -c, when a bead enters it."
-                )),
-                several => context.push(format!(
-                    "The stages {} run this command in the depot, as sh -c, when a bead enters one.",
-                    build_names(several)
-                )),
-            }
-            let words = build_cmd_words(group, &change.proposed);
-            let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-            let command = line_typed_command(&refs);
-            let does = match general {
-                false => vec![format!(
-                    "Every session of {group}, in every depot that group serves, runs the new command."
-                )],
-                true => {
-                    let mut does = vec![
-                        format!(
-                            "Every session of {group}, in every depot that group serves, runs the new command once it is approved."
-                        ),
-                        "The yard has not checked this command: approving runs it as typed, as the operator.".to_string(),
-                        "No way back is shown: nothing here says how to undo it.".to_string(),
-                        "It is good for an hour from when it is filed.".to_string(),
-                        "What the command prints is told to the asker.".to_string(),
-                    ];
-                    does.extend(words.iter().enumerate().map(|(at, word)| {
-                        format!("{}: ({}) {word}", at + 1, word.chars().count())
-                    }));
-                    does
-                }
-            };
-            BuildCard {
-                key: change.key.clone(),
-                weight: Some(weight_line(
-                    "code",
-                    &match general {
-                        true => format!(
-                            "a yardr command no card fits, shown whole and unchecked: {command}"
-                        ),
-                        false => format!(
-                            "its command of the group {group}, which each session the yard starts for it then runs as the card shows"
-                        ),
-                    },
-                )),
-                question: format!("Change what {group} runs?"),
-                context,
-                strip: None,
-                command,
-                words: "its command, as it stands and as it would be".to_string(),
-                rows: vec![
-                    DiffRow::Line(LineDiff::Removed(lines(&change.over))),
-                    DiffRow::Line(LineDiff::Added(lines(&change.proposed))),
-                ],
-                does,
-            }
-        }
-        ChangeKey::Flow { flow: name, .. } => {
-            let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
-            let door = line_flow_door(flow);
-            let shown = build_flow_added(flow, change);
-            let added = build_flow_new(change);
-            let (rows, words) =
-                build_change_rows(&lines(&change.over), &lines(&line_flow_names(&shown)));
-            let strip = (
-                shown.iter().map(|stage| stage.stage.clone()).collect(),
-                shown
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, stage)| added.contains(&stage.stage.as_str()))
-                    .map(|(at, _)| at)
-                    .collect(),
-            );
-            let heading = line_flow_heading(flow);
-            let stood: Vec<&str> = change.over.lines().collect();
-            let now: Vec<&str> = shown.iter().map(|stage| stage.stage.as_str()).collect();
-            let mut does = Vec::new();
-            let (weight, context, command) = match door {
-                FlowDoor::Bead => {
-                    does.push(format!(
-                        "Files a bead in depot {depot} that carries {} whole, as the change to make; it travels the depot's own flow and lands through its review.",
-                        line_flow_file(name)
-                    ));
-                    let files: Vec<String> = added
-                        .iter()
-                        .filter(|stage| {
-                            with.iter().any(|other| {
-                                other.key
-                                    == ChangeKey::StageFile {
-                                        flow: name.clone(),
-                                        stage: stage.to_string(),
-                                    }
-                            })
-                        })
-                        .map(|stage| line_stage_file_path(name, stage))
-                        .collect();
-                    if !files.is_empty() {
-                        does.push(format!(
-                            "The same bead carries the stage file {}, new.",
-                            build_names(&files.iter().map(String::as_str).collect::<Vec<_>>())
-                        ));
-                    }
-                    (
-                        None,
-                        vec!["This flow is the depot's file: the change travels as a bead and lands through its review.".to_string()],
-                        format!("a bead in {depot} that carries {}", line_flow_file(name)),
-                    )
-                }
-                _ => {
-                    does.push(format!(
-                        "Its stages stand in the order {} now; on approval they stand {}.",
-                        stood.join(", "),
-                        now.join(", ")
-                    ));
-                    does.push(format!(
-                        "Stages added: {}. A stage added on this card stands in the flow with no stage file.",
-                        added.join(", ")
-                    ));
-                    (
-                        Some(weight_line(
-                            "code",
-                            &format!(
-                                "the stages of the flow {name}, which every bead that follows it then travels as the card shows"
-                            ),
-                        )),
-                        Vec::new(),
-                        line_typed_command(&["flow", "set", name]),
-                    )
-                }
-            };
-            // Each "+" adds to the one change, so a card may add several
-            // stages: the sentence says "them" for those and "it" for one.
-            // A ready stage came with its moves out, and no move leads in.
-            let moved = |stage: &&str| {
-                shown
-                    .iter()
-                    .any(|shown| shown.stage == *stage && !shown.next.is_empty())
-            };
-            does.push(
-                match (added.as_slice(), added.iter().any(moved)) {
-                    ([_, _, ..], false) => "No move leads to them and none leaves them yet, so the flow brings no bead to them until a move is made.",
-                    (_, false) => "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made.",
-                    ([_, _, ..], true) => "No move leads to them yet, so the flow brings no bead to them until a move is made.",
-                    (_, true) => "No move leads to it yet, so the flow brings no bead to it until a move is made.",
-                }
-                .to_string(),
-            );
-            BuildCard {
-                key: change.key.clone(),
-                weight,
-                question: format!("Add {} to {heading}?", build_names(&added)),
-                context,
-                strip: Some(strip),
-                command,
-                words,
-                rows,
-                does,
-            }
-        }
-        ChangeKey::StageFile { flow, stage } => {
-            let (rows, words) = build_change_rows("", &change.proposed);
-            BuildCard {
-                key: change.key.clone(),
-                weight: Some(weight_line(
-                    "code",
-                    &format!(
-                        "the stage file of {stage} in the flow {flow}, which whoever works a bead in the stage is then shown"
-                    ),
-                )),
-                question: format!("Give {stage} its stage file?"),
-                context: vec!["The text is the ready stage's, as its line has it.".to_string()],
-                strip: None,
-                command: line_typed_command(&[
-                    "flow",
-                    "set-stage",
-                    flow,
-                    stage,
-                    "--digest",
-                    "none",
-                ]),
-                words,
-                rows,
-                does: vec![format!(
-                    "Writes the stage file of {stage}, which has none; every depot that follows {flow} shows it."
-                )],
-            }
-        }
-        ChangeKey::GroupAdd {
-            name,
-            runner,
-            kind,
-            cmd,
-        } => {
-            let (rows, words) = build_change_rows("", &change.proposed);
-            let mut command = vec!["group", "add", name, "--runner", runner];
-            let sets: Vec<String> = [("kind", kind), ("cmd", cmd)]
-                .into_iter()
-                .filter(|(_, value)| !value.is_empty())
-                .map(|(key, value)| format!("{key}={value}"))
-                .chain((!change.proposed.trim().is_empty()).then(|| "prompt=<file>".to_string()))
-                .collect();
-            for set in &sets {
-                command.push("--set");
-                command.push(set);
-            }
-            BuildCard {
-                key: change.key.clone(),
-                weight: Some(weight_line(
-                    "code",
-                    &format!(
-                        "a new group {name}, which runs as the card shows once a route sends it work"
-                    ),
-                )),
-                question: format!("Add the group {name}?"),
-                context: vec![format!(
-                    "Runs as {}; the line's group, copied with no env and no members.",
-                    line_runner_words(runner)
-                )],
-                strip: None,
-                command: line_typed_command(&command),
-                words: match change.proposed.trim().is_empty() {
-                    true => "no prompt".to_string(),
-                    false => format!("its prompt, {words}"),
-                },
-                rows,
-                does: vec!["The group does nothing until a route sends it work.".to_string()],
-            }
-        }
-        ChangeKey::Route { stage, .. } => BuildCard {
-            key: change.key.clone(),
-            weight: None,
-            question: format!("Send {stage} to {}?", change.proposed),
-            context: vec![format!("No rule of the depot serves {stage} yet.")],
-            strip: None,
-            command: line_typed_command(&[
-                "route",
-                "add",
-                "--stage",
-                stage,
-                "--group",
-                &change.proposed,
-            ]),
-            words: "its group".to_string(),
-            rows: vec![DiffRow::Line(LineDiff::Added(lines(&change.proposed)))],
-            does: vec![format!(
-                "A new rule of depot {depot} sends the beads that enter {stage} to {}.",
-                change.proposed
-            )],
-        },
-    })
-}
-
-/// The cards of a Save's view for `changes`, in their order.
-///
-/// They stand in the order the Save's mail files them in.
-pub fn build_cards(depot: &str, changes: &[Change], line: &Line) -> Vec<BuildCard> {
-    let mut ordered: Vec<&Change> = changes.iter().collect();
-    ordered.sort_by_key(|change| build_part_order(change));
-    ordered
-        .into_iter()
-        .filter_map(|change| build_card(depot, change, line, changes))
-        .collect()
 }
 
 /// What a group of a chain is, beside its name: its runner with, for
@@ -14975,37 +13512,6 @@ impl PromptOwner {
             PromptOwner::Group(name) | PromptOwner::Crew(name) => name,
         }
     }
-}
-
-/// The mail that asks for the card of one command change: its first lines
-/// name the depot, the group, the command the line read and the one
-/// proposed (each whole), then what to file. A command of one word is the
-/// group set card, which shows both and will stand in Decide; this window
-/// approves nothing. One of several words is a general card, since no group
-/// set card carries more than one (`line_cmd_general_mail`).
-pub fn line_cmd_mail(depot: &str, group: &str, over: &str, proposed: &str) -> String {
-    if build_cmd_general(proposed) {
-        return line_cmd_general_mail(depot, group, over, proposed);
-    }
-    format!(
-        "depot: {depot}\ngroup: {group}\ncmd as read: {over}\ncmd proposed: {proposed}\n\nFile the group set card group set {group} cmd={proposed}, which changes the command of the group {group} from {over} to {proposed}. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."
-    )
-}
-
-/// The mail that asks for a general card for a command of several words, as
-/// the yard's docs file one (`docs/groups.md`, "group set"): `yardr bead ask`
-/// with a `G:` line for each word of `group set <group> cmd=<command>`, each
-/// word whole, so that the command is the one last word. The card shows the
-/// command whole and unchecked, weighs `code`, and will stand in Decide;
-/// this window approves nothing.
-pub fn line_cmd_general_mail(depot: &str, group: &str, over: &str, proposed: &str) -> String {
-    let words: String = build_cmd_words(group, proposed)
-        .iter()
-        .map(|word| format!("G: {word}\n"))
-        .collect();
-    format!(
-        "depot: {depot}\ngroup: {group}\ncmd as read: {over}\ncmd proposed: {proposed}\n\nFile a general card for this command, since no group set card carries a command of several words: yardr bead ask with a G: line for each word below, each word whole (the last holds the whole command, spaces and all). The card shows the command whole and unchecked, and will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command.\n\n{words}"
-    )
 }
 
 /// Whether the prompt an editor was opened over is another now, or gone:
@@ -15607,18 +14113,6 @@ pub fn prompt_uses(target: &LinePrompt, target_depot: &str, lines: &[(&str, &Lin
     uses
 }
 
-/// Where a change that was mailed stands once the line is read again:
-/// still waiting for its card, landed (the line now reads as the change
-/// proposed, so the card was approved), or moved (the line reads another
-/// than the one the change was written over, so a card over it is refused
-/// as stale where it is approved).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum EditNow {
-    Waiting,
-    Landed,
-    Moved,
-}
-
 /// A routed group's seats as the context drawer's Group tab says
 /// them: its limit with how many live sessions hold, `1 · 0 taken`.
 /// `None` where the yard serves neither, and the tab says no seats.
@@ -15717,158 +14211,6 @@ pub fn line_route_add_mail(depot: &str, stage: &str, group: &str) -> String {
     )
 }
 
-/// The mail that files a new group's card, with the runner chosen
-/// first, as the card names it, and what else the card carries as
-/// `--set key=value` (yardr's `parseGroupAdd`): a herdr group's kind, an
-/// exec group's command, and a prompt, which rides as a file: its text
-/// stands whole under the mail, for the yardmaster to write to a file
-/// under the yard's home and name. A group does nothing until a route
-/// sends it work.
-pub fn line_group_mail(depot: &str, group: &NewGroup) -> String {
-    let NewGroup {
-        name,
-        runner,
-        kind,
-        cmd,
-        prompt,
-    } = group;
-    let mut sets = String::new();
-    let mut heads = String::new();
-    for (key, value) in [("kind", kind), ("cmd", cmd)] {
-        if !value.trim().is_empty() {
-            sets.push_str(&format!(" --set {key}={}", value.trim()));
-            heads.push_str(&format!("{key}: {}\n", value.trim()));
-        }
-    }
-    let prompt = (!prompt.trim().is_empty()).then_some(prompt);
-    if prompt.is_some() {
-        sets.push_str(" --set prompt=<file>");
-    }
-    let mut mail = format!(
-        "depot: {depot}\ngroup: {name}\nrunner: {runner}\n{heads}\nFile the group card group add {name} --runner {runner}{sets}. The card will stand in Decide; nothing changes until it is approved there, and the group does nothing until a route sends it work."
-    );
-    if let Some(prompt) = prompt {
-        mail.push_str(&format!(
-            " The prompt is the group's role: write the text below, whole, to a file under the yard's home and name that file as prompt=<file>.\n\n{prompt}"
-        ));
-    }
-    mail
-}
-
-/// A group a card is to add: its name, runner, and what else the card
-/// carries of it (a herdr group's kind, an exec group's command, a prompt's
-/// text); empty where it carries none.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct NewGroup {
-    pub name: String,
-    pub runner: String,
-    pub kind: String,
-    pub cmd: String,
-    pub prompt: String,
-}
-
-/// The mail that files a store flow's card: its first lines name the
-/// depot and the flow, then the whole proposed flow after a blank
-/// line.
-pub fn line_flow_mail(depot: &str, flow: &str, proposed: &str) -> String {
-    format!(
-        "depot: {depot}\nflow: {flow}\n\nFile the flow card flow set {flow} with the flow below, whole. The card will stand in Decide; nothing changes until it is approved there.\n\n{proposed}"
-    )
-}
-
-/// The mail that files a depot bead for a git depot's repository
-/// flow: the flow file named, the proposed text whole, and a removed
-/// stage's open beads named with move-them-out-first, since the yard
-/// moves nothing when a stage goes.
-pub fn line_flow_bead_mail(
-    depot: &str,
-    flow: &str,
-    flow_file: &str,
-    proposed: &str,
-    removed: Option<(&str, &[String])>,
-    files: &[(String, String)],
-) -> String {
-    let mut mail = format!("depot: {depot}\nflow: {flow}\nflow file: {flow_file}\n");
-    for (path, _) in files {
-        mail.push_str(&format!("stage file: {path}\n"));
-    }
-    mail.push_str(&format!(
-        "\nFile a bead in depot {depot} carrying the proposed text of {flow_file} below, whole, as the change to make. The bead travels the depot's own flow and lands through its review.\n"
-    ));
-    if !files.is_empty() {
-        mail.push_str("The same bead carries each stage file named above, new, with the text under its name below, whole.\n");
-    }
-    if let Some((stage, beads)) = removed {
-        mail.push_str(&format!(
-            "The change removes the stage {stage}. Beads standing in it: {}. Move them out first; the yard moves nothing when a stage goes.\n",
-            beads.join(", ")
-        ));
-    }
-    mail.push_str(&format!("\n{proposed}"));
-    for (path, text) in files {
-        mail.push_str(&format!("\n\n{path}:\n\n{text}"));
-    }
-    mail
-}
-
-/// The file a stage file of the repository flow `flow` is, beside its flow
-/// file in the depot's flow directory.
-pub fn line_stage_file_path(flow: &str, stage: &str) -> String {
-    format!(".yardr/flows/{flow}/{stage}.md")
-}
-
-/// One stage's edges as a flow file writes them: `<to> on <outcome>`
-/// once per outcome that leads there, with `max <n> then <stage>`
-/// after a limited one, a bare `<to>` when none does, as the yard's
-/// `Flow.Edges` writes them.
-fn line_edges(stage: &LineStage) -> Vec<String> {
-    let mut out = Vec::new();
-    for to in &stage.next {
-        let mut named = false;
-        for outcome in &stage.outcomes {
-            if outcome.to == *to {
-                let mut edge = format!("{} on {}", outcome.to, outcome.name);
-                if let Some(max) = outcome.max {
-                    edge.push_str(&format!(" max {max} then {}", outcome.then_stage));
-                }
-                out.push(edge);
-                named = true;
-            }
-            if outcome.then_stage == *to {
-                named = true;
-            }
-        }
-        if !named {
-            out.push(to.clone());
-        }
-    }
-    out
-}
-
-/// The flow of `stages` as its file writes it, whole: each stage's
-/// moves in the stages' order, then its terminal stages, as the
-/// yard's `Flow.String` writes it. A stage with no moves and no
-/// terminal stands in no line of it, as there; a caller naming one
-/// says so beside it.
-pub fn line_flow_text(stages: &[LineStage]) -> String {
-    let mut text = String::new();
-    for stage in stages {
-        if !stage.next.is_empty() {
-            text.push_str(&format!(
-                "{} -> {}\n",
-                stage.stage,
-                line_edges(stage).join(" | ")
-            ));
-        }
-    }
-    for stage in stages {
-        if stage.terminal {
-            text.push_str(&format!("{} terminal\n", stage.stage));
-        }
-    }
-    text
-}
-
 /// The flow of `stages` as a flow card carries it, whole: its stage
 /// order first, then its moves, outcomes and terminal stages, in the
 /// JSON the yard's `ParseFlow` also reads, so a stage with no moves
@@ -15914,13 +14256,6 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
     .to_string()
 }
 
-/// The stages with a new stage `name` standing after `after` (at the
-/// end where no stage of the flow is so named): it has no moves, no
-/// stage file and no route yet, as a stage added on a card stands.
-pub fn line_stage_added(stages: &[LineStage], after: &str, name: &str) -> Vec<LineStage> {
-    insert_stage(stages, after, name, None).unwrap()
-}
-
 /// A card can propose a station without moves. A direct insertion needs
 /// the same pair of neighbours the person saw and a move between them.
 pub fn insert_stage(
@@ -15952,17 +14287,6 @@ pub fn insert_stage(
     };
     out.insert(at, added);
     Some(out)
-}
-
-/// Where the command change read over `over` and mailed as `proposed`
-/// stands, by the command the line reads for its group now (`None` where
-/// it reads none): the same, the one proposed, or another.
-pub fn line_cmd_now(over: &str, proposed: &str, now: Option<&str>) -> EditNow {
-    match now {
-        Some(now) if now == over => EditNow::Waiting,
-        Some(now) if now == proposed => EditNow::Landed,
-        _ => EditNow::Moved,
-    }
 }
 
 /// Whether the yard has no telemetry calls: one from before them, or one
@@ -24803,6 +23127,12 @@ mod tests {
         assert!(!line_stage_file_moved("", Some(&file(""))));
     }
 
+    /// The names of `stages` in order, one to a line.
+    fn line_flow_names(stages: &[LineStage]) -> String {
+        let names: Vec<&str> = stages.iter().map(|s| s.stage.as_str()).collect();
+        names.join("\n")
+    }
+
     /// A flow's stages from its lines as the flow file writes them:
     /// `new -> review on done | decide on question` names the stages a bead
     /// may move to, the outcomes by `on`; a line with no arrow is a stage
@@ -25413,20 +23743,6 @@ mod tests {
             line_path_words("/home/jo/.yardr/roles/builder.md"),
             "/home/jo/.yardr/roles/builder.md"
         );
-        // Where a command change that was mailed stands by what the line
-        // reads again: still the one it was read as, the one proposed, or
-        // another (or none, where the line reads no such group).
-        let (read, proposed) = ("scripts/assemble", "scripts/land");
-        assert_eq!(line_cmd_now(read, proposed, Some(read)), EditNow::Waiting);
-        assert_eq!(
-            line_cmd_now(read, proposed, Some(proposed)),
-            EditNow::Landed
-        );
-        assert_eq!(
-            line_cmd_now(read, proposed, Some("scripts/ship")),
-            EditNow::Moved
-        );
-        assert_eq!(line_cmd_now(read, proposed, None), EditNow::Moved);
         let other = LinePrompt {
             path: "/home/jo/.yardr/roles/b.bbbbbbbbbbbbbbbb.md".into(),
             digest: "bbbbbbbbbbbbbbbb".into(),
@@ -25822,12 +24138,7 @@ mod tests {
         assert!(m.line_read_for("yardr").is_some());
         assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
         assert_eq!(m.reread_line("yardr"), Vec::new());
-        // Build's changes: one list, each to what it changes and read over
-        // the command the line had. Propose puts a change on the line, the
-        // newest; a second to the same key replaces the first and stands
-        // newest, over the same read; a text Propose holds (blank, what
-        // stands, several words) changes nothing; the list is a depot's own.
-        let cmd = |group: &str| ChangeKey::Cmd(group.into());
+        // The command a group runs is read off the line.
         let line_with = |command: &str| Line {
             depot: "yardr".into(),
             flows: vec![LineFlow {
@@ -25849,192 +24160,22 @@ mod tests {
             }],
             ..Default::default()
         };
-        let proposals = |m: &Model, depot: &str| -> Vec<(String, String)> {
-            m.changes(depot)
-                .map(|change| {
-                    (
-                        change.key.group().unwrap_or("").to_string(),
-                        change.proposed.clone(),
-                    )
-                })
-                .collect()
-        };
-        let mut m = build_model(build_state());
-        m.select(flow("yardr", "default"));
-        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
-        m.line_read("yardr", 1, line_with("scripts/assemble"));
-        let line = m.line_read_for("yardr").unwrap();
-        assert_eq!(line_group_cmd(line, "assembly"), Some("scripts/assemble"));
-        assert_eq!(line_group_cmd(line, "nobody"), None);
-        assert_eq!(m.changes_count("yardr"), (0, 0));
-        for held in ["", "  ", "scripts/assemble", "scripts/a\nscripts/b"] {
-            let read = "scripts/assemble";
-            assert!(!m.propose("yardr", cmd("assembly"), read, held), "{held:?}");
-        }
-        assert_eq!(m.changes("yardr").count(), 0);
-        // A command of several words is taken, as one change, which the next
-        // proposal to the same group replaces: a general card files it.
-        assert!(m.propose(
-            "yardr",
-            cmd("assembly"),
-            "scripts/assemble",
-            "scripts/assemble --squash"
-        ));
-        assert_eq!(
-            m.change_of("yardr", &cmd("assembly")).unwrap().proposed,
-            "scripts/assemble --squash"
-        );
-        assert!(m.propose(
-            "yardr",
-            cmd("assembly"),
-            "scripts/assemble",
-            " scripts/land "
-        ));
-        assert!(m.propose("yardr", cmd("checks"), "scripts/test", "scripts/check"));
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/ship"));
-        assert_eq!(
-            proposals(&m, "yardr"),
-            [
-                ("checks".to_string(), "scripts/check".to_string()),
-                ("assembly".to_string(), "scripts/ship".to_string())
-            ]
-        );
-        let shipped = m.change_of("yardr", &cmd("assembly")).unwrap();
-        assert_eq!(shipped.over, "scripts/assemble");
-        assert!(shipped.marked());
-        assert!(m.propose("notes", cmd("assembly"), "a", "b"));
-        assert_eq!(m.changes_count("yardr"), (2, 0));
-        assert_eq!(m.changes_count("notes"), (1, 0));
-        // Undo drops the newest of the depot's that is not mailed, and a
-        // yard lost and found takes none away.
-        let (resumed, _) = m.resumed(line_state(), Mode::Timetable);
-        assert_eq!(resumed.changes_count("yardr"), (2, 0));
-        assert_eq!(
-            m.undo("yardr").map(|change| change.proposed),
-            Some("scripts/ship".to_string())
-        );
-        assert_eq!(m.changes_count("yardr"), (1, 0));
-        assert_eq!(m.changes_count("notes"), (1, 0));
-        // Save's mail went: what it was of, as it stands now, is mailed and
-        // stays marked, and cannot be undone; a change put anew while the
-        // mail was on its way is another, which goes with the next Save.
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/ship"));
-        m.filed("yardr", &sent);
-        assert_eq!(m.changes_count("yardr"), (1, 1));
-        assert_eq!(
-            m.undo("yardr").map(|change| change.proposed),
-            Some("scripts/ship".to_string())
-        );
-        assert_eq!(m.undo("yardr"), None);
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        // A replacement over a different read is not the change the mail
-        // carried, even when its group and proposed command are the same.
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
-        let sent = vec![m.change_of("yardr", &cmd("assembly")).unwrap().clone()];
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/other", "scripts/land"));
-        m.filed("yardr", &sent);
-        assert_eq!(m.changes_count("yardr"), (1, 1));
-        assert_eq!(
-            m.change_of("yardr", &cmd("assembly")).unwrap().now,
-            ChangeNow::Proposed
-        );
-        assert_eq!(m.undo("yardr").unwrap().over, "scripts/other");
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        // A read of the line judges what was mailed: a command that reads
-        // as it was read stays marked, one that reads another moves (the
-        // mark goes and the words say so, until let go), and one that
-        // reads as proposed landed (the change goes with its mark).
-        let mut m = build_model(build_state());
-        m.select(flow("yardr", "default"));
-        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
-        m.line_read("yardr", 1, line_with("scripts/assemble"));
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        // Not mailed, a change is judged by no read.
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
-        m.line_read("yardr", 2, line_with("scripts/other"));
-        assert_eq!(m.changes_count("yardr"), (1, 0));
-        m.filed("yardr", &sent);
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
-        m.line_read("yardr", 3, line_with("scripts/assemble"));
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        assert!(m.change_of("yardr", &cmd("assembly")).unwrap().marked());
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
-        m.line_read("yardr", 4, line_with("scripts/other"));
-        let moved = m.change_of("yardr", &cmd("assembly")).unwrap();
-        assert!(!moved.marked());
-        assert_eq!(moved.now, ChangeNow::Moved(Some("scripts/other".into())));
-        assert_eq!(
-            build_moved_words(moved).as_deref(),
-            Some(
-                "The command changed since it was proposed. It read scripts/assemble when you proposed scripts/land, and the line reads scripts/other now. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands."
-            )
-        );
-        assert_eq!(m.changes_count("yardr"), (0, 0));
-        m.forget("yardr", Some(&cmd("assembly")));
-        assert!(m.change_of("yardr", &cmd("assembly")).is_none());
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/other", "scripts/land"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent);
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 5));
-        m.line_read("yardr", 5, line_with("scripts/land"));
-        assert_eq!(m.changes("yardr").count(), 0);
-        // A group the line no longer has is moved too, and Clear lets go of
-        // what was mailed or moved and leaves what is still on the line.
-        assert!(m.propose("yardr", cmd("assembly"), "scripts/land", "scripts/ship"));
-        assert!(m.propose("yardr", cmd("checks"), "scripts/test", "scripts/check"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent[..1]);
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 6));
-        m.line_read("yardr", 6, line_of("yardr"));
-        let gone = m.change_of("yardr", &cmd("assembly")).unwrap();
-        assert_eq!(gone.now, ChangeNow::Moved(None));
-        assert!(
-            build_moved_words(gone)
-                .unwrap()
-                .contains("the line reads no such group now")
-        );
-        assert_eq!(m.changes_count("yardr"), (1, 0));
-        m.forget("yardr", None);
-        assert_eq!(proposals(&m, "yardr").len(), 1);
-        assert_eq!(m.changes_count("yardr"), (1, 0));
-        // What Propose holds, and what Build's head says of the changes.
-        let stands = ["scripts/assemble", "scripts/land"];
+        let line = line_with("scripts/assemble");
+        assert_eq!(line_group_cmd(&line, "assembly"), Some("scripts/assemble"));
+        assert_eq!(line_group_cmd(&line, "nobody"), None);
+        // What Save holds of a typed command.
         for (typed, held) in [
             ("", Some(TextHeld::Blank)),
             ("   ", Some(TextHeld::Blank)),
             ("a\nb", Some(TextHeld::Lines)),
             (" scripts/assemble ", Some(TextHeld::Stands)),
-            ("scripts/land", Some(TextHeld::Stands)),
-            ("scripts/ship", None),
-            // Several words are taken, and filed as a general card.
+            ("scripts/land", None),
             ("scripts/assemble --squash", None),
             ("a\tb", None),
         ] {
-            assert_eq!(build_cmd_held(typed, &stands), held, "{typed:?}");
+            assert_eq!(build_cmd_held(typed, "scripts/assemble"), held, "{typed:?}");
         }
-        assert!(!build_cmd_general("scripts/assemble"));
-        assert!(!build_cmd_general("  scripts/assemble  "));
-        assert!(build_cmd_general("scripts/assemble --squash"));
-        assert!(build_cmd_general("a\tb"));
-        // A command several words long that stands is still held for it.
-        assert_eq!(
-            build_cmd_held("scripts/assemble --squash", &["scripts/assemble --squash"]),
-            Some(TextHeld::Stands)
-        );
-        for (proposed, filed, words) in [
-            (0, 0, "No changes"),
-            (1, 0, "1 change"),
-            (3, 0, "3 changes"),
-            (2, 1, "2 changes"),
-            (0, 1, "Filed · waits in Decide"),
-            (0, 2, "Filed · 2 cards wait in Decide"),
-        ] {
-            assert_eq!(build_changes_words(proposed, filed), words);
-        }
-        // The line the changes below are read over: one flow whose first
+        // The line the deletions below are read over: one flow whose first
         // stage a group of herdr serves.
         let path = "/home/jo/.yardr/roles/reviewers.md";
         let prompted = |text: &str, digest: &str| Line {
@@ -26081,50 +24222,12 @@ mod tests {
             }],
             ..Default::default()
         };
-        // Stages added to a flow stand as one change to the flow, over the
-        // stages the yard read, and a second add stands with the first. A
-        // name the yard would refuse, or the flow has, is held.
+        // A deletion is judged by the flow as read.
         let mut m = build_model(build_state());
         m.select(flow("yardr", "default"));
         assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
         m.line_read("yardr", 1, prompted("Review it.\n", "aa"));
         let read = m.line_read_for("yardr").unwrap().flows[0].clone();
-        let names = |m: &Model| line_flow_names(&m.build_flow("yardr", &read).stages);
-        assert_eq!(names(&m), "review\nmerged");
-        for held in ["", "security review", "merged", " review "] {
-            assert!(
-                !m.build_add_stage("yardr", &read, "review", held),
-                "{held:?}"
-            );
-        }
-        assert_eq!(m.changes_count("yardr"), (0, 0));
-        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
-        assert_eq!(names(&m), "review\nlint\nmerged");
-        assert!(m.build_add_stage("yardr", &read, "lint", "docs"));
-        assert_eq!(names(&m), "review\nlint\ndocs\nmerged");
-        assert!(!m.build_add_stage("yardr", &read, "docs", "lint"));
-        let one = m.flow_change("yardr", &read).unwrap();
-        assert_eq!(one.over, "review\nmerged");
-        assert_eq!(one.proposed, "review\nlint\ndocs\nmerged");
-        assert_eq!(m.changes_count("yardr"), (1, 0));
-        assert!(m.change_of("yardr", &ChangeKey::of_flow(&read)).is_some());
-        // The change is to the flow of that source and type alone.
-        let other = LineFlow {
-            source: "repo@abcdef0".into(),
-            ..read.clone()
-        };
-        assert!(m.flow_change("yardr", &other).is_none());
-        assert_eq!(
-            line_flow_names(&m.build_flow("yardr", &other).stages),
-            "review\nmerged"
-        );
-        // Undo takes the flow's adds back together, and the flow is as read.
-        assert_eq!(
-            m.undo("yardr").map(|change| change.key),
-            Some(ChangeKey::of_flow(&read))
-        );
-        assert_eq!(names(&m), "review\nmerged");
-        // A direct deletion leaves the proposed changes alone.
         let mut route = LineFlow {
             stages: stages_of(&[
                 "backlog -> check",
@@ -26296,172 +24399,6 @@ mod tests {
         let retry = &last[1].outcomes[1];
         assert_eq!(retry.to, "merged");
         assert!(retry.max.is_none() && retry.then_stage.is_empty());
-        assert_eq!(m.changes_count("yardr"), (0, 0));
-        // Mailed, a flow's change stays on the line until a read says: the
-        // flow as it was is waiting, the flow with the stages landed, and
-        // another flow moved.
-        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent);
-        assert_eq!(
-            m.build_delete_held("yardr", &read, "review").as_deref(),
-            Some(
-                "A change to this flow is waiting for a decision. Delete again once it's decided."
-            )
-        );
-        assert_eq!(names(&m), "review\nlint\nmerged");
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
-        m.line_read("yardr", 2, prompted("Review it.\n", "aa"));
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        let mut landed = prompted("Review it.\n", "aa");
-        landed.flows[0].stages = line_stage_added(&landed.flows[0].stages, "review", "lint");
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
-        m.line_read("yardr", 3, landed);
-        assert_eq!(m.changes("yardr").count(), 0);
-        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent);
-        let mut elsewhere = prompted("Review it.\n", "aa");
-        elsewhere.flows[0].stages = line_stage_added(&elsewhere.flows[0].stages, "merged", "ship");
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
-        m.line_read("yardr", 4, elsewhere);
-        let moved = m.change_of("yardr", &ChangeKey::of_flow(&read)).unwrap();
-        assert_eq!(
-            moved.now,
-            ChangeNow::Moved(Some("review\nmerged\nship".into()))
-        );
-        assert_eq!(names(&m), "review\nmerged");
-        assert_eq!(
-            build_moved_words(moved).as_deref(),
-            Some(
-                "The flow default changed since a stage was added to it. It read review, merged when you proposed review, lint, merged, and the line reads review, merged, ship now. The yard refuses to set a flow over the old stages as stale, so add the stage again over the stages that stand."
-            )
-        );
-        // What the card of each change reads is drawn from the line in the
-        // yard's own words, with the change as the box shows it, a line
-        // either side of what changes.
-        let mut m = build_model(build_state());
-        m.select(flow("yardr", "default"));
-        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
-        m.line_read("yardr", 1, prompted("a\nb\nc\nd\ne\nf\n", "aa"));
-        let read = m.line_read_for("yardr").unwrap().flows[0].clone();
-        assert!(m.propose(
-            "yardr",
-            ChangeKey::Cmd("assembly".into()),
-            "scripts/assemble",
-            "scripts/land"
-        ));
-        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 2);
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let cards = build_cards("yardr", &to_file, &line);
-        assert_eq!(cards.len(), 2);
-        let (cmd_card, flow_card) = (&cards[0], &cards[1]);
-        assert_eq!(
-            cmd_card.weight.as_deref(),
-            Some(
-                "WEIGHTY · code: its command of the group assembly, which each session the yard starts for it then runs as the card shows"
-            )
-        );
-        assert_eq!(cmd_card.question, "Change what assembly runs?");
-        assert_eq!(
-            cmd_card.context,
-            ["The merged stage runs this command in the depot, as sh -c, when a bead enters it."]
-        );
-        assert_eq!(
-            cmd_card.command,
-            "yardr group set assembly cmd=scripts/land"
-        );
-        assert_eq!(
-            cmd_card.rows,
-            [
-                DiffRow::Line(LineDiff::Removed("scripts/assemble\n".into())),
-                DiffRow::Line(LineDiff::Added("scripts/land\n".into())),
-            ]
-        );
-        assert_eq!(
-            cmd_card.words,
-            "its command, as it stands and as it would be"
-        );
-        assert_eq!(
-            flow_card.weight.as_deref(),
-            Some(
-                "WEIGHTY · code: the stages of the flow default, which every bead that follows it then travels as the card shows"
-            )
-        );
-        assert_eq!(flow_card.question, "Add lint to default?");
-        assert_eq!(flow_card.command, "yardr flow set default");
-        assert_eq!(
-            flow_card.strip,
-            Some((
-                vec!["review".into(), "lint".into(), "merged".into()],
-                vec![1]
-            ))
-        );
-        assert_eq!(flow_card.words, "0 lines taken out, 1 line put in");
-        assert_eq!(
-            flow_card.rows,
-            [
-                DiffRow::Line(LineDiff::Same("review\n".into())),
-                DiffRow::Line(LineDiff::Added("lint\n".into())),
-                DiffRow::Line(LineDiff::Same("merged\n".into())),
-            ]
-        );
-        assert_eq!(
-            flow_card.does,
-            [
-                "Its stages stand in the order review, merged now; on approval they stand review, lint, merged.",
-                "Stages added: lint. A stage added on this card stands in the flow with no stage file.",
-                "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made.",
-            ]
-        );
-        // A command of several words is a general card, which the yard
-        // words by its own sentences: unchecked, no way back, good for an
-        // hour, the words numbered with their lengths.
-        assert!(m.propose(
-            "yardr",
-            ChangeKey::Cmd("assembly".into()),
-            "scripts/assemble",
-            "scripts/assemble --squash"
-        ));
-        let general = build_card(
-            "yardr",
-            m.change_of("yardr", &ChangeKey::Cmd("assembly".into()))
-                .unwrap(),
-            &line,
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            general.weight.as_deref(),
-            Some(
-                "WEIGHTY · code: a yardr command no card fits, shown whole and unchecked: yardr group set assembly 'cmd=scripts/assemble --squash'"
-            )
-        );
-        assert_eq!(
-            general.command,
-            "yardr group set assembly 'cmd=scripts/assemble --squash'"
-        );
-        assert!(
-            general.context[0].starts_with("No group set card carries a command of several words")
-        );
-        assert_eq!(
-            &general.does[1..],
-            [
-                "The yard has not checked this command: approving runs it as typed, as the operator.",
-                "No way back is shown: nothing here says how to undo it.",
-                "It is good for an hour from when it is filed.",
-                "What the command prints is told to the asker.",
-                "1: (5) group",
-                "2: (3) set",
-                "3: (8) assembly",
-                "4: (29) cmd=scripts/assemble --squash",
-            ]
-        );
-        assert_eq!(build_names(&["a"]), "a");
-        assert_eq!(build_names(&["a", "b"]), "a and b");
-        assert_eq!(build_names(&["a", "b", "c"]), "a, b and c");
         // Seats are the limit with how many live sessions hold, and
         // none where the yard serves neither.
         assert_eq!(
@@ -26833,474 +24770,6 @@ mod tests {
         );
     }
 
-    /// A ready stage picked on the "+" brings up to four changes: the stage
-    /// with its moves on the flow's change, its stage file, the line's group
-    /// as a new group and the route that sends the stage to it; a Save mails
-    /// them as parts in the order they are filed, and Undo or a removal
-    /// takes them back together. The stage file and the group's prompt are
-    /// two texts, and neither is copied into the other.
-    #[test]
-    fn a_ready_stage_brings_its_file_its_group_and_its_route() {
-        let line_of = |source: &str| Line {
-            depot: "yardr".into(),
-            flows: vec![LineFlow {
-                name: "default".into(),
-                source: source.into(),
-                stages: vec![
-                    LineStage {
-                        stage: "review".into(),
-                        next: vec!["merged".into()],
-                        route: Some(crate::api::LineRoute {
-                            chain: vec![crate::api::LineGroup {
-                                name: "reviewers".into(),
-                                runner: "herdr".into(),
-                                ..Default::default()
-                            }],
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
-                    LineStage {
-                        stage: "merged".into(),
-                        terminal: true,
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let opened = |line: Line| {
-            let mut state = yard(&[]);
-            state.operator = "jo".into();
-            state.flows.depots = vec![FlowDepot {
-                name: "yardr".into(),
-                ..Default::default()
-            }];
-            let (mut m, _) = Model::new(state, Mode::Timetable, None);
-            // The drawer's read of the line, which the answer is for.
-            assert_eq!(m.open_context("yardr", "default", "", "new").len(), 1);
-            m.line_read("yardr", 1, line);
-            m
-        };
-        let row = ReadyStage {
-            line: "starter".into(),
-            flow: "default".into(),
-            stage: "check".into(),
-            stage_type: "ai".into(),
-            outcomes: vec!["done".into(), "question".into()],
-            stage_file: "# Check\n\nCheck the bead.\n".into(),
-            group: Some(crate::api::ReadyGroup {
-                name: "checkers".into(),
-                runner: "herdr".into(),
-                kind: "claude".into(),
-                prompt: "You check beads.\n".into(),
-                card: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let new_group = ready_new_group(&row).unwrap();
-        assert_eq!(new_group.prompt, "You check beads.\n");
-        assert_eq!(ready_first_line(&row).as_deref(), Some("Check"));
-        let pick = ReadyPick {
-            name: "check".into(),
-            outcomes: vec![
-                ("done".into(), Some("merged".into())),
-                ("question".into(), None),
-            ],
-            stage_file: row.stage_file.clone(),
-            works: ReadyWorks::New(new_group.clone()),
-        };
-        let mut m = opened(line_of("store"));
-        let read = m.line_read_for("yardr").unwrap().flows[0].clone();
-        // A name the flow has, and a new group's name the line has, hold
-        // the pick, and nothing changes.
-        let taken = ReadyPick {
-            name: "merged".into(),
-            ..pick.clone()
-        };
-        assert!(!m.build_add_ready("yardr", &read, "review", &taken));
-        let named = ReadyPick {
-            works: ReadyWorks::New(NewGroup {
-                name: "reviewers".into(),
-                ..new_group.clone()
-            }),
-            ..pick.clone()
-        };
-        assert!(!m.build_add_ready("yardr", &read, "review", &named));
-        assert_eq!(m.changes("yardr").count(), 0);
-        assert!(m.build_add_ready("yardr", &read, "review", &pick));
-        let keys: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        let file_key = ChangeKey::StageFile {
-            flow: "default".into(),
-            stage: "check".into(),
-        };
-        let group_key = ChangeKey::GroupAdd {
-            name: "checkers".into(),
-            runner: "herdr".into(),
-            kind: "claude".into(),
-            cmd: String::new(),
-        };
-        let route_key = ChangeKey::Route {
-            flow: "default".into(),
-            stage: "check".into(),
-        };
-        assert_eq!(
-            keys,
-            [
-                ChangeKey::of_flow(&read),
-                file_key.clone(),
-                group_key.clone(),
-                route_key.clone()
-            ]
-        );
-        assert_eq!(
-            m.change_of("yardr", &file_key).unwrap().proposed,
-            row.stage_file
-        );
-        assert_eq!(
-            m.change_of("yardr", &group_key).unwrap().proposed,
-            "You check beads.\n"
-        );
-        // The stage stands with the move its outcome was led along, and
-        // none for the outcome led nowhere.
-        let shown = m.build_flow("yardr", &read).into_owned();
-        let check = shown.stages.iter().find(|s| s.stage == "check").unwrap();
-        assert_eq!(check.next, ["merged"]);
-        assert_eq!(check.outcomes.len(), 1);
-        assert_eq!(
-            (
-                check.outcomes[0].name.as_str(),
-                check.outcomes[0].to.as_str()
-            ),
-            ("done", "merged")
-        );
-        // Save mails four parts in the order they are filed: the group, the
-        // flow, the stage file, the route, each after what it needs.
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 4);
-        let mail = build_save_mail("yardr", &to_file, &line);
-        assert!(mail.starts_with("depot: yardr\n4 changes to the line, each filed on its own"));
-        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 4);
-        assert!(parts[0].contains(
-            "File the group card group add checkers --runner herdr --set kind=claude --set prompt=<file>."
-        ));
-        assert!(parts[0].ends_with("\n\nYou check beads.\n"));
-        assert!(!parts[0].contains("Check the bead."));
-        assert!(parts[1].contains("File the flow card flow set default"));
-        assert!(parts[1].contains(r#""check":[{"name":"done","to":"merged"}]"#));
-        assert!(parts[2].starts_with(
-            "File this one after the flow card for flow default, which adds the stage check above"
-        ));
-        assert!(parts[2].contains("flow set-stage default check --digest none"));
-        assert!(parts[2].ends_with("\n\n# Check\n\nCheck the bead.\n"));
-        assert!(!parts[2].contains("You check beads."));
-        assert!(parts[3].starts_with(
-            "File this one after the flow card for flow default, which adds the stage check and the group card for checkers above"
-        ));
-        assert!(parts[3].contains("route add --stage check --group checkers for depot yardr"));
-        let cards = build_cards("yardr", &to_file, &line);
-        assert_eq!(
-            cards
-                .iter()
-                .map(|c| c.question.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "Add the group checkers?",
-                "Add check to default?",
-                "Give check its stage file?",
-                "Send check to checkers?"
-            ]
-        );
-        assert_eq!(
-            cards[0].command,
-            "yardr group add checkers --runner herdr --set kind=claude --set prompt=<file>"
-        );
-        assert_eq!(
-            build_filed_words("yardr", &to_file),
-            "Mailed the yardmaster to file 4 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
-        );
-        m.filed("yardr", &to_file);
-        assert_eq!(m.changes_count("yardr"), (0, 4));
-        // Undo takes the stage back with all that came with it.
-        let mut m = opened(line_of("store"));
-        assert!(m.build_add_ready("yardr", &read, "review", &pick));
-        assert_eq!(m.undo("yardr").map(|c| c.key), Some(route_key.clone()));
-        assert_eq!(m.changes("yardr").count(), 0);
-        // So does removing the stage, and another stage added beside it
-        // stays with its own.
-        assert!(m.build_add_ready("yardr", &read, "review", &pick));
-        assert!(m.build_add_stage("yardr", &read, "check", "lint"));
-        m.build_remove_stage("yardr", "default", "check");
-        let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        assert_eq!(left, [ChangeKey::of_flow(&read)]);
-        assert_eq!(
-            line_flow_names(&m.build_flow("yardr", &read).stages),
-            "review\nlint\nmerged"
-        );
-        // Taking back lint must not leave a move to it in the flow mail.
-        let mut m = opened(line_of("store"));
-        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
-        let mut linked = pick.clone();
-        linked.outcomes[1].1 = Some("lint".into());
-        assert!(m.build_add_ready("yardr", &read, "review", &linked));
-        assert_eq!(
-            m.build_flow("yardr", &read).stages[1].next,
-            ["merged", "lint"]
-        );
-        m.build_remove_stage("yardr", &read.name, "lint");
-        let shown = m.build_flow("yardr", &read);
-        assert_eq!(shown.stages[1], ready_stage_moves("check", &pick.outcomes));
-        // An existing group that a rule of the line already sends a stage
-        // of that name to needs no route; one no rule does needs it.
-        let mut m = opened(line_of("store"));
-        let reuse = ReadyPick {
-            name: "review".into(),
-            works: ReadyWorks::Group("reviewers".into()),
-            ..pick.clone()
-        };
-        assert!(!m.build_add_ready("yardr", &read, "merged", &reuse));
-        let reuse = ReadyPick {
-            name: "check".into(),
-            stage_file: String::new(),
-            works: ReadyWorks::Group("reviewers".into()),
-            ..pick.clone()
-        };
-        assert!(m.build_add_ready("yardr", &read, "review", &reuse));
-        let keys: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        assert_eq!(keys, [ChangeKey::of_flow(&read), route_key.clone()]);
-        assert!(line_routes_to(&line, "review", "reviewers"));
-        assert!(!line_routes_to(&line, "check", "reviewers"));
-        let mut alternate = line.clone();
-        alternate.flows.push(LineFlow {
-            name: "task".into(),
-            flow_type: "task".into(),
-            stages: vec![LineStage {
-                stage: "check".into(),
-                other_routes: vec![crate::api::LineOther {
-                    group: "reviewers".into(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        assert!(line_routes_to(&alternate, "check", "reviewers"));
-        let mut m = opened(alternate);
-        assert!(m.build_add_ready("yardr", &read, "review", &reuse));
-        assert!(
-            m.changes("yardr")
-                .all(|change| { !matches!(change.key, ChangeKey::Route { .. }) })
-        );
-        // On a repository flow the stage file rides in the depot bead's
-        // mail, beside the flow file, and is no card of its own.
-        let mut m = opened(line_of("repo@abcdef0"));
-        let repo = m.line_read_for("yardr").unwrap().flows[0].clone();
-        assert!(m.build_add_ready("yardr", &repo, "review", &pick));
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 4);
-        let mail = build_save_mail("yardr", &to_file, &line);
-        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts[1].contains("stage file: .yardr/flows/default/check.md\n"));
-        assert!(
-            parts[1].ends_with(".yardr/flows/default/check.md:\n\n# Check\n\nCheck the bead.\n")
-        );
-        assert!(!mail.contains("flow set-stage"));
-        assert_eq!(build_cards("yardr", &to_file, &line).len(), 3);
-        assert_eq!(
-            build_filed_words("yardr", &to_file),
-            "Mailed the yardmaster to file 3 changes of the line, a bead in depot yardr among them. The cards will stand in Decide, and the bead lands through its review; this window approves nothing."
-        );
-        assert_eq!(m.changes_count("yardr"), (3, 0));
-        // A row whose card cannot carry its group, a prompt unread or none,
-        // and a person's or another yard's group offer no new group.
-        let mut no_card = row.clone();
-        no_card.group.as_mut().unwrap().card = false;
-        assert_eq!(ready_new_group(&no_card), None);
-        let mut unread = row.clone();
-        unread.group.as_mut().unwrap().prompt_error = "permission denied".into();
-        assert_eq!(ready_new_group(&unread), None);
-        let mut no_prompt = row.clone();
-        no_prompt.group.as_mut().unwrap().prompt = String::new();
-        assert_eq!(ready_new_group(&no_prompt), None);
-        let mut person = row.clone();
-        person.group.as_mut().unwrap().runner = "manual".into();
-        assert_eq!(ready_new_group(&person), None);
-        let mut script = row.clone();
-        let group = script.group.as_mut().unwrap();
-        (group.runner, group.cmd, group.prompt) =
-            ("exec".into(), "scripts/check".into(), String::new());
-        assert_eq!(
-            ready_new_group(&script).map(|g| g.cmd),
-            Some("scripts/check".into())
-        );
-        // A filed stage file and route land as the line reads them.
-        let mut m = opened(line_of("store"));
-        assert!(m.build_add_ready("yardr", &read, "review", &pick));
-        let sent = m.build_to_file("yardr");
-        m.filed("yardr", &sent);
-        let mut landed = line_of("store");
-        let mut stage = ready_stage_moves("check", &pick.outcomes);
-        stage.stage_file = Some(crate::api::LineStageFile {
-            text: row.stage_file.clone(),
-            ..Default::default()
-        });
-        stage.route = Some(crate::api::LineRoute {
-            chain: vec![crate::api::LineGroup {
-                name: "checkers".into(),
-                runner: "herdr".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        landed.flows[0].stages.insert(1, stage.clone());
-        assert_eq!(m.reread_line("yardr").len(), 1);
-        m.line_read("yardr", 2, landed);
-        assert_eq!(m.changes("yardr").count(), 0);
-
-        // The flow of a bead type takes a ready stage as the depot's own
-        // flow does, by the flow's own name: a pack's flow is filed by the
-        // flow card, and the stage's file and route are the cards of that
-        // flow; a repository's type flow is a bead over its own file with the
-        // stage file beside it, in the directory of its name.
-        let typed = |name: &str, flow_type: &str, source: &str| {
-            let mut line = line_of(source);
-            line.flows[0].name = name.into();
-            line.flows[0].flow_type = flow_type.into();
-            line
-        };
-        let (mut m, issue_line) = (
-            opened(typed("contributors.issue", "issue", "pack contributors")),
-            typed("contributors.issue", "issue", "pack contributors"),
-        );
-        let issue = m.line_read_for("yardr").unwrap().flows[0].clone();
-        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
-        let issue_route = ChangeKey::Route {
-            flow: "contributors.issue".into(),
-            stage: "check".into(),
-        };
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 4);
-        let mail = build_save_mail("yardr", &to_file, &line);
-        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 4);
-        assert!(parts[1].contains("File the flow card flow set contributors.issue"));
-        assert!(parts[2].starts_with(
-            "File this one after the flow card for flow contributors.issue, which adds the stage check above"
-        ));
-        assert!(parts[2].contains("flow set-stage contributors.issue check --digest none"));
-        assert!(parts[3].contains("route add --stage check --group checkers for depot yardr"));
-        assert!(!mail.contains("flow set default"), "{mail}");
-        assert_eq!(
-            build_cards("yardr", &to_file, &line)
-                .iter()
-                .map(|c| c.question.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "Add the group checkers?",
-                "Add check to issue · contributors.issue?",
-                "Give check its stage file?",
-                "Send check to checkers?"
-            ]
-        );
-        // Undo takes the stage back with all that came with it, and so does
-        // a removal, with another stage added beside it left to its own.
-        assert_eq!(m.undo("yardr").map(|c| c.key), Some(issue_route.clone()));
-        assert_eq!(m.changes("yardr").count(), 0);
-        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
-        assert!(m.build_add_stage("yardr", &issue, "check", "lint"));
-        m.build_remove_stage("yardr", "contributors.issue", "check");
-        let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        assert_eq!(left, [ChangeKey::of_flow(&issue)]);
-        assert_eq!(
-            line_flow_names(&m.build_flow("yardr", &issue).stages),
-            "review\nlint\nmerged"
-        );
-        // A store flow that serves two types is read once for each, and is
-        // one flow by its name: the stages added through either reading
-        // stand in one change, which both readings' tracks show and one
-        // card files, so that no card sets the flow without the other's
-        // stage; a removal takes back its stage alone.
-        let twin = LineFlow {
-            flow_type: "task".into(),
-            ..line_of("store").flows[0].clone()
-        };
-        let mut twins = line_of("store");
-        twins.flows.push(twin.clone());
-        let mut m = opened(twins);
-        let own = m.line_read_for("yardr").unwrap().flows[0].clone();
-        assert!(m.build_add_stage("yardr", &own, "review", "lint"));
-        assert!(m.build_add_stage("yardr", &twin, "review", "check"));
-        let both: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        assert_eq!(both, [ChangeKey::of_flow(&own)]);
-        assert_eq!(ChangeKey::of_flow(&own), ChangeKey::of_flow(&twin));
-        assert_eq!(
-            m.changes("yardr").next().unwrap().proposed,
-            "review\ncheck\nlint\nmerged"
-        );
-        for reading in [&own, &twin] {
-            assert_eq!(
-                line_flow_names(&m.build_flow("yardr", reading).stages),
-                "review\ncheck\nlint\nmerged",
-                "{}",
-                reading.flow_type
-            );
-        }
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 1);
-        let mail = build_save_mail("yardr", &to_file, &line);
-        assert_eq!(mail.matches("flow set default").count(), 1, "{mail}");
-        assert!(
-            mail.contains("\"stages\":[\"review\",\"check\",\"lint\",\"merged\"]"),
-            "{mail}"
-        );
-        m.build_remove_stage("yardr", "default", "check");
-        let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
-        assert_eq!(left, [ChangeKey::of_flow(&own)]);
-        assert_eq!(
-            m.changes("yardr").next().unwrap().proposed,
-            "review\nlint\nmerged"
-        );
-        // A filed stage file and route land as the line reads them.
-        let mut m = opened(issue_line);
-        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
-        let sent = m.build_to_file("yardr");
-        m.filed("yardr", &sent);
-        let mut landed = typed("contributors.issue", "issue", "pack contributors");
-        landed.flows[0].stages.insert(1, stage);
-        assert_eq!(m.reread_line("yardr").len(), 1);
-        m.line_read("yardr", 2, landed);
-        assert_eq!(m.changes("yardr").count(), 0);
-        // A repository's type flow is its own file, `type/<type>.flow`, and
-        // its stage file rides in the bead beside it, in the directory of
-        // its name, with no card of its own.
-        let mut m = opened(typed("type/release", "release", "repo@abcdef0"));
-        let release = m.line_read_for("yardr").unwrap().flows[0].clone();
-        assert!(m.build_add_ready("yardr", &release, "review", &pick));
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 4);
-        let mail = build_save_mail("yardr", &to_file, &line);
-        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts[1].starts_with(
-            "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\nstage file: .yardr/flows/type/release/check.md\n"
-        ));
-        assert!(
-            parts[1]
-                .ends_with(".yardr/flows/type/release/check.md:\n\n# Check\n\nCheck the bead.\n")
-        );
-        assert!(!mail.contains("flow set-stage") && !mail.contains("default.flow"));
-        assert_eq!(build_cards("yardr", &to_file, &line).len(), 3);
-    }
-
     #[test]
     fn ready_stages_ignore_old_answers_and_an_old_yard_is_not_asked_twice() {
         let mut state = yard(&[]);
@@ -27371,117 +24840,6 @@ mod tests {
         assert!(aside.contains("setting rule r-2 aside for depot yardr alone"));
         assert!(aside.contains("Do not change rule r-2 itself"));
         assert!(!aside.contains("route set r-2"));
-        assert_eq!(
-            line_group_mail(
-                "yardr",
-                &NewGroup {
-                    name: "checkers".into(),
-                    runner: "exec".into(),
-                    ..NewGroup::default()
-                }
-            ),
-            "depot: yardr\ngroup: checkers\nrunner: exec\n\nFile the group card group add checkers --runner exec. The card will stand in Decide; nothing changes until it is approved there, and the group does nothing until a route sends it work."
-        );
-        // A command change names the depot, the group, the command it was
-        // read as and the one proposed, and asks for the group set card; a
-        // Save of several is one mail, each as its own has it.
-        let land = line_cmd_mail("yardr", "assembly", "scripts/assemble", "scripts/land");
-        assert_eq!(
-            land,
-            "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/land\n\nFile the group set card group set assembly cmd=scripts/land, which changes the command of the group assembly from scripts/assemble to scripts/land. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."
-        );
-        let change = |group: &str, over: &str, proposed: &str| Change {
-            depot: "yardr".into(),
-            key: ChangeKey::Cmd(group.into()),
-            over: over.into(),
-            proposed: proposed.into(),
-            now: ChangeNow::Proposed,
-            moves: Vec::new(),
-        };
-        let one = change("assembly", "scripts/assemble", "scripts/land");
-        let two = change("checks", "scripts/test", "scripts/check");
-        let none = Line::default();
-        assert_eq!(
-            build_save_mail("yardr", std::slice::from_ref(&one), &none),
-            land
-        );
-        let both = build_save_mail("yardr", &[one.clone(), two.clone()], &none);
-        assert!(both.starts_with(
-            "depot: yardr\n2 changes to the line, each filed on its own, as its own part below says.\n\n"
-        ));
-        assert!(both.contains(&land));
-        assert!(both.contains(&line_cmd_mail(
-            "yardr",
-            "checks",
-            "scripts/test",
-            "scripts/check"
-        )));
-        assert_eq!(both.matches("File the group set card").count(), 2);
-        assert_eq!(
-            build_filed_words("yardr", std::slice::from_ref(&one)),
-            "Mailed the yardmaster to file the group set card for the command of group assembly. The card will stand in Decide; this window approves nothing."
-        );
-        assert_eq!(
-            build_filed_words("yardr", &[one, two]),
-            "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
-        );
-        // A command of several words is a general card: one `G:` line for
-        // each word of `group set <group> cmd=<the whole line>`, the command
-        // one word of them, in that order and no others.
-        let general = line_cmd_mail(
-            "yardr",
-            "assembly",
-            "scripts/assemble",
-            "scripts/assemble --squash",
-        );
-        assert!(general.starts_with(
-            "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/assemble --squash\n\nFile a general card for this command"
-        ));
-        assert!(!general.contains("File the group set card"));
-        assert!(
-            general
-                .ends_with("\n\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
-        );
-        assert_eq!(general.matches("\nG: ").count(), 4);
-        // The words carry the command whole, spaces and all, as one.
-        assert_eq!(
-            build_cmd_words("assembly", "scripts/assemble --squash"),
-            ["group", "set", "assembly", "cmd=scripts/assemble --squash"]
-        );
-        let mut several = change("assembly", "scripts/assemble", "scripts/assemble --squash");
-        assert_eq!(
-            build_change_mail("yardr", &several, &none, &[]).as_deref(),
-            Some(general.as_str())
-        );
-        assert_eq!(
-            build_filed_words("yardr", std::slice::from_ref(&several)),
-            "Mailed the yardmaster to file a general card for the command of group assembly, which shows it whole and unchecked. The card will stand in Decide; this window approves nothing."
-        );
-        several.proposed = "scripts/land".into();
-        assert!(
-            build_change_mail("yardr", &several, &none, &[])
-                .unwrap()
-                .contains("File the group set card")
-        );
-        // A terminal takes a command as the yard's cards print it: a word
-        // with a space, a bracket, a semicolon, a parenthesis or a quote is
-        // single-quoted, the rest bare.
-        assert_eq!(
-            line_typed_command(&["group", "set", "assembly", "cmd=scripts/assemble --squash"]),
-            "yardr group set assembly 'cmd=scripts/assemble --squash'"
-        );
-        assert_eq!(
-            line_typed_command(&["group", "set", "a", "cmd=it's"]),
-            "yardr group set a 'cmd=it'\\''s'"
-        );
-        assert_eq!(
-            line_typed_command(&["group", "set", "assembly", "cmd=scripts/land"]),
-            "yardr group set assembly cmd=scripts/land"
-        );
-        // A flow copied from a line says what the flow card says of it,
-        // copied verbatim from yardr's `flowPackWords`: the line and the
-        // depot (or the yard, where no depot is named). When the card's
-        // words move, these do.
         // The flow as its file writes it, and as its card carries it:
         // order first in both, a limited outcome whole in both.
         let stages = vec![
@@ -27507,10 +24865,6 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert_eq!(
-            line_flow_text(&stages),
-            "new -> review on done max 3 then decide\nreview -> merged\nmerged terminal\n"
-        );
         let carried: serde_json::Value = serde_json::from_str(&line_flow_json(&stages)).unwrap();
         assert_eq!(
             carried["stages"],
@@ -27521,15 +24875,6 @@ mod tests {
             serde_json::json!([{"name": "done", "to": "review", "max": 3, "then": "decide"}])
         );
         assert_eq!(carried["terminal"], serde_json::json!(["merged"]));
-        // A stage added stands after the stage it was added from, with
-        // no moves; a move changes the order alone; a removal takes
-        // its stage out.
-        let added = line_stage_added(&stages, "new", "check");
-        assert_eq!(
-            added.iter().map(|s| s.stage.as_str()).collect::<Vec<_>>(),
-            ["new", "check", "review", "merged"]
-        );
-        assert!(line_flow_json(&added).contains("\"check\""));
         // The picker offers the line's groups once, with their runners'
         // words, and a removal refused names its beads.
         let line = Line {
@@ -27574,254 +24919,6 @@ mod tests {
                 ("reviewers".to_string(), String::new()),
             ]
         );
-        // Where a stage added to a flow is filed follows the flow's source
-        // alone: the flow card on a store flow and on a pack's, the depot
-        // bead's mail on a repository flow, none on a directory flow (the
-        // folder's file) or a source this version does not know. The bead
-        // type a flow governs changes none of it: every line is a line.
-        for (flow_type, source, door) in [
-            ("", "store", FlowDoor::Card),
-            ("", "pack starter", FlowDoor::Card),
-            ("", "repo@abcdef0", FlowDoor::Bead),
-            ("", "repo (directory)", FlowDoor::Closed),
-            ("", "future source", FlowDoor::Closed),
-            ("issue", "store", FlowDoor::Card),
-            ("issue", "pack contributors", FlowDoor::Card),
-            ("release", "repo@abcdef0", FlowDoor::Bead),
-            ("memo", "repo (directory)", FlowDoor::Closed),
-            ("memo", "future source", FlowDoor::Closed),
-        ] {
-            let flow = LineFlow {
-                flow_type: flow_type.into(),
-                source: source.into(),
-                ..Default::default()
-            };
-            assert_eq!(flow_door(source), door, "{source}");
-            assert_eq!(line_flow_door(&flow), door, "{source} {flow_type:?}");
-            assert_eq!(ChangeKey::of_flow(&flow).door(), Some(door), "{source}");
-        }
-        let flow_from = |name: &str, source: &str| LineFlow {
-            name: name.into(),
-            source: source.into(),
-            stages: stages.clone(),
-            ..Default::default()
-        };
-        // A flow of a bead type, as the yard names it: a store flow or a
-        // pack's by its own name, a repository's `type/<type>`, the name of
-        // the file it is read from.
-        let typed_from = |name: &str, flow_type: &str, source: &str| LineFlow {
-            flow_type: flow_type.into(),
-            ..flow_from(name, source)
-        };
-        let (store, pack, repo, dir) = (
-            flow_from("default", "store"),
-            flow_from("managed", "pack starter"),
-            flow_from("repo", "repo@abcdef0"),
-            flow_from("notes", "repo (directory)"),
-        );
-        let (issue, release, memo) = (
-            typed_from("contributors.issue", "issue", "pack contributors"),
-            typed_from("type/release", "release", "repo@abcdef0"),
-            typed_from("type/memo", "memo", "repo (directory)"),
-        );
-        let doors = Line {
-            depot: "yardr".into(),
-            flows: vec![
-                store.clone(),
-                pack.clone(),
-                repo.clone(),
-                dir.clone(),
-                issue.clone(),
-                release.clone(),
-                memo.clone(),
-            ],
-            ..Default::default()
-        };
-        let add_to = |flow: &LineFlow| {
-            let proposed = line_stage_added(&flow.stages, "new", "check");
-            Change {
-                depot: "yardr".into(),
-                key: ChangeKey::of_flow(flow),
-                over: line_flow_names(&flow.stages),
-                proposed: line_flow_names(&proposed),
-                now: ChangeNow::Proposed,
-                moves: Vec::new(),
-            }
-        };
-        assert_eq!(add_to(&store).over, "new\nreview\nmerged");
-        assert_eq!(add_to(&store).proposed, "new\ncheck\nreview\nmerged");
-        assert_eq!(add_to(&store).key.door(), Some(FlowDoor::Card));
-        assert_eq!(add_to(&repo).key.door(), Some(FlowDoor::Bead));
-        assert_eq!(add_to(&dir).key.door(), Some(FlowDoor::Closed));
-        assert_eq!(ChangeKey::Cmd("assembly".into()).door(), None);
-        let added = line_stage_added(&stages, "new", "check");
-        // The store's flow, and a pack's, are filed by the flow card, over
-        // the whole flow with the stage in it.
-        for flow in [&store, &pack] {
-            assert_eq!(
-                build_change_mail("yardr", &add_to(flow), &doors, &[]),
-                Some(line_flow_mail("yardr", &flow.name, &line_flow_json(&added)))
-            );
-        }
-        assert!(
-            build_change_mail("yardr", &add_to(&store), &doors, &[])
-                .unwrap()
-                .contains("\"stages\":[\"new\",\"check\",\"review\",\"merged\"]")
-        );
-        // A repository flow's is the depot bead's mail over the flow file,
-        // which says the stage has no moves, and a directory flow's is none.
-        let bead = build_change_mail("yardr", &add_to(&repo), &doors, &[]).unwrap();
-        assert_eq!(
-            bead,
-            line_flow_bead_mail(
-                "yardr",
-                "repo",
-                ".yardr/flows/repo.flow",
-                &line_flow_file_text(&added),
-                None,
-                &[]
-            )
-        );
-        assert!(bead.contains("# stage check: added here, with no moves yet\n"));
-        assert!(bead.contains("flow file: .yardr/flows/repo.flow"));
-        assert_eq!(build_change_mail("yardr", &add_to(&dir), &doors, &[]), None);
-        // A bead type's flow is filed as its source files it, by its own
-        // name and never the depot's default: a type's pack flow is the flow
-        // card `flow set <its name>`, a type's repository flow its own file
-        // (`type/<type>.flow`), and a type's directory flow none.
-        let card = build_change_mail("yardr", &add_to(&issue), &doors, &[]).unwrap();
-        assert_eq!(
-            card,
-            line_flow_mail("yardr", "contributors.issue", &line_flow_json(&added))
-        );
-        assert!(
-            card.starts_with(
-                "depot: yardr\nflow: contributors.issue\n\nFile the flow card flow set contributors.issue "
-            ),
-            "{card}"
-        );
-        assert!(!card.contains("flow set default"), "{card}");
-        let typed_bead = build_change_mail("yardr", &add_to(&release), &doors, &[]).unwrap();
-        assert_eq!(
-            typed_bead,
-            line_flow_bead_mail(
-                "yardr",
-                "type/release",
-                ".yardr/flows/type/release.flow",
-                &line_flow_file_text(&added),
-                None,
-                &[]
-            )
-        );
-        assert!(
-            typed_bead.starts_with(
-                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
-            ),
-            "{typed_bead}"
-        );
-        assert!(
-            !typed_bead.contains(".yardr/flows/default.flow"),
-            "{typed_bead}"
-        );
-        assert_eq!(
-            build_change_mail("yardr", &add_to(&memo), &doors, &[]),
-            None
-        );
-        // Their cards name the type with the flow, and the command or the
-        // file Save will ask the yardmaster for.
-        let (issue_card, release_card) = (
-            build_card("yardr", &add_to(&issue), &doors, &[]).unwrap(),
-            build_card("yardr", &add_to(&release), &doors, &[]).unwrap(),
-        );
-        assert_eq!(
-            issue_card.question,
-            "Add check to issue · contributors.issue?"
-        );
-        assert_eq!(issue_card.command, "yardr flow set contributors.issue");
-        assert_eq!(
-            release_card.question,
-            "Add check to release · type/release?"
-        );
-        assert_eq!(
-            release_card.command,
-            "a bead in yardr that carries .yardr/flows/type/release.flow"
-        );
-        assert_eq!(release_card.weight, None);
-        assert!(build_card("yardr", &add_to(&memo), &doors, &[]).is_none());
-        // A flow the line no longer reads has no mail, nor a card; Save
-        // mails the rest.
-        let gone = flow_from("elsewhere", "store");
-        assert_eq!(
-            build_change_mail("yardr", &add_to(&gone), &doors, &[]),
-            None
-        );
-        assert!(build_card("yardr", &add_to(&gone), &doors, &[]).is_none());
-        let mailed = build_save_mail("yardr", &[add_to(&gone), add_to(&store)], &doors);
-        assert!(
-            mailed.starts_with("depot: yardr\nflow: default\n"),
-            "{mailed}"
-        );
-        assert_eq!(
-            build_filed_words("yardr", &[add_to(&store)]),
-            "Mailed the yardmaster to file the flow card for flow default. The card will stand in Decide; this window approves nothing."
-        );
-        assert_eq!(
-            build_filed_words("yardr", &[add_to(&repo)]),
-            "Mailed the yardmaster to file a bead in depot yardr for flow repo. It travels the depot's own flow and lands through its review; this window approves nothing."
-        );
-        assert_eq!(
-            build_filed_words("yardr", &[add_to(&store), add_to(&repo)]),
-            "Mailed the yardmaster to file 2 changes of the line, a bead in depot yardr among them. The cards will stand in Decide, and the bead lands through its review; this window approves nothing."
-        );
-        // The stages that stand and the stages added to them are laid
-        // together as the track shows them: the stage where it was put,
-        // with no moves, once, even where the read has it already.
-        let shown = build_flow_added(&store, &add_to(&store));
-        assert_eq!(line_flow_names(&shown), "new\ncheck\nreview\nmerged");
-        assert!(shown[1].next.is_empty() && shown[1].route.is_none());
-        assert_eq!(shown[0].next, ["review"]);
-        assert_eq!(build_flow_new(&add_to(&store)), ["check"]);
-        assert_eq!(
-            line_flow_names(&build_flow_added(
-                &LineFlow {
-                    stages: added.clone(),
-                    ..store.clone()
-                },
-                &add_to(&store)
-            )),
-            "new\ncheck\nreview\nmerged"
-        );
-        // A stage added after one added is put after it, and what the flow
-        // lost since leaves the stage at its end.
-        let mut twice = add_to(&store);
-        twice.proposed = "new\ncheck\nlint\nreview\nmerged".into();
-        assert_eq!(
-            line_flow_names(&build_flow_added(&store, &twice)),
-            "new\ncheck\nlint\nreview\nmerged"
-        );
-        assert_eq!(build_flow_new(&twice), ["check", "lint"]);
-        // A card that adds both says "them" where a card that adds one says
-        // "it" (that one is pinned whole in
-        // `the_line_window_reads_on_open_and_says_an_old_yard_so`).
-        let card = build_card("yardr", &twice, &doors, &[]).unwrap();
-        assert_eq!(card.question, "Add check and lint to default?");
-        assert_eq!(
-            card.does.last().map(String::as_str),
-            Some(
-                "No move leads to them and none leaves them yet, so the flow brings no bead to them until a move is made."
-            )
-        );
-        // What the flow lost since is not put back, and a stage added after
-        // it goes to the flow's end.
-        twice.proposed = "new\nreview\nlint\nmerged".into();
-        let lost = LineFlow {
-            stages: vec![stages[0].clone(), stages[2].clone()],
-            ..store.clone()
-        };
-        assert_eq!(
-            line_flow_names(&build_flow_added(&lost, &twice)),
-            "new\nmerged\nlint"
-        );
         // A stage's name is held where it is blank, breaks the yard's rule
         // or one of the flow's stages has it.
         for (typed, held) in [
@@ -27843,9 +24940,6 @@ mod tests {
             STAGE_NAME_RULE,
             "A stage's name is letters, digits and . _ / -, and starts with a letter or a digit."
         );
-        assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
-        assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
-        assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
     }
 
     /// A rename writes the flow with the stage and every move to it renamed,

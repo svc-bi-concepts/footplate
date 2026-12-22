@@ -29,23 +29,17 @@ pub(crate) struct WorkerFields {
     pub(crate) cmd: Entity<InputState>,
 }
 
-/// `group add`'s flags for a new command group running `cmd`. A command
-/// that reads as JSON (`true`, `3`) is written as a JSON string, since
-/// `--set` keeps a JSON value's type.
+/// `group add`'s flags for a new command group running `cmd`.
 pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
     let cmd = cmd.trim();
     if cmd.is_empty() {
         return Err("Say which command works it.".into());
     }
-    let value = match serde_json::from_str::<serde_json::Value>(cmd) {
-        Ok(_) => serde_json::Value::from(cmd).to_string(),
-        Err(_) => cmd.to_string(),
-    };
     Ok(vec![
         "--runner".into(),
         "exec".into(),
         "--set".into(),
-        format!("cmd={value}"),
+        crate::setup::command_setting(cmd),
     ])
 }
 

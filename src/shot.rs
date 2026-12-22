@@ -354,14 +354,11 @@ pub const STATES: &[&str] = &[
     "build-agent-edit",
     "build-command",
     "build-command-edit",
-    "build-command-proposed",
+    "build-command-saved",
     "build-person",
     "build-hover",
-    "build-added",
     "build-prompt-edit",
     "build-prompt-review",
-    "build-command-card",
-    "build-flow-card",
     "build-delete-held",
     "build-delete-confirm",
     "build-delete-confirm-shared",
@@ -372,7 +369,6 @@ pub const STATES: &[&str] = &[
     "build-new-line",
     "build-new-line-made",
     "build-typed",
-    "build-typed-added",
     "crew-context",
     "crew-prime",
     "keys",
@@ -2739,6 +2735,9 @@ fn populate(yard: &Yard, state: &str) {
                 {"name":"assembly","runner":"exec","config":{"cmd":"scripts/assemble"}},
                 {"name":"decisions","runner":"manual","members":["jo"]}
             ]});
+            if state == "build-command-saved" {
+                groups["result"][3]["config"]["cmd"] = json!("scripts/land");
+            }
             if matches!(state, "build-add-box" | "build-added-toast") {
                 groups["result"]
                     .as_array_mut()
@@ -2917,14 +2916,11 @@ fn populate(yard: &Yard, state: &str) {
         | "build-agent-edit"
         | "build-command"
         | "build-command-edit"
-        | "build-command-proposed"
+        | "build-command-saved"
         | "build-person"
         | "build-hover"
-        | "build-added"
         | "build-prompt-edit"
         | "build-prompt-review"
-        | "build-command-card"
-        | "build-flow-card"
         | "build-delete-held"
         | "build-delete-confirm"
         | "build-delete-confirm-shared"
@@ -2935,7 +2931,6 @@ fn populate(yard: &Yard, state: &str) {
         | "build-new-line"
         | "build-new-line-made"
         | "build-typed"
-        | "build-typed-added"
         | "crew-context"
         | "crew-prime"
         | "line-stage-edit"
@@ -5919,10 +5914,9 @@ fn panel_shot(state: &str) -> bool {
 /// stand on its default flow in Build: the line at rest or of twelve stages,
 /// and a picked stage's panel (an agents', a script's and a person's) with
 /// the stage file's editor open over the first, or a script's command open
-/// in its editor in the panel, with a command typed, or proposed; and the
-/// changes Build proposes: a "+" under the pointer, a stage added at one, a
-/// group's prompt in its sheet and the cards a Save lays out for it, for a
-/// command and for the stage added.
+/// in its editor in the panel, with a command typed, or saved with Undo in
+/// the toast; a "+" under the pointer, a group's prompt in its sheet, and
+/// what Add, Delete and New line ask and say.
 pub(crate) fn builds(state: &str) -> bool {
     matches!(
         state,
@@ -5933,14 +5927,11 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-agent-edit"
             | "build-command"
             | "build-command-edit"
-            | "build-command-proposed"
+            | "build-command-saved"
             | "build-person"
             | "build-hover"
-            | "build-added"
             | "build-prompt-edit"
             | "build-prompt-review"
-            | "build-command-card"
-            | "build-flow-card"
             | "build-delete-held"
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
@@ -5951,7 +5942,6 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-new-line"
             | "build-new-line-made"
             | "build-typed"
-            | "build-typed-added"
     )
 }
 
@@ -6169,6 +6159,9 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         ],
     );
     let mut default = default;
+    if state == "build-command-saved" {
+        default["stages"][4]["route"]["chain"][0]["cmd"] = json!("scripts/land");
+    }
     if state == "build-added-toast" {
         default["stages"][3]["stage"] = json!("approve");
         default["stages"][3]["outcomes"] = json!([{"name":"done","to":"merged"}]);
@@ -6189,11 +6182,10 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-agent-edit"
             | "build-command"
             | "build-command-edit"
-            | "build-command-proposed"
+            | "build-command-saved"
             | "build-person"
             | "build-prompt-edit"
             | "build-prompt-review"
-            | "build-command-card"
     ) {
         build_texts(&mut default);
     }
@@ -8098,14 +8090,11 @@ mod tests {
                 | "build-agent-edit"
                 | "build-command"
                 | "build-command-edit"
-                | "build-command-proposed"
+                | "build-command-saved"
                 | "build-person"
                 | "build-hover"
-                | "build-added"
                 | "build-prompt-edit"
                 | "build-prompt-review"
-                | "build-command-card"
-                | "build-flow-card"
                 | "build-delete-held"
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
@@ -8115,8 +8104,7 @@ mod tests {
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
-                | "build-typed"
-                | "build-typed-added" => {
+                | "build-typed" => {
                     if matches!(
                         *state,
                         "build-delete-confirm"
@@ -8155,7 +8143,7 @@ mod tests {
                     // The typed shots stand on the design flow: a flow of a
                     // bead type, kept in the store, which Build draws a "+"
                     // for as it does for the default's.
-                    if matches!(*state, "build-typed" | "build-typed-added") {
+                    if matches!(*state, "build-typed") {
                         let typed = &line.flows[1];
                         assert_eq!(
                             (typed.name.as_str(), typed.flow_type.as_str()),
@@ -8163,11 +8151,7 @@ mod tests {
                             "{state}"
                         );
                         assert_eq!(typed.stages.len(), 4, "{state}");
-                        assert_eq!(
-                            crate::model::line_flow_door(typed),
-                            crate::model::FlowDoor::Card,
-                            "{state}"
-                        );
+                        assert_eq!(typed.source, "store", "{state}");
                     }
                     if matches!(
                         *state,
@@ -8368,8 +8352,6 @@ mod tests {
                                 "build-rest"
                                     | "build-depots"
                                     | "build-hover"
-                                    | "build-added"
-                                    | "build-flow-card"
                                     | "build-delete-held"
                                     | "build-delete-confirm"
                                     | "build-delete-confirm-shared"
@@ -8380,7 +8362,6 @@ mod tests {
                                     | "build-new-line"
                                     | "build-new-line-made"
                                     | "build-typed"
-                                    | "build-typed-added"
                             );
                             let review = &stages[2];
                             let file = review.stage_file.as_ref();
@@ -8411,7 +8392,11 @@ mod tests {
                                 );
                                 assert_eq!(
                                     stages[4].route.as_ref().unwrap().chain[0].cmd,
-                                    "scripts/assemble",
+                                    if *state == "build-command-saved" {
+                                        "scripts/land"
+                                    } else {
+                                        "scripts/assemble"
+                                    },
                                     "{state}"
                                 );
                                 // What the editor's shot types over the file.

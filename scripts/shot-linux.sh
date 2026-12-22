@@ -175,18 +175,16 @@
 # lines and its prompt beside it), `build-agent-edit` (that stage file open
 # in the editor, in its sheet), `build-command` (merged picked, a script's:
 # its command whole), `build-command-edit` (that command's Edit pressed, with
-# `scripts/land` typed in its field in the panel), `build-command-proposed`
-# (that command proposed: the disc and the read marked, the head with its
-# Undo and Save), `build-person` (approved picked, a person's: its
+# `scripts/land` typed in its field in the panel), `build-command-saved`
+# (that command saved, with Undo in the toast), `build-person` (approved picked, a person's: its
 # members and its stage file with its `## Ask`), `build-hover` (that
 # five-stage line with the "+" after review held in the pointer's fill),
-# `build-added` (a stage added there, dashed and proposed), `build-prompt-edit`
+# `build-prompt-edit`
 # (review's group prompt in its sheet, a line typed in it),
 # `build-prompt-review` (that sheet with Save… pressed: its review),
-# `build-command-card` (the script's command proposed and Save pressed) and
-# `build-flow-card` (the stage added and Save pressed), `build-typed` (the
+# `build-typed` (the
 # design flow, a flow of a bead type, in Build, with the "+" after each
-# stage), `build-typed-added` (a stage added there, dashed and proposed),
+# stage),
 # `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,

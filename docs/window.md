@@ -1152,9 +1152,8 @@ its own, which Build is drawing. Its composer asks `Say what to change…`, the
 field ending in an ellipsis where those words run out, and its button is Voice
 until something is typed, as it is everywhere. What is typed there is the
 yardmaster's draft, which goes with the column and comes back with it, and
-which Crew has too. A Save in Build mails the yardmaster, so that mail and
-what comes back stand in the column; nothing else is sent to it, and the line's
-state goes nowhere by itself. The column is drawn where the pane keeps more
+which Crew has too. Nothing you do in Build is mailed
+to it, and the line's state goes nowhere by itself. The column is drawn where the pane keeps more
 than its floor beside it: from 925 pixels wide at the usual text size, and
 wider with larger text. Where the window is narrower, none is drawn and
 nothing takes the list's place, so the pane has all the room the rail leaves;
@@ -1193,7 +1192,7 @@ text whole until another view is chosen (the context drawer folds at 30):
   it says a card cannot, its reason stands where an Edit would, and a group
   with no prompt says why;
 - a script's stage reads its command, whole and in the code face, with an Edit
-  (below) and a line that the yard holds the command and not the file it
+  (below, for the operator on the yard's machine) and a line that the yard holds the command and not the file it
   names, so a script file is changed where it lives;
 - a person's stage reads its members, one to a line, with what the list is
   (who may move a bead out of the stage, which no card carries), and its stage
@@ -1223,25 +1222,24 @@ the place of the track, with a way back to the line; the sheet covers that
 page and fills the pane, where it is a few lines taller than the pane, which
 scrolls to Cancel and Save….
 
-A script's command is changed from its panel, in two steps: it is proposed
-here, and filed by mail. Edit opens the window's field in the code face in the
-read's place, over the command the line holds, with what Propose does under it
-and Cancel and Propose beside that. Propose keeps the command on the line as a
-change, and is held while the line is blank, is what stands (the yard's command,
-or the one already on the line) or breaks across lines. A command of several
-words is taken: no group set card carries one, so the field says the
-yardmaster files a general card for it, which shows the command whole and
-unchecked. Esc leaves the field with the text kept, Cancel drops it, Enter
-proposes where Propose is not held, and picking another stage drops it. A
-change on the line is marked, and nothing is filed: every stage its group
-serves stands with a dashed accent ring, the command it proposes under its name
-and a `proposed` pill, and the command's read stands in a dashed frame with the
-same pill. The
-head says how many changes wait (`1 change`; `No changes` where none does) and,
-while some do, offers Undo, which takes back the newest, and Save. The changes
-are the open depot's, one list for the window's life: another depot's wait for
-its return, a yard lost and found takes none away, and none is kept for the
-next start. A second change to the same group's command replaces the first.
+If you're the operator on the yard's machine, a script's command is changed
+from its panel. **Edit** opens a field in the code face in the read's place,
+over the command that stands. **Save**, or Enter, writes it at once with
+`yardr group set`, as you. Several words are one command (`scripts/land
+--squash`). Save is held while the line is blank, breaks across lines or is
+what stands. Esc leaves the field with the text kept, Cancel drops it, and
+picking another stage drops it.
+
+The command is the group's, so every station the group works runs the new one,
+in every depot, from its next session. The panel and the track show it once the
+line is read again, and **Undo** in the toast writes the old command back.
+Where yardr refuses, the field keeps what you typed with its words underneath.
+The command is read again before Save and Undo write: one that changed since
+you opened it is left alone, and the words say what it is now. Save again to
+write over that one.
+
+For a yard at an address, change the command on its machine with `yardr group
+set`.
 
 A group's prompt is changed from its panel in place, as a stage file is, in a
 sheet. Edit, where the read says a card can carry the prompt, opens the same
@@ -1256,9 +1254,8 @@ another digest, which the sheet says), and Confirm save passes the weighty gate
 (the group's name typed back where no unlock is offered) before one write to
 the yard through `PutPrompt`, over the digest the prompt was read at. The sheet
 shuts once the save went, the line is read again, and under the prompt's read
-the line that says it was saved stands as in the drawer. The prompt is no
-change on the line: nothing of it is marked proposed, counted in the head or
-laid out in Save's cards, and nothing is mailed. The editor is the window's one:
+the line that says it was saved stands as in the drawer. Nothing is
+mailed. The editor is the window's one:
 a prompt's editor opened in the drawer stands in Build too,
 as the sheet, over a flow that has a stage the group serves.
 
@@ -1302,14 +1299,6 @@ conversation stands beside Build, puts a line in its composer that names
 the station, its depot and flow, the stage file's path and who works it,
 and quotes the lines you selected in the file. The focus goes to the
 line, and what you send carries the Build line of the station picked.
-
-For proposed command changes, **Save** opens a review of each card,
-with the command, its weight and a diff. Close or Esc returns to Build.
-**Mail the yardmaster** sends the requests together. A one-word command
-uses a group set card. A longer command uses a general card. Approve
-the cards in Decide. The proposals stay marked until the line is read
-again and the new commands appear. **Read again** checks the line and
-**Clear** forgets what was mailed.
 
 To change an existing station’s group, use **Served by** on the drawer’s
 Group tab. Edit default routes under [Yard](#yard) in Routing.

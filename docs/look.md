@@ -538,24 +538,11 @@ the track and panel stay under it. At the floor it covers the page and fills
 the pane, with no edge, radius or shadow, 12 of padding and 8 between its
 parts.
 
-What is proposed and not approved yet stands dashed in the accent, with the
-word `proposed` in a pill, the kit's small outline `Tag`: 20 high at the least,
-a 1px `accent` edge, full radius, the meta role in semibold in `text_accent`. A stage's disc
-takes a 2px dashed `accent` ring on the window's ground (the gpui shader lays
-the dashes as a browser does, two widths on and one off, round the corner), its
-glyph and name in `text_accent` as the picked one's, the proposed command in
-the code role where it stands under the name, and the pill 4 under that. A text
-read in place takes a 1px dashed `accent` frame, 8 outside its box (the padding
-is the margin taken back, so the mark moves nothing), with the pill after its
-title. Build's head holds, between its spacer and the segmented, the count of
-changes in the meta role (`1 change`, `Filed · waits in Decide`, `No changes`)
-and, while any waits for Save, Undo (the small button) and Save (the filled
-primary button). A script's command editor stands in the read's place: the
-title in the section role, the window's field in the code role, and under it a
-row with what Propose does in the meta role, Cancel (the small button) and
-Propose (the filled primary button, quiet where it is held). Under the line's
-name, while mailed changes wait, the words of the mail in the small role, the
-yardmaster's answer, Read again and Clear.
+A script's command editor stands in the read's place: the title in the section
+role, the window's field in the code role, and under it a row with what Save
+reaches in the meta role, or in `warn` why it is held or was refused, Cancel
+(the outline button) and Save (the filled primary button, quiet where it is
+held).
 
 What a "+" asks stands under the track as a card on `raised` with a 1px `line`
 edge, in from the pane's sides as the panel is: `New stage after <stage>` in
@@ -565,9 +552,7 @@ primary button, quiet where it is held). Its first step's four type tiles are
 the kit's outline `Button`s (96 by 64 at the most, the glyph over the label in
 the body role), a ready stage under them is the kit's `ListItem`, and each
 choice of where an outcome leads and who works it is the kit's small `Button`,
-outlined, and filled as the primary one where it is chosen. A stage that is added stands on the
-track with the dashed ring and the pill, and an empty disc, since no group
-works it yet. Its × takes the addition back.
+outlined, and filled as the primary one where it is chosen.
 
 On a store flow on this machine, the operator sees × beside an existing
 disc on hover or selection. A grey × opens the reason below the station
@@ -584,32 +569,16 @@ any other depots that use this flow, with types only where a depot
 uses it more than once. Cancel or Esc closes it.
 Delete applies the change immediately. The station disappears and the
 toast says `approved deleted.` with Undo, or `Not deleted:` and the yard’s reason.
-Only proposed additions use the dashed disc and Save for stage changes.
 
 A group's prompt is edited in the same sheet as a stage file, its kicker chip
 `prompt` and its group in the title role: the editor's field takes the height
 down to three rems, and under it a row with what the text changes and what
-Propose does in the meta role, the hint (`Enter breaks a line · esc leaves the
-field and keeps the text`) under that, and at the right Cancel and Propose.
+Save… does in the meta role, the hint (`Enter breaks a line · esc leaves the
+field and keeps the text`) under that, and at the right Cancel and Save….
 
-Save's view of the cards stands in the sheet's place: the kicker chip `save`,
-`Cards to file` in the title role and the count in the meta role; the words of
-what is asked in the meta role; the cards, each on the window's ground with a
-1px `line` edge, an 8 radius, 12 of padding and its parts 10 apart: the weight
-line in `text_accent` at the body role (the yard's line as `yardr bead ask`
-prints it), the question in the title role, semibold, what the card is in the
-faint text, a flow's stages as a route strip with the new stage the one it
-stands at, and the command block, a box on `side` with a 1px `line` edge in
-which stand the yard's lead line in the small role, the command whole in the
-code role, the change box with its words over it in the meta role, and the
-yard's sentences in the small role. The change box is the review's
-(`change_box`): on `raised` with a 1px `line` edge, 6 radius, the code role, `-`
-in `warn` and `+` in `ok`, the lines round a change in the faint text, one line
-of them either side where the review shows three, and a run of more counted. The
-cards scroll between the words over them and the foot, which stands pinned:
-Close (the small button) and Mail the yardmaster (the filled primary button) at
-the right. The sheet is 756 wide at the most and as high as its cards are, up to
-the pane's own height (an editor's is 584 at the most).
+A review draws its change in one box (`change_box`): on `raised` with a 1px
+`line` edge, 6 radius, the code role, `-` in `warn` and `+` in `ok`, the three
+lines either side of a change in the faint text, and a run of more counted.
 
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead

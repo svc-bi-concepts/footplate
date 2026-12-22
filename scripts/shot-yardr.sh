@@ -8,6 +8,7 @@ case "$1" in
 group|route)
     case "$1-$2" in
         group-add) method=ShotGroupAdd ;;
+        group-set) method=ShotGroupSet ;;
         route-add) method=ShotRouteAdd ;;
         route-rm) method=ShotRouteRm ;;
         route-set) method=ShotRouteSet ;;

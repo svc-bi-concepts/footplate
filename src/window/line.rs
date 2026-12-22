@@ -1,9 +1,8 @@
 //! What the window files by mail about a depot's line: the Served-by
 //! picker the context drawer's Group tab draws, the filing that mails
-//! the yardmaster the card or depot bead a drawer pick or Build's Save
-//! stands on (`file_line_mail`, `file_served_pick`), the line said under
-//! it once it went (`filed_said`), and `line_hears`, which takes the
-//! yardmaster's answer from the stream. Nothing is approved here. A debug
+//! the yardmaster the card a drawer pick stands on (`file_line_mail`,
+//! `file_served_pick`), the line said under it once it went (`filed_said`),
+//! and `line_hears`, which takes the yardmaster's answer from the stream. Nothing is approved here. A debug
 //! build also poses the shots of Build and the drawer's editor
 //! (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
 
@@ -80,7 +79,7 @@ pub(crate) fn sendable(over: &str, proposed: &str) -> bool {
 
 /// What a filing says once it was mailed: the words, and the yardmaster's
 /// answer where one has come, named `selector` and `selector answer` for a
-/// test. The drawer's row and Build's both stand on it.
+/// test.
 pub(crate) fn filed_said(
     selector: &'static str,
     words: &str,
@@ -132,10 +131,8 @@ impl Footplate {
     /// is taken only once the mail has gone, and only where it still
     /// names the group the mail names: a send that did not go, and a
     /// pick made while one was on its way, keep the mark for another
-    /// try. Where the mail files Build's changes, `changes` are them: they
-    /// stand mailed, and marked until the line says what became of them,
-    /// only once the mail has gone. `on` is the line of the window the
-    /// filing was made in (`build_on`, `context_on`), which goes
+    /// try. `on` is the line of the window the
+    /// filing was made in (`context_on`), which goes
     /// with the mail and is nothing of the filing's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_line_mail(
@@ -145,7 +142,6 @@ impl Footplate {
         mail: String,
         words: String,
         served: Option<LineServedSending>,
-        changes: Vec<model::Change>,
         on: String,
         cx: &mut Context<Self>,
     ) {
@@ -169,17 +165,13 @@ impl Footplate {
             move |this, sent, cx| {
                 if this.session != session {
                     // The mail still belongs to its yard, which is held
-                    // while another one is shown. Keep its in-flight guard
-                    // and mark the changes there if the yard took the mail.
+                    // while another one is shown. Let go of its in-flight
+                    // guard there.
                     if let Some(held) = this.held.values_mut().find(|h| h.session == session) {
                         held.line_filing = false;
                     }
                     if sent.is_ok() {
-                        let mailed = depot.clone();
-                        this.change_in(session, cx, |m| {
-                            m.filed(&mailed, &changes);
-                            m.sent(model::YARDMASTER)
-                        });
+                        this.change_in(session, cx, |m| m.sent(model::YARDMASTER));
                     }
                     return;
                 }
@@ -188,7 +180,6 @@ impl Footplate {
                 match sent {
                     Ok(()) => {
                         let after = this.model.as_ref().map_or(0, Model::events_seen);
-                        let mailed = depot.clone();
                         this.line_filed = Some(LineFiled {
                             depot,
                             stage,
@@ -196,9 +187,6 @@ impl Footplate {
                             after,
                             answer: None,
                         });
-                        // Build's view of the cards a Save laid out was
-                        // what this mail was sent from.
-                        this.build_cards = None;
                         if let Some(sent) = served
                             && this
                                 .line_served_marks
@@ -207,10 +195,7 @@ impl Footplate {
                         {
                             this.line_served_marks.remove(&sent.key);
                         }
-                        this.change_in(session, cx, |m| {
-                            m.filed(&mailed, &changes);
-                            m.sent(model::YARDMASTER)
-                        });
+                        this.change_in(session, cx, |m| m.sent(model::YARDMASTER));
                     }
                     Err(err) => this.notice(format!("not sent: {err}"), cx),
                 }
@@ -273,7 +258,6 @@ impl Footplate {
             mail,
             words,
             Some(sending),
-            Vec::new(),
             on,
             cx,
         );
@@ -453,8 +437,8 @@ impl Footplate {
 #[cfg(debug_assertions)]
 impl Footplate {
     /// Poses Build's shots once yardr's line is read: the panel on the
-    /// stage a shot is of, an editor open, a stage added or a change
-    /// proposed (`shot_line_edit`, `shot_build_changes`); and
+    /// stage a shot is of, an editor open, a change saved
+    /// (`shot_line_edit`, `shot_build_changes`); and
     /// `line-stage-review`, the drawer's stage file editor at the review of
     /// a change typed over the pack's `new`. Once; a debug build's alone.
     pub(crate) fn shot_line_window(&mut self, cx: &mut Context<Self>) {
@@ -466,14 +450,11 @@ impl Footplate {
                 | "build-agent-edit"
                 | "build-command"
                 | "build-command-edit"
-                | "build-command-proposed"
+                | "build-command-saved"
                 | "build-person"
                 | "build-hover"
-                | "build-added"
                 | "build-prompt-edit"
                 | "build-prompt-review"
-                | "build-command-card"
-                | "build-flow-card"
                 | "build-delete-held"
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
@@ -483,18 +464,12 @@ impl Footplate {
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
-                | "build-typed-added"
         ) || self.stage_edit.is_some()
             || self.stage_copy.is_some()
             || !self.flows_copied.is_empty()
             || self.build_cmd.is_some()
             || self.build_hot.is_some()
             || self.build_plus.is_some()
-            || self.build_cards.is_some()
-            || self
-                .model
-                .as_ref()
-                .is_some_and(|m| m.changes("yardr").next().is_some())
         {
             return;
         }
@@ -512,11 +487,8 @@ impl Footplate {
     fn shot_line_edit(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
         match shot {
             "build-hover"
-            | "build-added"
             | "build-prompt-edit"
             | "build-prompt-review"
-            | "build-command-card"
-            | "build-flow-card"
             | "build-delete-held"
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
@@ -525,8 +497,7 @@ impl Footplate {
             | "build-add-new-group"
             | "build-added-toast"
             | "build-new-line"
-            | "build-new-line-made"
-            | "build-typed-added" => {
+            | "build-new-line-made" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
             }
@@ -534,7 +505,7 @@ impl Footplate {
             | "build-agent-edit"
             | "build-command"
             | "build-command-edit"
-            | "build-command-proposed"
+            | "build-command-saved"
             | "build-person" => {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
@@ -542,9 +513,10 @@ impl Footplate {
                 // is open over review, with the kit's change typed in it, in
                 // the sheet. In `build-command-edit` the script's editor is
                 // open in the panel with the kit's `scripts/land` typed, and
-                // in `build-command-proposed` that command is proposed.
+                // in `build-command-saved` that command is saved, with Undo in the
+                // toast.
                 let stage = match shot {
-                    "build-command" | "build-command-edit" | "build-command-proposed" => "merged",
+                    "build-command" | "build-command-edit" | "build-command-saved" => "merged",
                     "build-person" => "approved",
                     _ => "review",
                 };
@@ -577,15 +549,25 @@ impl Footplate {
                         }
                     }
                 }
-                if matches!(shot, "build-command-edit" | "build-command-proposed") {
+                if shot == "build-command-edit" {
                     self.build_edit_cmd("yardr", "assembly", "scripts/assemble", window, cx);
                     if let Some(edit) = self.build_cmd.as_ref() {
                         edit.field
                             .update(cx, |input, cx| input.set_value("scripts/land", window, cx));
                     }
-                    if shot == "build-command-proposed" {
-                        self.build_propose_cmd(cx);
-                    }
+                }
+                // Once: the line is read again after an Undo, whose own toast
+                // stands then.
+                if shot == "build-command-saved"
+                    && !std::mem::replace(&mut self.build_delete_posed, true)
+                {
+                    let saved = model::CommandRestore {
+                        depot: "yardr".into(),
+                        group: "assembly".into(),
+                        was: "scripts/assemble".into(),
+                        is: "scripts/land".into(),
+                    };
+                    self.say_in(self.session, saved.applied(), cx);
                 }
                 cx.notify();
             }
@@ -622,29 +604,18 @@ impl Footplate {
         }
     }
 
-    /// The shots of what Build proposes, on yardr's default flow once its
-    /// line is read: `build-hover` holds the "+" after review in the fill the
-    /// pointer gives it; `build-added` has a stage added there (`security`,
-    /// dashed and proposed, with no moves); `build-prompt-edit` is the
-    /// reviewers' prompt in its sheet with the kit's line typed in it, and
-    /// `build-prompt-review` that sheet with Save… pressed, at its review;
-    /// `build-command-card` is the script's multiword command proposed and
-    /// Save pressed, so the general card's whole command is visible;
-    /// `build-flow-card` the stage added and Save pressed. Each card is the
-    /// view of what the yardmaster will be asked to file, before the mail.
-    /// `build-typed-added` stands on the design flow, a flow of a bead type,
-    /// with a stage added after `critique` (`brand`, as proposed as
-    /// `security` is on the default's).
+    /// The shots of what is changed in Build, on yardr's default flow once
+    /// its line is read: `build-hover` holds the "+" after review in the fill
+    /// the pointer gives it; `build-prompt-edit` is the reviewers' prompt in
+    /// its sheet with the kit's line typed in it, and `build-prompt-review`
+    /// that sheet with Save… pressed, at its review; the rest pose Add's and
+    /// Delete's questions and toasts, and the form of a new line.
     fn shot_build_changes(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let name = match shot {
-            "build-typed-added" => "design.design",
-            _ => "default",
-        };
         let Some(read) = self
             .model
             .as_ref()
             .and_then(|m| m.line_read_for("yardr"))
-            .and_then(|line| line.flows.iter().find(|flow| flow.name == name))
+            .and_then(|line| line.flows.iter().find(|flow| flow.name == "default"))
             .cloned()
         else {
             return;
@@ -658,17 +629,10 @@ impl Footplate {
         {
             return;
         }
-        let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
-            "build-new-line" | "build-new-line-made" => {
-                self.shot_new_line(shot, window, cx);
-                return;
-            }
-            "build-add-box" | "build-add-new-group" => {
-                self.shot_build_plus(shot, window, cx);
-                return;
-            }
+            "build-new-line" | "build-new-line-made" => self.shot_new_line(shot, window, cx),
+            "build-add-box" | "build-add-new-group" => self.shot_build_plus(shot, window, cx),
             "build-delete-held" | "build-delete-confirm" | "build-delete-confirm-shared" => {
                 self.build_delete = Some(super::build::BuildPick {
                     depot: "yardr".into(),
@@ -713,29 +677,6 @@ impl Footplate {
                     cx,
                 );
             }
-            "build-added" | "build-flow-card" => {
-                self.change(cx, |m| {
-                    m.build_add_stage("yardr", &read, "review", "security");
-                    Vec::new()
-                });
-            }
-            "build-typed-added" => {
-                self.change(cx, |m| {
-                    m.build_add_stage("yardr", &read, "critique", "brand");
-                    Vec::new()
-                });
-            }
-            "build-command-card" => {
-                self.change(cx, |m| {
-                    m.propose(
-                        "yardr",
-                        model::ChangeKey::Cmd("assembly".into()),
-                        "scripts/assemble",
-                        "scripts/assemble --squash",
-                    );
-                    Vec::new()
-                });
-            }
             _ => {
                 let found = read
                     .stages
@@ -774,9 +715,6 @@ impl Footplate {
                 // button was.
                 self.decision.set_offset(gpui::point(px(0.), px(0.)));
             }
-        }
-        if carding {
-            self.build_cards = Some("yardr".into());
         }
     }
 }

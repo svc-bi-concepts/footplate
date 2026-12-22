@@ -91,6 +91,16 @@ pub struct ListedFlow {
     pub source: String,
 }
 
+/// The `cmd=` setting that `group add` and `group set` take for `cmd`. A
+/// command that reads as JSON (`true`, `3`) is written as a JSON string,
+/// since a setting keeps a JSON value's type and a command is a string.
+pub fn command_setting(cmd: &str) -> String {
+    match serde_json::from_str::<Value>(cmd) {
+        Ok(_) => format!("cmd={}", Value::from(cmd)),
+        Err(_) => format!("cmd={cmd}"),
+    }
+}
+
 impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
@@ -183,6 +193,13 @@ impl Yardr {
         let mut words = vec!["group", "add"];
         words.extend(options.iter().map(String::as_str));
         self.run(&words, &[name])?.done("group add").map(|_| ())
+    }
+
+    /// Sets the command an exec group runs and keeps the rest of the group.
+    pub fn set_command(&self, group: &str, cmd: &str) -> Result<(), String> {
+        self.run(&["group", "set"], &[group, &command_setting(cmd)])?
+            .done("group set")
+            .map(|_| ())
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
