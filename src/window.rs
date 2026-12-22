@@ -1802,144 +1802,7 @@ impl Render for Footplate {
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
-        // On a card the window holds the keys to pick with, and the line to
-        // type words in: with the focus in the line those keys are text.
-        let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
-            // The switcher's list has the keys while it is open.
-            _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The Agents view stands where the card or the notices do, and
-            // holds no field: the keys that pick and mark read are not for
-            // what is not in view, and its own (space, `r`) are its pages'.
-            // But for the Edit panel's Effort, a route panel's fields, or an
-            // open kit Select (whose search input or list takes keys): with
-            // one focused or open, single-letter page bindings stand aside.
-            _ if self.agents_shown()
-                && ((self.agents_editing.is_some()
-                    && (self.agents_fields.as_ref()).is_some_and(|fields| {
-                        fields.effort.focus_handle(cx).is_focused(window)
-                    }))
-                    || self.group_list_open(cx).is_some()
-                    || self.route_list_open(cx).is_some()
-                    || self.route_field_focused(window, cx)
-                    // A group's prompt editor and the yardmaster's line
-                    // beside it take every letter.
-                    || self.group_prompt_shown()) =>
-            {
-                CONTEXT
-            }
-            // Connection's page holds the address fields, and Agents & you
-            // the line about the operator: what is typed there is text, as
-            // in the settings. Telemetry's payload is selected and copied as
-            // it was there.
-            _ if self.agents_shown()
-                && matches!(
-                    self.yard_entry(),
-                    YardEntry::Connection | YardEntry::AgentsYou | YardEntry::Telemetry
-                ) =>
-            {
-                CONTEXT
-            }
-            _ if self.agents_shown() => AGENTS_CONTEXT,
-            // A painted page holds the keys after a press in it: only what
-            // is bound everywhere answers before the page.
-            _ if self.pages_shown()
-                && !self.pages.stopped
-                && (self.pages.web.borrow().as_ref())
-                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()))
-                && (self.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window)) =>
-            {
-                PAGE_WEB_CONTEXT
-            }
-            // The Pages sheet's web view has its own keys, but for its note
-            // box. Elsewhere its pane keeps the keys it had before the view.
-            _ if self.pages_shown()
-                && matches!((self.means.web)(), pages::Engine::Proved(_))
-                && !(self.pages.comment.as_ref())
-                    .is_some_and(|field| field.focus_handle(cx).is_focused(window)) =>
-            {
-                PAGES_CONTEXT
-            }
-            // The settings stand there too, with fields of their own.
-            _ if self.sheet_open() => CONTEXT,
-            // Nor are they for the window with an image over it: the
-            // window holds the keys until it shuts.
-            _ if self.image_open.is_some() => CONTEXT,
-            // Nor with a session's screen over it, as above.
-            _ if self.screen_open.is_some() => CONTEXT,
-            // Nor with the Feedback form over it, whose fields take any
-            // letter a card's keys are.
-            _ if self.feedback.is_some() => CONTEXT,
-            // Nor with Build's depot list open, whose search input takes
-            // letters when a yard has many depots.
-            _ if self.build_depot_open(cx) => CONTEXT,
-            // Nor with the focus in the editor's field, a stage file's or a
-            // prompt's, or the name it takes back, which take any letter a
-            // card's keys are, nor in Build's command field, whose words
-            // have such letters.
-            _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
-                CONTEXT
-            }
-            // Nor are they for the first run, whose fields take names.
-            _ if self.first_run.is_some() => CONTEXT,
-            // Nor for the question before stopping, which stands where
-            // the card is: it is answered with a click, or left with esc.
-            _ if self.switch_question.is_some() => CONTEXT,
-            // A yard that is away has no card in view either, and what is
-            // typed there is a yard's name or a code: `e` and `d` are
-            // letters of it, and Enter is the field's. One that is
-            // reconnecting keeps its card, and its keys.
-            _ if self.down.is_some() && !self.reconnecting() => CONTEXT,
-            // Put aside and Answered show read-only lists while the last
-            // waiting card may still be selected underneath them.
-            _ if self.decide_history_list() => DECIDE_HISTORY_CONTEXT,
-            // A card's own focus takes numbers. In either field they are text.
-            _ if self
-                .inline_cards
-                .values()
-                .any(|card| card.focus.is_focused(window)) =>
-            {
-                keys::INLINE_CONTEXT
-            }
-            // The yardmaster's conversation beside Build's line is one like
-            // any: with the focus in its line the keys are text.
-            _ if self.model.as_ref().is_some_and(Model::beside)
-                && (self.line.focus_handle(cx).is_focused(window)
-                    || self.inline_focused(window, cx).is_some()) =>
-            {
-                CONTEXT
-            }
-            Some(Selected::Conversation(_)) => CONTEXT,
-            // With the focus in the history's filter its keys are text,
-            // whatever is open: a `d` or `/` typed there is no card's.
-            _ if self.filter.focus_handle(cx).is_focused(window) => CONTEXT,
-            // With the focus in the Pair a phone pane's field its keys
-            // are text, whatever is open: an `i` or `e` typed there is
-            // no card's.
-            _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
-            // So with the Invite form open: its fields take a name and an
-            // address, whatever letters they hold.
-            _ if self.invite.is_some() => CONTEXT,
-            Some(Selected::Decision(_))
-            | Some(Selected::Waiting(_))
-            | Some(Selected::Decided(_, _))
-                if self.line.focus_handle(cx).is_focused(window)
-                    || self.secret.focus_handle(cx).is_focused(window)
-                    || self.typeback.focus_handle(cx).is_focused(window) =>
-            {
-                CONTEXT
-            }
-            // The Lines details of a parked bead end with the card's line,
-            // where it is drawn: no other bead's details have a line to
-            // type in, and their keys are not the line's text.
-            Some(Selected::Bead(_))
-                if self.waiting_card().is_some()
-                    && self.line.focus_handle(cx).is_focused(window) =>
-            {
-                CONTEXT
-            }
-            _ if self.panel.plugin.is_some() && self.drawer.is_none() => line_view::CONTEXT,
-            _ => NO_LINE_CONTEXT,
-        };
+        let context = self.key_context(window, cx);
         let root = div()
             .key_context(context)
             .track_focus(&self.focus)
@@ -2079,12 +1942,9 @@ impl Render for Footplate {
         let root = self.title_strip(root, window, cx);
         let root = line_view::actions(root, cx);
         let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
-        // The rail stands on the window's far left whatever shows: the
-        // modes answer where a yard's rows are there, and the foot's
-        // switcher and settings stay alive while the yard is away.
-        let root = root.child(self.rail(palette, top, cx));
-        // At the rail's right stands one place, whose elements a function
-        // of src/window/layout.rs gives. The first arm that holds picks it.
+        // One place stands in the window. A function of
+        // src/window/layout.rs gives its elements, the rail first, and the
+        // first arm that holds picks it.
         let place = match (&self.down, &self.model) {
             (Some(_), _) if self.settings_open && !self.reconnecting() => {
                 self.settings_place(palette, top, window, cx)
@@ -2123,7 +1983,7 @@ impl Render for Footplate {
                 self.first_run_place(Some(model), palette, top, window, cx)
             }
             (None, Some(model)) => self.main_place(model, palette, top, window, cx),
-            (None, None) => Vec::new(),
+            (None, None) => vec![self.rail(palette, top, cx).into_any_element()],
         };
         let shown = root.children(place);
         if let Some(name) = self.agents_group_scroll_to.as_deref() {
@@ -2140,38 +2000,7 @@ impl Render for Footplate {
                 self.agents_group_scroll_to = None;
             }
         }
-        let shown = shown.children(self.notice_toast(palette, window, cx));
-        // The switcher's list stands over whatever shows, to the right
-        // of the rail's head; the image open over the window, where one
-        // is, over that: over whatever shows, the settings and the first
-        // run with it.
-        let shown = shown.children(
-            self.switching
-                .map(|at| self.switcher(at, palette, window, cx)),
-        );
-        let shown = match &self.image_open {
-            Some(open) => shown.child(self.image_layer(open, window, cx)),
-            None => shown,
-        };
-        // The menu of a picture, in the thread or full size, over that:
-        // Esc shuts it before the image.
-        let shown = match &self.picture_menu {
-            Some(menu) => shown.child(self.picture_menu_layer(menu, cx)),
-            None => shown,
-        };
-        let shown = shown.children(self.menu_at_layer(window, cx));
-        // A session's screen over the image, where one is: Esc shuts
-        // the top one first.
-        let shown = match &self.screen_open {
-            Some(open) => shown.child(self.screen_layer(open, window, cx)),
-            None => shown,
-        };
-        // The cheatsheet stands over the window (About and Feedback stand in
-        // the kit's Dialog layer, synced at the start of the frame).
-        let keys = self.show_keys.then(|| self.keys_view());
-        shown
-            .children(keys.map(|view| self.keys_layer(view, palette, cx)))
-            .into_any_element()
+        shown.children(self.layers(palette, window, cx))
     }
 }
 

@@ -1,19 +1,215 @@
-//! What stands at the rail's right, a function for each place: the settings,
+//! What stands in the window, a function for each place: the settings,
 //! the Yard view, the Pages, the screen of a yard that is away, the first
 //! run, the question before stopping, and the list with what is open beside
 //! it. A place gives the elements it adds to the window, from the left to
-//! the right, and each of them is drawn by the file its view is in. Which
-//! place shows is picked by `Footplate`'s `Render` (`src/window.rs`), which
-//! draws the rail before it and stacks the layers over it.
+//! the right, and each of them is drawn by the file its view is in. The first
+//! is the rail, which stands on the window's far left whatever shows: the
+//! modes answer where a yard's rows are there, and the foot's switcher and
+//! settings stay alive while the yard is away. Which place shows is picked
+//! by `Footplate`'s `Render` (`src/window.rs`), which asks here too for the
+//! context the window's keys answer in and for the layers over the place.
 
-use gpui::{AnyElement, Context, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*};
 
-use super::Footplate;
+use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
+use super::keys::{PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT};
 use super::state::SwitchFor;
-use crate::model::Model;
+use super::yard::YardEntry;
+use super::{Footplate, line_view, pages};
+use crate::model::{Model, Selected};
 use crate::theme::Palette;
 
 impl Footplate {
+    /// The context the window's keys answer in: what is open and where the
+    /// focus is say it. Each package that brings a place adds its arm here.
+    pub(crate) fn key_context(&self, window: &Window, cx: &App) -> &'static str {
+        // On a card the window holds the keys to pick with, and the line to
+        // type words in: with the focus in the line those keys are text.
+        match self.model.as_ref().and_then(|m| m.selected().cloned()) {
+            // The switcher's list has the keys while it is open.
+            _ if self.switching.is_some() => SWITCH_CONTEXT,
+            // The Agents view stands where the card or the notices do, and
+            // holds no field: the keys that pick and mark read are not for
+            // what is not in view, and its own (space, `r`) are its pages'.
+            // But for the Edit panel's Effort, a route panel's fields, or an
+            // open kit Select (whose search input or list takes keys): with
+            // one focused or open, single-letter page bindings stand aside.
+            _ if self.agents_shown()
+                && ((self.agents_editing.is_some()
+                    && (self.agents_fields.as_ref()).is_some_and(|fields| {
+                        fields.effort.focus_handle(cx).is_focused(window)
+                    }))
+                    || self.group_list_open(cx).is_some()
+                    || self.route_list_open(cx).is_some()
+                    || self.route_field_focused(window, cx)
+                    // A group's prompt editor and the yardmaster's line
+                    // beside it take every letter.
+                    || self.group_prompt_shown()) =>
+            {
+                CONTEXT
+            }
+            // Connection's page holds the address fields, and Agents & you
+            // the line about the operator: what is typed there is text, as
+            // in the settings. Telemetry's payload is selected and copied as
+            // it was there.
+            _ if self.agents_shown()
+                && matches!(
+                    self.yard_entry(),
+                    YardEntry::Connection | YardEntry::AgentsYou | YardEntry::Telemetry
+                ) =>
+            {
+                CONTEXT
+            }
+            _ if self.agents_shown() => AGENTS_CONTEXT,
+            // A painted page holds the keys after a press in it: only what
+            // is bound everywhere answers before the page.
+            _ if self.pages_shown()
+                && !self.pages.stopped
+                && (self.pages.web.borrow().as_ref())
+                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()))
+                && (self.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window)) =>
+            {
+                PAGE_WEB_CONTEXT
+            }
+            // The Pages sheet's web view has its own keys, but for its note
+            // box. Elsewhere its pane keeps the keys it had before the view.
+            _ if self.pages_shown()
+                && matches!((self.means.web)(), pages::Engine::Proved(_))
+                && !(self.pages.comment.as_ref())
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window)) =>
+            {
+                PAGES_CONTEXT
+            }
+            // The settings stand there too, with fields of their own.
+            _ if self.sheet_open() => CONTEXT,
+            // Nor are they for the window with an image over it: the
+            // window holds the keys until it shuts.
+            _ if self.image_open.is_some() => CONTEXT,
+            // Nor with a session's screen over it, as above.
+            _ if self.screen_open.is_some() => CONTEXT,
+            // Nor with the Feedback form over it, whose fields take any
+            // letter a card's keys are.
+            _ if self.feedback.is_some() => CONTEXT,
+            // Nor with Build's depot list open, whose search input takes
+            // letters when a yard has many depots.
+            _ if self.build_depot_open(cx) => CONTEXT,
+            // Nor with the focus in the editor's field, a stage file's or a
+            // prompt's, or the name it takes back, which take any letter a
+            // card's keys are, nor in Build's command field, whose words
+            // have such letters.
+            _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
+                CONTEXT
+            }
+            // Nor are they for the first run, whose fields take names.
+            _ if self.first_run.is_some() => CONTEXT,
+            // Nor for the question before stopping, which stands where
+            // the card is: it is answered with a click, or left with esc.
+            _ if self.switch_question.is_some() => CONTEXT,
+            // A yard that is away has no card in view either, and what is
+            // typed there is a yard's name or a code: `e` and `d` are
+            // letters of it, and Enter is the field's. One that is
+            // reconnecting keeps its card, and its keys.
+            _ if self.down.is_some() && !self.reconnecting() => CONTEXT,
+            // Put aside and Answered show read-only lists while the last
+            // waiting card may still be selected underneath them.
+            _ if self.decide_history_list() => DECIDE_HISTORY_CONTEXT,
+            // A card's own focus takes numbers. In either field they are text.
+            _ if self
+                .inline_cards
+                .values()
+                .any(|card| card.focus.is_focused(window)) =>
+            {
+                keys::INLINE_CONTEXT
+            }
+            // The yardmaster's conversation beside Build's line is one like
+            // any: with the focus in its line the keys are text.
+            _ if self.model.as_ref().is_some_and(Model::beside)
+                && (self.line.focus_handle(cx).is_focused(window)
+                    || self.inline_focused(window, cx).is_some()) =>
+            {
+                CONTEXT
+            }
+            Some(Selected::Conversation(_)) => CONTEXT,
+            // With the focus in the history's filter its keys are text,
+            // whatever is open: a `d` or `/` typed there is no card's.
+            _ if self.filter.focus_handle(cx).is_focused(window) => CONTEXT,
+            // With the focus in the Pair a phone pane's field its keys
+            // are text, whatever is open: an `i` or `e` typed there is
+            // no card's.
+            _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
+            // So with the Invite form open: its fields take a name and an
+            // address, whatever letters they hold.
+            _ if self.invite.is_some() => CONTEXT,
+            Some(Selected::Decision(_))
+            | Some(Selected::Waiting(_))
+            | Some(Selected::Decided(_, _))
+                if self.line.focus_handle(cx).is_focused(window)
+                    || self.secret.focus_handle(cx).is_focused(window)
+                    || self.typeback.focus_handle(cx).is_focused(window) =>
+            {
+                CONTEXT
+            }
+            // The Lines details of a parked bead end with the card's line,
+            // where it is drawn: no other bead's details have a line to
+            // type in, and their keys are not the line's text.
+            Some(Selected::Bead(_))
+                if self.waiting_card().is_some()
+                    && self.line.focus_handle(cx).is_focused(window) =>
+            {
+                CONTEXT
+            }
+            _ if self.panel.plugin.is_some() && self.drawer.is_none() => line_view::CONTEXT,
+            _ => NO_LINE_CONTEXT,
+        }
+    }
+
+    /// What stands over the place, the later over the earlier.
+    pub(crate) fn layers(
+        &mut self,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut layers = Vec::new();
+        layers.extend(
+            self.notice_toast(palette, window, cx)
+                .map(IntoElement::into_any_element),
+        );
+        // The switcher's list stands over whatever shows, to the right of
+        // the rail's head.
+        if let Some(at) = self.switching {
+            layers.push(self.switcher(at, palette, window, cx).into_any_element());
+        }
+        // The image open over the window, where one is, over that: over
+        // whatever shows, the settings and the first run with it.
+        if let Some(open) = &self.image_open {
+            layers.push(self.image_layer(open, window, cx).into_any_element());
+        }
+        // The menu of a picture, in the thread or full size, over that:
+        // Esc shuts it before the image.
+        if let Some(menu) = &self.picture_menu {
+            layers.push(self.picture_menu_layer(menu, cx).into_any_element());
+        }
+        layers.extend(
+            self.menu_at_layer(window, cx)
+                .map(IntoElement::into_any_element),
+        );
+        // A session's screen over the image, where one is: Esc shuts the
+        // top one first.
+        if let Some(open) = &self.screen_open {
+            layers.push(self.screen_layer(open, window, cx).into_any_element());
+        }
+        // The cheatsheet stands over the window (About and Feedback stand in
+        // the kit's Dialog layer, synced at the start of the frame).
+        if self.show_keys {
+            layers.push(
+                self.keys_layer(self.keys_view(), palette, cx)
+                    .into_any_element(),
+            );
+        }
+        layers
+    }
+
     /// The settings stand as their sheet, with their own sections, over
     /// whatever stood open: no rows beside them.
     pub(crate) fn settings_place(
@@ -23,9 +219,10 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
         let column = self.away_column(palette, top, window, cx);
         let sheet = self.talk_settings(palette, top, cx);
-        column.into_iter().chain([sheet]).collect()
+        [rail].into_iter().chain(column).chain([sheet]).collect()
     }
 
     /// The Yard view stands where the list and the conversation do: its own
@@ -39,7 +236,9 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.yard_view(model, palette, top, window, cx)
+        let rail = self.rail(palette, top, cx).into_any_element();
+        let view = self.yard_view(model, palette, top, window, cx);
+        [rail].into_iter().chain(view).collect()
     }
 
     /// The Pages sheet stands where the list and the conversation do: its
@@ -51,7 +250,9 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.pages_view(palette, top, window, cx)
+        let rail = self.rail(palette, top, cx).into_any_element();
+        let view = self.pages_view(palette, top, window, cx);
+        [rail].into_iter().chain(view).collect()
     }
 
     /// The screen of a yard that is away, which says `why`.
@@ -63,9 +264,10 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
         let column = self.away_column(palette, top, window, cx);
         let screen = self.away(why, palette, cx).into_any_element();
-        column.into_iter().chain([screen]).collect()
+        [rail].into_iter().chain(column).chain([screen]).collect()
     }
 
     /// The first run stands where a conversation will be: beside the rows
@@ -78,9 +280,10 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
         let list = model.map(|model| self.list(model, palette, top, window, cx));
         let first_run = self.first_run.clone().map(IntoElement::into_any_element);
-        list.into_iter().chain(first_run).collect()
+        [rail].into_iter().chain(list).chain(first_run).collect()
     }
 
     /// The question before stopping stands where the conversation is, and
@@ -93,6 +296,7 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
         let list = self.list(model, palette, top, window, cx);
         let question = self.stop_question(
             self.switch_question
@@ -101,7 +305,7 @@ impl Footplate {
             palette,
             cx,
         );
-        vec![list, question.into_any_element()]
+        vec![rail, list, question.into_any_element()]
     }
 
     /// The window as it usually stands: the list, what is open in it, and at
@@ -114,6 +318,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let rail = self.rail(palette, top, cx).into_any_element();
         let list = self.list(model, palette, top, window, cx);
         let talk = self.talk(model, palette, window, cx).into_any_element();
         let bead = self
@@ -122,7 +327,7 @@ impl Footplate {
         let context = self
             .context_drawer(model, palette, window, cx)
             .map(IntoElement::into_any_element);
-        [list, talk]
+        [rail, list, talk]
             .into_iter()
             .chain(bead)
             .chain(context)
