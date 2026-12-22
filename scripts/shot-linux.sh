@@ -343,20 +343,16 @@ if [ -n "$tray" ] && [ -n "$shots" ]; then
     echo "shot-linux.sh: SHOT_TRAY shoots one state" >&2
     exit 2
 fi
-# Away, signedout, screen-hosted, the page-unset and the edge shots write
-# their own settings (src/shot.rs), which carry no text size, so one asked
-# of them would be dropped without a word: it is refused here, before any
-# container is touched. A run of several states asks it of each, so one
-# refused state fails the run before any build.
+# The states that write their own settings (OWN_SETTINGS, src/shot.rs) carry
+# no text size in them, so one asked of them would be dropped without a word:
+# it is refused here, before any container is touched. A run of several
+# states asks it of each, so one refused state fails the run before any
+# build.
 for refused in $state $shots; do
-    case "$refused" in
-        away|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on)
-            if [ -n "$text" ]; then
-                echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
-                exit 2
-            fi
-            ;;
-    esac
+    if [ -n "$text" ] && writes_own_settings "$refused"; then
+        echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
+        exit 2
+    fi
 done
 if ! command -v docker >/dev/null 2>&1; then
     echo "shot-linux.sh: docker is not on PATH" >&2
@@ -531,7 +527,11 @@ JSON
             echo 'exec "$@"'
         } | docker exec -i "$name" sh -c 'cat > /tmp/shots/tray-session.sh && rm -f /tmp/shots/tray-bus'
     fi
-    docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" -e "SHOT_LAUNCH=$launch" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
+    # Whether the state writes its own settings, asked here since the
+    # container's script has no list to ask.
+    own=""
+    if writes_own_settings "$state"; then own=1; fi
+    docker exec -e "SHOT_OWN=$own" -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" -e "SHOT_LAUNCH=$launch" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
     export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
     scratch=$(mktemp -d /tmp/shots/scratch.XXXXXX)
     # config/footplate is made here, since the settings file written below
@@ -555,11 +555,10 @@ JSON
     # A yard at an address opens from the settings: one far yard, open.
     # The rename shot opens that same far yard, with its form open in
     # its card. A look or a text size for the shot rides in the same
-    # file where one is asked for. The switcher states, away, signedout,
-    # screen-hosted, the page-unset and the edge shots write their own settings
-    # (src/shot.rs) and refuse a file that stands, so none is written
-    # for them: the look is theirs to read from SHOT_LOOK in the window
-    # environment, and a text size was refused above.
+    # file where one is asked for. A state that writes its own settings
+    # (OWN_SETTINGS, src/shot.rs) refuses a file that stands, so none is
+    # written where SHOT_OWN says it is one: the look is its to read from
+    # SHOT_LOOK in the window environment, and a text size was refused above.
     shot_settings=""
     if [ -n "$SHOT_LOOK" ]; then shot_settings="\"look\": \"$SHOT_LOOK\""; fi
     if [ -n "$SHOT_TEXT" ]; then
@@ -568,7 +567,7 @@ JSON
     fi
     if [ -n "$shot_settings" ]; then shot_json=", $shot_settings"; else shot_json=""; fi
     if [ "'"$state"'" = far ] || [ "'"$state"'" = settings-yards-rename ]; then printf "%s\n" "{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\"$shot_json}" > "$scratch/config/footplate/settings.json"; fi
-    if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != pages-edge ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ] && [ "'"$state"'" != yard-shell-cards-far ] && [ "'"$state"'" != yard-shell-cards-far-confirm ] && [ "'"$state"'" != yard-shell-cards-far-on ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
+    if [ -n "$shot_settings" ] && [ -z "$SHOT_OWN" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
     chown -R shot:shot "$scratch"
     su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- $SHOT_LAUNCH '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 

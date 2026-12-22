@@ -5,8 +5,7 @@
 # into <dir> from one container. An unknown state with a file is refused. A look or
 # a text size asked for rides in the settings file the container's script
 # writes, except for the states that write their own (src/shot.rs): those
-# are given no file, and away, signedout, screen-hosted and the page-unset
-# shots refuse a text size.
+# are given no file, and refuse a text size.
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -184,7 +183,7 @@ done
 expect_cleanup "several states" "$MOCK_LOG"
 [ "$(grep -c '^run ' "$MOCK_LOG")" = 1 ] || fail "several states started more than one container"
 [ "$(grep -c 'cargo build --locked' "$MOCK_LOG")" = 1 ] || fail "several states built more than once"
-[ "$(grep -F -c -- "-e SHOT_LOOK=dark -e SHOT_TEXT=16 $name sh -c export" "$MOCK_LOG")" = 3 ] || fail "several states did not pass the look and text size to every launch"
+[ "$(grep -F -c -- "-e SHOT_LOOK=dark -e SHOT_TEXT=16 -e SHOT_LAUNCH= $name sh -c export" "$MOCK_LOG")" = 3 ] || fail "several states did not pass the look and text size to every launch"
 [ "$(grep -F -c -- "'960' '600'" "$MOCK_LOG")" = 1 ] || fail "several states did not size their shared sway"
 sway_starts=$(grep -F -c -- "sway -c /tmp/shots/sway-config" "$MOCK_LOG" || true)
 [ "$sway_starts" = 1 ] || fail "several states started $sway_starts sway processes"
@@ -246,7 +245,10 @@ settings_given() {
         sed '$d' >"$scratch/writes.sh"
     [ -s "$scratch/writes.sh" ] || fail "the script run for $st holds no lines that write settings"
     cat "$scratch/writes.sh" >>"$scratch/section.sh"
-    env SHOT_LOOK="$lk" SHOT_TEXT="$tx" scratch="$scratch" sh "$scratch/section.sh" ||
+    # Whether the state writes its own settings is decided outside the
+    # container and handed in, so it is taken from what docker was given.
+    own=$(sed -n 's/.*-e SHOT_OWN=\([^ ]*\) .*/\1/p' "$tmp/log-given-$key")
+    env SHOT_OWN="$own" SHOT_LOOK="$lk" SHOT_TEXT="$tx" scratch="$scratch" sh "$scratch/section.sh" ||
         fail "the lines that write the settings for $st at look [$lk] and text size [$tx] failed"
     if [ -f "$scratch/config/footplate/settings.json" ]; then
         cat "$scratch/config/footplate/settings.json"
@@ -267,21 +269,20 @@ case "$got" in
 esac
 
 # The states that write their own settings (src/shot.rs refuses a file that
-# stands, with exit 2) are given none, with a look asked for or not: the
-# switcher and the state that shuts it, which have long been so, and now
-# away, signedout, screen-hosted, the page-unset shots and the edge shots.
-for st in switcher switcher-shut away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+# stands, with exit 2) are given none, with a look asked for or not. Which
+# they are is its OWN_SETTINGS, held to its branches by a test there; one
+# from each end of that list, and one from its middle, show it is asked.
+for st in yard-connection-edge switcher screen-hosted; do
     got=$(settings_given "$st" dark "")
     [ -z "$got" ] || fail "$st at a look was given a settings file: $got"
     got=$(settings_given "$st" "" "")
     [ -z "$got" ] || fail "$st with neither look nor text was given a settings file: $got"
 done
 
-# A text size asked of away, signedout, screen-hosted, the page-unset or
-# the edge shots, which have no text reader, is refused at once and in
-# words, before anything is written or any container is touched; another
-# state is not.
-for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+# A text size asked of them, which have no text reader, is refused at once
+# and in words, before anything is written or any container is touched;
+# another state is not.
+for st in yard-connection-edge switcher screen-hosted; do
     export MOCK_LOG=$tmp/log-$st-text
     rc=0
     err=$(PATH="$tmp/bin:$PATH" SHOT_TEXT=16 "$script" "$st" "$tmp/shot-$st-text.png" 2>&1) || rc=$?
@@ -292,6 +293,16 @@ for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard
     esac
     [ ! -e "$tmp/shot-$st-text.png" ] || fail "$st at a text size wrote its file"
     [ ! -e "$MOCK_LOG" ] || fail "$st at a text size reached docker"
+done
+
+# A source file with no such list is refused by name, not read as none: every
+# state would then be given a settings file.
+for list in STATES OWN_SETTINGS; do
+    sed "s/^pub const $list:/const GONE:/" "$root/src/shot.rs" >"$tmp/shot.rs"
+    rc=0
+    err=$(shot_rs="$tmp/shot.rs" sh -c '. "$1"' sh "$script_dir/shot-states.sh" 2>&1) || rc=$?
+    [ "$rc" -eq 2 ] || fail "a shot.rs with no $list exited $rc, not 2: $err"
+    [ "$err" = "shot-states.sh: no $list in $tmp/shot.rs" ] || fail "a shot.rs with no $list said: $err"
 done
 
 echo "test-shot-linux-state.sh: pass"

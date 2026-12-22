@@ -410,6 +410,62 @@ pub const STATES: &[&str] = &[
     "screen-wide",
 ];
 
+/// The states that write their own settings file, and refuse one that
+/// stands. The shot scripts read this list (scripts/shot-states.sh): they
+/// write no settings for these, which take the look from `SHOT_LOOK`, and
+/// shot-linux.sh refuses them a text size, which they do not read. What
+/// each writes is [`own_settings`], held to this list by a test.
+pub const OWN_SETTINGS: &[&str] = &[
+    "yard-connection-edge",
+    "pages-edge",
+    "yard-shell-cards-far",
+    "yard-shell-cards-far-confirm",
+    "yard-shell-cards-far-on",
+    "page-unset",
+    "page-unset-many",
+    "mail-edge",
+    "signedout",
+    "away",
+    "switcher",
+    "switcher-shut",
+    "switcher-member",
+    "member-pair",
+    "screen-hosted",
+];
+
+/// Which settings a state of [`OWN_SETTINGS`] writes, each with the yards it
+/// opens.
+#[derive(Clone, Copy, PartialEq)]
+enum OwnSettings {
+    Hosted,
+    Away,
+    Far,
+    Switcher,
+    Member,
+    MemberPair,
+}
+
+/// The settings `state` writes itself, or none where the script writes them.
+/// `start_for_state` takes its branches from here, so that a test can hold
+/// them to [`OWN_SETTINGS`] with no yard started and no settings written.
+fn own_settings(state: &str) -> Option<OwnSettings> {
+    match state {
+        "signedout" | "screen-hosted" | "pages-edge" => Some(OwnSettings::Hosted),
+        "away" => Some(OwnSettings::Away),
+        "page-unset"
+        | "page-unset-many"
+        | "mail-edge"
+        | "yard-connection-edge"
+        | "yard-shell-cards-far"
+        | "yard-shell-cards-far-confirm"
+        | "yard-shell-cards-far-on" => Some(OwnSettings::Far),
+        "switcher" | "switcher-shut" => Some(OwnSettings::Switcher),
+        "switcher-member" => Some(OwnSettings::Member),
+        "member-pair" => Some(OwnSettings::MemberPair),
+        _ => None,
+    }
+}
+
 /// The two drafts of `decide-files-texts`.
 const WELCOME_SHORT: &str =
     "Welcome to the yard.\n\nYour first bead waits in Decide.\n\nhttps://yardr.dev/start";
@@ -1746,6 +1802,15 @@ fn stand_voice() -> Talking {
 /// carries Open in the first, and the settings stand on Connection in the
 /// second.
 fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
+    // The scripts go by the list: a state it has wrong would find a settings
+    // file standing, or open in no look that was asked.
+    let own = own_settings(state);
+    if own.is_some() != OWN_SETTINGS.contains(&state) {
+        eprintln!(
+            "footplate: OWN_SETTINGS and own_settings (src/shot.rs) differ on whether the {state} shot writes its own settings"
+        );
+        std::process::exit(2);
+    }
     if matches!(
         state,
         "stopped"
@@ -1771,7 +1836,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             std::process::exit(1);
         }
     };
-    if matches!(state, "signedout" | "screen-hosted" | "pages-edge") {
+    if own == Some(OwnSettings::Hosted) {
         // The window opens south through the edge, as the sign-in-again
         // test has it: the session stands in its file, and the edge
         // knows it until it is revoked there. Signedout's is revoked,
@@ -1786,7 +1851,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         write_hosted_settings(edge.address(), state);
         shot.edge = Some((hosted, edge));
     }
-    if state == "away" {
+    if own == Some(OwnSettings::Away) {
         // The window opens far at its address, as the pair-again test
         // has it: the token stands in its file, and the yard knew the
         // device until its operator removed it there. The yard is held
@@ -1798,16 +1863,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         write_away_settings(far.address());
         shot.extra = vec![std::sync::Arc::new(far)];
     }
-    if matches!(
-        state,
-        "page-unset"
-            | "page-unset-many"
-            | "mail-edge"
-            | "yard-connection-edge"
-            | "yard-shell-cards-far"
-            | "yard-shell-cards-far-confirm"
-            | "yard-shell-cards-far-on"
-    ) {
+    if own == Some(OwnSettings::Far) {
         // The window opens far at its address, as the away shot has it:
         // the token stands in its file, and the yard knows the device,
         // so the window opens on the yard, whose web view is unset, or,
@@ -1825,7 +1881,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         write_far_settings(far.address(), state);
         shot.extra = vec![std::sync::Arc::new(far)];
     }
-    if state == "switcher" || state == "switcher-shut" {
+    if own == Some(OwnSettings::Switcher) {
         // The switcher's other live yards, held from the start: adventuretime
         // with two mails and one decision, plantime with twelve mails, so
         // the counts stand one and two figures in their column.
@@ -1839,7 +1895,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             std::sync::Arc::new(plantime),
         ];
     }
-    if state == "switcher-member" {
+    if own == Some(OwnSettings::Member) {
         // The member shot's hosted yards, held from the start: an own yard
         // and a member yard of another account's behind one edge, each with
         // one mail, so the list marks the member with its operator's
@@ -1855,7 +1911,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         write_member_settings(edge.address());
         shot.edge = Some((far, edge));
     }
-    if state == "member-pair" {
+    if own == Some(OwnSettings::MemberPair) {
         // A member's yard of another account's behind an edge that knows
         // their session. The shot opens the settings' yards and its pair
         // this device action; the form asks for a QR the operator opened on
@@ -9336,11 +9392,12 @@ mod tests {
     /// so that a state is refused by neither script once it is added here,
     /// as `weighty-mapping` was on the Mac while each kept a copy. A line of
     /// the list that the read does not take, a trailing comment on it for
-    /// one, leaves its state out and fails this.
+    /// one, leaves its state out and fails this. So it is with
+    /// `OWN_SETTINGS`, which the script asks by `writes_own_settings`.
     #[test]
     fn the_shot_scripts_read_the_states_served_here() {
         let read = std::process::Command::new("sh")
-            .args(["-c", r#". scripts/shot-states.sh; printf %s "$states""#])
+            .args(["-c", r#". scripts/shot-states.sh; printf '%s\n' "$states"; for state in $states; do if writes_own_settings "$state"; then echo "$state"; fi; done"#])
             .env("shot_rs", "src/shot.rs")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .output()
@@ -9350,7 +9407,19 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&read.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&read.stdout), STATES.join(" "));
+        let read = String::from_utf8_lossy(&read.stdout);
+        let mut lines = read.lines();
+        assert_eq!(lines.next(), Some(STATES.join(" ").as_str()));
+        // Those of `STATES` whose branch writes settings, which are these
+        // and no others: a name the list has and `STATES` has not, or a
+        // branch that writes and is not listed, fails here.
+        let writes: Vec<_> = STATES
+            .iter()
+            .copied()
+            .filter(|state| own_settings(state).is_some())
+            .collect();
+        assert_eq!(lines.collect::<Vec<_>>(), writes);
+        assert_eq!(OWN_SETTINGS, writes);
 
         for (name, script) in [
             ("shot-linux.sh", include_str!("../scripts/shot-linux.sh")),
