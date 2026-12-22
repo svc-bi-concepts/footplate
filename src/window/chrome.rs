@@ -6724,15 +6724,19 @@ impl Footplate {
     }
 
     /// Whether a setup the person left can be gone on with where the yard it
-    /// made stands stopped: the login, the folder and the first piece of work
-    /// are still to come. Not while the yard is started or stopped.
+    /// made stands stopped, or half started: the login, the folder and the
+    /// first piece of work are still to come. Not while the yard is started
+    /// or stopped, nor over a yard that was made some other way meanwhile.
     pub(crate) fn continues_setup(&self, cx: &App) -> bool {
-        let resumes = |left: &gpui::Entity<FirstRun>| left.read(cx).resumes(&self.env.socket);
+        let made = |left: &gpui::Entity<FirstRun>| {
+            let left = left.read(cx);
+            left.resumes(&self.env.socket) && left.made()
+        };
         self.own_yard()
             && self.env.yard.is_none()
             && self.yard_is_stopped()
             && self.switch_busy.is_none()
-            && self.first_run_left.as_ref().is_some_and(resumes)
+            && self.first_run_left.as_ref().is_some_and(made)
     }
 
     /// "Set Up a Yard Here", or "Continue Setup" where one was left: the

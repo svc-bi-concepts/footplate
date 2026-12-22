@@ -2603,10 +2603,11 @@ impl Footplate {
             false => button_bezel(id, label),
         };
         // This run's yard that is not there is made here, and no other. One
-        // whose setup was left is made and stopped: that is gone on with.
+        // whose setup was left is made and does not run, or its start did not
+        // end: that is gone on with.
         let here = match about {
             AwayAs::NoneMade => Some("Set Up a Yard Here"),
-            AwayAs::Stopped if self.continues_setup(cx) => Some("Continue Setup"),
+            AwayAs::Stopped | AwayAs::Silent if self.continues_setup(cx) => Some("Continue Setup"),
             _ => None,
         };
         let here = here.map(|label| {

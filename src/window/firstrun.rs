@@ -1582,6 +1582,12 @@ impl FirstRun {
             && !matches!(self.step, Step::Depot | Step::Bead)
     }
 
+    /// Whether the yard is there and has not run yet: what is left of the
+    /// setup is its login and its start, and what follows them.
+    pub fn made(&self) -> bool {
+        matches!(self.step, Step::Login | Step::Start)
+    }
+
     /// The person is back. A yard that was created is gone on with where it
     /// was left. Before that the machine is looked at again, since what it
     /// has may have changed, and the fields are as they were typed.

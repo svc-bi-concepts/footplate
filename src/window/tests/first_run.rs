@@ -212,6 +212,18 @@ fn leaving_ends_the_login_and_keeps_the_rest(cx: &mut TestAppContext) {
     click_on(cx, "setup leave");
     goes_on_with_setup(&view, cx, &program, Step::Start);
 
+    // So it is where its start did not end: its processes run and nothing
+    // answers.
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    click_on(cx, "setup leave");
+    waits_stopped(&view, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.away_as()),
+        yards::AwayAs::Silent
+    );
+    goes_on_with_setup(&view, cx, &program, Step::Start);
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+
     // While the yard is started there is nothing to go on with, and what
     // cannot be gone on with is not offered.
     click_on(cx, "setup leave");
@@ -231,6 +243,25 @@ fn leaving_ends_the_login_and_keeps_the_rest(cx: &mut TestAppContext) {
     assert!(drawn(cx, "switch start") && !drawn(cx, "way here"));
     view.update_in(cx, |v, window, cx| v.set_up_here(window, cx));
     assert_eq!(step_of(&view, cx), None);
+}
+
+/// A setup left before it made its yard is not gone on with over one that
+/// was made meanwhile some other way: that yard is only stopped, and Start is
+/// its first act.
+#[cfg(unix)]
+#[gpui::test]
+fn a_setup_left_before_its_yard_is_not_gone_on_with_over_another(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+    click_on(cx, "setup leave");
+    waits_stopped(&view, cx);
+    assert!(view.read_with(cx, |v, _| v.first_run_left.is_some()));
+    view.read_with(cx, |v, cx| assert!(!v.continues_setup(cx)));
+    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    assert!(drawn(cx, "switch start") && !drawn(cx, "way here"));
 }
 
 /// Waits until the window has read that its yard is made and stopped.
