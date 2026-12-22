@@ -1091,6 +1091,10 @@ pub struct Footplate {
     /// draft, and Enter keeps it beside the settings and clears the field.
     voice_key: Entity<InputState>,
     voice_said: Option<String>,
+    /// Whether a voice key is kept on this machine, as it was looked for when
+    /// the Voice section was shown or a key was saved; None where it is to be
+    /// looked for.
+    voice_key_stands: Option<bool>,
     /// The Voice settings' two kit Selects (voice and microphone), made
     /// once when the section first draws with voice on.
     voice_fields: Option<chrome::VoiceFields>,
@@ -1809,6 +1813,7 @@ impl Footplate {
             run_said: None,
             voice_key,
             voice_said: None,
+            voice_key_stands: None,
             voice_fields: None,
             #[cfg(debug_assertions)]
             voice_open_asked: None,
@@ -16787,6 +16792,15 @@ yardr.dev
         click_on(cx, "settings section this window");
         assert!(!input_menu(cx));
         click_on(cx, "settings section voice");
+        // With no key kept the section says that one is needed, and the
+        // field says nothing.
+        let key_says = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let field = v.voice_key.read(cx).presentation();
+                (v.voice_key_stands, field.placeholder().to_string())
+            })
+        };
+        assert_eq!(key_says(&view, cx), (Some(false), String::new()));
         // With no key typed, Enter asks for one, and nothing is kept; Save
         // stands only once there is a key to save.
         assert!(!drawn(cx, "voice save"));
@@ -16811,6 +16825,8 @@ yardr.dev
         view.read_with(cx, |v, cx| {
             assert_eq!(v.voice_key.read(cx).value(), "");
         });
+        let kept_here = (Some(true), "Kept on this machine".to_string());
+        assert_eq!(key_says(&view, cx), kept_here);
         // Said no longer: the test frame's bounds only ever grow, so
         // what is gone is read, not drawn.
         assert_eq!(view.read_with(cx, |v, _| v.voice_said.clone()), None);
@@ -16829,8 +16845,10 @@ yardr.dev
         wait(cx, "the microphones read", |cx| {
             again.read_with(cx, |v, _| v.voice_inputs.is_some())
         });
+        assert_eq!(key_says(&again, cx), kept_here);
         click_on(cx, "settings section voice");
         assert!(drawn(cx, "voice state"));
+        assert_eq!(key_says(&again, cx), kept_here);
         assert_eq!(
             yard::voice_key_as(None, Some(&file)).unwrap(),
             "sk-voice-test-key"

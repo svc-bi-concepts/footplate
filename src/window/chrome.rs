@@ -6250,8 +6250,9 @@ impl Footplate {
             self.check_plugins(cx);
         }
         // Voice opens onto its section: the microphones it offers are read,
-        // so that the one chosen shows by its name.
+        // so that the one chosen shows by its name, and a key is looked for.
         if self.settings_open && self.settings.section == Section::Voice {
+            self.voice_key_stands = None;
             self.read_inputs(cx);
         }
         let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
@@ -6572,6 +6573,7 @@ impl Footplate {
             Ok(()) => self.voice_said = None,
             Err(why) => self.voice_said = Some(why),
         }
+        self.voice_key_stands = None;
     }
 
     /// The shown yard's run base is empty again: its view, where it has
@@ -6978,6 +6980,7 @@ impl Footplate {
             self.check_plugins(cx);
         }
         if section == Section::Voice {
+            self.voice_key_stands = None;
             self.read_inputs(cx);
         }
     }
@@ -7001,12 +7004,21 @@ impl Footplate {
     }
 
     /// At the start of each frame where the Voice settings stand with voice
-    /// on: the Voice and Microphone kit Selects made where missing, given
-    /// their choices and chosen values where changed, and any list asked
-    /// open by a shot opened once drawn.
+    /// on: whether a key is kept looked for where that is not known, the Voice
+    /// and Microphone kit Selects made where missing, given their choices and
+    /// chosen values where changed, and any list asked open by a shot opened
+    /// once drawn.
     pub(crate) fn sync_voice_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings_open || self.settings.section != Section::Voice || !self.settings.voice {
             return;
+        }
+        // What is kept is never shown: its field says that it is.
+        if self.voice_key_stands.is_none() {
+            let stands = yard::voice_key_stands(self.kept.as_deref());
+            self.voice_key_stands = Some(stands);
+            let says = if stands { "Kept on this machine" } else { "" };
+            self.voice_key
+                .update(cx, |input, cx| input.set_placeholder(says, window, cx));
         }
         let voice_items: Vec<Choice> =
             std::iter::once(Choice::new("", "default", "voice pick default").note(DEFAULT_VOICE))
@@ -7847,6 +7859,10 @@ impl Footplate {
             }),
         );
         let state = match on {
+            // On is not enough to talk: no session starts without a key.
+            true if self.voice_key_stands == Some(false) => {
+                setting_help("voice state", "Voice needs your OpenAI key", palette)
+            }
             true => setting_help("voice state", "Voice is on", palette),
             false => setting_help(
                 "voice for",
