@@ -1448,20 +1448,20 @@ Setup, release and tests:
 - Tests live in-file (`mod tests`), the window's in `src/window/tests/` as
   well, and run with no yard, no network and no screen: the client against
   `src/fake.rs`, the window on gpui's test platform. Fixtures live in
-  `src/fixtures/`. Shell tests are `scripts/test-*.sh`, run directly. The
-  gate itself runs `scripts/test-gate.sh` and `scripts/test-view-stage.sh` on
-  a full run, and the latter also for changes to the view flow or its scripts that skip cargo. Ignored tests needing the net or a
-  real yardr say so where they are defined. A test probes no port of its
-  machine that it did not open itself: the usual web view and sandbox
-  origin are not asked in a test (`rail::reaches`), since the person's own
-  may answer there, and Windows refuses a connection to a closed port only
-  after two seconds, on the test's own thread. A view a test needs it
-  stands up (`view_up`). One that is down it stands up as well
-  (`view_down`): a listener that lets every connection go with no answer,
-  which holds its port until `view_serve` has it answer there, since a
-  port let go is free to any other test that asks for one. gpui-pre clears a
-  frame's debug bounds on every frame (`Frame::clear`), so `!drawn` holds as
-  soon as an element stops being drawn.
+  `src/fixtures/`. Shell tests are `scripts/test-*.sh`, run directly. The gate
+  itself runs `scripts/test-gate.sh` and `scripts/test-view-stage.sh` on a
+  full run, and the latter also for changes to the view flow or its scripts
+  that skip cargo. Ignored tests needing the net or a real yardr say so where
+  they are defined. A test probes no port of its machine that it did not open
+  itself: the usual web view and sandbox origin are not asked in a test
+  (`rail::reaches`), since the person's own may answer there, and Windows
+  refuses a connection to a closed port only after two seconds, on the test's
+  own thread. A view a test needs it stands up (`view_up`). One that is down
+  it stands up as well (`view_down`): a listener that lets every connection go
+  with no answer, which holds its port until `view_serve` has it answer there,
+  since a port let go is free to any other test that asks for one. gpui-pre
+  clears a frame's debug bounds on every frame (`Frame::clear`), so `!drawn`
+  holds as soon as an element stops being drawn.
 - Windows is remote only: it has no yard of its own, so the unix socket,
   file modes, symlinks, the shell stand-in for yardr and the Linux
   desktop's taskbar sit behind `cfg(unix)` (or the OS), and so do the tests
