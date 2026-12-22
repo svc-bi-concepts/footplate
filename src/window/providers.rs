@@ -28,7 +28,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::{
     BAND_GAP, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge,
-    kit_hang, menu_frame, switch_control, why_panel,
+    kit_hang, menu_frame, menu_on_right_press, own_press, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, text_measured};
@@ -2064,11 +2064,13 @@ fn lamp_cell(state: Lamp, selector: String, palette: Palette) -> Div {
 }
 
 /// What the page keeps of its acts, for the bands it draws: the band whose
-/// menu stands open, the kind whose Remove asks, the kind whose last step
+/// menu stands open under its ⋯, the one whose menu a right press opened at
+/// the pointer, the kind whose Remove asks, the kind whose last step
 /// failed with the step and the yard's words, the kind pulled and its way,
 /// the band the keys walked to, and whether a step is out.
 pub(crate) struct PageActs<'a> {
     pub open: Option<&'a str>,
+    pub pressed: Option<&'a str>,
     pub menu: Option<&'a Entity<PopupMenu>>,
     pub spots: &'a PanelSpots,
     pub confirm: Option<&'a str>,
@@ -2109,6 +2111,7 @@ impl Footplate {
         self.providers_failed = None;
         self.providers_confirm = None;
         self.providers_menu = None;
+        self.menu_point = None;
         self.agents_group_scroll_to = None;
     }
 
@@ -2302,7 +2305,12 @@ fn band_end(
                 ),
         );
     }
-    end = end.children(buttons);
+    // A right press on a step's button is the button's, and not the band's.
+    end = end.children(
+        buttons
+            .into_iter()
+            .map(|button| own_press(div()).flex_none().child(button)),
+    );
     let mut why = why;
     if let Some(acts) = acts {
         let key = acts.key.clone();
@@ -2352,7 +2360,7 @@ fn band_end(
             });
             let switch = switch_control(selector, on, tip, click);
             end = end.child(kit_hang(
-                div().relative().flex_none().child(switch),
+                own_press(div()).relative().flex_none().child(switch),
                 format!("providers switch {kind_key}"),
                 page.spots,
                 switch_why,
@@ -2537,6 +2545,7 @@ pub(crate) fn providers_available(
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
             let why = why_for(&kinds, cx);
             let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
+            let pressed = band.is_some_and(|band| page.pressed == Some(band.key.as_str()));
             let head = row.head.to_string();
             let selector = match (row.block, row.needs.first()) {
                 (None, Some(need)) => format!("providers need {}", need_key(need)),
@@ -2554,7 +2563,13 @@ pub(crate) fn providers_available(
             .map(|shell| match (failed, focused) {
                 (true, _) => shell.border_color(failed_edge(palette)),
                 (false, true) => shell.border_color(palette.accent),
+                (false, false) if pressed => shell.border_color(palette.strong),
                 (false, false) => shell,
+            })
+            // The band's menu at the pointer, where it has a ⋯ to hold one.
+            .map(|shell| match band {
+                Some(band) => menu_on_right_press(shell, band.key.clone(), cx),
+                None => shell,
             });
             let uses = row
                 .block

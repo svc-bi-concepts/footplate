@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Image,
-    ImageFormat, KeyBinding, ListAlignment, ListState, Pixels, ScrollHandle, Size, Task, Window,
-    actions, div, prelude::*, relative, rems,
+    ImageFormat, KeyBinding, ListAlignment, ListState, Pixels, Point, ScrollHandle, Size, Task,
+    Window, actions, div, prelude::*, relative, rems,
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 
@@ -812,6 +812,10 @@ pub struct Footplate {
     /// second press, an item, another entry or section, or the view, and
     /// kept nowhere.
     providers_menu: Option<String>,
+    /// Where the open menu (`providers_menu`) stands, in the window, where
+    /// a right press on its row opened it at the pointer; none while it
+    /// hangs from its ⋯. It goes with that menu.
+    menu_point: Option<Point<Pixels>>,
     /// The kit `PopupMenu` entity for the open ⋯ menu (`providers_menu`).
     open_menu: Option<agents::OpenMenu>,
     /// Whether the next frame's newly opened ⋯ menu was opened by keyboard
@@ -1579,6 +1583,7 @@ impl Footplate {
             agents_entry: YardEntry::default(),
             agents_stage: None,
             providers_menu: None,
+            menu_point: None,
             open_menu: None,
             menu_select_first: false,
             open_picture_menu: None,
@@ -2160,6 +2165,7 @@ impl Render for Footplate {
             Some(menu) => shown.child(self.picture_menu_layer(menu, cx)),
             None => shown,
         };
+        let shown = shown.children(self.menu_at_layer(window, cx));
         // A session's screen over the image, where one is: Esc shuts
         // the top one first.
         let shown = match &self.screen_open {

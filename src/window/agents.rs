@@ -30,8 +30,9 @@ use std::rc::Rc;
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px, rems,
+    FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px,
+    rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
@@ -2815,7 +2816,14 @@ impl Footplate {
                     status,
                     narrow,
                     PageActs {
-                        open: self.providers_menu.as_deref(),
+                        open: self
+                            .providers_menu
+                            .as_deref()
+                            .filter(|key| self.menu_at_dots(key)),
+                        pressed: self
+                            .providers_menu
+                            .as_deref()
+                            .filter(|key| self.menu_at_pointer(key)),
                         menu: self.open_menu.as_ref().map(|open| &open.menu),
                         spots: &self.panel_spots,
                         confirm: self.providers_confirm.as_deref(),
@@ -3258,8 +3266,10 @@ impl Footplate {
                 let fix =
                     failed.and_then(|_| group_fix(group, providers, &needing, status, &cards));
                 let focused = self.agents_band.as_deref() == Some(group.name.as_str());
+                let key = menu_key(&group.name);
+                let pressed = self.menu_at_pointer(&key);
                 let right = self.group_end(group, on, failed, fix, palette, cx);
-                piece_band(
+                let band = piece_band(
                     Piece {
                         selector: format!("agents group {}", group.name),
                         name: &group.name,
@@ -3280,13 +3290,13 @@ impl Footplate {
                         edge: match (failed.is_some(), focused) {
                             (true, _) => Some(failed_edge(palette)),
                             (false, true) => Some(palette.accent),
-                            (false, false) => None,
+                            (false, false) => pressed.then_some(palette.strong),
                         },
                     },
                     mono.as_ref(),
                     palette,
-                )
-                .into_any_element()
+                );
+                menu_on_right_press(band, key, cx).into_any_element()
             })
             .collect();
         body = body.children(bands);
@@ -3354,9 +3364,10 @@ impl Footplate {
     ) -> AnyElement {
         let name = group.name.clone();
         let key = menu_key(&name);
-        // The ⋯ stands selected while its menu or its band's Edit panel does.
+        // The ⋯ stands selected while its menu or its band's Edit panel does
+        // under it.
         let editing = (self.agents_editing.as_ref()).filter(|draft| draft.group == name);
-        let open = self.providers_menu.as_deref() == Some(key.as_str());
+        let open = self.menu_at_dots(&key);
         let dots = dots_control(
             format!("agents group {name} menu"),
             open || editing.is_some(),
@@ -3402,7 +3413,7 @@ impl Footplate {
             )
         });
         let switch = kit_hang(
-            div().relative().flex_none().child(switch),
+            own_press(div()).relative().flex_none().child(switch),
             format!("agents group {name} why"),
             &self.panel_spots,
             why,
@@ -3655,6 +3666,68 @@ pub(crate) fn kit_hang_aligned(
         })
 }
 
+/// The menu `menu` at the pointer, `point` in the window, by the kit's
+/// anchored layer, which [`kit_hang`] hangs one from its control by. The
+/// layer takes the point for a control of no size and stands the menu at its
+/// right, their tops level: the menu's top left corner is at the point.
+/// Where the window has no room for it there the layer stands it at the
+/// point's left, and near the window's foot it moves up as far as it must,
+/// so that the menu is whole inside the window, 8 pixels from its edges, and
+/// the point is on the menu's edge and never over one of its items. The
+/// window under it keeps its place while the menu stands: the wheel scrolls
+/// nothing, so that the menu stays by the row it was opened on.
+pub(crate) fn kit_hang_at(
+    point: Point<Pixels>,
+    menu: AnyElement,
+    window: &Window,
+) -> impl IntoElement {
+    let room = window.viewport_size();
+    // A pointer stands between pixels too, and the layer draws the menu on
+    // whole ones: from one, what it covers is what it draws.
+    let point = point.map(|edge| edge.floor());
+    deferred(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(room.width)
+            .h(room.height)
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(
+                Positioner::side(Bounds::new(point, Size::default()))
+                    .placement(Placement::Right)
+                    .align(Align::Start)
+                    .margin(px(8.))
+                    .occlude()
+                    .child(menu),
+            ),
+    )
+}
+
+/// `row` opening its own ⋯ menu, the one `key` names, at the pointer by a
+/// right press on it. A control that stands in the row keeps such a press
+/// for itself by [`own_press`].
+pub(crate) fn menu_on_right_press<E: InteractiveElement>(
+    row: E,
+    key: String,
+    cx: &mut Context<Footplate>,
+) -> E {
+    row.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            this.open_menu_at(key.clone(), event.position, window, cx)
+        }),
+    )
+}
+
+/// `control` in a row that opens its menu by a right press
+/// ([`menu_on_right_press`]): a right press on the control is not the
+/// row's. It does what it did, nothing: a kit control has seen to the keys
+/// by then, and the press ends here.
+pub(crate) fn own_press<E: InteractiveElement>(control: E) -> E {
+    control.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
 impl Footplate {
     /// A group's Edit panel, floating under its band from its ⋯ (look.md's
     /// float): its Model, Login and Effort each the kit's Select (the Effort
@@ -3764,14 +3837,15 @@ impl Footplate {
 }
 
 /// A band's ⋯ control: the kit's small ghost icon Button with the ellipsis
-/// glyph, selected while its menu or its band's panel/popover stands open.
+/// glyph, selected while its menu or its band's panel/popover stands open
+/// under it. A right press on it is not its row's ([`own_press`]).
 pub(crate) fn dots_control(
     selector: String,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let marker = selector.clone();
-    div()
+    own_press(div())
         .relative()
         .flex_none()
         .child(
@@ -3816,6 +3890,9 @@ pub(crate) struct OpenMenu {
     pub key: String,
     signature: Vec<(String, String, bool, bool, bool)>,
     pub menu: Entity<PopupMenu>,
+    /// What has the keys once it shuts: the window for one that hangs from
+    /// its ⋯, and for one at the pointer what had them at the press.
+    back: FocusHandle,
     focused: bool,
     _sub: Subscription,
 }
@@ -3863,9 +3940,12 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
     })
 }
 
-/// Wraps a kit `PopupMenu` for [`kit_hang`]: carries the menu's debug selector
-/// (`<selector> list`) and stops left-presses outside it from reaching controls
-/// underneath once the menu's own `on_mouse_down_out` dismisses it.
+/// Wraps a kit `PopupMenu` for [`kit_hang`] and [`kit_hang_at`]: carries the
+/// menu's debug selector (`<selector> list`, or `menu at <key>`), shuts it on
+/// a press outside it and stops that press from reaching the controls
+/// underneath, once the menu's own `on_mouse_down_out` dismisses it. A right
+/// press goes on, so that one on another row opens that row's menu, as a
+/// picture's does.
 pub(crate) fn menu_frame(
     selector: String,
     menu: Entity<PopupMenu>,
@@ -3873,9 +3953,11 @@ pub(crate) fn menu_frame(
 ) -> Div {
     div()
         .debug_selector(move || selector.clone())
-        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+        .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
             this.providers_menu = None;
-            cx.stop_propagation();
+            if event.button != MouseButton::Right {
+                cx.stop_propagation();
+            }
             cx.notify();
         }))
         .child(menu)
@@ -3962,13 +4044,97 @@ pub(crate) fn failed_edge(palette: Palette) -> gpui::Rgba {
     mix(palette.warn, 0.55, palette.raised)
 }
 
+/// The point a menu stands at in this frame: `kept`, the one a right press
+/// left, while the menu it was left for is the open one, `open` by its key.
+/// None where no menu is open, and where another took its place since the
+/// last frame, whose menu `built` was: that one hangs from its own ⋯.
+fn point_kept(
+    kept: Option<Point<Pixels>>,
+    open: Option<&str>,
+    built: Option<&str>,
+) -> Option<Point<Pixels>> {
+    let open = open?;
+    kept.filter(|_| built.is_none_or(|built| built == open))
+}
+
 impl Footplate {
-    /// The open kit `PopupMenu` for `key`, if `sync_menus` has built it.
+    /// A right press on the row whose ⋯ menu `key` names, `at` in the
+    /// window: that menu, the same entries, stands at the pointer in place
+    /// of whatever menu stood. The press is spent on it, so that no row
+    /// round this one opens its own and the window does not take the keys.
+    /// Where the row has no menu nothing opens, and the press goes on.
+    pub(crate) fn open_menu_at(
+        &mut self,
+        key: String,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.next_act();
+        self.drop_menu(window, cx);
+        self.menu_select_first = false;
+        self.providers_menu = Some(key.clone());
+        self.menu_point = Some(at);
+        if self.open_menu_spec(&key).is_some() {
+            window.prevent_default();
+            cx.stop_propagation();
+        } else {
+            self.providers_menu = None;
+            self.menu_point = None;
+        }
+        cx.notify();
+    }
+
+    /// Whether the menu `key` names stands open at the pointer: its row
+    /// says so by its edge, since its ⋯ holds no menu then.
+    pub(crate) fn menu_at_pointer(&self, key: &str) -> bool {
+        self.menu_point.is_some() && self.providers_menu.as_deref() == Some(key)
+    }
+
+    /// Whether the menu `key` names stands open under its ⋯, which stands
+    /// pressed for it.
+    pub(crate) fn menu_at_dots(&self, key: &str) -> bool {
+        self.menu_point.is_none() && self.providers_menu.as_deref() == Some(key)
+    }
+
+    /// The menu that stands at the pointer, where one does: the window's
+    /// one layer for it, over whatever shows, so that a row draws none.
+    pub(crate) fn menu_at_layer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let at = self.menu_point?;
+        let open = self.open_menu.as_ref()?;
+        let menu = menu_frame(format!("menu at {}", open.key), open.menu.clone(), cx);
+        Some(kit_hang_at(at, menu.into_any_element(), window).into_any_element())
+    }
+
+    /// The open kit `PopupMenu` for `key` to hang from its ⋯, if
+    /// `sync_menus` has built it; none while it stands at the pointer, where
+    /// the window's own layer draws it.
     pub(crate) fn open_menu_for(&self, key: &str) -> Option<Entity<PopupMenu>> {
         self.open_menu
             .as_ref()
-            .filter(|open| open.key == key)
+            .filter(|open| open.key == key && self.menu_point.is_none())
             .map(|open| open.menu.clone())
+    }
+
+    /// The kit `PopupMenu` built last goes, and the keys it holds, or gave
+    /// back as it shut, go to what had them before it. Where that is drawn
+    /// no more, a field of a panel the same press shut, the window has them.
+    fn drop_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.open_menu.take() else {
+            return;
+        };
+        let held = old.menu.focus_handle(cx).contains_focused(window, cx);
+        if held || old.back.is_focused(window) {
+            let back = match self.focus.contains(&old.back, window) {
+                true => old.back,
+                false => self.focus.clone(),
+            };
+            window.focus(&back, cx);
+        }
     }
 
     /// The entries and `panel_spots` key of the ⋯ menu currently named by
@@ -3978,6 +4144,10 @@ impl Footplate {
             match self.yard_entry() {
                 YardEntry::Groups => {
                     let name = key.strip_prefix("group ")?;
+                    // A group the yard dropped has no band to have a menu.
+                    if !self.agent_group_names().iter().any(|held| held == name) {
+                        return None;
+                    }
                     let group = name.to_string();
                     // A group that names no prompt has none to edit.
                     let no_prompt = !(self.model.as_ref())
@@ -4083,6 +4253,7 @@ impl Footplate {
         if let Some(card) = self.decide_menu_card() {
             // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
             // the open band has no ⋯ button (`.` uses Footplate's own keys).
+            // At the pointer either's menu needs no ⋯ to hang from.
             let is_open = self.model.as_ref().is_some_and(|m| {
                 let cards = m.decide_cards();
                 m.open_card(&cards)
@@ -4091,7 +4262,7 @@ impl Footplate {
                         super::decide::card_key(open) == super::decide::card_key(&card)
                     })
             });
-            if !is_open {
+            if !is_open || self.menu_point.is_some() {
                 let spot = format!("decide band {} menu", super::decide::card_key(&card));
                 let entries = super::decide::decide_menu_entries(&card);
                 return Some((spot, entries));
@@ -4103,8 +4274,15 @@ impl Footplate {
     /// At the start of each frame: keeps the kit `PopupMenu` entities for
     /// `providers_menu` and `picture_menu` in sync with footplate's open
     /// state, focusing each when it opens and restoring focus when dropped.
+    /// A ⋯ menu a right press opened stands at its point while it is the
+    /// open one ([`point_kept`]), and else hangs from its ⋯.
     pub(crate) fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 1. ⋯ menus (`providers_menu`).
+        self.menu_point = point_kept(
+            self.menu_point,
+            self.providers_menu.as_deref(),
+            self.open_menu.as_ref().map(|open| open.key.as_str()),
+        );
         let spec = self.providers_menu.clone().and_then(|key| {
             self.open_menu_spec(&key)
                 .map(|(spot, entries)| (key, spot, entries))
@@ -4112,11 +4290,12 @@ impl Footplate {
         match spec {
             None => {
                 self.menu_select_first = false;
-                if let Some(old) = self.open_menu.take()
-                    && old.menu.focus_handle(cx).contains_focused(window, cx)
-                {
-                    window.focus(&self.focus, cx);
+                // One at the pointer whose row is gone is shut for good: it
+                // does not come back under the ⋯ of a row that comes back.
+                if self.menu_point.take().is_some() {
+                    self.providers_menu = None;
                 }
+                self.drop_menu(window, cx);
             }
             Some((key, spot, entries)) => {
                 let signature: Vec<_> = entries
@@ -4137,26 +4316,41 @@ impl Footplate {
                     .is_some_and(|open| open.key == key && open.signature == signature);
                 if !same {
                     let view = cx.entity().downgrade();
-                    let menu = build_popup_menu(entries, self.focus.clone(), view, window, cx);
+                    // At the pointer the keys go back to what had them, which
+                    // a menu built again in its place (its entries changed)
+                    // knows from the one before it.
+                    let back = self
+                        .menu_point
+                        .and_then(|_| match self.open_menu.as_ref() {
+                            Some(open) => Some(open.back.clone()),
+                            None => window.focused(cx),
+                        })
+                        .unwrap_or_else(|| self.focus.clone());
+                    let menu = build_popup_menu(entries, back.clone(), view, window, cx);
                     let entity_key = key.clone();
-                    let sub =
-                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
+                    let sub = cx.subscribe_in(
+                        &menu,
+                        window,
+                        move |this, _, _: &DismissEvent, window, cx| {
                             if this.providers_menu.as_deref() == Some(entity_key.as_str()) {
                                 this.providers_menu = None;
-                                this.open_menu = None;
+                                this.menu_point = None;
                                 this.menu_select_first = false;
+                                this.drop_menu(window, cx);
                                 cx.notify();
                             }
-                        });
+                        },
+                    );
                     self.open_menu = Some(OpenMenu {
                         key,
                         signature,
                         menu,
+                        back,
                         focused: false,
                         _sub: sub,
                     });
                 }
-                if self.panel_spots.drawn(&spot)
+                if (self.menu_point.is_some() || self.panel_spots.drawn(&spot))
                     && let Some(open) = self.open_menu.as_mut()
                 {
                     if !open.focused {
@@ -4513,7 +4707,8 @@ impl Footplate {
     ) -> Div {
         let id = route.id.clone();
         let selector = format!("agents route {id}");
-        let open = self.providers_menu.as_deref() == Some(route_menu_key(&id).as_str());
+        let key = route_menu_key(&id);
+        let open = self.providers_menu.as_deref() == Some(key.as_str());
         let focused = self.agents_band.as_deref() == Some(id.as_str());
         let at = chrono::Local::now();
         let rungs = ladder(route, &at);
@@ -4582,15 +4777,14 @@ impl Footplate {
             )
             .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
         // The ⋯ stands selected while its menu, its band's panel or its
-        // popover does.
-        let key = route_menu_key(&id);
+        // popover does under it.
         let panel = self.route_band_panel(&id, palette, cx);
         let float = self.route_band_float(&id, palette, cx);
         let menu = open
             .then(|| self.open_menu_for(&key))
             .flatten()
             .map(|popup| menu_frame(format!("{selector} menu list"), popup, cx));
-        let filled = open || panel.is_some() || float.is_some();
+        let filled = self.menu_at_dots(&key) || panel.is_some() || float.is_some();
         let dots = dots_control(
             format!("{selector} menu"),
             filled,
@@ -4634,6 +4828,7 @@ impl Footplate {
                     .child(links)
                     .child(end),
             )
+            .map(|band| menu_on_right_press(band, key, cx))
     }
 
     /// The "Routing" entry: one stage's routes, the stage picked under the
@@ -5527,6 +5722,32 @@ mod tests {
     /// A route's menu opens Agent groups at the first of its groups that
     /// band draws, and copies the stage's routes as the yard lists them,
     /// the stage quoted for a shell where it needs it.
+    #[test]
+    fn a_menu_s_point_is_kept_for_the_menu_it_was_left_for_alone() {
+        let at = gpui::point(px(320.), px(240.5));
+        // The right press's own menu, in the frame that builds it and in
+        // those that follow.
+        assert_eq!(point_kept(Some(at), Some("group builders"), None), Some(at));
+        assert_eq!(
+            point_kept(Some(at), Some("group builders"), Some("group builders")),
+            Some(at)
+        );
+        // Another menu took its place, from its own dots: it hangs there.
+        assert_eq!(
+            point_kept(Some(at), Some("group reviewers"), Some("group builders")),
+            None
+        );
+        // None is open: whatever shut it, the point goes with it.
+        assert_eq!(point_kept(Some(at), None, Some("group builders")), None);
+        assert_eq!(point_kept(Some(at), None, None), None);
+        // No right press left one.
+        assert_eq!(point_kept(None, Some("group builders"), None), None);
+        assert_eq!(
+            point_kept(None, Some("group builders"), Some("group builders")),
+            None
+        );
+    }
+
     #[test]
     fn a_route_s_menu_shows_its_group_and_copies_its_stage_s_list() {
         let agents = vec!["builders".to_string(), "muse-builders".to_string()];
