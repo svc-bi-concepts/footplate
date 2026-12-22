@@ -374,10 +374,20 @@ fn the_away_screen_says_what_a_pairing_came_to(cx: &mut TestAppContext) {
     add_way(cx, "far");
     view.update(cx, |v, cx| {
         v.pairing = true;
+        v.yard_asking = v.adding.clone();
         cx.notify();
     });
     click_on(cx, "yard cancel");
     assert!(!drawn(cx, "yard said"));
+    // Its buttons wait for the pairing: each brings the fields back.
+    let doors = ["way add", "way here"];
+    for door in &doors[..if cfg!(unix) { 2 } else { 1 }] {
+        click_on(cx, door);
+        assert_eq!(asked(&view, cx), Some(Adding::Far), "{door}");
+        assert!(drawn(cx, "yard form"), "{door}");
+        click_on(cx, "yard cancel");
+        assert!(!drawn(cx, "yard form"), "{door}");
+    }
     view.update(cx, |v, cx| {
         v.pairing = false;
         v.yard_came_to(model::Notice::fault("The code is spent.".to_string()), cx);
@@ -394,6 +404,11 @@ fn the_away_screen_says_what_a_pairing_came_to(cx: &mut TestAppContext) {
 fn what_waits_for_a_pairing_brings_its_dialog_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_near, view, cx) = at_a_yard(dir.path(), cx);
+    view.update(cx, |v, cx| {
+        let shed = settings::Yard::near("shed", "/nowhere/yard.sock");
+        let listed = v.settings.clone().with_yard(None, shed, None).unwrap();
+        v.set(listed, cx);
+    });
     cx.simulate_keystrokes("secondary-n");
     click_on(cx, "add far");
     type_in(&view, cx, "far", "https://far.example", "K7QM-2XPD");
@@ -421,8 +436,12 @@ fn what_waits_for_a_pairing_brings_its_dialog_back(cx: &mut TestAppContext) {
     click_on(cx, "yard chip");
     click_on(cx, "switch add");
     back("the switcher's foot", cx);
-    cx.simulate_keystrokes("secondary-1");
+    cx.simulate_keystrokes("secondary-2");
     back("another yard", cx);
+    // The one that is open waits for nothing.
+    cx.simulate_keystrokes("secondary-1");
+    assert!(!drawn(cx, "yard form"));
+    assert_eq!(open_yard(&view, cx), settings::HERE);
     cx.simulate_keystrokes("secondary-,");
     click_on(cx, "settings section yards");
     click_on(cx, "yard add");

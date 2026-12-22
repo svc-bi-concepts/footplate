@@ -172,13 +172,14 @@ impl Footplate {
         if self.env.yard.is_some() || self.settings.yard(name).is_none() {
             return;
         }
-        // The yard a pairing comes to is opened: none is while one is away.
-        if self.pairing {
+        let opens = name != self.yard || self.client.is_none();
+        // The yard a pairing comes to is opened: no other is while one is away.
+        if opens && self.pairing {
             self.asking_again(window, cx);
             return;
         }
         window.focus(&self.line.focus_handle(cx), cx);
-        if name != self.yard || self.client.is_none() {
+        if opens {
             self.set(self.settings.clone().opening(name), cx);
             self.reopen(cx);
         }
