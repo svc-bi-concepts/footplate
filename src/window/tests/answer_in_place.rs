@@ -1,1 +1,367 @@
 //! Window tests of an ask answered on its bead's page.
+
+use super::*;
+
+use crate::model::{CardNote, CrewNote};
+use crate::window::asks::reveal_by;
+use crate::window::bead::crew_note_leads;
+use crate::window::words::arrives;
+
+/// An open ask of bead-a as the queue has it.
+fn queued(ask: u64) -> Value {
+    json!({"bead": "bead-a", "bead_title": "Move the links", "ask": ask,
+        "question": "q", "asker": "yardmaster", "since": "2026-10-10T11:00:00Z"})
+}
+
+/// The queue with these open asks.
+fn queue(open: &[Value]) -> String {
+    json!({"result": {"open": open, "decided": []}}).to_string()
+}
+
+/// The page of `bead`, opened over a yard whose queue has these asks.
+fn page_of<'a>(
+    yard: &Yard,
+    open: &[Value],
+    bead: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    yard.answer("UserAsks", &queue(open));
+    yard.answer("Bead", &bead_three());
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_page(&view, bead, cx);
+    (view, cx)
+}
+
+fn to_page(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Bead(bead.into()), window, cx)
+    });
+    wait(cx, "the page", |cx| drawn(cx, "bead page"));
+    cx.run_until_parked();
+}
+
+/// Whether the card of an ask of bead-a has the keys itself.
+fn card_has_keys(view: &Entity<Footplate>, ask: u64, cx: &mut VisualTestContext) -> bool {
+    view.update_in(cx, |v, window, _| {
+        v.inline_cards
+            .get(&("bead-a".into(), ask))
+            .is_some_and(|card| card.focus.is_focused(window))
+    })
+}
+
+/// The words typed on the card of an ask of bead-a.
+fn words_on(view: &Entity<Footplate>, ask: u64, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| {
+        let card = &v.inline_cards[&("bead-a".into(), ask)];
+        card.words
+            .as_ref()
+            .expect("a field")
+            .read(cx)
+            .value()
+            .to_string()
+    })
+}
+
+/// A press on an option and on the card's button answers the ask, and the
+/// page stays where it was.
+#[gpui::test]
+fn an_ask_is_answered_on_its_bead_s_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    yard.answer("AnswerAsk", "{}");
+    assert!(drawn(cx, "inline card bead-a 4"));
+    assert!(drawn(cx, "inline open bead-a 4"));
+    assert!(!drawn(cx, "open card bead-a 4"));
+    click_on(cx, "pick bead-a 4 2");
+    yard.answer("UserAsks", &queue(&[]));
+    click_on(cx, "send bead-a 4");
+    wait(cx, "the answer", |_| {
+        yard.asked("AnswerAsk") == [json!({"bead": "bead-a", "ask": 4, "option": 2, "actor": "jo"})]
+    });
+    wait(cx, "the card gone", |cx| !drawn(cx, "inline card bead-a 4"));
+    assert_eq!(open_row(&view, cx), Some(Selected::Bead("bead-a".into())));
+    assert_eq!(yard.asked("AnswerAsk").len(), 1);
+}
+
+/// F6 walks the page's cards in the yard's order, each brought into view;
+/// digits pick on the card that has the keys, its words take every letter,
+/// the page's keys among them, and Esc goes from the field to the card and
+/// from the card to the window. Each card keeps words of its own.
+#[gpui::test]
+fn the_keys_reach_a_page_s_cards(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    yard.answer("AnswerAsk", "{}");
+    cx.simulate_resize(gpui::size(px(960.), px(420.)));
+    // Return answers nothing before a card has the keys.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(yard.asked("AnswerAsk").is_empty());
+    cx.simulate_keystrokes("?");
+    assert!(drawn(cx, "keys row F6 \u{b7} shift+F6"));
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("f6");
+    frames(cx);
+    assert!(card_has_keys(&view, 3, cx));
+    cx.simulate_keystrokes("f6");
+    frames(cx);
+    assert!(card_has_keys(&view, 4, cx));
+    let (card, pane) = (
+        bounds_now(cx, "inline card bead-a 4"),
+        view.read_with(cx, |v, _| v.decision.bounds()),
+    );
+    assert!(
+        card.top() >= pane.top() - px(1.) && card.top() < pane.bottom(),
+        "{card:?} {pane:?}"
+    );
+    // Past the last is the first, and back again.
+    cx.simulate_keystrokes("f6");
+    assert!(card_has_keys(&view, 3, cx));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("do 3 of d, x and n?");
+    assert_eq!(words_on(&view, 3, cx), "do 3 of d, x and n?");
+    assert_eq!(words_on(&view, 4, cx), "");
+    assert_eq!(open_row(&view, cx), Some(Selected::Bead("bead-a".into())));
+    cx.simulate_keystrokes("escape");
+    assert!(card_has_keys(&view, 3, cx));
+    cx.simulate_keystrokes("shift-f6");
+    assert!(card_has_keys(&view, 4, cx));
+    cx.simulate_keystrokes("2 enter");
+    wait(cx, "the answer", |_| {
+        yard.asked("AnswerAsk") == [json!({"bead": "bead-a", "ask": 4, "option": 2, "actor": "jo"})]
+    });
+    // The other card's words are still its own.
+    assert_eq!(words_on(&view, 3, cx), "do 3 of d, x and n?");
+    if card_has_keys(&view, 4, cx) {
+        cx.simulate_keystrokes("escape");
+    }
+    view.update_in(cx, |v, window, _| assert!(v.focus.is_focused(window)));
+    assert_eq!(open_row(&view, cx), Some(Selected::Bead("bead-a".into())));
+}
+
+/// What is typed on a card stands through another read of its bead, and
+/// goes as another page opens.
+#[gpui::test]
+fn a_page_s_words_stand_through_a_read_and_go_with_the_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    click_on(cx, "words bead-a 4");
+    cx.simulate_input("keep these");
+    let reads = yard.asked("Bead").len();
+    yard.emit(&noted_on_the_links(21));
+    wait(cx, "read again", |_| yard.asked("Bead").len() > reads);
+    cx.run_until_parked();
+    assert_eq!(words_on(&view, 4, cx), "keep these");
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Bead("bead-b".into()), window, cx)
+    });
+    cx.run_until_parked();
+    to_page(&view, "bead-a", cx);
+    assert_eq!(words_on(&view, 4, cx), "");
+}
+
+/// The yard's refusal stands on the card it was made on, whole.
+#[gpui::test]
+fn a_refused_answer_is_said_on_the_page_s_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (_, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error":{"code":"error","message":"the ask was taken back"}}"#,
+    );
+    click_on(cx, "pick bead-a 4 1");
+    click_on(cx, "send bead-a 4");
+    wait(cx, "the refusal", |cx| drawn(cx, "refused bead-a 4"));
+    assert!(drawn(cx, "inline card bead-a 4"));
+    reads_as_body(cx, "refused bead-a 4");
+}
+
+/// A run that carries weight is approved on the page as in a conversation:
+/// Return approves nothing, the number has to be typed back, and only the
+/// run's own key sends it.
+#[gpui::test]
+fn a_run_on_the_page_needs_its_number_and_its_own_key(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut run = queued_run("", false);
+    run["weight"] = weighed("outside", WEIGHTY_RUN_LINE);
+    yard.answer("UserAsks", &queue(&[run]));
+    yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+    yard.answer(
+        "ApproveAsk",
+        r#"{"error":{"code":"error","message":"try again"}}"#,
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_page(&view, "bead-s", cx);
+    for said in [
+        "run command bead-s 7",
+        "weight bead-s 7 0",
+        "typeback bead-s 7",
+    ] {
+        assert!(drawn(cx, said), "{said}");
+    }
+    cx.simulate_keystrokes("f6 enter secondary-enter");
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+    cx.simulate_keystrokes("t");
+    cx.simulate_input("7");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+    cx.simulate_keystrokes("escape secondary-enter");
+    wait(cx, "the approval", |_| {
+        yard.asked("ApproveAsk") == [weighed_approval(&yard)]
+    });
+}
+
+/// A secret and a sign-in code are answered in Decide alone, and so is
+/// every ask in the drawer: each has a card that opens it there.
+#[gpui::test]
+fn what_a_page_s_card_may_not_take_opens_in_decide(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let mut secret = queued(3);
+    secret["secret"] = json!({"line": "TOKEN for api"});
+    let mut code = queued(5);
+    code["shows_code"] = json!(true);
+    let (view, cx) = page_of(&yard, &[secret, queued(4), code], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    for ask in [3, 5] {
+        assert!(drawn(cx, &format!("open card bead-a {ask}")), "{ask}");
+        assert!(!drawn(cx, &format!("inline card bead-a {ask}")), "{ask}");
+    }
+    assert!(drawn(cx, "inline card bead-a 4"));
+    click_on(cx, "open card bead-a 5");
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-a".into()))
+    );
+    assert_eq!(current_ask_of(&view, cx), 5);
+
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Conversation("yardmaster".into()), window, cx);
+        v.open_bead("bead-a".into(), window, cx);
+    });
+    wait(cx, "the drawer", |cx| drawn(cx, "bead asks bead-a"));
+    assert!(drawn(cx, "open card bead-a 4"));
+    assert!(!drawn(cx, "bead back"));
+    click_on(cx, "open card bead-a 4");
+    assert_eq!(current_ask_of(&view, cx), 4);
+}
+
+/// The page's head stands with its way back before the bead is read and at
+/// every width of the window, and the title under it is never cut.
+#[gpui::test]
+fn a_page_has_its_way_back_at_every_width(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    for (w, h) in [(1280., 860.), (960., 640.), (624., 418.)] {
+        cx.simulate_resize(gpui::size(px(w), px(h)));
+        cx.run_until_parked();
+        for part in ["bead back", "bead title bead-a", "bead page"] {
+            let at = bounds_of(cx, part);
+            assert!(at.left() >= px(0.) && at.right() <= px(w), "{part} at {w}");
+        }
+    }
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "bead-lost",
+        r#"{"error":{"code":"error","message":"no bead bead-lost"}}"#,
+    );
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Bead("bead-lost".into()), window, cx)
+    });
+    cx.run_until_parked();
+    assert!(!drawn(cx, "bead page"));
+    click_on(cx, "bead back");
+    assert_ne!(
+        open_row(&view, cx),
+        Some(Selected::Bead("bead-lost".into()))
+    );
+}
+
+/// A note whose pages the browser cannot reach says so once, with the way
+/// to set the address, as a page in a mail does.
+#[gpui::test]
+fn a_note_s_pages_have_the_way_to_set_the_web_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Bead", &bead_three_with_note("two pages", 2));
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    set_view(&view, cx, &view_refused());
+    to_page(&view, "bead-a", cx);
+    wait(cx, "the view refused", |cx| {
+        view_answered(&view, cx) == Some(Reach::Refused)
+    });
+    let note = view.read_with(cx, |v, _| {
+        let m = v.model.as_ref().unwrap();
+        m.arrival_detail("bead-a").unwrap().notes.len() - 1
+    });
+    assert!(drawn(cx, &format!("note view refused {note}")));
+    click_on(cx, &format!("note address {note}"));
+    cx.run_until_parked();
+    assert!(drawn(cx, "agents content"));
+}
+
+/// A card scrolls its page only as far as it has to: not at all in view,
+/// whole where it fits, and from its top where it is taller than the view.
+#[test]
+fn a_card_is_brought_into_view_and_no_further() {
+    let view = gpui::Bounds::new(gpui::point(px(0.), px(50.)), gpui::size(px(600.), px(400.)));
+    let card = |top: f32, h: f32| {
+        gpui::Bounds::new(gpui::point(px(0.), px(top)), gpui::size(px(500.), px(h)))
+    };
+    assert_eq!(reveal_by(view, card(60., 100.)), px(0.));
+    assert_eq!(reveal_by(view, card(10., 100.)), px(40.));
+    assert_eq!(reveal_by(view, card(400., 100.)), px(-50.));
+    assert_eq!(reveal_by(view, card(300., 500.)), px(-250.));
+}
+
+#[test]
+fn a_time_no_one_expects_is_not_said() {
+    assert_eq!(
+        arrives("5h\u{2013}8h").as_deref(),
+        Some("arrives 5h\u{2013}8h")
+    );
+    assert_eq!(arrives("\u{2014}"), None);
+    assert_eq!(arrives(""), None);
+}
+
+/// The crew's newest note stands over the body where it would not be met
+/// right under it: under a long body, or behind a newer note.
+#[gpui::test]
+fn the_crew_s_note_leads_where_it_is_not_met_at_once(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[], "bead-a", cx);
+    let mut detail = view.read_with(cx, |v, _| {
+        let m = v.model.as_ref().unwrap();
+        m.arrival_detail("bead-a").unwrap()
+    });
+    let note = |author: &str, at: &str| CardNote {
+        author: author.into(),
+        at: at.into(),
+        text: "still late".into(),
+        files: Vec::new(),
+    };
+    let crew = CrewNote {
+        author: "yardmaster".into(),
+        line: "still late".into(),
+        at: "2026-10-10T11:30:00Z".into(),
+    };
+    detail.body = "One line.".into();
+    detail.notes = vec![
+        note("assembly", "2026-10-10T10:30:00Z"),
+        note(&crew.author, &crew.at),
+    ];
+    assert!(!crew_note_leads(&detail, &crew));
+    detail.body = "a line\n".repeat(60);
+    assert!(crew_note_leads(&detail, &crew));
+    detail.body = "One line.".into();
+    detail.notes.push(note("jo", "2026-10-10T12:30:00Z"));
+    assert!(crew_note_leads(&detail, &crew));
+}

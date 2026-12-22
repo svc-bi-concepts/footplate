@@ -777,15 +777,15 @@ impl PaneHead {
         self
     }
 
-    /// The way back to `parent`, before the title.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The way back to `parent`, before the title. Its tip names no key:
+    /// Esc leaves what a place opened, and no page of one.
     pub(crate) fn back(
         mut self,
         parent: &str,
         on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let id = format!("{} back", self.code);
-        let tip = tip_of(format!("Back to {parent}"), Some("Esc".into()));
+        let tip = tip_of(format!("Back to {parent}"), None);
         self.back =
             Some(button_symbol(SharedString::from(id), IconName::ChevronLeft, tip).on_click(on));
         self

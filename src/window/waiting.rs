@@ -165,17 +165,6 @@ impl Footplate {
         ))
     }
 
-    /// The moves at the end of a bead's Lines details, where the line for
-    /// the note always stands.
-    pub(crate) fn moves_block(
-        &self,
-        detail: &WaitingDetail,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        self.moves_block_noting(detail, true, palette, cx)
-    }
-
     /// The moves under the bead, on its card and at the end of its Lines
     /// details alike: the yard's error where its flow does not resolve, or
     /// its words for the stage's template that broke and the moves all the
@@ -222,7 +211,7 @@ impl Footplate {
         // conversation's Send is: faint, with the reason under them.
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, bead.clone()));
-        let mut buttons = div().flex().flex_col().gap_1();
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2();
         // A long uniform list stands folded behind the one control, which
         // unfolds it: expanding is local, so its click stands even while
         // the moves are held.
@@ -239,12 +228,15 @@ impl Footplate {
         } else {
             for how in &detail.moves {
                 let waits = how.note_required && !has_words;
-                let click = (!waits && !held && !underway).then(|| {
+                let click = (!held && !underway).then(|| {
                     let bead = bead.clone();
                     let number = how.number;
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.make_move(bead.clone(), number, cx)
-                    })
+                    cx.listener(
+                        move |this, _: &ClickEvent, window: &mut Window, cx| match waits {
+                            true => this.note_move(bead.clone(), number, window, cx),
+                            false => this.make_move(bead.clone(), number, cx),
+                        },
+                    )
                 });
                 buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
             }
@@ -498,8 +490,8 @@ impl Footplate {
 /// that makes it while the window draws its key hints (`hints`), and
 /// saying that key under the pointer where it draws none; the rest are
 /// bezels. A move that wants words says so on its button until the
-/// line holds some, and stands quiet, as a held or underway move does. A
-/// click is the move made.
+/// line holds some, and a click on it draws that line. A click on any other
+/// is the move made.
 fn move_button(
     bead: &str,
     how: &WaitingMove,
@@ -517,18 +509,16 @@ fn move_button(
         })
         .accessibility_label(how.label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().min_w_0().truncate().child(how.label.clone()))
-                .when(how.chosen && hints, |el| {
-                    el.child(Kbd::label(spell("enter", MAC)))
-                }),
-        )
+        .max_w_full()
+        // What a move does is said whole: its words wrap where the pane is
+        // narrower than they are.
+        .h_auto()
+        .min_h_8()
+        .py_1()
+        .child(div().min_w_0().whitespace_normal().child(how.label.clone()))
+        .when(how.chosen && hints, |el| {
+            el.child(Kbd::label(spell("enter", MAC)))
+        })
         .when(waits && !note_words(&how.label).is_empty(), |el| {
             el.child(
                 div()

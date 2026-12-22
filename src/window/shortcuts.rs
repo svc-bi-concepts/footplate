@@ -50,7 +50,7 @@ pub(crate) struct Shown {
     pub view: KeysView,
     /// The bead drawer stands beside the view.
     pub drawer: bool,
-    /// A card stands in the open conversation.
+    /// A card stands in the open conversation or on the bead's page.
     pub inline: bool,
     /// An installed view has the pane's keys.
     pub plugin: bool,
@@ -131,11 +131,14 @@ impl Footplate {
     fn shortcuts_shown(&self) -> Shown {
         let view = self.keys_view();
         let drawer = self.drawer.is_some();
-        let talk = matches!(view, KeysView::Conversation | KeysView::Build);
+        let cards = matches!(
+            view,
+            KeysView::Conversation | KeysView::Build | KeysView::Timetable | KeysView::Moves
+        );
         Shown {
             view,
             drawer,
-            inline: talk && !self.inline_cards.is_empty(),
+            inline: cards && !self.inline_cards.is_empty(),
             // The view's keys answer while no bead drawer stands beside it
             // (`line_view::CONTEXT`).
             plugin: view == KeysView::Timetable

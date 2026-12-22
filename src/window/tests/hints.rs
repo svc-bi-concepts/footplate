@@ -354,14 +354,14 @@ fn a_parked_bead_s_moves_in_lines_draw_no_keys_line_and_the_pick_says_enter(
     });
     assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Moves);
     assert!(drawn(cx, "keys hint waiting"));
-    let note = bounds_of(cx, "waiting note bead-q");
+    let note = bounds_of(cx, "parked note");
     // Its cap says Enter, so the button says nothing under the pointer.
     assert_eq!(tip_of(cx, "waiting move bead-q 1"), None);
 
     hints_set(&view, cx, false);
     assert!(!drawn(cx, "keys hint waiting"));
     assert!(drawn(cx, "waiting move bead-q 1"));
-    assert_eq!(bounds_of(cx, "waiting note bead-q"), note);
+    assert_eq!(bounds_of(cx, "parked note"), note);
     assert_eq!(
         tip_of(cx, "waiting move bead-q 1"),
         Some(format!("Move to build ({ENTER})"))

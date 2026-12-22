@@ -454,35 +454,40 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
         .map(|stage| stage.stage.as_str())
 }
 
-/// What the bead's quiet back link names: where it was opened from —
-/// the panel or the departures board, the depot, the flow, or No flow.
+/// What the way back from a bead's page names: where it was opened from,
+/// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow.
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
         Selected::Arrivals => match departures {
-            true => "arrivals".to_string(),
-            false => "overview".to_string(),
+            true => "Arrivals".to_string(),
+            false => "Overview".to_string(),
         },
         Selected::Line(line) => line.clone(),
         Selected::Flow(_, name, _) => name.clone(),
-        Selected::NoLine => "no flow".to_string(),
+        Selected::NoLine => model::NO_FLOW.to_string(),
         _ => model::ARRIVALS.to_string(),
     }
 }
 
-/// What a bead's details head says under its title: the id with the
-/// line, and the stage too where no route strip under it says where
-/// the bead stands.
+/// What a bead's details say under its title: its depot, and the stage too
+/// where no route strip under it says where the bead stands. The head over
+/// them has the id.
 pub(crate) fn bead_sub(detail: &ArrivalDetail, route: Option<&Route>) -> String {
-    let mut parts = vec![detail.bead.as_str()];
+    let mut parts = vec![detail.line.as_str()];
     if route.is_none() {
         parts.push(detail.stage.as_str());
     }
-    parts.push(detail.line.as_str());
     parts
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// When a bead is expected, as its details say it: nothing where the yard
+/// expects it at no time.
+pub(crate) fn arrives(expected: &str) -> Option<String> {
+    (!matches!(expected, "" | "\u{2014}")).then(|| format!("arrives {expected}"))
 }
 
 /// Who works the bead, for the hover over a worked bead and the
@@ -686,11 +691,11 @@ pub(crate) fn unread_words(unread: usize) -> String {
     plural(unread, "none unread", "unread", "unread")
 }
 
-const ASK_ONE: &str = "question, among your decisions";
-const ASK_MANY: &str = "questions, among your decisions";
+const ASK_ONE: &str = "open question";
+const ASK_MANY: &str = "open questions";
 
-/// What an arrival's asks line says: how many questions the bead has
-/// open, which are the Decisions rows' job.
+/// What a bead's asks line says: how many questions it has open, where none
+/// of them is this person's to answer.
 pub(crate) fn ask_words(asks: usize) -> String {
     plural(asks, "", ASK_ONE, ASK_MANY)
 }

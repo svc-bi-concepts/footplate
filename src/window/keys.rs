@@ -140,7 +140,7 @@ pub(super) fn inline_keys(mac: bool) -> [Row; 6] {
         ("secondary-enter", "approve the focused run"),
         ("i · t", "type words or the card's number"),
         ("o", "open the whole card in Decide"),
-        ("escape", "leave the field or return to the draft"),
+        ("escape", "leave the field, then the card"),
     ]
     .map(|(keys, what)| row(keys, what, mac))
 }

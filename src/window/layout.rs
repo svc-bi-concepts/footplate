@@ -140,11 +140,13 @@ impl Footplate {
             {
                 keys::INLINE_CONTEXT
             }
+            // A field of a card on its bead's page takes the letters that are
+            // the page's keys.
+            _ if self.inline_focused(window, cx).is_some() => CONTEXT,
             // The yardmaster's conversation beside Build's line is one like
             // any: with the focus in its line the keys are text.
             _ if self.model.as_ref().is_some_and(Model::beside)
-                && (self.line.focus_handle(cx).is_focused(window)
-                    || self.inline_focused(window, cx).is_some()) =>
+                && self.line.focus_handle(cx).is_focused(window) =>
             {
                 CONTEXT
             }
@@ -367,7 +369,12 @@ impl Footplate {
             return true;
         }
         match model.selected() {
-            Some(Selected::Conversation(_) | Selected::Arrivals | Selected::NoLine) => true,
+            Some(
+                Selected::Conversation(_)
+                | Selected::Arrivals
+                | Selected::NoLine
+                | Selected::Bead(_),
+            ) => true,
             Some(Selected::Line(depot)) => model.depot(depot).is_some(),
             Some(Selected::Flow(depot, name, kind)) => model.flow(depot, name, kind).is_some(),
             _ => false,

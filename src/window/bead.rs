@@ -18,7 +18,7 @@ use gpui::{
     relative, rems,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{
     Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
     RopeExt as _,
@@ -30,6 +30,7 @@ use gpui_kit::component::{Disableable as _, Selectable as _, Size as KitSize};
 use super::Expanded;
 use super::agents::{MenuEntry, own_press};
 use super::ask::ask_preview_head;
+use super::asks::LINE_READ;
 use super::commands::{self, Id};
 use super::expanded_text_key;
 use super::firstrun::Clock;
@@ -45,10 +46,11 @@ use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{
     self, Level, MarkShape, button_bezel, button_plain, button_symbol, code_block, empty_state,
-    floating, in_row, kit_link, pane_head, send_held, set_textarea_value_at_end, status_mark,
-    textarea as kit_textarea, tip_of, tip_words, tipped_row,
+    floating, in_row, kit_link, measure, pane_head, section_label, send_held,
+    set_textarea_value_at_end, status_mark, textarea as kit_textarea, tip_of, tip_words,
+    tipped_row,
 };
-use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
+use super::words::{arrives, ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
 use super::{JumpNewest, JumpOldest};
@@ -60,7 +62,9 @@ use crate::model::{
 };
 use crate::save;
 use crate::select::{self, Tooltip};
-use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_READ, TYPE_TITLE};
+use crate::theme::{
+    LINE_QUESTION, Palette, TYPE_BODY, TYPE_META, TYPE_QUESTION, TYPE_READ, TYPE_TITLE,
+};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 
 /// The two thumbs of another's letter: the word its selector ends in, the
@@ -2428,30 +2432,24 @@ impl Footplate {
         ix: usize,
         palette: Palette,
     ) -> impl IntoElement + use<> {
-        let unset = self.view_base().is_none();
-        let refused = !unset && self.view_up_now() == Some(Reach::Refused);
-        let words = match (unset, refused) {
-            (true, _) => format!(
-                "this yard's web view is not set: set it in Yard, Connection, \"{}\"",
-                super::yard::WEB_VIEW
-            ),
-            (false, true) => format!(
-                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"{}\"",
-                super::yard::WEB_VIEW
-            ),
-            (false, false) => {
-                "the web view is not reached: start it with yardr web start".to_string()
-            }
+        let sentence = div().text_size(rems(TYPE_BODY));
+        let mended = |state: &str, words| {
+            let (said, act) = (
+                format!("note view {state} {ix}"),
+                format!("note address {ix}"),
+            );
+            Self::view_mended(said, act, words, palette)
         };
-        div()
-            .text_size(rems(TYPE_BODY))
+        if self.view_base().is_none() {
+            return sentence.child(mended("unset", VIEW_UNSET));
+        }
+        if self.view_up_now() == Some(Reach::Refused) {
+            return sentence.child(mended("refused", VIEW_REFUSED));
+        }
+        sentence
             .text_color(palette.faint)
-            .debug_selector(move || match (unset, refused) {
-                (true, _) => format!("note view unset {ix}"),
-                (false, true) => format!("note view refused {ix}"),
-                (false, false) => format!("note view start {ix}"),
-            })
-            .child(words)
+            .debug_selector(move || format!("note view start {ix}"))
+            .child("the web view is not reached: start it with yardr web start")
     }
 
     /// An attachment of the draft: the image small, or its name when it is
@@ -3460,42 +3458,152 @@ impl Footplate {
     /// offers, and one a yard from before the call cannot tell ends with
     /// the one line that says who moves its stage; the drawer stands beside
     /// another row, whose line the note would need, and has neither.
+    /// One bead whole. As a page (`page`) it stands under the pane's head,
+    /// with the way back to where it was opened from, answers its open asks
+    /// where it stands and ends with its moves; in the drawer, which has a
+    /// head and a width of its own, an ask opens in Decide.
     pub(crate) fn talk_bead(
         &self,
         model: &Model,
         bead: &str,
         scroll: &ScrollHandle,
-        moves: bool,
+        page: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let Some(detail) = model.arrival_detail(bead) else {
-            return pane
-                .items_center()
-                .justify_center()
-                .text_color(palette.faint)
-                .child("Reading the bead.");
-        };
+        let detail = model.arrival_detail(bead);
         // The probe answered at this address, so it parses: the same
         // reading, not another. An id that is none opens nothing, and
-        // the head has no Open, as a page row behaves; with no view for
-        // the yard there is none either.
-        let url = match (self.view_base(), self.view_up_now()) {
-            (Some(base), Some(Reach::Up)) => Address::parse_view(&base)
+        // there is no Open, as a page row behaves; with no view for the
+        // yard there is none either.
+        let url = match (&detail, self.view_base(), self.view_up_now()) {
+            (Some(detail), Some(base), Some(Reach::Up)) => Address::parse_view(&base)
                 .expect("the web view answered at this address")
                 .bead_url(&detail.bead),
             _ => None,
         };
-        // The quiet back link names where the bead was opened from.
-        let back = model.bead_back();
-        let back_name = bead_back_name(&back, model.departures());
-        // The bead's route, as the board's rows show it: the strip
-        // under the id line says the stage, so the line drops the word.
-        // With no route the bead stands in no served stage, and the line
-        // keeps it, as it did.
+        let open = url.map(|url| {
+            let open = self.means.open.clone();
+            (
+                format!("bead open {bead}"),
+                move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| (open)(&url, cx),
+            )
+        });
+        let (head, open) = match page {
+            true => {
+                let back = model.bead_back();
+                let mut head = pane_head("bead", bead.to_string(), palette).back(
+                    &bead_back_name(&back, model.departures()),
+                    cx.listener(move |this, _, window, cx| this.select(back.clone(), window, cx)),
+                );
+                if let Some(yard) = self.yard_lead(palette, cx) {
+                    head = head.lead(yard);
+                }
+                if let Some((id, on)) = open {
+                    head = head.trail(button_bezel(id, OPEN_IN_BROWSER).on_click(on));
+                }
+                (Some(head), None)
+            }
+            false => (None, open),
+        };
+        let pane = div()
+            // Over its cards, F6 walks on from the one that has the keys.
+            .when(page, |el| el.key_context(super::keys::THREAD_CONTEXT))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(head)
+            .children(page.then(|| self.lead_status(palette, cx)).flatten());
+        let Some(detail) = detail else {
+            return pane.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("Reading the bead…"),
+            );
+        };
+        let link = open.map(|(id, on)| {
+            div().flex().child(
+                kit_link(id, OPEN_IN_BROWSER)
+                    .text_size(rems(TYPE_BODY))
+                    .on_click(on),
+            )
+        });
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                self.bead_title(model, &detail, page, palette, cx)
+                    .children(link),
+            )
+            .children(self.bead_asks(model, &detail, page, palette, cx))
+            .child(self.bead_body(
+                select::key(("bead", &detail.bead)),
+                &detail,
+                model.crew_note(&detail.bead),
+                palette,
+                cx,
+            ));
+        // The moves are the card's own, from the same read: where the yard
+        // parks the bead for the person there is no other trigger, and the
+        // line of a yard without the read stands in their place, never
+        // beside them.
+        if page {
+            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
+                let noting = self.noting_move(model, &detail.bead, cx);
+                column = column.child(self.moves_block_noting(&waiting, noting, palette, cx));
+            } else if model.stage_help(&detail.bead) {
+                column = column.child(self.stage_help_line(&detail.bead, palette));
+            }
+        }
+        // The rows stand in one child with their room over them, so that a
+        // page scrolled to its top shows that room too.
+        let side = if page { PANE_SIDE } else { DRAWER_SIDE };
+        pane.child(
+            div()
+                .id("bead")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(
+                    div().px(px(side)).pt_4().pb(px(PANE_SIDE)).child(
+                        measure(READING_WIDTH, true, column)
+                            .when(page, |el| el.debug_selector(|| "bead page".to_string())),
+                    ),
+                ),
+        )
+    }
+
+    /// What a bead is, over all it says: its title, its depot and labels, the
+    /// stages it goes through with the one it is at, what the yard remarks of
+    /// it and when it is expected, and who works it.
+    fn bead_title(
+        &self,
+        model: &Model,
+        detail: &ArrivalDetail,
+        page: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let named = |part: &str| {
+            let selector = format!("bead {part} {}", detail.bead);
+            div().min_w_0().debug_selector(move || selector.clone())
+        };
+        let size = if page { TYPE_QUESTION } else { TYPE_TITLE };
+        // The bead's route, as the board's rows show it, says the stage, so
+        // the line over it drops the word. With no route the bead stands in
+        // no served stage, and the line keeps it.
         let route = model.route_for(&detail.bead);
-        let sub = bead_sub(&detail, route.as_ref());
+        let sub = bead_sub(detail, route.as_ref());
+        let labels = detail.labels.join(" · ");
         // Who works it, from the bead's flows row, which is where the
         // yard says so; nothing where no session does. Where the window
         // is the operator's the line carries Screen, which opens that
@@ -3504,49 +3612,70 @@ impl Footplate {
             .flow_bead(&detail.bead)
             .and_then(|(found, _)| worker_words(found).map(|(_, line)| line));
         let screen = model.screen_for_bead(&detail.bead);
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
+        let dot = |before: bool, words: String| match before {
+            true => format!("· {words}"),
+            false => words,
+        };
+        let expected = arrives(&detail.expected);
+        let remarked = !detail.remark.is_empty();
+        div()
             .flex()
             .flex_col()
+            .gap_2()
+            .child(
+                named("title")
+                    .text_size(rems(size))
+                    .line_height(rems(size * LINE_QUESTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(select::verbatim(
+                        select::key(("bead title", &detail.bead)),
+                        detail.title.clone(),
+                        &self.selection,
+                    )),
+            )
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        kit_link("bead back".to_string(), back_name).on_click(cx.listener(
-                            move |this, _, window, cx| this.select(back.clone(), window, cx),
-                        )),
-                    )
-                    .children(url.map(|url| {
-                        let open = self.means.open.clone();
-                        let bead = detail.bead.clone();
-                        kit_link(format!("bead open {bead}"), "Open")
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                    })),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead title {bead}")
-                    })
-                    .child(detail.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
+                    .flex_wrap()
+                    .gap_x_1()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead sub {bead}")
-                    })
-                    .child(sub),
+                    .child(named("sub").child(sub.clone()))
+                    .when(!labels.is_empty(), |el| {
+                        el.child(named("labels").child(dot(!sub.is_empty(), labels)))
+                    }),
             )
+            .children(
+                route
+                    .as_ref()
+                    .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
+            )
+            .when(remarked || expected.is_some(), |el| {
+                let tone = remark_color(
+                    &detail.remark,
+                    &detail.tone,
+                    &detail.held_by,
+                    model.me(),
+                    palette,
+                );
+                el.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_1()
+                        .text_size(rems(TYPE_BODY))
+                        .when(remarked, |el| {
+                            el.child(
+                                named("remark")
+                                    .text_color(tone)
+                                    .child(detail.remark.clone()),
+                            )
+                        })
+                        .children(expected.map(|words| {
+                            div().text_color(palette.faint).child(dot(remarked, words))
+                        })),
+                )
+            })
             .children(worked.map(|line| {
                 div()
                     .flex()
@@ -3556,190 +3685,55 @@ impl Footplate {
                     // The line wraps where the drawer's 320 px have no
                     // room for it, and Screen keeps its width beside it.
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
+                        named("worker")
+                            .text_size(rems(TYPE_BODY))
                             .text_color(palette.faint)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead worker {bead}")
-                            })
                             .child(line),
                     )
                     .children(screen.clone().map(|session| {
                         screen_control(session, format!("bead screen {}", detail.bead), palette, cx)
                     }))
             }))
-            .children(
-                route
-                    .as_ref()
-                    .map(|route| self.route_strip(route, &detail.bead, palette, "bead")),
-            )
-            .children((!detail.expected.is_empty()).then(|| {
-                let remark = remark_color(
-                    &detail.remark,
-                    &detail.tone,
-                    &detail.held_by,
-                    model.me(),
-                    palette,
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_sm()
-                    .child(
-                        div()
-                            .text_color(palette.faint)
-                            .child(format!("arrives {}", detail.expected)),
-                    )
-                    .children((!detail.remark.is_empty()).then(|| {
-                        div()
-                            .text_color(remark)
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead remark {bead}")
-                            })
-                            .child(format!("· {}", detail.remark))
-                    }))
-            }))
-            .children((!detail.labels.is_empty()).then(|| {
-                div()
-                    .text_sm()
+    }
+
+    /// The open asks of a bead, in the yard's order: on its page each that a
+    /// card may answer outside Decide is answered here, and any other one, as
+    /// each in the drawer, opens there. Where all are for others, how many.
+    fn bead_asks(
+        &self,
+        model: &Model,
+        detail: &ArrivalDetail,
+        page: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let bead = detail.bead.clone();
+        let block = div().debug_selector(move || format!("bead asks {bead}"));
+        let asks = model.bead_previews(&detail.bead);
+        if asks.is_empty() {
+            return (detail.open_asks > 0).then(|| {
+                block
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead labels {bead}")
-                    })
-                    .child(detail.labels.join(" · "))
-            }));
-        let mut list = div()
-            .id("bead")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_4();
-        let viewer_asks = model.bead_open_asks(&detail.bead);
-        if !viewer_asks.is_empty() {
-            let mut asks = div().flex().flex_col().gap_2().debug_selector({
-                let bead = detail.bead.clone();
-                move || format!("bead asks {bead}")
+                    .child(ask_words(detail.open_asks))
             });
-            for ask in viewer_asks {
-                let bead_click = detail.bead.clone();
-                let ask_seq = ask.ask;
-                let head = model::row_head(&ask.question);
-                let meta = match ask.asker.is_empty() {
-                    true => format!("· ask {ask_seq}"),
-                    false => format!("· ask {ask_seq} · {}", ask.asker),
-                };
-                asks = asks.child(
-                    div()
-                        .p_3()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(palette.line)
-                        .bg(palette.raised)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_size(rems(TYPE_META))
-                                        .child(
-                                            div()
-                                                .text_color(palette.text_accent)
-                                                .child("Waiting on you"),
-                                        )
-                                        .child(div().text_color(palette.faint).child(meta)),
-                                )
-                                .when(!head.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .min_w_0()
-                                            .text_size(rems(TYPE_LABEL))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(palette.text)
-                                            .child(head),
-                                    )
-                                }),
-                        )
-                        .child(
-                            KitButton::new(SharedString::from(format!(
-                                "bead ask {} {ask_seq}",
-                                detail.bead
-                            )))
-                            .primary()
-                            .label("Answer in Decide")
-                            .debug_selector({
-                                let bead = detail.bead.clone();
-                                move || format!("bead ask {bead} {ask_seq}")
-                            })
-                            .flex_none()
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.drawer = None;
-                                    this.select(Selected::Decision(bead_click.clone()), window, cx);
-                                    this.select_ask(bead_click.clone(), ask_seq, cx);
-                                },
-                            )),
-                        ),
-                );
-            }
-            list = list.child(asks);
-        } else if detail.open_asks > 0 {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let bead = detail.bead.clone();
-                        move || format!("bead asks {bead}")
-                    })
-                    .child(ask_words(detail.open_asks)),
-            );
         }
-        list = list.child(self.bead_body(
-            select::key(("bead", &detail.bead)),
-            &detail,
-            model.crew_note(&detail.bead),
-            palette,
-            cx,
-        ));
-        // The moves are the card's own, from the same read: where the yard
-        // parks the bead for the person there is no other trigger, and the
-        // line of a yard without the read stands in their place, never
-        // beside them.
-        if moves {
-            if let Some(waiting) = model.waiting_detail(&detail.bead, &chrono::Utc::now()) {
-                list = list.child(self.moves_block(&waiting, palette, cx));
-            } else if model.stage_help(&detail.bead) {
-                list = list.child(self.stage_help_line(&detail.bead, palette));
-            }
-        }
-        pane.child(head).child(list)
+        // Each card has its own room over it.
+        Some(
+            block
+                .flex()
+                .flex_col()
+                .children(asks.iter().map(|ask| match page {
+                    true => self.inline_ask(0, ask, palette, cx),
+                    false => self.ask_preview(ask, palette, cx),
+                })),
+        )
     }
 
     /// One arrival's bead whole: the newest crew member's note in one
-    /// line, its body, and its notes newest last, each with its author and
-    /// time, a note's files as a mail's.
+    /// line where the notes do not begin with it, its body, and its notes
+    /// newest first, each with its author and time, a note's files as a
+    /// mail's.
     pub(crate) fn bead_body(
         &self,
         bead_key: u64,
@@ -3748,81 +3742,94 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mut out = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(crew.map(|note| crew_note_line(&detail.bead, &note, palette)));
-        if !detail.body.is_empty() {
-            out = out
-                .child(
+        let mut out = div().flex().flex_col().children(
+            crew.filter(|note| crew_note_leads(detail, note))
+                .map(|note| {
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.faint)
-                        .child("body"),
-                )
-                .child(select::text(
-                    expanded_text_key(bead_key, "body", 0, &detail.body),
-                    detail.body.clone(),
-                    &self.selection,
-                ));
+                        .pb_3()
+                        .child(crew_note_line(&detail.bead, &note, palette))
+                }),
+        );
+        if !detail.body.is_empty() {
+            out = out.child(read_text().child(select::text(
+                expanded_text_key(bead_key, "body", 0, &detail.body),
+                detail.body.clone(),
+                &self.selection,
+            )));
         }
         if !detail.notes.is_empty() {
-            out = out.child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.faint)
-                    .child("notes"),
-            );
-            // Who wrote a note stands over it and not before it: a note's
-            // first line may be a heading or an item, which begin a line.
-            // The newest stands first, under the body, as the bead's latest
-            // word is what it is read for; each keeps its own index, so its
-            // selection's key is the same whatever the order.
-            for (ix, note) in detail.notes.iter().enumerate().rev() {
-                let mut block = div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(note.author.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(palette.faint)
-                                    .child(model::clock(&note.at, &chrono::Local)),
-                            ),
-                    )
-                    .child(select::text(
-                        expanded_text_key(bead_key, "note", ix, &note.text),
-                        note.text.clone(),
-                        &self.selection,
-                    ));
-                // A note's files as a mail's: no run beside a page here,
-                // as on a card. Where more than one of them opens through
-                // a view that is unset or not reached, the rows keep
-                // their label without the sentence, which stands once
-                // under them.
-                let once = self.note_sentence_once(&note.files);
-                for file in &note.files {
-                    block = block.child(self.picture(file, false, once, palette, cx));
-                }
-                if once {
-                    block = block.child(self.note_view_sentence(ix, palette));
-                }
-                out = out.child(block);
-            }
+            // A note's files as a mail's: no run beside a page here, as on a
+            // card.
+            out = out.child(self.notes_block(bead_key, &detail.notes, false, palette, cx));
         }
         out
+    }
+
+    /// A bead's notes under one head. Who wrote a note stands over it and not
+    /// before it: a note's first line may be a heading or an item, which begin
+    /// a line. The newest stands first, under the body, as the bead's latest
+    /// word is what it is read for; each keeps its own index, so its
+    /// selection's key is the same whatever the order. `run` is whether a
+    /// note's page may be run from its row.
+    fn notes_block(
+        &self,
+        key: u64,
+        notes: &[model::CardNote],
+        run: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let now = chrono::Local::now();
+        let mut out = div().flex().flex_col().gap_3();
+        for (ix, note) in notes.iter().enumerate().rev() {
+            let when = super::providers::when(&note.at, &now);
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x_2()
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(note.author.clone()),
+                        )
+                        .when(!when.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_size(rems(TYPE_META))
+                                    .text_color(palette.faint)
+                                    .child(when),
+                            )
+                        }),
+                )
+                .child(read_text().child(select::text(
+                    expanded_text_key(key, "note", ix, &note.text),
+                    note.text.clone(),
+                    &self.selection,
+                )));
+            // Where more than one of them opens through a view that is unset
+            // or not reached, the rows keep their label without the
+            // sentence, which stands once under them.
+            let once = self.note_sentence_once(&note.files);
+            for file in &note.files {
+                block = block.child(self.picture(file, run, once, palette, cx));
+            }
+            if once {
+                block = block.child(self.note_view_sentence(ix, palette));
+            }
+            out = out.child(block);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(section_label("bead notes", "Notes", palette))
+            .child(out)
     }
 
     /// The bead whole, expanded in place: its body, notes and about-beads.
@@ -3840,89 +3847,70 @@ impl Footplate {
             about,
             doc,
         } = content;
-        let mut out = div().flex().flex_col().gap_2();
+        let mut out = div().flex().flex_col();
         if !body.is_empty() {
-            out = out
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.faint)
-                        .child("body"),
-                )
-                .child(select::text(
-                    expanded_text_key(card_key, "body", 0, body),
-                    body.to_string(),
-                    &self.selection,
-                ));
+            out = out.child(read_text().child(select::text(
+                expanded_text_key(card_key, "body", 0, body),
+                body.to_string(),
+                &self.selection,
+            )));
         }
         if !notes.is_empty() {
-            out = out.child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.faint)
-                    .child("notes"),
-            );
-            // Who wrote a note stands over it and not before it: a note's
-            // first line may be a heading or an item, which begin a line.
-            // The newest stands first, as in the bead whole above.
-            for (ix, note) in notes.iter().enumerate().rev() {
-                let mut block = div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(note.author.clone()),
-                    )
-                    .child(select::text(
-                        expanded_text_key(card_key, "note", ix, &note.text),
-                        note.text.clone(),
-                        &self.selection,
-                    ));
-                // Where more than one of the note's files opens through
-                // a view that is unset or not reached, the rows keep
-                // their label (and run) without the sentence, which
-                // stands once under them.
-                let once = self.note_sentence_once(&note.files);
-                for file in &note.files {
-                    block = block.child(self.picture(file, true, once, palette, cx));
-                }
-                if once {
-                    block = block.child(self.note_view_sentence(ix, palette));
-                }
-                out = out.child(block);
-            }
+            out = out.child(self.notes_block(card_key, notes, true, palette, cx));
         }
         if !about.is_empty() {
-            out = out.child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.faint)
-                    .child("about"),
-            );
-            for bead in about {
-                let line = if bead.title.is_empty() {
-                    format!("{} · {}", bead.id, bead.stage)
-                } else {
-                    format!("{} · {} · {}", bead.id, bead.title, bead.stage)
-                };
-                out = out.child(div().child(line));
-            }
+            out = out
+                .child(section_label("bead about", "Related Beads", palette))
+                .children(about.iter().map(|bead| {
+                    let line = if bead.title.is_empty() {
+                        format!("{} · {}", bead.id, bead.stage)
+                    } else {
+                        format!("{} · {} · {}", bead.id, bead.title, bead.stage)
+                    };
+                    div().text_size(rems(TYPE_BODY)).child(line)
+                }));
         }
         if !doc.is_empty() {
             out = out.child(
                 div()
-                    .text_sm()
+                    .pt_2()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
-                    .child(format!("document: {doc}")),
+                    .child(format!("Document: {doc}")),
             );
         }
         out
     }
 }
+
+/// The room at the sides of a bead in the drawer, in pixels.
+const DRAWER_SIDE: f32 = 16.;
+
+/// The bead's page in the yard's web view.
+const OPEN_IN_BROWSER: &str = "Open in Browser";
+
+/// Text a person came to read, at its own size and leading.
+fn read_text() -> Div {
+    div()
+        .text_size(rems(TYPE_READ))
+        .line_height(rems(TYPE_READ * LINE_READ))
+}
+
+/// Whether the crew's newest note stands over a bead's body as one line: not
+/// where it is the newest of its notes and the body is short, since the same
+/// words then stand right under it.
+pub(super) fn crew_note_leads(detail: &ArrivalDetail, note: &model::CrewNote) -> bool {
+    let newest =
+        (detail.notes.last()).is_some_and(|last| last.author == note.author && last.at == note.at);
+    let long = detail.body.lines().count() > CREW_NOTE_LINES
+        || detail.body.chars().count() > CREW_NOTE_CHARS;
+    !newest || long
+}
+
+/// The body under which the newest note is still in view with the title, in
+/// lines and in characters.
+const CREW_NOTE_LINES: usize = 20;
+const CREW_NOTE_CHARS: usize = 900;
 
 /// The newest note a crew member wrote on a bead, as one faint line under
 /// the bead's head and over its Decide card's Activity: `who: its first
@@ -3937,7 +3925,7 @@ pub(crate) fn crew_note_line(bead: &str, note: &model::CrewNote, palette: Palett
         .w_full()
         .min_w_0()
         .flex()
-        .text_sm()
+        .text_size(rems(TYPE_BODY))
         .text_color(palette.faint)
         .child(
             div()

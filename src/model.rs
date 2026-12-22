@@ -8960,14 +8960,19 @@ impl Model {
         out
     }
 
-    /// Cards that take keys in the list and whether they need a words field. Don't treat a
-    /// question still waiting on its bead as a words-only question.
+    /// Cards that take keys where they are met, and whether they need a words
+    /// field: those in the `rows` of the conversation that shows, or the open
+    /// asks of the bead whose page does. Don't treat a question still waiting
+    /// on its bead as a words-only question.
     pub fn inline_cards<'a>(
         &'a self,
-        rows: &'a MailRows,
+        rows: Option<&'a MailRows>,
     ) -> impl Iterator<Item = (&'a OpenAsk, bool)> {
+        let page = self.bead_page();
         self.open.iter().filter_map(move |a| {
-            if !inline_open_ask(a) || rows.card_position(&(a.bead.clone(), a.ask)).is_none() {
+            let here = page == Some(a.bead.as_str())
+                || rows.is_some_and(|rows| rows.card_position(&(a.bead.clone(), a.ask)).is_some());
+            if !here || !inline_open_ask(a) {
                 return None;
             }
             let full = self.bead_ask(&a.bead, a.ask)?;
@@ -8977,6 +8982,25 @@ impl Model {
             let words = a.run.is_none();
             (full.secret.is_none() && full.identity.is_none()).then_some((a, words))
         })
+    }
+
+    /// The bead whose page is the open row, where no conversation stands with
+    /// it.
+    pub fn bead_page(&self) -> Option<&str> {
+        match self.selected.as_ref()? {
+            Selected::Bead(bead) if self.thread().is_none() => Some(bead),
+            _ => None,
+        }
+    }
+
+    /// The open asks of `bead` as an entry names them, for those that open in
+    /// Decide.
+    pub fn bead_previews(&self, bead: &str) -> Vec<AskPreview> {
+        let now = chrono::Local::now();
+        self.bead_open_asks(bead)
+            .into_iter()
+            .filter_map(|ask| self.ask_preview(bead, ask.ask, true, &now))
+            .collect()
     }
 
     /// Read the state at draw time. An answer can change it in place
@@ -9507,6 +9531,13 @@ impl Model {
                 .open
                 .iter()
                 .filter(|ask| &ask.bead == bead)
+                .map(|ask| (ask.bead.clone(), ask.ask))
+                .collect(),
+            // The cards its page answers.
+            Some(Selected::Bead(bead)) => self
+                .open
+                .iter()
+                .filter(|ask| &ask.bead == bead && inline_open_ask(ask))
                 .map(|ask| (ask.bead.clone(), ask.ask))
                 .collect(),
             _ => Vec::new(),
@@ -12148,6 +12179,9 @@ impl Model {
             return Vec::new();
         }
         let order = self.order_in(self.mode);
+        // A bead's page has no row in any list and stands wherever it was
+        // opened from, a mail's words among them: answering on it leaves the
+        // person on it.
         if self
             .selected
             .as_ref()

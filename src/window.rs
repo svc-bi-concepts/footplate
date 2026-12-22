@@ -322,6 +322,10 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("f6", NextInline, Some(keys::THREAD_CONTEXT)),
         KeyBinding::new("shift-f6", PreviousInline, Some(keys::THREAD_CONTEXT)),
+        // A bead's page has no line that holds the keys: they reach its cards
+        // from the window.
+        KeyBinding::new("f6", NextInline, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("shift-f6", PreviousInline, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("i", InlineAction::Words, card),
         KeyBinding::new("t", InlineAction::Number, card),
         KeyBinding::new("o", InlineAction::Open, card),
@@ -2095,6 +2099,13 @@ impl Render for Footplate {
                     false => cx.propagate(),
                 },
             ))
+            // A conversation hears these itself, over its own cards.
+            .on_action(
+                cx.listener(|this, _: &NextInline, window, cx| this.step_inline(false, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousInline, window, cx| {
+                this.step_inline(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(false, window, cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
             // Files dropped anywhere on the window are for the note of
@@ -24438,8 +24449,8 @@ yardr.dev
     /// departures, the depot, the flow, or No flow.
     #[test]
     fn the_bead_s_back_link_names_where_it_came_from() {
-        assert_eq!(bead_back_name(&Selected::Arrivals, false), "overview");
-        assert_eq!(bead_back_name(&Selected::Arrivals, true), "arrivals");
+        assert_eq!(bead_back_name(&Selected::Arrivals, false), "Overview");
+        assert_eq!(bead_back_name(&Selected::Arrivals, true), "Arrivals");
         assert_eq!(
             bead_back_name(&Selected::Line("yardr".into()), false),
             "yardr"
@@ -24451,7 +24462,7 @@ yardr.dev
             ),
             "default"
         );
-        assert_eq!(bead_back_name(&Selected::NoLine, false), "no flow");
+        assert_eq!(bead_back_name(&Selected::NoLine, false), "No Flow");
     }
 
     /// The cheatsheet names every key of the open view: the view's own in
@@ -29801,7 +29812,7 @@ yardr.dev
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
         // The bead from the Bead call, through a row's click.
         click_on(cx, "arrival yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
@@ -29832,9 +29843,9 @@ yardr.dev
         assert!(drawn(cx, "bead remark yd-zulu"));
         assert!(drawn(cx, "bead labels yd-zulu"));
         assert!(drawn(cx, "bead asks yd-zulu"));
-        // The yardmaster, one of the crew, noted it: its newest note
-        // stands in one line over the body.
-        assert!(drawn(cx, "crew note yd-zulu"));
+        // The yardmaster's note is the newest and stands right under so
+        // short a body, so no line over it says it twice.
+        assert!(!drawn(cx, "crew note yd-zulu"));
         // No session works it, so no worked-by line stands under the id.
         assert!(!drawn(cx, "bead worker yd-zulu"));
         // The asks line links nothing: a click leaves the bead open.
@@ -29871,7 +29882,7 @@ yardr.dev
         to_departures(cx);
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
         click_on(cx, "arrival yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         assert!(drawn(cx, "bead strip yd-zulu"));
         assert!(drawn(cx, "bead stop yd-zulu new"));
         assert!(drawn(cx, "bead stop yd-zulu review"));
@@ -29892,7 +29903,7 @@ yardr.dev
         click_on(cx, "row No flow");
         wait(cx, "No flow", |cx| drawn(cx, "no line bead yd-shed"));
         click_on(cx, "no line bead yd-shed");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().selected(),
@@ -29927,7 +29938,7 @@ yardr.dev
         to_departures(cx);
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
         click_on(cx, "arrival yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             let (found, depot) = model.flow_bead("yd-zulu").unwrap();
@@ -29986,9 +29997,9 @@ yardr.dev
     /// person's decisions.
     #[test]
     fn an_arrival_s_asks_line_counts_its_open_questions() {
-        assert_eq!(ask_words(1), "1 question, among your decisions");
-        assert_eq!(ask_words(2), "2 questions, among your decisions");
-        assert_eq!(ask_words(12), "12 questions, among your decisions");
+        assert_eq!(ask_words(1), "1 open question");
+        assert_eq!(ask_words(2), "2 open questions");
+        assert_eq!(ask_words(12), "12 open questions");
     }
 
     /// A stage's head counts its beads.
@@ -30030,13 +30041,13 @@ yardr.dev
             ],
             current: 0,
         };
-        assert_eq!(bead_sub(&detail, Some(&route)), "yd-zulu · yardr");
-        assert_eq!(bead_sub(&detail, None), "yd-zulu · draft · yardr");
+        assert_eq!(bead_sub(&detail, Some(&route)), "yardr");
+        assert_eq!(bead_sub(&detail, None), "yardr · draft");
         let unserved = ArrivalDetail {
             line: String::new(),
             ..detail.clone()
         };
-        assert_eq!(bead_sub(&unserved, None), "yd-zulu · draft");
+        assert_eq!(bead_sub(&unserved, None), "draft");
     }
 
     /// The timetable's list holds the arrivals row with the yard-wide
@@ -30280,7 +30291,7 @@ yardr.dev
         wait(cx, "the list", |cx| drawn(cx, "flow strip default"));
         // A row opens the bead whole; back returns to the flow.
         click_on(cx, "flow row yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
@@ -33120,7 +33131,7 @@ yardr.dev
         // A landing's tap opens the whole bead, and back returns to
         // the line.
         click_on(cx, "landing default merged yd-r9pn");
-        wait(cx, "the landed bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the landed bead", |cx| drawn(cx, "bead page"));
         assert_eq!(yard.asked("Bead"), [json!({"bead": "yd-r9pn"})]);
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -33143,7 +33154,7 @@ yardr.dev
         });
         // A card's click opens its bead, and back returns to the line.
         click_on(cx, "card yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
@@ -33304,7 +33315,7 @@ yardr.dev
             "Elsewhere stands above the flows: {flow:?} {elsewhere:?} {pinned:?}"
         );
         click_on(cx, "elsewhere card yardr-pinned");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
@@ -33337,7 +33348,7 @@ yardr.dev
         click_on(cx, "row yardr");
         wait(cx, "the depot", |cx| drawn(cx, "panel chip yd-zulu"));
         click_on(cx, "panel chip yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
@@ -33424,7 +33435,7 @@ yardr.dev
         to_departures(cx);
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
         click_on(cx, "arrival yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         // The head carries Open once the bead is read.
         wait(cx, "the bead read", |cx| drawn(cx, "bead open yd-zulu"));
         let opened = opened_pages(&view, cx);
@@ -33458,7 +33469,7 @@ yardr.dev
         to_departures(cx);
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
         click_on(cx, "arrival yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         assert!(!drawn(cx, "bead open yd-zulu"));
         view.read_with(cx, |v, _| {
             assert_eq!(
@@ -34202,14 +34213,14 @@ yardr.dev
         click_on(cx, "row arrivals");
         wait(cx, "the panel", |cx| drawn(cx, "panel chip yd-zulu"));
         click_on(cx, "panel chip yd-zulu");
-        wait(cx, "the bead", |cx| drawn(cx, "bead back"));
+        wait(cx, "the bead", |cx| drawn(cx, "bead page"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Bead("yd-zulu".into())));
             assert_eq!(model.bead_back(), Selected::Arrivals);
             assert_eq!(
                 bead_back_name(&model.bead_back(), model.departures()),
-                "overview"
+                "Overview"
             );
         });
         click_on(cx, "bead back");
@@ -52330,28 +52341,32 @@ yardr.dev
             bounds_of(cx, "bead sub bead-p"),
             bounds_of(cx, "waiting move bead-p 1"),
             bounds_of(cx, "waiting move bead-p 2"),
-            bounds_of(cx, "waiting note bead-p"),
+            bounds_of(cx, "parked note"),
         );
         assert!(sub.bottom() <= one.top() + px(1.), "{sub:?} {one:?}");
-        assert!(one.bottom() <= two.top() + px(1.), "{one:?} {two:?}");
+        assert!(one.right() < two.left(), "{one:?} {two:?}");
         assert!(two.bottom() <= field.top() + px(1.), "{two:?} {field:?}");
         assert!(one.size.height >= px(31.), "a target of 32: {one:?}");
         // The moves, not the line of a yard without the call.
         assert!(!drawn(cx, "stage help bead-p"));
 
-        // A move that wants a note stands disabled and takes no click.
         let cap = format!("kbd:{}", keys::spell("enter", keys::MAC));
         assert!(!drawn(cx, &cap));
-        click_on(cx, "waiting move bead-p 2");
-        cx.run_until_parked();
-        assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        assert_eq!(notice(&view, cx), "");
+        assert!(!drawn(cx, "waiting note bead-p"));
         // Enter with two moves and none picked makes none, and says so; the
         // move back wants its note.
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         assert_eq!(notice(&view, cx), "Pick a move first");
+        // A click on a move that wants a note makes no move: it picks it and
+        // draws the line its note is typed in, which esc leaves.
+        click_on(cx, "waiting move bead-p 2");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
+        assert!(drawn(cx, "waiting note bead-p"));
+        assert!(drawn(cx, &cap));
+        cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("2 enter");
         cx.run_until_parked();
         assert!(drawn(cx, &cap));
@@ -52751,16 +52766,16 @@ yardr.dev
             KeysView::Timetable
         );
 
-        // Open asks to the viewer show "Answer in Decide" buttons and no
-        // moves; pressing one selects that ask in Decide.
+        // Open asks to the viewer stand as cards to answer here, with no
+        // moves; a card's link selects that ask in Decide.
         click_on(cx, "bead back");
         wait(cx, "the board", |cx| drawn(cx, "arrival bead-asked"));
         click_on(cx, "arrival bead-asked");
         wait(cx, "asked detail", |cx| {
-            drawn(cx, "bead ask bead-asked 3") && drawn(cx, "bead ask bead-asked 7")
+            drawn(cx, "inline card bead-asked 3") && drawn(cx, "inline card bead-asked 7")
         });
         assert!(!drawn(cx, "waiting move bead-asked 1"));
-        click_on(cx, "bead ask bead-asked 7");
+        click_on(cx, "inline open bead-asked 7");
         wait(cx, "opened in Decide", |cx| {
             view.read_with(cx, |v, _| {
                 let m = v.model.as_ref().unwrap();
@@ -52775,7 +52790,8 @@ yardr.dev
         wait(cx, "the board", |cx| drawn(cx, "arrival bead-others"));
         click_on(cx, "arrival bead-others");
         wait(cx, "others detail", |cx| drawn(cx, "bead asks bead-others"));
-        assert!(!drawn(cx, "bead ask bead-others 5"));
+        assert!(!drawn(cx, "inline card bead-others 5"));
+        assert!(!drawn(cx, "open card bead-others 5"));
         click_on(cx, "bead asks bead-others");
         cx.run_until_parked();
         assert_eq!(

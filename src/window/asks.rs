@@ -86,6 +86,21 @@ pub(crate) struct AnswerWanted {
 /// "Yesterday" at the meta size.
 const FEED_DAY: f32 = 76.;
 
+/// How far a page scrolls for `card` to stand in its `view`: whole where it
+/// fits, else from its top. A card that is in view moves nothing.
+pub(super) fn reveal_by(
+    view: gpui::Bounds<gpui::Pixels>,
+    card: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Pixels {
+    if card.top() < view.top() || card.size.height > view.size.height {
+        view.top() - card.top()
+    } else if card.bottom() > view.bottom() {
+        view.bottom() - card.bottom()
+    } else {
+        px(0.)
+    }
+}
+
 /// The order the activity feed stands `notes` in, as their indices: newest
 /// first by when each was written, a note whose time does not read last,
 /// and notes of one time in the order they came.
@@ -110,7 +125,7 @@ pub(crate) struct InlineCard {
     pub(super) focus: gpui::FocusHandle,
     reveal: Rc<Cell<bool>>,
     number: Option<Entity<InputState>>,
-    words: Option<Entity<TextareaState>>,
+    pub(super) words: Option<Entity<TextareaState>>,
 }
 
 impl Footplate {
@@ -131,7 +146,35 @@ impl Footplate {
             .map(|(at, _)| at.clone())
     }
 
+    /// What has the keys once an inline card gives them up: the line of the
+    /// conversation it stands in, or the window over a bead's page.
+    pub(super) fn beside_inline(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        match self.model.as_ref().and_then(Model::thread) {
+            Some(_) => self.line.focus_handle(cx),
+            None => self.focus.clone(),
+        }
+    }
+
     pub(super) fn step_inline(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = &self.model
+            && let Some(bead) = model.bead_page()
+        {
+            let asks = model.bead_open_asks(bead);
+            let mut cards: Vec<_> = (asks.iter())
+                .filter_map(|ask| self.inline_cards.get(&(bead.to_string(), ask.ask)))
+                .collect();
+            if back {
+                cards.reverse();
+            }
+            let now = (cards.iter()).position(|card| card.focus.contains_focused(window, cx));
+            let next = now.and_then(|now| cards.get(now + 1)).or(cards.first());
+            if let Some(card) = next {
+                card.reveal.set(true);
+                window.focus(&card.focus, cx);
+                cx.notify();
+            }
+            return;
+        }
         let seen = self.mail_seen.borrow();
         let Some(seen) = seen.as_ref() else { return };
         let mut cards: Vec<_> = self
@@ -167,22 +210,31 @@ impl Footplate {
     }
 
     pub(crate) fn sync_inline_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let thread = self
+        // The conversation that shows, or the bead whose page does.
+        let place = self
             .model
             .as_ref()
-            .and_then(Model::thread)
+            .and_then(|m| m.thread().or_else(|| m.selected().cloned()))
+            .filter(|row| matches!(row, Selected::Conversation(_) | Selected::Bead(_)))
             .map(|row| (self.session, row));
-        if self.inline_thread != thread {
+        if self.inline_thread != place {
             self.inline_cards.clear();
-            self.inline_thread = thread;
+            self.inline_thread = place;
         }
         let seen = self.mail_seen.borrow();
-        let (Some(model), Some(seen), Some(_)) = (&self.model, seen.as_ref(), &self.inline_thread)
-        else {
+        let (Some(model), Some((_, place))) = (&self.model, &self.inline_thread) else {
             return;
         };
+        let rows = match place {
+            Selected::Bead(_) => None,
+            _ => match seen.as_ref() {
+                Some(seen) => Some(&*seen.rows),
+                None => return,
+            },
+        };
+        let home = self.beside_inline(cx);
         let mut previous = std::mem::take(&mut self.inline_cards);
-        for (a, words) in model.inline_cards(&seen.rows) {
+        for (a, words) in model.inline_cards(rows) {
             let at = (a.bead.clone(), a.ask);
             let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
                 focus: cx.focus_handle(),
@@ -246,7 +298,7 @@ impl Footplate {
             .values()
             .any(|card| card.focus.contains_focused(window, cx))
         {
-            window.focus(&self.line.focus_handle(cx), cx);
+            window.focus(&home, cx);
         }
     }
 
@@ -4570,6 +4622,10 @@ impl Footplate {
         let (bead, seq) = at;
         let run = ask.run.is_some();
         let reveal = state.reveal.clone();
+        // A list brings what asks for it into view; a page scrolls by its
+        // handle.
+        let page = (self.model.as_ref()).and_then(Model::bead_page).is_some();
+        let scroll = page.then(|| self.decision.clone());
         card.id(("inline", select::key((&bead, seq))))
             .track_focus(&state.focus)
             .map(|el| focus_ring(el, palette))
@@ -4578,8 +4634,17 @@ impl Footplate {
                 el.child(
                     gpui::canvas(
                         move |bounds, window, _| {
-                            if reveal.replace(false) {
-                                window.request_autoscroll(bounds);
+                            if !reveal.replace(false) {
+                                return;
+                            }
+                            let Some(scroll) = &scroll else {
+                                return window.request_autoscroll(bounds);
+                            };
+                            let by = reveal_by(scroll.bounds(), bounds);
+                            if by != px(0.) {
+                                let at = scroll.offset();
+                                scroll.set_offset(gpui::point(at.x, at.y + by));
+                                window.refresh();
                             }
                         },
                         |_, _, _, _| {},

@@ -6150,11 +6150,11 @@ impl Footplate {
             }
             LeaveStep::Context => self.shut_context(cx),
             // From a field of the card to the card, and from the card to
-            // the line.
+            // the line, or to the window over a bead's page.
             LeaveStep::InlineCard => {
                 if let Some(card) = self.inline_focused(window, cx) {
                     if card.focus.is_focused(window) {
-                        window.focus(&self.line.focus_handle(cx), cx);
+                        window.focus(&self.beside_inline(cx), cx);
                     } else {
                         window.focus(&card.focus, cx);
                     }
