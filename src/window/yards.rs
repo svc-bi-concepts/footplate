@@ -405,6 +405,7 @@ impl Footplate {
         self.switch_busy = None;
         self.switch_troubles = Vec::new();
         self.switch_note = None;
+        self.login_said = None;
         self.switch_question = None;
     }
     /// Whether the open yard is proven to be a stopped one: its home
@@ -461,6 +462,7 @@ impl Footplate {
         }
         self.switch_busy = Some(SwitchBusy::Login);
         self.switch_note = None;
+        self.login_said = None;
         cx.notify();
         let (opening, running) = (self.opening, self.down.is_none());
         cx.spawn(async move |this, cx| {
@@ -487,24 +489,25 @@ impl Footplate {
                             .map(|unit| unit.said())
                             .collect();
                         if !failed.is_empty() {
-                            this.notice_sent(failed.join("\n"), cx);
+                            this.login_told(model::Notice::sent(failed.join("\n")), cx);
                         }
                     }
-                    LoginDid::Checked(Err(why)) => this.notice_sent(why, cx),
+                    LoginDid::Checked(Err(why)) => {
+                        this.login_told(model::Notice::sent(why), cx);
+                    }
                     LoginDid::Unchecked(Ok(uninstalled)) => {
                         if uninstalled.removed && uninstalled.unloaded && running {
                             this.start_yard(cx);
                         }
-                        this.done(
-                            match uninstalled.removed {
-                                true => "The daemon's login service is removed. herdr's server still starts at login: its service is shared by every yard on this machine, and yardr removes it only once the yard is stopped.",
-                                false => "No login service was installed.",
-                            }
-                            .to_string(),
-                            cx,
-                        );
+                        let said = match uninstalled.removed {
+                            true => "The daemon's login service is removed. herdr's server still starts at login: its service is shared by every yard on this machine, and yardr removes it only once the yard is stopped.",
+                            false => "No login service was installed.",
+                        };
+                        this.login_told(model::Notice::done(said.to_string()), cx);
                     }
-                    LoginDid::Unchecked(Err(why)) => this.notice_sent(why, cx),
+                    LoginDid::Unchecked(Err(why)) => {
+                        this.login_told(model::Notice::sent(why), cx);
+                    }
                 }
                 this.refresh_switch(cx);
                 cx.notify();
@@ -512,6 +515,14 @@ impl Footplate {
             .ok();
         })
         .detach();
+    }
+    /// Says what a change of "Start at login" came to: over the window, or
+    /// under the switch where no yard was read, since no toast stands then.
+    fn login_told(&mut self, notice: model::Notice, cx: &mut Context<Self>) {
+        match self.model.is_some() {
+            true => self.say_in(self.session, notice, cx),
+            false => self.login_said = Some(notice),
+        }
     }
     /// Reads Agents & you anew: the near yard's operator settings, as the
     /// setup reads doctor. Off the window's thread; an answer that comes
@@ -1733,11 +1744,18 @@ impl Footplate {
                 false => setting_note("switch note", note.clone(), palette),
             })
         });
+        let said = self.login_said.as_ref().map(|said| {
+            under_row(match said.fault {
+                true => fault_line("login said", said.text.clone(), palette),
+                false => setting_note("login said", said.text.clone(), palette),
+            })
+        });
         group("login rows", palette)
-            .child(match note.is_some() {
+            .child(match note.is_some() || said.is_some() {
                 true => noted(row),
                 false => row,
             })
+            .children(said)
             .children(note)
     }
     /// The one line of help under "start at login". Where the yard is

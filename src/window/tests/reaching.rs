@@ -346,3 +346,115 @@ fn a_member_s_pairing_button_goes_by_the_one_name(cx: &mut TestAppContext) {
     assert_eq!(label, "Pair Again\u{2026}");
     assert!(again < device, "{again:?} {device:?}");
 }
+
+/// A Start that yardr refuses, on a yard this run has not read: its words
+/// stand on the yard's screen with Start beside them, whether yardr said so
+/// itself, could not be run or answered nothing that can be read. They are
+/// not kept for a toast over the yard once it runs.
+#[cfg(unix)]
+#[gpui::test]
+fn a_start_that_yardr_refuses_is_said_on_the_stopped_yard_s_screen(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+    let refused = "the yard's port 7171 is taken by another program";
+    standin::answers(&program, "up.1", 1, &json!({ "error": refused }));
+    standin::answers(&program, "up.2", 3, &json!("no object"));
+    view.update(cx, |v, _| v.means = means);
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    wait(cx, "the stopped yard read", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+    });
+    assert!(drawn(cx, "switch start") && !drawn(cx, "switch state"));
+
+    for (n, words) in [
+        (1, refused),
+        (2, "yardr up answered what footplate cannot read"),
+    ] {
+        click_on(cx, "switch start");
+        wait(cx, "the refused start said", |cx| {
+            let ups = standin::calls(&program);
+            settled(&view, cx) && ups.iter().filter(|call| call.starts_with("[up]")).count() == n
+        });
+        view.read_with(cx, |v, _| {
+            let said = v.switch_troubles.join("\n");
+            assert!(said.starts_with(words), "{said}");
+            assert!(v.late.is_none(), "{:?}", v.late);
+        });
+        let (said, start) = (bounds_of(cx, "switch state"), bounds_of(cx, "switch start"));
+        assert!(said.bottom() <= start.top(), "{said:?} {start:?}");
+    }
+
+    let yard = Yard::start_at(&dir.path().join("yard.sock"));
+    a_yard_of_jo(&yard);
+    wait(cx, "the yard running", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
+    });
+    assert_eq!(notice(&view, cx), "");
+}
+
+/// The same on a yard this run has read, which is reconnecting: its panes
+/// stay, so what the start could not start is said over them, whether yardr
+/// refused or left a part not running. Another start, and the yard once it
+/// answers, take that down.
+#[cfg(unix)]
+#[gpui::test]
+fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("yard.sock");
+    let yard = Yard::start_at(&at);
+    a_yard_of_jo(&yard);
+    let env = Env {
+        socket: at.clone(),
+        ..Env::default()
+    };
+    let (view, cx) = opened_at(env, &dir.path().join("footplate/settings.json"), cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+    standin::answers(&program, "up.1", 1, &json!({"error": "the port is taken"}));
+    standin::answers(
+        &program,
+        "up.2",
+        0,
+        &json!({"up": false,
+            "parts": [{"part": "herdr", "running": false,
+                       "error": "herdr's server does not run", "do": "install herdr"}]}),
+    );
+    view.update(cx, |v, _| v.means = means);
+    wait(cx, "that nothing reads the switch", |cx| settled(&view, cx));
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    yard.stop();
+    wait(cx, "the stopped yard away", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.stopped_while_reconnecting())
+    });
+
+    for (n, words) in [
+        (1, "the port is taken"),
+        (2, "herdr: herdr's server does not run install herdr"),
+    ] {
+        click_on(cx, "switch start");
+        wait(cx, "the failed start said", |cx| {
+            let ups = standin::calls(&program);
+            settled(&view, cx) && ups.iter().filter(|call| call.starts_with("[up]")).count() == n
+        });
+        assert_eq!(notice(&view, cx), words);
+        assert!(drawn(cx, "toast words") && drawn(cx, "switch start"));
+    }
+
+    let yard = Yard::start_at(&at);
+    a_yard_of_jo(&yard);
+    wait(cx, "the yard running", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none())
+    });
+    assert_eq!(notice(&view, cx), "");
+}

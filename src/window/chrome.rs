@@ -2707,7 +2707,7 @@ impl Footplate {
                 }
                 // The yard answers: what a start could not start is
                 // healed, whatever turn of the follower this is.
-                self.switch_troubles = Vec::new();
+                self.troubles_healed();
             }
             Update::Event(event) => {
                 // A voice session in the conversation is given the other
@@ -6988,7 +6988,7 @@ impl Footplate {
             return;
         }
         self.switch_busy = Some(SwitchBusy::Starting);
-        self.switch_troubles = Vec::new();
+        self.troubles_healed();
         self.switch_note = None;
         cx.notify();
         let opening = self.opening;
@@ -7002,24 +7002,41 @@ impl Footplate {
                     return;
                 }
                 this.switch_busy = None;
-                match up {
-                    Ok(up) if up.up => {}
-                    Ok(up) => {
-                        this.switch_troubles = up.troubles();
-                        if this.switch_troubles.is_empty() {
-                            this.switch_troubles = vec![
-                                "The yard did not start, and yardr did not say why.".to_string(),
-                            ];
+                let said = match up {
+                    Ok(up) if up.up => Vec::new(),
+                    Ok(up) => match up.troubles() {
+                        said if said.is_empty() => {
+                            vec!["The yard did not start, and yardr did not say why.".to_string()]
                         }
-                    }
-                    Err(why) => this.notice_sent(why, cx),
+                        said => said,
+                    },
+                    Err(why) => vec![why],
+                };
+                // The screen of a yard that was never read says it beside
+                // Start. One that is reconnecting has its panes, whose row
+                // says only that it is stopped: it is said over them.
+                if !said.is_empty() && this.model.is_some() {
+                    this.notice_sent(said.join("\n"), cx);
                 }
+                this.switch_troubles = said;
                 this.refresh_switch(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// What the last start could not start is said no longer, on the away
+    /// screen or over the window: it is started again, or the yard answers.
+    fn troubles_healed(&mut self) {
+        let said = std::mem::take(&mut self.switch_troubles).join("\n");
+        if let Some(model) = self.model.as_mut()
+            && !said.is_empty()
+            && model.notice.text == said
+        {
+            model.notice = model::Notice::default();
+        }
     }
 
     /// Stop in the status row: `down` without the flag first, which on a

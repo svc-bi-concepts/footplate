@@ -1191,6 +1191,10 @@ pub struct Footplate {
     /// or what there is to know of the one there is. A reading that went
     /// through clears it.
     switch_note: Option<String>,
+    /// What the last change of "Start at Login" came to where no yard was
+    /// read, over which it would be said: it stands under the switch until
+    /// that is pressed again or another yard is opened.
+    login_said: Option<model::Notice>,
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
@@ -1907,6 +1911,7 @@ impl Footplate {
             switch_busy: None,
             switch_troubles: Vec::new(),
             switch_note: None,
+            login_said: None,
             switch_question: None,
             yard_removing: None,
             operator_style: 0,
@@ -43996,15 +44001,16 @@ yardr.dev
         );
         view.read_with(cx, |v, _| {
             assert!(
-                v.late
+                v.login_said
                     .as_ref()
                     .unwrap()
                     .text
                     .contains("herdr's server still starts at login"),
                 "{:?}",
-                v.late
+                v.login_said
             );
         });
+        assert!(drawn(cx, "login said"));
         standin::answers(&program, "status", 0, &standin::status(false, false));
         view.update(cx, |v, cx| v.refresh_switch(cx));
         wait(cx, "the login read off again", |cx| {
@@ -44020,23 +44026,26 @@ yardr.dev
         wait(cx, "the failed install said", |cx| {
             settled(&view, cx)
                 && view.read_with(cx, |v, _| {
-                    v.late
+                    v.login_said
                         .as_ref()
-                        .is_some_and(|late| late.text.contains("NOT"))
+                        .is_some_and(|said| said.text.contains("NOT"))
                 })
         });
         view.read_with(cx, |v, _| {
             assert!(
-                v.late
+                v.login_said
                     .as_ref()
                     .unwrap()
                     .text
                     .contains("launchd refused the file"),
                 "{:?}",
-                v.late
+                v.login_said
             );
             assert!(!v.switch_status.as_ref().unwrap().starts_at_login());
+            // It is said under the switch, and nowhere after.
+            assert!(v.late.is_none());
         });
+        assert!(drawn(cx, "login said"));
         // No restart: the yard is down, and nothing was unloaded.
         assert_eq!(
             standin::calls(&program)
@@ -44045,6 +44054,17 @@ yardr.dev
                 .count(),
             2
         );
+
+        // Switching on starts a stopped yard as well: as it answers, what the
+        // system's login service refused is still said under the switch, and
+        // not again over the window.
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        wait(cx, "the yard running", |cx| {
+            settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
+        });
+        assert!(drawn(cx, "login said"));
+        assert_eq!(notice(&view, cx), "");
     }
 
     /// Where the yard is stopped, "start at login"'s help says switching
