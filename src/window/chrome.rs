@@ -6240,7 +6240,6 @@ impl Footplate {
     /// goes to a line that is not in view.
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_menu();
-        self.yard_removing = None;
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
         self.agents_open = false;
@@ -6975,7 +6974,6 @@ impl Footplate {
     /// yard's menu shuts: it is of the yards section.
     pub(crate) fn pick_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.shut_menu();
-        self.yard_removing = None;
         // Each section stands from its top.
         self.settings_scroll.set_offset(gpui::Point::default());
         self.set(
@@ -7006,8 +7004,9 @@ impl Footplate {
     }
 
     /// No menu stands open: no ⋯ menu of a yard's card, of the Agents
-    /// view or of Decide.
+    /// view or of Decide, nor the question a card's Remove… asked.
     pub(crate) fn shut_menu(&mut self) {
+        self.yard_removing = None;
         self.providers_menu = None;
         self.menu_select_first = false;
     }
@@ -7383,8 +7382,10 @@ impl Footplate {
         said: String,
         cx: &mut Context<Self>,
     ) {
+        // The question about another yard is still that yard's.
+        let asked = self.yard_removing.take().filter(|asked| asked.yard != name);
         self.shut_menu();
-        self.yard_removing.take_if(|asked| asked.yard == name);
+        self.yard_removing = asked;
         if matches!(&self.adding, Some(Adding::Again(at) | Adding::SignInAgain(at) | Adding::Rename(at)) if at == name)
         {
             self.shut_adding(cx);

@@ -124,6 +124,9 @@ impl Footplate {
         if self.env.yard.is_some() || in_dialog(self.adding.as_ref()) {
             return;
         }
+        // Nor beside the question before a yard is removed, which would take
+        // the first press on the list as a press outside itself.
+        self.yard_removing = None;
         let yards = &self.settings.yards;
         let open = yards.iter().position(|yard| yard.name == self.yard);
         self.switching = Some(open.unwrap_or(0));

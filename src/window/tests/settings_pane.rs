@@ -242,6 +242,45 @@ fn a_yard_is_taken_off_the_list_by_the_question_s_remove_alone(cx: &mut TestAppC
     cx.simulate_keystrokes("secondary-,");
     cx.simulate_keystrokes("secondary-,");
     assert!(goes(&view, cx).is_none() && listed(&view, cx) && token.exists());
+    // Nor does what a key opens over the settings: its Esc is its own, and
+    // the first press on it is no press outside a question.
+    ask(cx);
+    cx.simulate_keystrokes("secondary-n");
+    assert!(goes(&view, cx).is_none());
+    assert!(view.read_with(cx, |v, _| v.adding.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.adding.is_none()));
+    assert!(settings_open(&view, cx));
+    ask(cx);
+    cx.simulate_keystrokes("secondary-y");
+    assert!(goes(&view, cx).is_none());
+    assert!(view.read_with(cx, |v, _| v.switching.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.switching.is_none()));
+    assert!(settings_open(&view, cx) && listed(&view, cx));
+    let posthog = crate::fake::Posthog::start();
+    view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+    ask(cx);
+    view.update_in(cx, |v, window, cx| v.show_feedback(window, cx));
+    assert!(goes(&view, cx).is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.feedback.is_none()));
+    assert!(settings_open(&view, cx) && listed(&view, cx));
+    // Another yard that goes meanwhile takes no question with it but its own.
+    view.update(cx, |v, cx| {
+        let mut set = v.settings.clone();
+        set.yards.push(settings::Yard {
+            edge_yard: "alice/barn".to_string(),
+            ..settings::Yard::hosted("barn", far.address(), "t", "s")
+        });
+        v.set(set, cx);
+    });
+    ask(cx);
+    view.update(cx, |v, cx| v.yard_removed("barn", cx));
+    assert!(view.read_with(cx, |v, _| v.settings.yard("barn").is_none()));
+    assert!(goes(&view, cx).is_some());
+    click_on(cx, "yard removal far cancel");
+    assert!(goes(&view, cx).is_none() && listed(&view, cx));
 
     // It fits the narrowest window, whole.
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
