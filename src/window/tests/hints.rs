@@ -663,6 +663,12 @@ fn a_decided_pick_card_s_keys_line_goes_whole_and_decline_says_its_key(cx: &mut 
     hints_set(&view, cx, false);
     assert!(!drawn(cx, "keys text decided") && !drawn(cx, "keys hint decided"));
     assert!(!drawn(cx, "promise decided"));
+    // What shows the bead whole says its key, and what it does now.
+    let whole = |cx: &mut VisualTestContext| tip_of(cx, "expand bead-d 11");
+    assert_eq!(whole(cx).as_deref(), Some("Show Whole Bead (E)"));
+    cx.simulate_keystrokes("escape e");
+    assert_eq!(whole(cx).as_deref(), Some("Show Less (E)"));
+    cx.simulate_keystrokes("e");
     // The numbers still change the pick.
     cx.simulate_keystrokes("escape 2");
     assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);

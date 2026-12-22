@@ -15,8 +15,9 @@ use gpui::{
 use super::Expanded;
 use super::Footplate;
 use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
-use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, pins_options};
+use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_options};
 use super::chrome::row_shell;
+use super::commands::{self, Id};
 use super::keys::{APPROVE_KEY, MAC, Row, row};
 use super::metrics::{
     GROUP_GAP, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP, ROW_ONE,
@@ -24,8 +25,8 @@ use super::metrics::{
 };
 use super::ui::{
     PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, key_tip,
-    key_tipped, keys_hint, kit_link, measure, pane_head, scrolls, section_label,
-    semaphore_glyph_at, tip_words, tipped_row,
+    key_tipped, keys_hint, measure, pane_head, scrolls, section_label, semaphore_glyph_at, tip_of,
+    tip_words, tipped, tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use super::words::lamp_dot;
@@ -798,6 +799,7 @@ impl Footplate {
             None => vec![row("\u{2191}\u{2193}", "card", MAC)],
         };
         div()
+            .group(super::asks::CARD_DROP)
             .debug_selector(|| "decide pane".to_string())
             .flex_1()
             .min_w_0()
@@ -920,7 +922,7 @@ impl Footplate {
     /// The pinned foot: the next card's line (none on the last card), a
     /// question's first options while none of its own is in view, and the
     /// open card's answer row, across the pane's foot on the pane's own
-    /// ground, with a line and a shadow over it.
+    /// ground, with a line over it.
     fn pinned_foot(
         &self,
         model: &Model,
@@ -1054,9 +1056,7 @@ impl Footplate {
         });
         let more = (all > PINNED_OPTIONS).then(|| {
             div().flex().child(
-                in_row(button_plain("decide show all", format!("Show All {all}")))
-                    .tab_stop(false)
-                    .ml(px(-8.))
+                card_plain("decide show all", format!("Show All {all}"))
                     .on_click(cx.listener(|this, _, _, cx| this.show_options(cx))),
             )
         });
@@ -1530,10 +1530,10 @@ impl Footplate {
             }
             if more || extra {
                 let bead = card.bead.clone();
-                about = about.child(more_link(
-                    "decide about all",
-                    whole_label(whole).to_string(),
-                    cx.listener(move |this, _, _, cx| this.expand_for(bead.clone(), ask, cx)),
+                about = about.child(div().pt_1().flex().child(
+                    whole_act("decide about all".to_string(), whole).on_click(
+                        cx.listener(move |this, _, _, cx| this.expand_for(bead.clone(), ask, cx)),
+                    ),
                 ));
             }
             out = out.child(about);
@@ -1559,20 +1559,21 @@ impl Footplate {
                 ))
                 .child(self.activity_feed(&detail, shown, palette, cx));
             if n > ACTIVITY_SHOWN {
-                activity = activity.child(more_link(
-                    "decide activity all",
-                    match all {
-                        true => "Show Less".to_string(),
-                        false => format!("Show All {n}"),
-                    },
-                    cx.listener(move |this, _, _, cx| {
-                        this.decide_activity_all =
-                            match this.decide_activity_all.as_deref() == Some(key.as_str()) {
-                                true => None,
-                                false => Some(key.clone()),
-                            };
-                        cx.notify();
-                    }),
+                let label = match all {
+                    true => "Show Less".to_string(),
+                    false => format!("Show All {n}"),
+                };
+                activity = activity.child(div().pt_1().flex().child(
+                    card_plain("decide activity all", label).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.decide_activity_all =
+                                match this.decide_activity_all.as_deref() == Some(key.as_str()) {
+                                    true => None,
+                                    false => Some(key.clone()),
+                                };
+                            cx.notify();
+                        },
+                    )),
                 ));
             }
             out = out.child(activity);
@@ -1901,25 +1902,16 @@ pub(crate) fn about_title(bead: &str, title: &str) -> String {
     }
 }
 
-/// What shows the bead whole under a card, or folds it again.
-pub(crate) fn whole_label(whole: bool) -> &'static str {
-    match whole {
+/// What shows the bead whole under a card, or folds it again, with its key
+/// under the pointer.
+pub(crate) fn whole_act(id: String, whole: bool) -> Button {
+    let title = commands::command(Id::CardExpand).title;
+    let label = match whole {
         true => "Show Less",
-        false => "Show Whole Bead",
-    }
-}
-
-/// The link at a section's end that shows the rest of it.
-fn more_link(
-    id: &'static str,
-    label: String,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> Div {
-    div().pt_1().flex().child(
-        kit_link(id.to_string(), label)
-            .text_size(rems(TYPE_BODY))
-            .on_click(on_click),
-    )
+        false => title,
+    };
+    let key = Some(super::keys::spell("e", MAC));
+    tipped(card_plain(id.clone(), label), &id, tip_of(label, key))
 }
 
 /// The quiet line of a card whose bead is not read yet.

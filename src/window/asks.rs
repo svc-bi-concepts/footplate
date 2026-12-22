@@ -30,17 +30,17 @@ use super::ask::{
     CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL,
     RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_act,
     answer_label, approval, approval_words, approve_act, ask_file_name, ask_line, asked_line,
-    card_act, decided_keys, decline_tip, description_line, fenced, fold_head, fold_label,
-    follow_head, from_words, give_label, give_unlock_label, inline_fold_label, is_device_pair_run,
-    lever_plate, pair_door, pins_aside, read_label, recommended_line, run_keys, run_promises,
-    run_runs, run_texts, secret_goes, secret_keys, secret_promises, several_label, show_button,
-    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
-    typeback_line, typeback_mismatch, words_send,
+    card_act, card_plain, decided_keys, decline_tip, description_line, fenced, fold_head,
+    fold_label, follow_head, from_words, give_label, give_unlock_label, inline_fold_label,
+    is_device_pair_run, lever_plate, pair_door, pins_aside, read_label, recommended_line, run_keys,
+    run_promises, run_runs, run_texts, secret_goes, secret_keys, secret_promises, several_label,
+    show_button, teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user,
+    texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::chrome::LeaveStep;
 use super::commands::{self, Id};
-use super::decide::{about_title, column_press, segment_lines, whole_label};
+use super::decide::{about_title, column_press, segment_lines, whole_act};
 use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, MAC, spell};
 use super::metrics::{
@@ -52,10 +52,10 @@ use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     MarkShape, button_bezel, button_filled, button_plain, button_symbol, empty_state, focus_ring,
-    fold_chevron, group, group_row, in_row, input as kit_input, key_tip, keys_row, kit_link,
-    measure, outcome_glyph, promise_row, scrolls, section_label, segmented, semaphore_glyph_at,
-    send_held, set_input_masked, set_input_placeholder, set_input_value, set_textarea_placeholder,
-    setting_note, status_mark, textarea as kit_textarea, tip_of, tip_words, tipped_row,
+    fold_chevron, group, group_row, in_row, input as kit_input, key_tip, keys_row, measure,
+    outcome_glyph, promise_row, scrolls, section_label, segmented, semaphore_glyph_at, send_held,
+    set_input_masked, set_input_placeholder, set_input_value, set_textarea_placeholder,
+    setting_note, status_mark, textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -2516,7 +2516,14 @@ impl Footplate {
         // An approval from a conversation opens its history in Decide too,
         // and one under a sheet shuts it.
         self.set_mode(Mode::Decisions, window, cx);
-        self.decide_section = super::decide::DecideSection::Answered;
+        // A look at what was put aside is under Put Aside, where it waits.
+        let aside = (self.model.as_ref())
+            .and_then(|m| m.decided_detail(&bead, ask, &chrono::Local))
+            .is_some_and(|d| d.state == "put aside");
+        self.decide_section = match aside {
+            true => super::decide::DecideSection::Aside,
+            false => super::decide::DecideSection::Answered,
+        };
         self.change(cx, |m| {
             let mut effects = Vec::new();
             if !m.decided_expanded() {
@@ -3980,15 +3987,11 @@ impl Footplate {
             true => {
                 let open = format!("inline open {bead_id} {ask_seq}");
                 let bead_open = bead_id.clone();
-                let row = div()
-                    .id(SharedString::from(format!("{open} row")))
-                    .flex_none();
-                tipped_row(row, &open, tip_of("Open in Decide", Some(spell("o", MAC))))
-                    .child(kit_link(open, OPEN_IN_DECIDE).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.open_inline(&bead_open, ask_seq, window, cx)
-                        },
-                    )))
+                let tip = tip_of(OPEN_IN_DECIDE, Some(spell("o", MAC)));
+                tipped(card_plain(open.clone(), OPEN_IN_DECIDE), &open, tip)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_inline(&bead_open, ask_seq, window, cx)
+                    }))
                     .into_any_element()
             }
             false => self.card_menu(cx).into_any_element(),
@@ -4284,7 +4287,7 @@ impl Footplate {
         } else {
             let bead_click = bead_id.clone();
             card = card.child(div().flex().child(
-                kit_link(format!("current {bead_id} {ask_seq}"), "Decide This One").on_click(
+                card_plain(format!("current {bead_id} {ask_seq}"), "Decide This One").on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.select_ask(bead_click.clone(), ask_seq, cx)
                     }),
@@ -4401,8 +4404,8 @@ impl Footplate {
     }
 
     /// The field for the words of a card, in a quiet frame: the caret says
-    /// that it has the keys, and a file held over the window lights it, since
-    /// that is where it lands.
+    /// that it has the keys, and a file held over the card's pane lights it,
+    /// since that is where it lands.
     pub(crate) fn note_field(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
         let ring = palette.accent;
         let tint = palette.tint;
@@ -4413,7 +4416,7 @@ impl Footplate {
             .border_1()
             .border_color(palette.strong)
             .bg(palette.raised)
-            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+            .group_drag_over::<ExternalPaths>(CARD_DROP, move |style| {
                 style.bg(tint).shadow(vec![
                     BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(2.)),
                 ])
@@ -4684,7 +4687,7 @@ impl Footplate {
             let bead_open = bead_id.to_string();
             block = block.child(
                 div().flex().child(
-                    kit_link(
+                    card_plain(
                         format!("inline fold {bead_id} {ask_seq}"),
                         inline_fold_label(hidden),
                     )
@@ -4837,7 +4840,7 @@ impl Footplate {
                     asked_line(&detail.asker, detail.run.is_some(), &bead_id),
                     String::new(),
                     Some(
-                        kit_link(format!("inline open {bead_id} {ask_seq}"), OPEN_IN_DECIDE)
+                        card_plain(format!("inline open {bead_id} {ask_seq}"), OPEN_IN_DECIDE)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_reference(
                                     select::RefTarget::Ask {
@@ -5420,7 +5423,7 @@ impl Footplate {
             // In a row of its own: a column's child stretches, and the
             // control would take the block's whole width to press.
             block = block.child(div().flex().child(
-                kit_link(format!("{id} fold"), fold_label(left, open)).on_click(
+                card_plain(format!("{id} fold"), fold_label(left, open)).on_click(
                     cx.listener(move |this, _, _, cx| this.fold_message(key.clone(), cx)),
                 ),
             ));
@@ -5567,7 +5570,7 @@ impl Footplate {
             div()
                 .flex()
                 .child(
-                    kit_link(
+                    card_plain(
                         format!("read message {bead} {ask}"),
                         read_label(false, delivered.len(), shown),
                     )
@@ -5927,11 +5930,10 @@ impl Footplate {
             let bead_click = bead.to_string();
             end = end.child(
                 div().flex().child(
-                    kit_link(
+                    card_plain(
                         format!("texts {bead} {ask}"),
                         texts_label(texts.len(), texts_shown),
                     )
-                    .text_size(rems(TYPE_BODY))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.texts_for(bead_click.clone(), ask, cx)
                     })),
@@ -6067,7 +6069,12 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let pane = (div().group(CARD_DROP))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col();
         let head = self.decide_pane_head("Decide", None, palette, cx);
         let Some(detail) = model.decided_detail(bead, ask, &chrono::Local) else {
             return pane.child(head).child(empty_state(
@@ -6379,7 +6386,10 @@ impl Footplate {
                         div()
                             .text_size(rems(TYPE_BODY))
                             .text_color(palette.faint)
-                            .child(format!("{RECOMMENDED}: {which}, {}", detail.why)),
+                            .child(match detail.why.is_empty() {
+                                true => format!("{RECOMMENDED}: {which}"),
+                                false => format!("{RECOMMENDED}: {which}, {}", detail.why),
+                            }),
                     );
                 }
             }
@@ -6649,15 +6659,13 @@ impl Footplate {
                         &about_title(bead, &detail.title),
                         palette,
                     ))
-                    .child(
-                        div().flex().child(
-                            kit_link(format!("expand {bead} {ask}"), whole_label(detail.expanded))
-                                .text_size(rems(TYPE_BODY))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.expand_for(bead_click.clone(), ask, cx)
-                                })),
+                    .child(div().flex().child(
+                        whole_act(format!("expand {bead} {ask}"), detail.expanded).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.expand_for(bead_click.clone(), ask, cx)
+                            }),
                         ),
-                    ),
+                    )),
             );
             if detail.expanded {
                 body = body.child(self.expanded_body(
@@ -7101,6 +7109,9 @@ pub(crate) const PUT_ASIDE: &str = "Put Aside";
 /// The selector of the ⋯ on the open card's quiet line, and the spot its
 /// menu hangs from.
 pub(crate) const CARD_MENU: &str = "card menu";
+
+/// The pane of a card, over which a held file lights the card's line.
+pub(crate) const CARD_DROP: &str = "card drop";
 
 /// The way from a card under a letter to the card itself.
 const OPEN_IN_DECIDE: &str = "Open in Decide";

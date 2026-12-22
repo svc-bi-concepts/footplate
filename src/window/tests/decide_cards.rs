@@ -147,7 +147,8 @@ fn the_words_esc_cleared_come_back_to_a_put_aside_card(cx: &mut TestAppContext) 
 }
 
 /// Every answer says that the yard took it, and offers what can still be
-/// done: another pick where the ask takes one, and else a look at it.
+/// done: another pick where the ask takes one, and else a look at it, in the
+/// place it went to.
 #[gpui::test]
 fn each_answer_s_notice_offers_what_can_still_be_done(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -157,6 +158,14 @@ fn each_answer_s_notice_offers_what_can_still_be_done(cx: &mut TestAppContext) {
         let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
         (queue["result"]["open"].as_array_mut().unwrap())
             .retain(|open| asks.contains(&open["ask"].as_u64().unwrap()));
+        // The one put aside waits among the decided from then on.
+        if !asks.contains(&4) {
+            let mut aside =
+                serde_json::from_str::<Value>(&asks_three()).unwrap()["result"]["open"][1].take();
+            aside["state"] = json!("put aside");
+            aside["return_at"] = json!("2099-10-10T18:00:00Z");
+            queue["result"]["decided"] = json!([aside]);
+        }
         yard.answer("UserAsks", &queue.to_string());
     };
     let next = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ask: u64| {
@@ -178,12 +187,28 @@ fn each_answer_s_notice_offers_what_can_still_be_done(cx: &mut TestAppContext) {
     left(&yard, &[5]);
     cx.simulate_keystrokes("x");
     assert_eq!(answered(&view, cx, "Put aside"), show("bead-a", 4));
+    // The look goes to the ask where it waits, under Put Aside.
+    click_on(cx, "toast show");
+    wait(cx, "the put aside", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), 4))
+    });
+    assert!(view.read_with(cx, |v, _| {
+        v.decide_section == decide::DecideSection::Aside
+    }));
+    click_on(cx, "decide waiting");
     next(&view, cx, 5);
     left(&yard, &[]);
     cx.simulate_keystrokes("d");
     cx.simulate_input("no");
     cx.simulate_keystrokes("enter");
-    assert_eq!(answered(&view, cx, "Declined"), show("bead-a", 5));
+    // A question that was declined still takes a pick.
+    assert_eq!(
+        answered(&view, cx, "Declined"),
+        Some(NoticeAct::Change {
+            bead: "bead-a".into(),
+            ask: 5
+        })
+    );
 }
 
 /// An answer the yard refuses says so and offers nothing of the kind.

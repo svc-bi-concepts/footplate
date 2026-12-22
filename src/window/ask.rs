@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use super::commands::{self, Id};
 use super::keys::{MAC, spell};
 use super::metrics::{HEAD_INSET, ROW_ONE};
-use super::ui::{Tip, button_bezel, button_filled, tipped};
+use super::ui::{Tip, button_bezel, button_filled, button_plain, in_row, tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
 use crate::model::{self, CardKind, DecidedDetail, DecisionAsk, NoticeAct, Show};
@@ -814,6 +814,13 @@ pub(crate) fn approve_act(
     )
 }
 
+/// An act on a card's words, which shows more of them, less, or goes to the
+/// card: words alone, level with the text beside it and out of the tab order.
+/// Blue is for what leaves the window.
+pub(crate) fn card_plain(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    in_row(button_plain(id, label)).tab_stop(false).mx(px(-8.))
+}
+
 /// What a card's quiet line says before the bead and the ask: who asks,
 /// what kind of card it is, and its depot.
 pub(crate) fn asked_line(asker: &str, run: bool, bead: &str) -> String {
@@ -837,9 +844,10 @@ pub(crate) fn from_words(from: &Show) -> &'static str {
 }
 
 /// What the notice of an answer offers: the pane the card was filed from,
-/// where it was; that very answer again, where another pick replaces it;
-/// and else a look at what was answered. `decided` is the ask among the
-/// decided, once the answer is in.
+/// where it was; that very answer again, where another pick replaces it (a
+/// decline of a question too); and else a look at what was answered: what
+/// was put aside, what has no options, and a pick that ran a command.
+/// `decided` is the ask among the decided, once the answer is in.
 pub(crate) fn answer_act(
     from: Option<&Show>,
     decided: Option<&DecidedDetail>,
@@ -851,14 +859,22 @@ pub(crate) fn answer_act(
         (Some(from), _) => NoticeAct::Show(from.clone()),
         (None, Some(decided))
             if !decided.options.is_empty()
-                && decided.state == "answered"
-                && decided.ran.is_none()
+                && decided.state != "put aside"
+                && !ran_with(decided)
                 && !decided_keys(decided).is_empty() =>
         {
             NoticeAct::Change { bead, ask }
         }
         _ => NoticeAct::Show(Show::Answer { bead, ask }),
     }
+}
+
+/// Whether the answer ran a command: the ask's own, or a follow-on of an
+/// option it picked.
+fn ran_with(decided: &DecidedDetail) -> bool {
+    let picked = |option: u64| option == decided.picked || decided.picks.contains(&option);
+    decided.ran.is_some()
+        || (decided.state == "answered" && decided.follows.iter().any(|f| picked(f.option)))
 }
 
 /// How many of a question's options its pinned foot repeats.
@@ -1329,7 +1345,29 @@ mod tests {
             state: "declined".into(),
             ..picked.clone()
         };
-        assert_eq!(answer_act(None, Some(&declined), "bead-t", 7), look);
+        // Declining a question is taken back by a pick, as any answer to it;
+        // putting it aside is no answer.
+        assert_eq!(answer_act(None, Some(&declined), "bead-t", 7), again);
+        let aside = DecidedDetail {
+            state: "put aside".into(),
+            answerable: true,
+            ..picked.clone()
+        };
+        assert_eq!(answer_act(None, Some(&aside), "bead-t", 7), look);
+        // A pick that ran a command cannot be taken back, and one beside it
+        // on the same card ran none.
+        let follows = vec![api::Follow {
+            option: 1,
+            ..Default::default()
+        }];
+        for (option, act) in [(1, &look), (2, &again)] {
+            let ran = DecidedDetail {
+                picked: option,
+                follows: follows.clone(),
+                ..picked.clone()
+            };
+            assert_eq!(&answer_act(None, Some(&ran), "bead-t", 7), act, "{option}");
+        }
         let words = DecidedDetail {
             options: Vec::new(),
             ..picked.clone()
