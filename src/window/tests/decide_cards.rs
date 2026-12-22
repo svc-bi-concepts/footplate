@@ -1545,6 +1545,32 @@ fn an_unlock_passed_late_runs_nothing_that_is_being_declined(cx: &mut TestAppCon
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
 
+/// Nor once the decline went and the yard took it.
+#[cfg(unix)]
+#[gpui::test]
+fn an_unlock_passed_after_the_decline_runs_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    let at = ("bead-s".to_string(), 7);
+    view.update(cx, |v, _| v.approving = Some(at));
+    let queue = json!({"result": {"open": [], "decided": [queued_run("declined", false)]}});
+    yard.answer("UserAsks", &queue.to_string());
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline", |cx| {
+        decided_in_queue(&view, cx, "bead-s", 7) && sending_of(&view, cx, "bead-s", 7).is_none()
+    });
+    view.update(cx, |v, cx| {
+        v.approve_unlocked(v.session, "bead-s".into(), 7, 0, cx)
+    });
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+    view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+}
+
 /// What the edge says where its link did not carry a call: none of it is the
 /// yard's word.
 fn turned_away(code: &str) -> String {

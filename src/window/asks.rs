@@ -1235,11 +1235,12 @@ impl Footplate {
             // another's field.
             Approval::Unlock => {
                 let back: Vec<String> = values.iter().map(|(_, value)| value.clone()).collect();
+                let open = self.asked_still(&bead, ask);
                 self.unlock_then(
                     session,
                     reason,
                     cx,
-                    move |this, session, cx| match this.turned_from(session, &bead, ask) {
+                    move |this, session, cx| match this.turned_from(session, &bead, ask, open) {
                         // Declined meanwhile: the values go nowhere, and none
                         // is kept.
                         true => this.shown(cx),
@@ -1480,7 +1481,7 @@ impl Footplate {
         shown: usize,
         cx: &mut Context<Self>,
     ) {
-        if self.turned_from(session, &bead, ask) {
+        if self.turned_from(session, &bead, ask, true) {
             self.clear_approving_in(session);
             return self.shown(cx);
         }
@@ -1488,11 +1489,19 @@ impl Footplate {
     }
 
     /// Whether what the system unlock was asked for is wanted no more: with
-    /// its prompt standing the person began to decline the ask, or another
-    /// write of it went.
-    fn turned_from(&self, session: u64, bead: &str, ask: u64) -> bool {
-        session == self.session
-            && (self.declines(bead, ask) || self.write_sending(bead, ask).is_some())
+    /// its prompt standing the person began to decline the ask, another write
+    /// of it went, or it was dealt with, where it was `open` at the press.
+    fn turned_from(&mut self, session: u64, bead: &str, ask: u64, open: bool) -> bool {
+        (session == self.session && self.declines(bead, ask))
+            || self.model_in(session).is_some_and(|m| {
+                m.sending(bead, ask).is_some() || (open && !m.listed_open(bead, ask))
+            })
+    }
+
+    /// Whether the open yard asks the person for the ask still, or has it put
+    /// aside.
+    fn asked_still(&self, bead: &str, ask: u64) -> bool {
+        (self.model.as_ref()).is_some_and(|m| m.listed_open(bead, ask))
     }
 
     /// Approves the open card's run ask. What the window says afterwards
@@ -2497,13 +2506,14 @@ impl Footplate {
             // an answer sends from: `AnswerAsk` serves every window.
             Approval::Unlock => {
                 let reason = self.mapping_reason(&bead, ask);
+                let open = self.asked_still(&bead, ask);
                 self.unlock_then(
                     session,
                     reason,
                     cx,
                     move |this, session, cx| {
                         // The words wait in the line, for the decline.
-                        if this.turned_from(session, &bead, ask) {
+                        if this.turned_from(session, &bead, ask, open) {
                             return;
                         }
                         this.send_answer_in(
