@@ -4,6 +4,8 @@
 
 use super::*;
 
+use crate::model::{Effect, Width};
+
 /// What the edge says where the yard could not be reached: none of it is the
 /// yard's word.
 const AWAY: &str = r#"{"error": {"code": "away", "message": "the yard is away"}}"#;
@@ -295,4 +297,37 @@ fn an_unlock_passed_late_gives_nothing_that_was_declined(cx: &mut TestAppContext
     click_on(cx, "give bead-s 7");
     passes(&prompt, cx);
     wait(cx, "the value", |_| !yard.asked("GiveSecret").is_empty());
+}
+
+/// A command put aside while its unlock stood, on the phone or from its row,
+/// waits: the unlock passed late runs nothing. One that was put aside before
+/// is approved early from its card.
+#[gpui::test]
+fn an_unlock_passed_late_runs_nothing_that_was_put_aside(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    let prompt = unlock_stands(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    let mut aside = queued_run_about("May the builder crew send?", "put aside", false);
+    aside["run"] = weighty_run_of();
+    aside["weight"] = weighed("outside", WEIGHTY_RUN_LINE);
+    let queue = json!({"result": {"open": [], "decided": [aside]}});
+    yard.answer("UserAsks", &queue.to_string());
+    yard.answer("Bead", &weighty_run_bead(None, "put aside"));
+    view.update(cx, |v, cx| v.run(vec![Effect::Asks(Width::Whole)], cx));
+    wait(cx, "it put aside", |cx| {
+        decided_in_queue(&view, cx, "bead-s", 7)
+    });
+    passes(&prompt, cx);
+    assert!(yard.asked("ApproveAsk").is_empty());
+    view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+
+    open_decided(&view, cx, "bead-s", 7);
+    wait(cx, "its card", |cx| drawn(cx, "approve bead-s 7"));
+    let prompt = unlock_stands(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    passes(&prompt, cx);
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }

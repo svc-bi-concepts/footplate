@@ -1225,16 +1225,20 @@ impl Footplate {
             // another's field.
             Approval::Unlock => {
                 let back: Vec<String> = values.iter().map(|(_, value)| value.clone()).collect();
-                let open = self.asked_still(&bead, ask);
+                let (asked, open) = (self.asked_still(&bead, ask), self.asks_still(&bead, ask));
                 self.unlock_then(
                     session,
                     reason,
                     cx,
-                    move |this, session, cx| match this.turned_from(session, &bead, ask, open) {
-                        // Declined meanwhile: the values go nowhere, and none
-                        // is kept.
-                        true => this.shown(cx),
-                        false => this.send_give_in(session, bead, ask, values, true, cx),
+                    move |this, session, cx| {
+                        // Declined meanwhile, or put aside: the values go
+                        // nowhere, and none is kept.
+                        if this.turned_from(session, &bead, ask, asked)
+                            || this.put_aside_since(session, &bead, ask, open)
+                        {
+                            return this.shown(cx);
+                        }
+                        this.send_give_in(session, bead, ask, values, true, cx)
                     },
                     move |this, session, cx| {
                         if session == this.session {
@@ -1444,6 +1448,7 @@ impl Footplate {
                 Approval::Unlock => {
                     let reason = unlock::approve_reason(&approval_words(&run, shown), &self.yard);
                     let session = self.session;
+                    let open = self.asks_still(&bead, ask);
                     self.approving = Some(at.clone());
                     self.shown(cx);
                     self.notice(String::new(), cx);
@@ -1453,6 +1458,10 @@ impl Footplate {
                         reason,
                         cx,
                         move |this, session, cx| {
+                            if this.put_aside_since(session, &bead, ask, open) {
+                                this.clear_approving_in(session);
+                                return this.shown(cx);
+                            }
                             this.approve_unlocked(session, bead, ask, shown, cx)
                         },
                         move |this, session, cx| {
@@ -1497,10 +1506,23 @@ impl Footplate {
         })
     }
 
+    /// Whether the ask was put aside while the prompt of the system unlock
+    /// stood, where it was among the `open` ones at the press: what the unlock
+    /// was asked for waits with it. One that was put aside already is approved
+    /// early from its card.
+    fn put_aside_since(&mut self, session: u64, bead: &str, ask: u64, open: bool) -> bool {
+        open && (self.model_in(session)).is_some_and(|m| !m.asks_still(bead, ask))
+    }
+
     /// Whether the open yard asks the person for the ask still, or has it put
     /// aside.
     fn asked_still(&self, bead: &str, ask: u64) -> bool {
         (self.model.as_ref()).is_some_and(|m| m.listed_open(bead, ask))
+    }
+
+    /// Whether the ask is among the open ones of the open yard.
+    fn asks_still(&self, bead: &str, ask: u64) -> bool {
+        (self.model.as_ref()).is_some_and(|m| m.asks_still(bead, ask))
     }
 
     /// Approves the open card's run ask. What the window says afterwards
@@ -2520,14 +2542,17 @@ impl Footplate {
             // an answer sends from: `AnswerAsk` serves every window.
             Approval::Unlock => {
                 let reason = self.mapping_reason(&bead, ask);
-                let open = self.asked_still(&bead, ask);
+                let (asked, open) = (self.asked_still(&bead, ask), self.asks_still(&bead, ask));
                 self.unlock_then(
                     session,
                     reason,
                     cx,
                     move |this, session, cx| {
-                        // The words wait with the ask, for the decline.
-                        if this.turned_from(session, &bead, ask, open) {
+                        // The words wait with the ask, for the decline or for
+                        // the day it comes back.
+                        if this.turned_from(session, &bead, ask, asked)
+                            || this.put_aside_since(session, &bead, ask, open)
+                        {
                             return;
                         }
                         this.send_answer_in(
