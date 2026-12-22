@@ -345,6 +345,85 @@ fn the_switcher_s_chosen_row_is_lit_as_what_floats_is(cx: &mut TestAppContext) {
     }
 }
 
+/// Which of `rows` stand on the lit row's shade ([`Palette::lit`]) in a frame
+/// drawn now. The kit's row is wider than the words in it that a selector
+/// names, and its colours are whole bytes.
+fn lit_of<'a>(cx: &mut VisualTestContext, rows: &[&'a str]) -> Vec<&'a str> {
+    let lit = palette(cx).lit();
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.5 / 255.;
+    let on = |cx: &mut VisualTestContext, row: &str| {
+        let words = bounds_of(cx, row);
+        cx.update(|window, _| {
+            let at = words.scale(window.scale_factor());
+            window.painted_quads().into_iter().any(|quad| {
+                let fill = quad.background.as_solid().map(gpui::Rgba::from);
+                quad.bounds.contains(&at.center())
+                    && quad.bounds.size.height < at.size.height * 2.
+                    && fill.is_some_and(|fill| {
+                        near(fill.r, lit.r)
+                            && near(fill.g, lit.g)
+                            && near(fill.b, lit.b)
+                            && near(fill.a, 1.)
+                    })
+            })
+        })
+    };
+    (rows.iter().copied()).filter(|row| on(cx, row)).collect()
+}
+
+/// The one row of a menu that Return takes is lit by the shade of what
+/// floats, in either look and whether a key or the pointer went to it, the
+/// act that takes something away as any other. So is a Select's.
+#[gpui::test]
+fn the_row_return_takes_is_lit_in_a_menu_and_in_a_select(cx: &mut TestAppContext) {
+    let yard = super::menus_at::a_yard_of_bands();
+    let band = "agents route r-2";
+    let (view, cx) = super::menus_at::on_the_page(&yard, "routing", band, cx);
+    let rows = [
+        "agents route r-2 menu group",
+        "agents route r-2 menu copy",
+        "agents route r-2 menu edit",
+        "agents route r-2 menu delete",
+    ];
+    for look in [Look::Light, Look::Dark] {
+        view.update(cx, |v, cx| v.look(look, cx));
+        click_on(cx, "agents entry routing");
+        click_on(cx, "agents route r-2 menu");
+        assert_eq!(lit_of(cx, &rows), [""; 0], "{look:?}, as it opens");
+        for row in rows {
+            cx.simulate_keystrokes("down");
+            assert_eq!(lit_of(cx, &rows), [row], "{look:?}, walked to");
+        }
+        for row in rows {
+            hover_on(cx, row);
+            assert_eq!(lit_of(cx, &rows), [row], "{look:?}, pointed at");
+        }
+        cx.simulate_keystrokes("escape");
+
+        click_on(cx, "agents entry groups");
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit model");
+        // It opens on the model the group has, and ↓ goes to the next.
+        let (choices, chosen) = view
+            .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
+            .unwrap();
+        let rows: Vec<String> = (choices.iter())
+            .map(|choice| match choice.is_empty() {
+                true => "agents edit model pick default".to_string(),
+                false => format!("agents edit model pick {choice}"),
+            })
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let at = choices.iter().position(|choice| *choice == chosen).unwrap();
+        assert_eq!(lit_of(cx, &rows), [rows[at]], "{look:?}, as it opens");
+        cx.simulate_keystrokes("down");
+        assert_eq!(lit_of(cx, &rows), [rows[at + 1]], "{look:?}, walked to");
+        cx.simulate_keystrokes("escape escape");
+        assert!(!drawn(cx, "agents group builders edit"));
+    }
+}
+
 /// The veils of the pointer and of a press are drawn over what a thing
 /// stands on while it is pointed at or pressed, and are never the ground it
 /// rests on: on a Mac the first is clear, and what rested on it would stand
