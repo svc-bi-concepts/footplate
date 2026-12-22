@@ -4,6 +4,7 @@ use super::*;
 
 use super::decide_cards::{hold_cards, later, let_go};
 use super::decide_list::a_long_command;
+use super::declines::begins;
 
 use crate::model::{CardNote, CrewNote};
 use crate::window::asks::reveal_by;
@@ -333,6 +334,96 @@ fn a_page_s_card_answered_elsewhere_says_where_its_words_are(cx: &mut TestAppCon
         open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), 4))
     });
     assert_eq!(typed(&view, cx), "keep these");
+}
+
+/// A decline that was begun in Decide waits for its words while its card stands
+/// on the page or in a letter, and the question is answered on the phone: the
+/// notice says where the words are, and leads there. With none typed there is
+/// nothing to say.
+#[gpui::test]
+fn a_decline_that_waits_in_place_says_where_its_words_are_once_answered(cx: &mut TestAppContext) {
+    for (letter, said) in [
+        (false, "not mine to take"),
+        (true, "not mine to take"),
+        (false, ""),
+    ] {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &queue(&[queued(3), queued(4)]));
+        yard.answer("Bead", &bead_three());
+        let mail = "after ask 2 comes ask 4";
+        mails(&yard, &[mail]);
+        let (view, cx) = opened(&yard, &[mail], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        let place = open_row(&view, cx).unwrap();
+        to_page(&view, "bead-a", cx);
+        begins_in_decide(&view, ("bead-a", 4), said, cx);
+        match letter {
+            false => to_page(&view, "bead-a", cx),
+            true => view.update_in(cx, |v, window, cx| v.select(place, window, cx)),
+        }
+        wait(cx, "the card", |cx| drawn(cx, "inline declining bead-a 4"));
+        let mut answered = queued(4);
+        (answered["state"], answered["option"]) = (json!("answered"), json!(2));
+        let after = json!({"result": {"open": [queued(3)], "decided": [answered]}});
+        serves_open_asks(&yard, &after.to_string());
+        yard.emit(&noted_on_the_links(21));
+        wait(cx, "the card gone", |cx| !drawn(cx, "inline card bead-a 4"));
+        cx.run_until_parked();
+        if said.is_empty() {
+            assert!(!notice(&view, cx).contains("kept with it"));
+            continue;
+        }
+        assert!(notice(&view, cx).contains("kept with it"), "{letter}");
+        click_on(cx, "toast show");
+        wait(cx, "its card", |cx| {
+            open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), 4))
+        });
+        assert_eq!(typed(&view, cx), said);
+    }
+}
+
+/// Opens the card of an ask in Decide from its bead's page, and begins to
+/// decline it in the words `said`.
+fn begins_in_decide(
+    view: &Entity<Footplate>,
+    (bead, ask): (&str, u64),
+    said: &str,
+    cx: &mut VisualTestContext,
+) {
+    click_on(cx, &format!("inline open {bead} {ask}"));
+    wait(cx, "the card", |cx| {
+        drawn(cx, &format!("decline {bead} {ask}"))
+    });
+    begins(view, said, cx);
+}
+
+/// A command is approved on its page after a decline of it was begun in Decide
+/// and left: what its run came to is said, and nothing of the words that were
+/// typed for the decline, which are kept with it.
+#[gpui::test]
+fn an_approval_in_place_is_said_over_the_words_of_a_decline_that_was_left(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued_run("", false)]));
+    yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+    yard.answer("ApproveAsk", r#"{"result": {"result": "done"}}"#);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_page(&view, "bead-s", cx);
+    begins_in_decide(&view, ("bead-s", 7), "not this week", cx);
+    cx.simulate_keystrokes("escape");
+    to_page(&view, "bead-s", cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ask_words[&("bead-s".to_string(), 7)], "not this week")
+    });
+    let after = json!({"result": {"open": [], "decided": [queued_run("approved", true)]}});
+    yard.answer("UserAsks", &after.to_string());
+    click_on(cx, "approve bead-s 7");
+    wait(cx, "the card gone", |cx| !drawn(cx, "inline card bead-s 7"));
+    cx.run_until_parked();
+    let said = notice(&view, cx);
+    assert!(said.starts_with("approved, ran"), "{said}");
 }
 
 /// The answer given on a card in the page or in a letter got no reply, and the

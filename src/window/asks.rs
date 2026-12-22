@@ -144,6 +144,9 @@ pub(crate) struct InlineCard {
     read: Rc<Cell<InlineRead>>,
     number: Option<Entity<InputState>>,
     pub(super) words: Option<Entity<TextareaState>>,
+    /// Whether its ask is being declined: the words for that are kept with the
+    /// ask, and the card has no field for them.
+    declining: bool,
 }
 
 impl InlineCard {
@@ -295,9 +298,6 @@ impl Footplate {
         let mut previous = std::mem::take(&mut self.inline_cards);
         for (a, words) in model.inline_cards(rows) {
             let at = (a.bead.clone(), a.ask);
-            // What was written to decline an ask is no words for a pick: it
-            // waits for the decline, which Decide has.
-            let words = words && !model.declines(&at.0, at.1);
             let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
                 focus: cx.focus_handle(),
                 reveal: Rc::default(),
@@ -305,7 +305,9 @@ impl Footplate {
                 read: Rc::default(),
                 number: None,
                 words: None,
+                declining: false,
             });
+            card.declining = model.declines(&at.0, at.1);
             card.command.set(None);
             if !a.weight.is_empty() && self.card_approval(&at.0, at.1) == Approval::TypeBack {
                 card.number.get_or_insert_with(|| {
@@ -334,6 +336,9 @@ impl Footplate {
             } else {
                 card.number = None;
             }
+            // What was written to decline an ask is no words for a pick: it
+            // waits for the decline, which Decide has.
+            let words = words && !card.declining;
             if words {
                 let field = card.words.get_or_insert_with(|| {
                     let field = cx.new(|cx| {
@@ -392,17 +397,15 @@ impl Footplate {
             };
         }
         drop(seen);
-        // A card that is no longer here leaves its words with its ask.
+        // A card that is no longer here leaves its words with its ask, where
+        // those of a decline are already. A card that took none has nothing to
+        // say of what is kept there: a command that was approved on it ran.
         let left: Vec<_> = (previous.iter())
-            .filter_map(|(at, card)| {
-                let typed = card.words.as_ref()?.read(cx).value().to_string();
-                Some((at.clone(), typed))
-            })
+            .filter(|(_, card)| card.words.is_some() || card.declining)
+            .map(|(at, _)| at.clone())
             .collect();
         keep_words(&mut self.ask_words, &mut previous, cx);
-        for (at, typed) in left {
-            self.words_left(&at, &typed, cx);
-        }
+        self.kept_words_said(left, cx);
         // A live read can replace the focused card with its outcome.
         if previous
             .values()
