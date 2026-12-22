@@ -4281,6 +4281,7 @@ impl Footplate {
                         self.toggle_agents(window, cx);
                     }
                     self.agents_entry = YardEntry::Providers;
+                    self.agents_row_to = true;
                     cx.notify();
                 }
                 model::Show::Teammates => self.show_people(&Selected::Teammates, window, cx),

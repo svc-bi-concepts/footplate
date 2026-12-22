@@ -853,6 +853,7 @@ impl Footplate {
             self.toggle_agents(window, cx);
         }
         self.agents_entry = YardEntry::Providers;
+        self.agents_row_to = true;
         cx.notify();
     }
 }

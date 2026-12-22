@@ -1787,6 +1787,7 @@ impl Footplate {
     pub(crate) fn show_group(&mut self, name: &str, cx: &mut Context<Self>) {
         self.next_act();
         self.agents_entry = YardEntry::Groups;
+        self.agents_row_to = true;
         self.agents_band = Some(name.to_string());
         self.agents_group_scroll_to = Some(name.to_string());
         cx.notify();

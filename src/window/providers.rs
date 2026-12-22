@@ -2136,6 +2136,7 @@ impl Footplate {
             Some(group) => self.show_group(&group, cx),
             None => {
                 self.agents_entry = YardEntry::Groups;
+                self.agents_row_to = true;
                 self.agents_band = None;
                 cx.notify();
             }
