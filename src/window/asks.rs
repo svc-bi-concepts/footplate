@@ -1884,7 +1884,9 @@ impl Footplate {
         }
         // The yard has no words of an ask it put aside: they are with it since
         // its card gave way, and what was typed after them too.
-        if !taken.words.is_empty() && taken.write != Write::Later {
+        if taken.write == Write::Later {
+            self.put_aside_here(session, &at);
+        } else if !taken.words.is_empty() {
             self.words_gone(session, &at, &taken.words, cx);
         }
         match taken.write {
@@ -1897,6 +1899,15 @@ impl Footplate {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// The yard put aside the ask `at` of the following `session` as the
+    /// person asked it to from here: where they left that yard since, it is no
+    /// news to them as it shows again.
+    fn put_aside_here(&mut self, session: u64, at: &(String, u64)) {
+        if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
+            held.typed_on.retain(|on| on != at);
+        }
     }
 
     /// What was typed on the ask `at` of the following `session` stays with
@@ -2819,6 +2830,7 @@ impl Footplate {
             move |this, deferred, cx| match deferred {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.deferred(&bead, ask));
+                    this.put_aside_here(session, &at);
                     this.words_kept(session, &at, words, cx);
                     this.schedule_return_in(session, cx);
                     let said = model::Notice::done("Put aside".to_string());

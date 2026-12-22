@@ -1590,6 +1590,47 @@ fn words_put_aside_as_the_yard_went_away_stay_with_their_question(cx: &mut TestA
     assert_eq!(offered(&view, cx), None);
 }
 
+/// The yard is left as Put Aside goes: shown again, it keeps the words with
+/// the question and says nothing of a thing the person did themselves, whether
+/// its answer came meanwhile or its queue alone said so.
+#[gpui::test]
+fn put_aside_as_the_yard_is_left_is_no_news_in_it(cx: &mut TestAppContext) {
+    for lost in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        one_question_each(&near, None);
+        a_second_yard_of_jo(&second);
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+        to_decisions(&view, cx);
+        wait(cx, "the rows", |cx| drawn(cx, "decide row bead-b 9"));
+        click_on(cx, "decide row bead-b 9");
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-b"));
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("not before May");
+        one_question_each(&near, Some("put aside"));
+        near.answer("DeferAsk", "{}");
+        if lost {
+            near.answer_nothing("DeferAsk");
+        }
+        view.update(cx, |v, cx| {
+            v.later_now(cx);
+            v.show("second home", true, cx);
+        });
+        wait(cx, "that it is put aside", |cx| {
+            view.read_with(cx, |v, _| {
+                let held = v.held["this machine"].model.as_ref().unwrap();
+                !held.asks_still("bead-b", 9) && !held.unsettled("bead-b", 9)
+            })
+        });
+        view.update(cx, |v, cx| v.show("this machine", true, cx));
+        cx.run_until_parked();
+        assert_ne!(notice(&view, cx), super::super::asks::WORDS_KEPT);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-b".to_string(), 9)], "not before May")
+        });
+    }
+}
+
 /// A move with more words than a narrow window has room for says all of them:
 /// its button takes the lines it needs, and stays in the pane.
 #[gpui::test]
