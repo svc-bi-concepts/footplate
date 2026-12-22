@@ -28,7 +28,7 @@ screen names a colour of its own.
 | line | `#2E2F33` | `#E2E2DF` | hairlines: under a head, between rows, round a group |
 | strong | `#3D3F44` | `#CFCFCB` | a control's edge, a field's border, the track |
 | ring | text at 16% | text at 16% | the edge of what floats |
-| open | `#2A2B2E` | `#DCDCD8` | the chosen row, filled |
+| open | `#2A2B2E` | `#DCDCD8` | the chosen row of a list or a column, filled |
 | hover | white at 5% | black at 5% | the veil over a row under the pointer, none on a Mac |
 | pressed | white at 13% | black at 9% | the veil over a row or a plain button while it is pressed |
 | text | `#E3E5E8` | `#22242A` | the primary text |
@@ -68,6 +68,12 @@ veil laid over it (`veiled`). A Mac shows nothing on a row under the
 pointer, so there the hover veil is clear (`Palette::on`); the pressed
 one stands on every system. The chosen row keeps its fill whole under
 the pointer (`Palette::under_pointer`).
+
+The lit row of what floats, the one Return takes, stands on `Palette::lit`: in
+the light on `open`, and in the dark, where `open` is nearly the floating
+ground, on the text at 10% over `float` (`#36373A`). Red and rust words on
+such a row are mixed 15% towards the text in the dark, so that they read there
+as beside it (`Palette::on_lit`).
 
 A window that stands behind another one is drawn by `Palette::behind`:
 the filled button and the selection go grey and the chosen row stands at
@@ -232,9 +238,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   accent dot.
 - **The ⋯ is always drawn** where a row has more acts than its own
   (`dots_control`), before the switch. Its menu floats from it, and a right
-  press on the row opens the same menu at the pointer. An item that takes
-  something away stands last, under a separator, in red, and ends in …
-  where it asks once more.
+  press on the row opens the same menu at the pointer. The row the pointer or
+  the arrows are on is lit (`Palette::lit`). An item that takes something away
+  stands last, under a separator, in red, and ends in … where it asks once
+  more.
 - **A toast** says what was done and holds one button for what can be done
   about it: Undo, Change… or Show. One stands at a time, at the pane's
   bottom right, 12 from its edges and 480 wide at the most, clear of a
@@ -283,10 +290,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   down the window, with no scrim behind it. The rows stand under their labels
   while nothing is typed. Once a letter is, the best match stands first, the
   labels go and each row says at its end where it leads. The chosen row is
-  filled with the text at a tenth over `float`, since `open` is nearly that
-  ground in the dark. A row opens what a press elsewhere opens, and does
-  nothing else: the Return that went there does nothing more while it is held
-  down (`hold_key`), so that no card it opened is answered by it.
+  filled with the text at a tenth over `float`. A row opens what a press
+  elsewhere opens, and does nothing else: the Return that went there does
+  nothing more while it is held down (`hold_key`), so that no card it opened
+  is answered by it.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. What a person agrees to, a
   cost, what an approval runs and a failure never stand in a tooltip alone.
@@ -306,9 +313,9 @@ each of them alone in the shot state `pieces` (`gallery`).
   segmented `TabBar`), which acts at once and grows with its words. The chosen
   segment is lighter than its track in both looks (`segment_fill`). A choice
   of more is the kit's `Select` (`Picker`, `select`), which shows what is
-  chosen; its list floats over the page and inside the window and can be
-  searched past ten items (`SEARCH_AT`). A choice of several is the kit's
-  `Checkbox`.
+  chosen; its list floats over the page and inside the window, its lit row on
+  `Palette::lit`, and can be searched past ten items (`SEARCH_AT`). A choice
+  of several is the kit's `Checkbox`.
 - **A one-line field is the kit's `Input`** (`ui::input` over `InputState`),
   a secret one masked, with its Show and Hide at the card and no Copy or
   Cut. Return takes it. A field of more lines is the kit's `Textarea`
@@ -335,7 +342,8 @@ each of them alone in the shot state `pieces` (`gallery`).
   the change weighs, over Cancel and Save.
 - **The About card and the Feedback form are the kit's Dialog.** Each is
   modal, takes focus while open and restores it on close, and shuts on
-  Esc, its Close or Cancel button, or a press on the backdrop.
+  Esc, its Close or Cancel button, or a press on the backdrop, which shuts
+  Feedback only while nothing is typed in it or once it is sent.
 - **A yard is added, paired and signed in to in one Dialog**
   (`src/window/add_yard.rs`), 480 wide (`FORM_WIDE`), over whatever shows. The
   ways to add one are the segmented control at its top; under it each field
@@ -434,11 +442,12 @@ none, since words there could be the secret. The row wraps where the pane is
 narrow. Where the card is taller than the pane the row stands at the pane's
 foot instead, over its whole width under a hairline, with the first options of
 a question over it (`pinned_foot`), or a link to them where the pane is too
-low. A refusal stands over the row, four lines of it at the most before it
-scrolls. While what the filled button needs is out of view a bezel stands in
-its place that leads there: Show Command, Write Answer… or the secret's `Enter
-<name>…`. On a weighty card with no system unlock the filled button is off
-until the ask's number is typed.
+low. A refusal stands on the card behind the red triangle, as a sentence, and
+over the row at the pane's foot as it does there, four lines of it at the most
+before it scrolls. While what the filled button needs is out of view a bezel
+stands in its place that leads there: Show Command, Write Answer… or the
+secret's `Enter <name>…`. On a weighty card with no system unlock the filled
+button is off until the ask's number is typed.
 
 Under the card stand the bead it is about, folded behind Show Whole Bead, and
 the bead's last notes under `Activity`, newest first (the crew's conversation
@@ -602,21 +611,25 @@ The picked stage's panel is the kit's drawing too (`BUILD_MARGIN` and its
 neighbours in `metrics.rs`). It stands under the track in from the pane's
 sides by 40 (16 under a pane of 600), on `raised` with a 1px `line` edge, a
 radius of 10, an 8px notch at the stage's disc and 16 of padding, its parts 12
-apart. Its head is the name in the title role, with Rename beside it where it
-can be renamed, the three type tiles (96 by 64, 8 apart, or down to 64 across
-where the pane has not the room: the runner's glyph at 18 over its label and
-the runner; the stage's own has an `accent` edge on `Palette::picked` and its
-glyph in `text_accent`, the others a hairline), and who works it, a picker
-under its label. They stand in one row where who works it has 120 beside the
-other two, the name and the tiles over who works it where those two fit, and
-each on its own below that (`build_head`). Under the head the texts stand in
-two columns of at least 240 with 24 between them, one under the other where
-there is not the room (`build_widths`), each with a head of its title in the
-section role, its path in the code role and, at the right, Discuss and Edit…
-or the read's reason; then its first eight lines as the window's Markdown in
-the body role, and Show All under them. The parts that wrap are given their
-widths in pixels, since gpui does not hand a row's flexing to the text inside
-it. A script's command stands on the code ground in the code role
+apart. Its head is the name in the title role, 160 wide at the usual text
+size, cut where it is longer and then whole under the pointer, with Rename
+beside it where it can be renamed, or under a name that needs the width; the
+three type tiles (96 by 64, 8 apart, or down to 64 across where the pane has
+not the room: the runner's glyph at 18 over its label and the runner; the
+stage's own has an `accent` edge on `Palette::picked` and its glyph in
+`text_accent`, the others a hairline); and who works it, a picker under its
+label. They stand in one row where who works it has 120 beside the other two,
+the name and the tiles over who works it where those two fit, and each on its
+own below that (`build_head`): from 632 and from 488 at the usual text size.
+The name's width and the tiles' grow with larger text, and those two with
+them, and none is less with smaller (`build_grow`). Under the head the texts
+stand in two columns of at least 240 with 24 between them, one under the other
+where there is not the room (`build_widths`), each with a head of its title in
+the section role, its path in the code role and, at the right, Discuss and
+Edit… or the read's reason; then its first eight lines as the window's
+Markdown in the body role, and Show All under them. The parts that wrap are
+given their widths in pixels, since gpui does not hand a row's flexing to the
+text inside it. A script's command stands on the code ground in the code role
 (`code_block`), a person's members in a column 200 wide. At the floor the
 panel is a page with no edge or notch, under a chevron with the flow's name
 that leads back.
