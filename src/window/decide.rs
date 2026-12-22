@@ -1815,10 +1815,7 @@ impl Footplate {
         })
         .child(div().pt_1().child(self.moves_row(detail, "", palette, cx)))
         .child(match noting {
-            true => self.composer_box(cx).debug_selector({
-                let bead = bead.clone();
-                move || format!("waiting note {bead}")
-            }),
+            true => self.note_frame(format!("waiting note {bead}"), palette, cx),
             false => self.add_note(cx),
         })
         .children(

@@ -4492,12 +4492,9 @@ impl Footplate {
         kit_hang(control, CARD_MENU.to_string(), &self.panel_spots, menu)
     }
 
-    /// The field for the words of a card, in a quiet frame: the caret says
-    /// that it has the keys, and a file held over the card's pane lights it,
-    /// since that is where it lands.
-    pub(crate) fn note_field(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
-        let ring = palette.accent;
-        let tint = palette.tint;
+    /// The field for what is typed on a card, in a quiet frame: the caret
+    /// says that it has the keys.
+    pub(crate) fn note_frame(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
         self.clear_of_toast(self.composer_box_with(false, cx))
             .debug_selector(move || selector)
             .mx_0()
@@ -4505,6 +4502,15 @@ impl Footplate {
             .border_1()
             .border_color(palette.strong)
             .bg(palette.raised)
+    }
+
+    /// The same for the words of an ask's card: a file held over the card's
+    /// pane lights it, since that is where it lands. A parked bead's note
+    /// takes none.
+    pub(crate) fn note_field(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
+        let ring = palette.accent;
+        let tint = palette.tint;
+        self.note_frame(selector, palette, cx)
             .group_drag_over::<ExternalPaths>(CARD_DROP, move |style| {
                 style.bg(tint).shadow(vec![
                     BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(2.)),

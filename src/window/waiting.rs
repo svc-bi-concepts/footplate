@@ -244,9 +244,7 @@ impl Footplate {
         }
         block = block.child(self.clear_of_toast(buttons));
         block = block.child(match noting {
-            true => self
-                .composer_box(cx)
-                .debug_selector(|| format!("waiting note {bead}")),
+            true => self.note_frame(format!("waiting note {bead}"), palette, cx),
             false => self.add_note(cx),
         });
         // Why the yard did not take the last move, whole, or that it did

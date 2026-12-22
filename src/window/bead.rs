@@ -1016,16 +1016,12 @@ impl Footplate {
     /// The composer's kit [`Textarea`] in its flex-column wrapper: attaches a
     /// pasted image with no text, consumes propagated `Enter` so plain Enter
     /// sends without inserting a line break, and forwards the window's keys
-    /// where the kit binds them inside its `Input` context.
-    pub(crate) fn composer_box(&self, cx: &Context<Self>) -> Div {
-        self.clear_of_toast(self.composer_box_with(true, cx))
-    }
-
-    /// Like [`Self::composer_box`], passing `appearance` through to the kit's
-    /// [`Textarea`]. Inside the conversation composer's own outer frame
-    /// (`appearance == false`), the kit still pads the editor horizontally by
-    /// `Size::default().input_px()`, so the wrapper pulls out by that inset to
-    /// keep the text's left edge lined up with the frame's content as on main.
+    /// where the kit binds them inside its `Input` context. `appearance` is
+    /// the kit's own frame. Inside a frame of the window's (`false`: the
+    /// conversation's composer, [`Footplate::note_frame`]), the kit still pads
+    /// the editor horizontally by `Size::default().input_px()`, so the wrapper
+    /// pulls out by that inset to keep the text's left edge lined up with the
+    /// frame's content as on main.
     pub(crate) fn composer_box_with(&self, appearance: bool, cx: &Context<Self>) -> Div {
         let line = self.line.clone();
         let line_down = self.line.clone();
@@ -1238,10 +1234,12 @@ impl Footplate {
     /// The caption: [`Footplate::voice_caption_words`], one line under the
     /// head and over the mail while a session stands. The line keeps its
     /// height when empty, so that the mail does not move as the person speaks.
+    /// What the person says stands at their own side of the column and quiet,
+    /// as no message of the other's: it is not sent yet.
     fn voice_caption(&self, palette: Palette) -> Option<impl IntoElement> {
         let said = self.voice_caption_words()?;
         let own = self.voice.as_ref().is_some_and(|talk| talk.words.is_some());
-        let color = if own { palette.warn } else { palette.text };
+        let color = if own { palette.warn } else { palette.faint };
         Some(
             div().flex_none().px(px(PANE_SIDE)).child(
                 // Over the mail it is about, in the same column.
@@ -1254,6 +1252,7 @@ impl Footplate {
                     .min_h(rems(1.75))
                     .text_size(rems(TYPE_BODY))
                     .text_color(color)
+                    .when(!own, |el| el.text_right())
                     .child(said),
             ),
         )
