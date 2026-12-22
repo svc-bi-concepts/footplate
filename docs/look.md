@@ -662,9 +662,9 @@ and as high as its cards are, up to the pane's own height (an editor's is 584
 at the most).
 
 A bead opened from Lines, or from a mail where no drawer fits, is a page
-(`talk_bead`) under the pane's head: the way back, named for where it leads
-(Overview, Arrivals, the flow or the depot), the bead's id as the title, and
-Open in Browser at the right where the web view answers. It is one centred
+(`talk_bead`) under the pane's head: a chevron back, whose tooltip names where
+it leads (Overview, Arrivals, the flow or the depot), the bead's id as the
+title, and Open in Browser at the right where the web view answers. It is one centred
 column of at most 720, its parts 16 apart. First the bead's title whole, in
 the question role; its depot and labels in one quiet line; its route as a
 strip of stages with the one it is at; what the yard remarks of it in the
