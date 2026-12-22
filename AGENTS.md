@@ -201,15 +201,16 @@ The window, its state and the yard:
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
     `Footplate::ask_words`, an inline card's in its own field (`ask_turned` in
-    `chrome.rs`, `keep_inline_words`, `words_kept`). The words of a refused or
-    unsure write come back to their ask (`words_back`) until the yard is known
-    to have taken them (`taken_in`, `words_gone`). Where the ask was dealt
-    with elsewhere as they were typed, a toast says that they are kept with it
-    and leads there (`words_left`, quiet about a write of this window's own
-    that is not settled, `Model::unsettled`). A decided card has a field for
-    them once another pick stands or some are there (`words_want_pick`,
-    `Model::unchanged`), and one that takes none shows them under "Not sent";
-    its boxes stand as the answer does (`Model::ticks`).
+    `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`, `words_kept`).
+    The words of a refused or unsure write come back to their ask
+    (`words_back`) until the yard is known to have taken them (`taken_in`,
+    `words_gone`). Where the ask was dealt with elsewhere as they were typed,
+    a toast says that they are kept with it and leads there (`words_left`,
+    quiet about a write of this window's own that is not settled,
+    `Model::unsettled`). A decided card has a field for them once another pick
+    stands or some are there (`words_want_pick`, `Model::unchanged`), and one
+    that takes none shows them under "Not sent"; its boxes stand as the answer
+    does (`Model::ticks`).
 
     A decline that waits for its words (`Footplate::declining`, `declines`)
     lets nothing else of the card go. What a system unlock lets by is weighed
