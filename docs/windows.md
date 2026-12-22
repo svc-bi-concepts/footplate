@@ -10,10 +10,10 @@ no other: a yard of this machine is reached by a unix socket, which Windows
 has not, so the yard is on another machine, or in WSL2. The window offers
 no yard **On This Machine**, sets none up, fetches no yardr, and has no
 Start or Stop. The entry `this machine`, which the settings always list,
-cannot be opened: opening it says so and offers the other ways, **At an
-Address** and **Hosted**, which [A yard at an
-address](yards.md#a-yard-at-an-address) and [A hosted
-yard](yards.md#a-hosted-yard) describe. The calls, the stream and the
+cannot be opened: opening it says so and offers **Add Yard…**, which is in the
+menu too, and on `Ctrl+N`. Its ways are the other two, **At an Address** and
+**Hosted**, which [A yard at an address](yards.md#a-yard-at-an-address) and
+[A hosted yard](yards.md#a-hosted-yard) describe. The calls, the stream and the
 pairing are the same over TCP, with TLS trusted by the roots Windows
 trusts.
 
@@ -88,8 +88,9 @@ limit, reopen it to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a
-system offers none, and a stage file's save or a repository flow's copy asks
-for the stage's or the depot's name typed back. System notifications, which the settings say there are
+system offers none, and a save of a stage file or a prompt and a copy of a
+repository's flows ask for a name typed back: the stage's, the group's or crew
+member's, or the depot's. System notifications, which the settings say there are
 none of; the item in the tray, whose setting is not shown; the number on
 the taskbar. The title bar is the system's. An installer, and signing, are
 for later. The release's zip is not signed, and [Installing](../README.md#windows-pc) says
