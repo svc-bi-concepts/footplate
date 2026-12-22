@@ -202,6 +202,8 @@ impl Footplate {
         }
         let model = self.model.as_ref();
         match id {
+            // Not under a form, which is drawn over it (`toggle_keys`).
+            Id::Shortcuts => !self.form_over(),
             id if EVERYWHERE.contains(&id) => true,
             Id::AttachFiles => self.attaches(),
             Id::ToggleVoice => {

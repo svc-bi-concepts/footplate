@@ -4842,6 +4842,12 @@ impl Footplate {
     /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
     /// footplate's own `about` and `feedback` state.
     pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dialog is drawn over the cheatsheet, which none is opened under
+        // (`toggle_keys`): one that comes over it takes its place, and has
+        // the keys.
+        if self.stands(&[Layer::About, Layer::Feedback, Layer::Adding]) {
+            self.show_keys = false;
+        }
         // Bare test windows without the kit's Root have no dialog layer.
         if window.root::<gpui_kit::base::Root>().flatten().is_none() {
             self.sync_adding(window, cx);

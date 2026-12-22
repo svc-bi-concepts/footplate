@@ -317,6 +317,13 @@ impl Footplate {
             bound.first().map(|binding| binding.action().boxed_clone())
         };
         let (own, asked) = (first(&[root]), first(&window.context_stack()));
+        // A chord that is bound to nothing is no field's: it types nothing,
+        // and may be the system's, as the one for its next window is.
+        let held = key.modifiers;
+        let chord = held.platform || held.control || held.function;
+        if asked.is_none() && chord && key.key_char.is_none() {
+            return false;
+        }
         // Enter is bound with no context, for the away screen, and passes on
         // to the field.
         !own.zip(asked).is_some_and(|(own, asked)| {

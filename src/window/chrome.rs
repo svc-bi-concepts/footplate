@@ -6750,8 +6750,13 @@ impl Footplate {
     /// Shows the cheatsheet of the open view's keys, or shuts it again.
     /// The window keeps the focus it had for when it is shut, and until
     /// then neither a key nor a letter reaches what is under the sheet
-    /// (`field_rests`).
+    /// (`field_rests`). It takes the About card's place, and does not come
+    /// under a form, which is drawn over it and may hold words.
     pub(crate) fn toggle_keys(&mut self, cx: &mut Context<Self>) {
+        if self.form_over() {
+            return;
+        }
+        self.about = None;
         self.show_keys = !self.show_keys;
         cx.notify();
     }

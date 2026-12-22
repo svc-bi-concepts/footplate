@@ -6,6 +6,7 @@
 use super::*;
 
 use crate::window::chrome::LeaveState;
+use crate::window::commands::Id;
 use crate::window::layer::Layer;
 use gpui::Action;
 
@@ -1233,4 +1234,110 @@ fn a_toast_leaves_the_card_its_keys(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!drawn(cx, "toast fault"));
     assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}
+
+/// What stands in the window for a field to be typed in: the words of the
+/// Feedback form, or the name of the yard that is added.
+fn form_words(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| match v.feedback.as_ref() {
+        Some(form) => form.message.read(cx).value().to_string(),
+        None => v.yard_name.read(cx).value().to_string(),
+    })
+}
+
+/// A dialog is drawn over the sheet of shortcuts, which lists the key that
+/// opens it: the sheet goes as it comes, and what is typed is the dialog's.
+/// Nor does the sheet come under a form that stands.
+#[gpui::test]
+fn a_dialog_and_the_shortcuts_never_stand_over_each_other(cx: &mut TestAppContext) {
+    let posthog = Posthog::start();
+    let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+    let yard = Yard::start();
+    a_yard_with(&yard, Card::Words, (&stage_file_flows(), &line));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (view, cx) = at_the_card(&yard, &file, Card::Words, cx);
+    view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+    let (sheet, new_yard) = (here("secondary-/"), here("secondary-n"));
+    let forms: [(Layer, Does); 2] = [
+        (
+            Layer::Adding,
+            Box::new(move |_, cx| cx.simulate_keystrokes(&new_yard)),
+        ),
+        (
+            Layer::Feedback,
+            Box::new(|_, cx| cx.dispatch_action(SendFeedback)),
+        ),
+    ];
+    let offered = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).can(Id::Shortcuts, window, cx))
+    };
+    for (form, open) in &forms {
+        assert!(offered(cx));
+        cx.simulate_keystrokes(&sheet);
+        assert_eq!(over(&view, cx), Some(Layer::Keys));
+        open(&view, cx);
+        cx.run_until_parked();
+        assert_eq!(over(&view, cx), Some(*form));
+        assert!(!offered(cx), "its item is dim under {form:?}");
+        cx.simulate_input("no");
+        cx.simulate_keystrokes(&sheet);
+        cx.simulate_input("rth");
+        assert_eq!(form_words(&view, cx), "north", "{form:?}");
+        assert_eq!(over(&view, cx), Some(*form));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(over(&view, cx), None, "one Esc leaves {form:?}");
+        assert!(keys_again(Card::Words, &view, cx), "after {form:?}");
+    }
+    // About has nothing typed in it: each takes the other's place.
+    cx.simulate_keystrokes(&sheet);
+    cx.dispatch_action(OpenAbout);
+    cx.run_until_parked();
+    assert_eq!(over(&view, cx), Some(Layer::About));
+    assert!(!drawn(cx, "keys"));
+    cx.simulate_keystrokes(&sheet);
+    cx.run_until_parked();
+    assert_eq!(over(&view, cx), Some(Layer::Keys));
+    assert!(drawn(cx, "keys") && view.read_with(cx, |v, _| v.about.is_none()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(over(&view, cx), None);
+    assert!(keys_again(Card::Words, &view, cx), "after About");
+}
+
+/// A chord nothing in the window is bound to is the system's, such as the one
+/// for its next window: the layers that hold a field's keys back let it by,
+/// and hold what the field would take.
+#[gpui::test]
+fn a_chord_of_the_system_s_passes_a_field_that_rests(cx: &mut TestAppContext) {
+    let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+    let yard = Yard::start();
+    a_yard_with(&yard, Card::Words, (&stage_file_flows(), &line));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (view, cx) = at_the_card(&yard, &file, Card::Words, cx);
+    let taken = |cx: &mut VisualTestContext, key: &str| {
+        cx.update(|window, cx| {
+            let key = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx)
+        })
+    };
+    assert!(!taken(cx, "secondary-`"));
+    for usage in [false, true] {
+        view.update(cx, |v, cx| {
+            (v.show_keys, v.usage_open) = (!usage, usage);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(over(&view, cx).is_some() && line_focused(&view, cx));
+        assert!(!taken(cx, "secondary-`"), "{:?}", over(&view, cx));
+        for key in ["z", "enter", "secondary-a", "secondary-x", "alt-z"] {
+            assert!(taken(cx, key), "{key} at {:?}", over(&view, cx));
+        }
+        assert_eq!(typed(&view, cx), "by the");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(over(&view, cx), None);
+    }
 }
