@@ -5,8 +5,8 @@
 //! outside it; what is typed in it is kept nowhere, so shutting it loses it.
 
 use gpui::{
-    App, ClickEvent, Context, Div, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px,
-    rems,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, WeakEntity, Window, div,
+    prelude::*, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _,
@@ -45,6 +45,8 @@ pub(crate) struct Feedback {
     /// says thanks instead.
     pub(crate) sent: bool,
     pub(crate) back: Option<FocusHandle>,
+    /// The field that had the keys when About came over the form.
+    pub(crate) under: Option<FocusHandle>,
     /// Focus held inside the dialog once the fields give way to the thanks.
     pub(crate) thanks_focus: FocusHandle,
 }
@@ -112,9 +114,41 @@ impl Footplate {
             said: None,
             sent: false,
             back,
+            under: None,
             thanks_focus,
         });
         cx.notify();
+    }
+
+    /// The keys are the form's while it stands. Under About, which stands in
+    /// its place, no field is drawn, and the window has them for its Esc:
+    /// once that is shut they are in the field they were in, or in the
+    /// message. Called at the start of each frame.
+    pub(crate) fn sync_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.line.focus_handle(cx);
+        let Some(form) = self.feedback.as_mut() else {
+            return;
+        };
+        let message = form.message.focus_handle(cx);
+        if self.about.is_some() {
+            let fields = [message, form.email.focus_handle(cx)];
+            if let Some(at) = fields.into_iter().find(|at| at.is_focused(window)) {
+                form.under = Some(at);
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        let under = form.under.take();
+        let lost = window.focused(cx).is_none()
+            || self.focus.is_focused(window)
+            || line.is_focused(window);
+        if lost {
+            let at = match form.sent {
+                true => form.thanks_focus.clone(),
+                false => under.unwrap_or(message),
+            };
+            window.focus(&at, cx);
+        }
     }
 
     /// Shuts the form, and the focus goes back where it was before it

@@ -4893,6 +4893,7 @@ impl Footplate {
                 window.focus(&self.focus, cx);
             }
         }
+        self.sync_feedback(window, cx);
         self.sync_adding(window, cx);
     }
 }

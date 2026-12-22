@@ -316,6 +316,55 @@ fn about_shuts_to_the_dialog_it_stood_over(cx: &mut TestAppContext) {
     assert_eq!(value(&view, cx, |v| v.yard_name.clone()), "far");
 }
 
+/// So with the Feedback form: one Esc shuts About, and the form has the keys
+/// again in the field they were in, with what is typed.
+#[gpui::test]
+fn about_shuts_to_the_feedback_it_stood_over(cx: &mut TestAppContext) {
+    let posthog = Posthog::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (_near, view, cx) = at_a_yard(dir.path(), cx);
+    view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+    let said = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let form = v.feedback.as_ref().expect("the form is open");
+            form.message.read(cx).value().to_string()
+        })
+    };
+    cx.dispatch_action(SendFeedback);
+    cx.simulate_input("wa");
+    cx.dispatch_action(OpenAbout);
+    cx.run_until_parked();
+    assert!(drawn(cx, "about card"));
+    // What is typed under it is nobody's.
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "about card") && drawn(cx, "feedback card"));
+    cx.simulate_input("rm");
+    assert_eq!(said(cx), "warm");
+    // From the address as from the message.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(form_focus(&view, cx), "email");
+    cx.dispatch_action(OpenAbout);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(form_focus(&view, cx), "email");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.feedback.is_none()));
+    // Asked for under About, it has them as About is shut.
+    cx.dispatch_action(OpenAbout);
+    cx.run_until_parked();
+    cx.dispatch_action(SendFeedback);
+    cx.run_until_parked();
+    assert!(drawn(cx, "about card"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(drawn(cx, "feedback card"));
+    assert_eq!(form_focus(&view, cx), "message");
+}
+
 /// A yard that is away has no toast, so what a pairing came to after its
 /// fields were left is said on its screen.
 #[gpui::test]
