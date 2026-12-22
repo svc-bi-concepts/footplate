@@ -193,10 +193,10 @@ fn an_address_is_kept_by_return_and_by_leaving_its_field(cx: &mut TestAppContext
     let (first, second) = (view_up(), view_up());
     // The window is in front: going behind another is no leaving.
     cx.update(|window, _| window.activate_window());
-    assert!(drawn(cx, "view effect") && !drawn(cx, "view save"));
+    assert!(!drawn(cx, "view effect") && !drawn(cx, "view save"));
     click_on(cx, "view address");
     cx.simulate_input(&first);
-    assert!(drawn(cx, "view save"));
+    assert!(drawn(cx, "view effect") && drawn(cx, "view save"));
     assert_eq!(entry_of(&view, cx).web_view, "");
     cx.simulate_keystrokes("enter");
     assert_eq!(entry_of(&view, cx).web_view, first);

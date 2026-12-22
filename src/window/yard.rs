@@ -440,13 +440,11 @@ pub(crate) struct AddressRow<'a> {
 
 /// The words of the address in effect, where the field does not say it
 /// already: none where what is kept stands in the field and nothing else is
-/// typed over it.
+/// typed over it, or where it is empty and its hint is that address.
 fn effect_words(typed: &str, kept: &str, effect: Option<&str>, none: &str) -> Option<String> {
-    let kept = kept.trim();
-    (kept.is_empty() || typed.trim() != kept).then(|| match effect {
-        Some(base) => format!("In effect: {base}"),
-        None => format!("In effect: {none}"),
-    })
+    let (typed, kept) = (typed.trim(), kept.trim());
+    let says_none = typed.is_empty() && effect.is_none();
+    (typed != kept || says_none).then(|| format!("In effect: {}", effect.unwrap_or(none)))
 }
 
 /// A Connection row: the field, Save while what is typed is not what is
@@ -1568,6 +1566,22 @@ mod tests {
         assert_eq!(start_at_login_count(Some(true)).as_deref(), Some("on"));
         assert_eq!(start_at_login_count(Some(false)).as_deref(), Some("off"));
         assert_eq!(start_at_login_count(None), None);
+    }
+
+    /// The address in effect is said where its field does not: over what is
+    /// typed and not kept, and where there is none.
+    #[test]
+    fn an_address_in_effect_is_said_where_its_field_does_not() {
+        let said =
+            |typed: &str, kept: &str, effect| effect_words(typed, kept, effect, "no web view");
+        let (usual, set) = ("http://localhost:8788", "https://my.yardr.dev/y/far/");
+        assert_eq!(said("", "", Some(usual)), None);
+        assert_eq!(said(set, set, Some(set)), None);
+        let in_effect = |base: &str| Some(format!("In effect: {base}"));
+        assert_eq!(said("http", "", Some(usual)), in_effect(usual));
+        assert_eq!(said("", set, Some(set)), in_effect(set));
+        assert_eq!(said("", "", None), in_effect("no web view"));
+        assert_eq!(said("http", "", None), in_effect("no web view"));
     }
 
     /// The head says under the pointer the yard's name as the switcher lists

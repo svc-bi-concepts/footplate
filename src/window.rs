@@ -15863,9 +15863,14 @@ yardr.dev
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry connection");
-        assert!(drawn(cx, "view address") && drawn(cx, "view effect"));
         // No override, no reset, and nothing typed, no Save: only the
-        // address in effect, the default.
+        // address in effect, the default, once, as the field's hint.
+        assert!(drawn(cx, "view address") && !drawn(cx, "view effect"));
+        let hint = view.read_with(cx, |v, cx| {
+            let field = v.view.read(cx).presentation();
+            field.placeholder().to_string()
+        });
+        assert_eq!(hint, settings::WEB_VIEW);
         assert!(!drawn(cx, "view save"));
         assert!(!drawn(cx, "view reset"));
         // What is no address is said, and nothing changed.
@@ -15969,9 +15974,14 @@ yardr.dev
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         click_on(cx, "agents entry connection");
-        assert!(drawn(cx, "run address") && drawn(cx, "run effect"));
         // No override, no reset, and nothing typed, no Save: only the
-        // address in effect, the default.
+        // address in effect, the default, once, as the field's hint.
+        assert!(drawn(cx, "run address") && !drawn(cx, "run effect"));
+        view.read_with(cx, |v, cx| {
+            let field = v.run.read(cx).presentation();
+            assert_eq!(field.placeholder().to_string(), v.run_usual());
+            assert!(!v.run_usual().is_empty());
+        });
         assert!(!drawn(cx, "run save"));
         assert!(!drawn(cx, "run reset"));
         // What is no address is said, and nothing changed.
