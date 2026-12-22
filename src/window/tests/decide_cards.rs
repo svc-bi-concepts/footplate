@@ -925,6 +925,63 @@ fn put_aside_keeps_the_words_typed_on_the_card(cx: &mut TestAppContext) {
     assert_eq!(typed(&view, cx), "half an answer");
 }
 
+/// A note half typed for one move does not go with another: the bead was moved
+/// on by somebody else, and its new stage offers one move, which Return does
+/// not make until the person picks it. The note stays in view, and with the
+/// bead where its card is left meanwhile.
+#[gpui::test]
+fn a_note_goes_with_no_move_of_a_stage_somebody_moved_the_bead_to(cx: &mut TestAppContext) {
+    for left in [false, true] {
+        let yard = Yard::start();
+        a_yard_with_parked_beads(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+        to_decisions(&view, cx);
+        wait(cx, "the parked bead", |cx| drawn(cx, "decide row bead-p"));
+        click_on(cx, "decide row bead-p");
+        wait(cx, "its moves", |cx| drawn(cx, "decide move bead-p 2"));
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input("the fares are missing");
+        if left {
+            click_on(cx, "decide row bead-q");
+            wait(cx, "the other bead", |cx| {
+                open_row(&view, cx) == Some(Selected::Waiting("bead-q".into()))
+            });
+            assert_eq!(typed(&view, cx), "");
+        }
+        let mut board: Value = serde_json::from_str(&parked_board()).unwrap();
+        let row = &mut board["result"][0];
+        (row["stage"], row["revision"]) = (json!("draft"), json!("rev-p2"));
+        row["actions"] = json!([{"kind": "advance", "label": "Close it", "to": "closed"}]);
+        yard.answer("Waiting", &board.to_string());
+        view.update(cx, |v, cx| v.run(vec![Effect::Waiting], cx));
+        wait(cx, "the new stage", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let detail = model.waiting_detail("bead-p", &chrono::Utc::now());
+                detail.unwrap().moves.len() == 1
+            })
+        });
+        if left {
+            click_on(cx, "decide row bead-p");
+            wait(cx, "its card", |cx| {
+                open_row(&view, cx) == Some(Selected::Waiting("bead-p".into()))
+            });
+            cx.simulate_keystrokes("i");
+        }
+        assert_eq!(typed(&view, cx), "the fares are missing");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(yard.asked("MoveBead").is_empty(), "left: {left}");
+        assert_eq!(notice(&view, cx), super::super::waiting::PICK_A_MOVE);
+        assert_eq!(typed(&view, cx), "the fares are missing");
+
+        cx.simulate_keystrokes("escape 1 enter");
+        wait(cx, "the move", |_| !yard.asked("MoveBead").is_empty());
+        assert_eq!(yard.asked("MoveBead")[0]["revision"], json!("rev-p2"));
+    }
+}
+
 /// A parked bead's move goes on one press, and the next bead stands in its
 /// place with the same buttons: a toast says which bead moved and how, with
 /// the way to it.

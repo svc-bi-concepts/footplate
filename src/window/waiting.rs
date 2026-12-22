@@ -63,11 +63,13 @@ pub(crate) fn move_error(bead: &str, kind: &str, why: &str, palette: Palette) ->
 }
 
 /// The keys under a bead's move block. Several moves are picked by number;
-/// a lone move stands picked.
-pub(crate) fn waiting_keys(moves: usize) -> String {
+/// a lone move stands `picked`, but where the bead was moved on to it under
+/// the open card.
+pub(crate) fn waiting_keys(moves: usize, picked: bool) -> String {
     match moves {
         0 => String::new(),
-        1 => "i note · enter makes the move".to_string(),
+        1 if picked => "i note · enter makes the move".to_string(),
+        1 => "1 pick the move · i note · enter makes it".to_string(),
         n => format!("1-{n} pick a move · i note · enter makes it"),
     }
 }
@@ -289,7 +291,10 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(div().child(match detail.folded {
                     true => waiting_keys_folded(),
-                    false => waiting_keys(detail.moves.len()),
+                    false => waiting_keys(
+                        detail.moves.len(),
+                        detail.moves.iter().any(|how| how.chosen),
+                    ),
                 }))
                 .child(div().child("·"))
                 .child(keys_hint("keys hint waiting", cx)),
@@ -314,7 +319,7 @@ impl Footplate {
     /// Enter in a parked bead's card or a Lines detail, and a click on a
     /// move: the move the pick names, or the only one offered. A move that
     /// wants words and finds the line empty is not made, and says so; so
-    /// does Enter when several are offered and none is picked.
+    /// does Enter where none is picked ([`Model::picked_move`]).
     pub(crate) fn make_picked_move(&mut self, bead: String, cx: &mut Context<Self>) {
         if self.card_held() {
             return;
@@ -345,7 +350,7 @@ impl Footplate {
             let offered = model
                 .waiting_detail(&bead, &chrono::Utc::now())
                 .map_or(0, |detail| detail.moves.len());
-            if offered > 1 {
+            if offered > 0 {
                 self.notice(PICK_A_MOVE.to_string(), cx);
             }
             return;
@@ -452,6 +457,18 @@ impl Footplate {
             m.expand_moves(&bead);
             Vec::new()
         });
+    }
+
+    /// The card or the page of `bead` is left: with a note on it, the move
+    /// that note was written for is kept with it, and else nothing is.
+    pub(crate) fn keep_noted_move(&mut self, bead: &str, noted: bool) {
+        let Some(model) = self.model.as_mut() else {
+            return;
+        };
+        match noted {
+            true => model.keep_move(bead),
+            false => model.forget_move(bead),
+        }
     }
 
     /// The note that went with a move is not kept for the bead: it has
@@ -586,9 +603,18 @@ mod tests {
     /// The words under a card and what Enter says when it makes no move.
     #[test]
     fn the_card_s_keys_and_refusals_are_said_in_plain_words() {
-        assert_eq!(waiting_keys(0), "");
-        assert_eq!(waiting_keys(1), "i note · enter makes the move");
-        assert_eq!(waiting_keys(3), "1-3 pick a move · i note · enter makes it");
+        assert_eq!(waiting_keys(0, false), "");
+        assert_eq!(waiting_keys(1, true), "i note · enter makes the move");
+        assert_eq!(
+            waiting_keys(1, false),
+            "1 pick the move · i note · enter makes it"
+        );
+        for picked in [false, true] {
+            assert_eq!(
+                waiting_keys(3, picked),
+                "1-3 pick a move · i note · enter makes it"
+            );
+        }
         assert_eq!(waiting_keys_folded(), "enter shows the moves · i note");
         assert_eq!(MOVE_TO, "Move To\u{2026}");
         assert_eq!(folded_count(12), "Show All 12");
