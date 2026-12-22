@@ -3,6 +3,7 @@
 use super::*;
 
 use super::decide_cards::{hold_cards, later, let_go};
+use super::decide_list::a_long_command;
 
 use crate::model::{CardNote, CrewNote};
 use crate::window::asks::reveal_by;
@@ -514,4 +515,58 @@ fn a_second_return_on_a_card_sends_no_draft(cx: &mut TestAppContext) {
     later(&clock, 600);
     cx.simulate_keystrokes("enter");
     wait(cx, "the mail", |_| !yard.asked("Mail").is_empty());
+}
+
+/// A command longer than the view is shown from its start to its end before
+/// its key approves it, in a conversation and on its bead's page as in
+/// Decide: also where the card was taken by its lower end, at which a
+/// conversation stands as it opens.
+#[gpui::test]
+fn a_long_command_is_shown_in_place_before_it_is_approved(cx: &mut TestAppContext) {
+    for (page, pressed) in [(false, false), (false, true), (true, false)] {
+        let at = format!("page: {page}, pressed: {pressed}");
+        let yard = Yard::start();
+        a_long_command(&yard, "open");
+        yard.answer("ApproveAsk", "{}");
+        let mail = "ask 7 waits for you";
+        mails(&yard, &[mail]);
+        let (view, cx) = opened(&yard, &[mail], cx);
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+        if page {
+            to_page(&view, "bead-s", cx);
+        }
+        let (card, run) = ("inline card bead-s 7", "run bead-s 7");
+        wait(cx, "the command", |cx| drawn(cx, run));
+        match pressed {
+            true => {
+                let low = bounds_of(cx, card).bottom_left() + gpui::point(px(6.), px(-6.));
+                cx.simulate_click(low, gpui::Modifiers::none());
+            }
+            false => cx.simulate_keystrokes("f6"),
+        }
+        let pane = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| match page {
+                true => v.decision.bounds(),
+                false => v.mail.viewport_bounds(),
+            })
+        };
+        let (mut presses, mut started) = (0, false);
+        loop {
+            let (now, pane) = (bounds_of(cx, run), pane(cx));
+            started |= now.top() >= pane.top() && now.top() < pane.bottom();
+            if started && now.bottom() <= pane.bottom() {
+                break;
+            }
+            cx.simulate_keystrokes("secondary-enter");
+            cx.run_until_parked();
+            assert!(yard.asked("ApproveAsk").is_empty(), "{at}");
+            assert_ne!(bounds_of(cx, run), now, "it goes on, {at}");
+            presses += 1;
+            assert!(presses < 60, "{at}");
+        }
+        assert!(presses > 1, "{at}");
+        cx.simulate_keystrokes("secondary-enter");
+        wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+    }
 }

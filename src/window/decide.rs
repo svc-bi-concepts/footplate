@@ -884,12 +884,12 @@ impl Footplate {
     /// it ends.
     pub(crate) fn command_measured(
         &self,
-        bead: &str,
-        ask: &model::DecisionAsk,
+        (bead, ask): (&str, u64),
+        follows: usize,
         first: bool,
         block: impl IntoElement,
     ) -> Div {
-        let card = command_card(self.session, bead, ask.ask, ask.follows.len());
+        let card = command_card(self.session, bead, ask, follows);
         let at = self.decide_command.clone();
         div().relative().child(block).child(
             gpui::canvas(
@@ -908,10 +908,14 @@ impl Footplate {
         )
     }
 
-    /// The open run card, as [`CommandAt::card`] names it.
+    /// The open run card, as [`CommandAt::card`] names it: one that waits, or
+    /// one put aside, which is approved from its own card too.
     fn open_command(&self, model: &Model) -> Option<u64> {
-        let (bead, ask) = model.current_ask()?;
-        model.run(&bead, ask)?;
+        let (bead, ask) = match model.selected()? {
+            Selected::Decided(bead, ask) => (bead.clone(), *ask),
+            _ => model.current_ask()?,
+        };
+        model.approving(&bead, ask)?;
         let follows = self.follows_drawn(&bead, ask);
         Some(command_card(self.session, &bead, ask, follows))
     }
@@ -920,7 +924,8 @@ impl Footplate {
     /// not been in view to its end: the asker decides how much stands over
     /// it, and the card promises that the command is seen before it is
     /// approved. The row then leads to it (`Footplate::show_command`), and so
-    /// does the key that approves.
+    /// does the key that approves. A card put aside pins no row: its own
+    /// stands under the command, and the key alone could go before it.
     pub(crate) fn command_unread(&self) -> bool {
         let Some(model) = self.model.as_ref() else {
             return false;
@@ -928,7 +933,11 @@ impl Footplate {
         let Some(card) = self.open_command(model) else {
             return false;
         };
-        !self.commands_read.contains(&card) && self.decide_pinned(model) && !self.command_seen(card)
+        if self.commands_read.contains(&card) {
+            return false;
+        }
+        let dealt = matches!(model.selected(), Some(Selected::Decided(_, _)));
+        (dealt || self.decide_pinned(model)) && !self.command_seen(card)
     }
 
     /// Whether the end of the command of `card` stands in the pane now, over
@@ -961,21 +970,25 @@ impl Footplate {
     /// Scrolls to what the open card's approval runs: to its start, and from
     /// there a page at a time while its end is below the foot. What it shows
     /// is to be read, so the next press is held as on a card that opened by
-    /// itself.
+    /// itself. The key that is down is held once the end is in view alone: a
+    /// press before that approves nothing, and with the modifier kept down a Mac
+    /// tells of no Return let go, so that the pages after the first would
+    /// wait for it.
     pub(crate) fn show_command(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.decide_command.get() else {
+        let card = (self.model.as_ref()).and_then(|model| self.open_command(model));
+        let Some(at) = (self.decide_command.get()).filter(|at| Some(at.card) == card) else {
             return;
         };
         let top = f32::from(self.decision.bounds().top());
-        let step = command_step(
-            at.top - top,
-            at.end - top,
-            self.command_floor(at.card) - top,
-        );
+        let floor = self.command_floor(at.card) - top;
+        let step = command_step(at.top - top, at.end - top, floor);
         let mut offset = self.decision.offset();
         offset.y = (offset.y - px(step)).clamp(-self.decision.max_offset().y, px(0.));
         self.decision.set_offset(offset);
-        self.card_shows(cx);
+        match at.end - top - step <= floor + 0.5 {
+            true => self.card_shows(cx),
+            false => self.card_waits(),
+        }
         cx.notify();
     }
 
@@ -1062,11 +1075,7 @@ impl Footplate {
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
-                    // Once seen, a command is not asked to be shown again.
-                    let read = (this.model.as_ref())
-                        .and_then(|m| this.open_command(m))
-                        .filter(|card| this.command_seen(*card));
-                    this.commands_read.extend(read);
+                    this.note_command();
                     let now = (this.model.as_ref())
                         .map(|m| this.decide_foot(m, window))
                         .unwrap_or_default();
@@ -1076,6 +1085,54 @@ impl Footplate {
                 });
             }
         });
+    }
+
+    /// Once seen, a command is not asked to be shown again.
+    fn note_command(&mut self) {
+        let read = (self.model.as_ref())
+            .and_then(|m| self.open_command(m))
+            .filter(|card| self.command_seen(*card));
+        self.commands_read.extend(read);
+    }
+
+    /// The same for a card under Put Aside or Answered, which pins nothing:
+    /// after the frame its command may be in view, and what was asked to be
+    /// shown of it is where that frame laid it out.
+    pub(crate) fn recheck_dealt(&self, window: &Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |this, cx| {
+                    this.note_command();
+                    if this.dealt_shows.take()
+                        && let Some(row) = this.dealt_row.get()
+                    {
+                        let mut offset = this.decision.offset();
+                        offset.y += super::asks::reveal_by(this.decision.bounds(), row);
+                        this.decision.set_offset(offset);
+                        cx.notify();
+                    }
+                });
+            }
+        });
+    }
+
+    /// `block`, a part of what a card under Put Aside or Answered is answered
+    /// by (its field, its number's, its buttons), measured as it is laid out:
+    /// together they are what the keys and a refusal bring into view.
+    pub(crate) fn dealt_measured(&self, block: impl IntoElement) -> Div {
+        let row = self.dealt_row.clone();
+        div().relative().child(block).child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    let whole = row.get().map_or(bounds, |before| before.union(&bounds));
+                    row.set(Some(whole));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     /// Decide's head: the yard first where no list stands to name it, the
@@ -2130,7 +2187,7 @@ fn command_card(session: u64, bead: &str, ask: u64, follows: usize) -> u64 {
 /// where the room for the card does, each from the pane's top: to its start
 /// under the pane's inset, or, where that is passed, on by a page with a
 /// line or two of the last one kept, and no further than its end needs.
-fn command_step(top: f32, end: f32, floor: f32) -> f32 {
+pub(super) fn command_step(top: f32, end: f32, floor: f32) -> f32 {
     let to_start = top - PANE_SIDE;
     // Below the pane's top, or scrolled past altogether.
     if to_start > 1. || end <= 0. {

@@ -137,6 +137,11 @@ pub(crate) enum CardPlace {
 pub(crate) struct InlineCard {
     pub(super) focus: gpui::FocusHandle,
     reveal: Rc<Cell<bool>>,
+    /// Where what a run card's approval runs starts and ends in this frame,
+    /// or none while it is not drawn.
+    command: Rc<Cell<Option<(f32, f32)>>>,
+    /// How much of that has been in view.
+    read: Rc<Cell<InlineRead>>,
     number: Option<Entity<InputState>>,
     pub(super) words: Option<Entity<TextareaState>>,
 }
@@ -155,6 +160,17 @@ impl InlineCard {
         let words = self.words.as_ref();
         words.map_or(String::new(), |field| field.read(cx).value().to_string())
     }
+}
+
+/// How far what an inline run card's approval runs was read. A conversation
+/// stands at its end, so that the last lines of a long command are in view
+/// first: its end counts once its start was in view.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct InlineRead {
+    /// How many follow-ons the card had: one filed since is to be read too.
+    follows: usize,
+    start: bool,
+    end: bool,
 }
 
 impl Footplate {
@@ -275,9 +291,12 @@ impl Footplate {
             let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
                 focus: cx.focus_handle(),
                 reveal: Rc::default(),
+                command: Rc::default(),
+                read: Rc::default(),
                 number: None,
                 words: None,
             });
+            card.command.set(None);
             if !a.weight.is_empty() && self.card_approval(&at.0, at.1) == Approval::TypeBack {
                 card.number.get_or_insert_with(|| {
                     let field = cx.new(|cx| InputState::new(window, cx));
@@ -290,7 +309,7 @@ impl Footplate {
                         match event {
                             InputEvent::PressEnter {
                                 secondary: true, ..
-                            } => this.approve_for(bead.clone(), ask, cx),
+                            } => this.approve_inline(bead.clone(), ask, cx),
                             InputEvent::PressEnter {
                                 secondary: false,
                                 shift: false,
@@ -749,6 +768,9 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         if session == self.session {
+            if self.open_ask().as_ref() == Some(&at) {
+                self.show_dealt_row();
+            }
             self.refused.insert(at, why);
         } else if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
             held.refused.insert(at, why);
@@ -1300,7 +1322,7 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        if self.card_held() {
+        if self.card_held() || self.no_longer_aside(&bead, ask) {
             return;
         }
         // Not a command nobody has seen: its key shows it, as the button in
@@ -1309,6 +1331,15 @@ impl Footplate {
             return self.show_command(cx);
         }
         self.approve_for(bead, ask, cx);
+    }
+
+    /// Whether the history has the ask put aside and its bead says it is no
+    /// longer: its card reads only, with no button and no option drawn, and
+    /// no key answers what is not there.
+    fn no_longer_aside(&self, bead: &str, ask: u64) -> bool {
+        (self.model.as_ref())
+            .and_then(|m| m.decided_detail(bead, ask, &chrono::Utc))
+            .is_some_and(|detail| detail.no_longer_aside)
     }
 
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
@@ -2217,7 +2248,7 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        if self.card_held() {
+        if self.card_held() || self.no_longer_aside(&bead, ask) {
             return;
         }
         // A card with a write out, or not known to have reached the yard,
@@ -3124,6 +3155,8 @@ impl Footplate {
             && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
             && !self.typeback_ok(&bead, ask, cx)
         {
+            // An open card's stands at the pinned row, in view.
+            self.show_dealt_row();
             window.focus(&self.typeback.focus_handle(cx), cx);
             return;
         }
@@ -3152,6 +3185,17 @@ impl Footplate {
     fn show_words_field(&self, window: &Window, cx: &mut Context<Self>) {
         if self.mode() == Mode::Decisions {
             self.show_card_foot(window, cx);
+        }
+        self.show_dealt_row();
+    }
+
+    /// The same for a card under Put Aside or Answered, which pins no row:
+    /// what it is answered by is brought into view, with why the yard
+    /// refused it, once it is laid out ([`Footplate::recheck_dealt`]).
+    fn show_dealt_row(&self) {
+        let open = self.model.as_ref().and_then(|m| m.selected());
+        if matches!(open, Some(Selected::Decided(_, _))) {
+            self.dealt_shows.set(true);
         }
     }
 
@@ -4232,8 +4276,18 @@ impl Footplate {
         } else if let Some(run) = &ask.run {
             let block = self.run_block(&bead_id, ask_seq, run, true, palette, cx);
             card = match inline {
-                true => card.child(block),
-                false => card.child(self.command_measured(&bead_id, ask, true, block)),
+                true => card.child(self.inline_measured(
+                    (&bead_id, ask_seq),
+                    ask.follows.len(),
+                    (true, ask.follows.is_empty()),
+                    block,
+                )),
+                false => card.child(self.command_measured(
+                    (&bead_id, ask_seq),
+                    ask.follows.len(),
+                    true,
+                    block,
+                )),
             };
         } else if ask.options.is_empty() {
             card = card.child(
@@ -4251,9 +4305,17 @@ impl Footplate {
         // runs is read before it.
         if !ask.follows.is_empty() {
             let block = self.follows_block(&bead_id, ask_seq, &ask.follows, palette, cx);
-            card = card.child(match inline || ask.run.is_none() {
-                true => block,
-                false => self.command_measured(&bead_id, ask, false, block),
+            card = card.child(match (inline, ask.run.is_some()) {
+                (_, false) => block,
+                (true, true) => self.inline_measured(
+                    (&bead_id, ask_seq),
+                    ask.follows.len(),
+                    (false, true),
+                    block,
+                ),
+                (false, true) => {
+                    self.command_measured((&bead_id, ask_seq), ask.follows.len(), false, block)
+                }
             });
         }
         // What the yard takes if nobody answers, and when: under the
@@ -4874,6 +4936,88 @@ impl Footplate {
         block
     }
 
+    /// `block`, a part of what an inline run card's approval runs, measured
+    /// as it is laid out: the `first` of them has its start, the `last` its
+    /// end.
+    fn inline_measured(
+        &self,
+        (bead, ask): (&str, u64),
+        follows: usize,
+        (first, last): (bool, bool),
+        block: impl IntoElement,
+    ) -> Div {
+        let card = self.inline_cards.get(&(bead.to_string(), ask));
+        let measured = card.map(|card| {
+            let (at, read) = (card.command.clone(), card.read.clone());
+            gpui::canvas(
+                move |bounds, window, _| {
+                    let (top, end) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
+                    let start = at.get().filter(|_| !first).map_or(top, |(top, _)| top);
+                    at.set(Some((start, end)));
+                    let view = window.content_mask().bounds;
+                    let (from, to) = (f32::from(view.top()), f32::from(view.bottom()));
+                    let mut seen = read.get();
+                    if seen.follows != follows {
+                        seen = InlineRead {
+                            follows,
+                            ..Default::default()
+                        };
+                    }
+                    seen.start |= first && top >= from - 0.5 && top < to;
+                    seen.end |= last && seen.start && end > from && end <= to + 0.5;
+                    read.set(seen);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
+        div().relative().child(block).children(measured)
+    }
+
+    /// The key that approves an inline run card, pressed with the keys in it:
+    /// as in Decide, it shows the command first until it was in view from its
+    /// start to its end, a page at a time, and the card promises no less here.
+    fn approve_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        if self.card_held() {
+            return;
+        }
+        let Some(card) = self.inline_cards.get(&(bead.clone(), ask)) else {
+            return;
+        };
+        let read = card.read.get();
+        if read.end && read.follows == self.follows_drawn(&bead, ask) {
+            return self.approve_for(bead, ask, cx);
+        }
+        // Not drawn, it has no key: another row stands where it was.
+        let Some((top, end)) = card.command.get() else {
+            return;
+        };
+        let page = (self.model.as_ref()).and_then(Model::bead_page).is_some();
+        let view = match page {
+            true => self.decision.bounds(),
+            false => self.mail.viewport_bounds(),
+        };
+        let (start, floor) = (f32::from(view.top()), f32::from(view.size.height));
+        let step = match read.start {
+            true => super::decide::command_step(top - start, end - start, floor),
+            false => top - start - super::metrics::PANE_SIDE,
+        };
+        match page {
+            true => {
+                let mut at = self.decision.offset();
+                at.y = (at.y - px(step)).clamp(-self.decision.max_offset().y, px(0.));
+                self.decision.set_offset(at);
+            }
+            false => self.mail.scroll_by(px(step)),
+        }
+        match end - start - step <= floor + 0.5 {
+            true => self.card_shows(cx),
+            false => self.card_waits(),
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_inline(
         &mut self,
         bead: &str,
@@ -4954,7 +5098,7 @@ impl Footplate {
                     InlineAction::Open => this.open_inline(&bead, seq, window, cx),
                     InlineAction::Pick(n) if !run => this.choose_for(bead.clone(), seq, *n, cx),
                     InlineAction::Answer if !run => this.answer_inline(bead.clone(), seq, cx),
-                    InlineAction::Approve if run => this.approve_for(bead.clone(), seq, cx),
+                    InlineAction::Approve if run => this.approve_inline(bead.clone(), seq, cx),
                     InlineAction::Number => {
                         if let Some(field) = &card.number {
                             window.focus(&field.focus_handle(cx), cx);
@@ -6307,6 +6451,8 @@ impl Footplate {
             .flex()
             .flex_col();
         let head = self.decide_pane_head("Decide", None, palette, cx);
+        // Measured anew in each frame: it is what the card draws now.
+        self.dealt_row.set(None);
         let Some(detail) = model.decided_detail(bead, ask, &chrono::Local) else {
             return pane.child(head).child(empty_state(
                 "decide gone",
@@ -6650,7 +6796,8 @@ impl Footplate {
                 && !taken_back
                 && matches!(approval, Approval::TypeBack)
             {
-                body = body.child(self.typeback_lines(bead, ask, "pick", true, palette, cx));
+                let number = self.typeback_lines(bead, ask, "pick", true, palette, cx);
+                body = body.child(self.dealt_measured(number));
             }
             // A secret ask says what it asks for in the yard's line. A
             // weighty one with no gate takes its number back before its
@@ -6658,7 +6805,8 @@ impl Footplate {
             if let Some(secret) = &detail.secret {
                 body = body.child(self.secret_lines(bead, ask, secret, palette));
                 if giving.is_some() && matches!(approval, Approval::TypeBack) {
-                    body = body.child(self.typeback_lines(bead, ask, "give", true, palette, cx));
+                    let number = self.typeback_lines(bead, ask, "give", true, palette, cx);
+                    body = body.child(self.dealt_measured(number));
                 } else if giving.is_some() && !sends {
                     body = body.child(self.approve_elsewhere_lines(
                         bead,
@@ -6674,9 +6822,14 @@ impl Footplate {
             // with no gate takes its number back above the control.
             let approving = approving && !gone_aside;
             if let Some(run) = &detail.run {
-                body = body.child(self.run_block(bead, ask, run, approving, palette, cx));
-                if !detail.follows.is_empty() {
-                    body = body.child(self.follows_block(bead, ask, &detail.follows, palette, cx));
+                // As on an open card, its key waits until all that it runs
+                // has been in view.
+                let follows = detail.follows.len();
+                let block = self.run_block(bead, ask, run, approving, palette, cx);
+                body = body.child(self.command_measured((bead, ask), follows, true, block));
+                if follows > 0 {
+                    let block = self.follows_block(bead, ask, &detail.follows, palette, cx);
+                    body = body.child(self.command_measured((bead, ask), follows, false, block));
                 }
                 if approving && elsewhere {
                     body = body.child(self.approve_elsewhere_lines(
@@ -6686,7 +6839,8 @@ impl Footplate {
                         palette,
                     ));
                 } else if approving && sends && matches!(approval, Approval::TypeBack) {
-                    body = body.child(self.typeback_lines(bead, ask, "approve", true, palette, cx));
+                    let number = self.typeback_lines(bead, ask, "approve", true, palette, cx);
+                    body = body.child(self.dealt_measured(number));
                 }
             }
             // A line for words with the later pick, or the field of a
@@ -6708,15 +6862,18 @@ impl Footplate {
                     let boxed = self.secret_box(format!("secret {bead} {ask}"), palette);
                     let toggle = show_button(format!("show {bead} {ask}"), self.secret_shown, cx);
                     body.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(boxed.flex_1().min_w_0())
-                            .child(toggle),
+                        self.dealt_measured(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(boxed.flex_1().min_w_0())
+                                .child(toggle),
+                        ),
                     )
                 } else {
-                    body.child(self.note_field(format!("words {bead} {ask}"), palette, cx))
+                    let field = self.note_field(format!("words {bead} {ask}"), palette, cx);
+                    body.child(self.dealt_measured(field))
                 }
             });
             // Under it the button that sends the field, exactly as Enter
@@ -6725,11 +6882,11 @@ impl Footplate {
             // Why the yard did not take the card's answer, in place, as on
             // an open card: an approval refused from here is shown whole.
             if let Some(why) = self.refused.get(&(bead.to_string(), ask)) {
-                body = body.child(fault_line(
+                body = body.child(self.dealt_measured(fault_line(
                     &format!("refused {bead} {ask}"),
                     begun(why),
                     palette,
-                ));
+                )));
             }
             // A put-aside card answering early says Answer, as an open card
             // does; a dealt-with one changes its pick.
@@ -6841,14 +6998,16 @@ impl Footplate {
             });
             if filled.is_some() || decline.is_some() || (held && sendable) {
                 body = body.child(
-                    self.clear_of_toast(div())
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .children(filled)
-                        .when(held && sendable, |el| el.child(send_held(palette)))
-                        .children(decline),
+                    self.dealt_measured(
+                        self.clear_of_toast(div())
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .children(filled)
+                            .when(held && sendable, |el| el.child(send_held(palette)))
+                            .children(decline),
+                    ),
                 );
             }
             // Where a write of the card among the decided stands with the

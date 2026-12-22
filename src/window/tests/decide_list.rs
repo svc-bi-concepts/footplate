@@ -593,6 +593,53 @@ fn what_became_of_an_approval_is_said_at_the_pinned_approve(cx: &mut TestAppCont
     yard.release_calls("UserAsks");
 }
 
+/// Files a run ask whose command is longer than a pane, under more words than
+/// one shows, in `state`: `open`, or `put aside`.
+pub(super) fn a_long_command(yard: &Yard, state: &str) {
+    let told = ["airy's yard was refused 4 mails in the last hour."; 30];
+    a_yard_of_jo(yard);
+    let args: Vec<String> = (0..400).map(|n| format!("--crew=builder-{n}")).collect();
+    let command = json!(format!("yardr source grant {}", args.join(" ")));
+    let aside = state == "put aside";
+    let listed = if aside { state } else { "" };
+    let mut queued = queued_run_about("Take more mail from airy?", listed, false);
+    queued["run"]["command"] = command.clone();
+    let (open, decided) = match aside {
+        true => (json!([]), json!([queued])),
+        false => (json!([queued]), json!([])),
+    };
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": decided}}).to_string(),
+    );
+    let mut bead: Value =
+        serde_json::from_str(&bead_run_about("Take more mail from airy?", &told)).unwrap();
+    bead["result"]["asks"][0]["run"]["command"] = command;
+    bead["result"]["asks"][0]["state"] = json!(state);
+    yard.answer("Bead", &bead.to_string());
+}
+
+/// The window on that ask put aside, its card open and read.
+fn on_a_long_command_put_aside<'a>(
+    yard: &Yard,
+    file: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_long_command(yard, "put aside");
+    let (view, cx) = opened_at(env_on(yard, file), file, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    wait(cx, "the decided", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(|m| m.decided_count() == 1)
+        })
+    });
+    open_decided(&view, cx, "bead-s", 7);
+    wait(cx, "the card", |cx| {
+        has_bead(&view, cx, "bead-s") && drawn(cx, "run bead-s 7")
+    });
+    (view, cx)
+}
+
 /// A command longer than the pane is approved from the pinned row only once
 /// its end was in view: until then the row leads to it, by its button and by
 /// the key that approves, first to its start and then a page at a time. Seen
@@ -602,20 +649,7 @@ fn a_command_below_the_fold_is_shown_before_it_is_approved(cx: &mut TestAppConte
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("footplate/settings.json");
     let yard = Yard::start();
-    let told = ["airy's yard was refused 4 mails in the last hour."; 30];
-    a_yard_of_jo(&yard);
-    let args: Vec<String> = (0..400).map(|n| format!("--crew=builder-{n}")).collect();
-    let command = json!(format!("yardr source grant {}", args.join(" ")));
-    let mut queued = queued_run_about("Take more mail from airy?", "", false);
-    queued["run"]["command"] = command.clone();
-    yard.answer(
-        "UserAsks",
-        &json!({"result": {"open": [queued], "decided": []}}).to_string(),
-    );
-    let mut bead: Value =
-        serde_json::from_str(&bead_run_about("Take more mail from airy?", &told)).unwrap();
-    bead["result"]["asks"][0]["run"]["command"] = command;
-    yard.answer("Bead", &bead.to_string());
+    a_long_command(&yard, "open");
     let at = env_on(&yard, &file);
     let (view, cx) = opened_on_the_ask(at, &file, cx);
     cx.simulate_resize(gpui::size(px(960.), px(640.)));
@@ -699,4 +733,140 @@ fn the_number_s_field_approves_no_command_below_the_fold(cx: &mut TestAppContext
     wait(cx, "the approval", |_| {
         yard.asked("ApproveAsk") == [weighed_approval(&yard)]
     });
+}
+
+/// Paging through a long command goes on with the modifier kept down, of
+/// which a Mac tells no Return let go; the press that brings its end into
+/// view, held or made twice, approves nothing.
+#[gpui::test]
+fn a_long_command_is_paged_with_the_modifier_kept_down(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_long_command(&yard, "open");
+    let (view, cx) = opened_on_the_ask(env_on(&yard, &file), &file, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    let shows = "pinned show command bead-s 7";
+    wait(cx, "the pinned row", |cx| drawn(cx, shows));
+    let clock = super::decide_cards::hold_cards(&view, cx);
+    let mut pages = 0;
+    while drawn(cx, shows) {
+        super::decide_cards::later(&clock, 600);
+        cx.simulate_keystrokes("secondary-enter");
+        next_frame(cx);
+        cx.run_until_parked();
+        pages += 1;
+        assert!(pages < 40, "it stands where it stood");
+    }
+    assert!(pages > 2, "a page at a time");
+    super::decide_cards::later(&clock, 1_000);
+    cx.simulate_keystrokes("secondary-enter secondary-enter");
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+}
+
+/// A command that was put aside is approved from its own card, which pins no
+/// row: the key shows it to its end first there too.
+#[gpui::test]
+fn a_command_put_aside_is_shown_before_it_is_approved(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = on_a_long_command_put_aside(&yard, &file, cx);
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    let end = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        bounds_of(cx, "run bead-s 7").bottom()
+    };
+    let mut pages = 0;
+    while end(cx) > pane.bottom() {
+        cx.simulate_keystrokes("secondary-enter");
+        cx.run_until_parked();
+        pages += 1;
+        assert!(pages < 40 && yard.asked("ApproveAsk").is_empty());
+    }
+    assert!(pages > 1);
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+}
+
+/// A card whose ask is put aside no longer reads only: with no button drawn,
+/// no key approves it either.
+#[gpui::test]
+fn no_key_approves_what_is_no_longer_put_aside(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_decided_run_ask_about(&yard, "Take it?", &["it asks."], &file, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    let mut bead: Value = serde_json::from_str(&bead_run_about("Take it?", &["it asks."])).unwrap();
+    bead["result"]["asks"][0]["state"] = json!("answered");
+    yard.answer("Bead", &bead.to_string());
+    open_decided(&view, cx, "bead-s", 7);
+    wait(cx, "no longer put aside", |cx| {
+        next_frame(cx);
+        drawn(cx, "no longer aside bead-s 7")
+    });
+    assert!(drawn(cx, "run bead-s 7") && !drawn(cx, "approve bead-s 7"));
+    cx.simulate_keystrokes("secondary-enter secondary-enter");
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+}
+
+/// A tall question under Put Aside pins no row either: its words' field comes
+/// into view as `i` or `d` puts the keys there, and so does what the yard
+/// refused of it.
+#[gpui::test]
+fn a_tall_question_put_aside_is_answered_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (bead, ask) = ("yd-p1js", 31590);
+    let question = "Do we cut it out in place?";
+    let mut queue: Value = serde_json::from_str(&long_asks()).unwrap();
+    let mut aside = queue["result"]["open"][1].take();
+    aside["state"] = json!("put aside");
+    aside["return_at"] = json!("2099-10-10T18:00:00Z");
+    queue["result"] = json!({"open": [], "decided": [aside]});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut read: Value = serde_json::from_str(&long_bead(bead, ask, question)).unwrap();
+    read["result"]["asks"][0]["state"] = json!("put aside");
+    yard.answer("Bead", &read.to_string());
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error": {"code": "refused", "message": "it is closed"}}"#,
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    wait(cx, "the decided", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(|m| m.decided_count() == 1)
+        })
+    });
+    let field = "words yd-p1js 31590";
+    open_decided(&view, cx, bead, ask);
+    wait(cx, "the card", |cx| drawn(cx, field));
+    let top = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::Point::default());
+            cx.notify();
+        });
+        assert!(!in_pane(&view, cx, field));
+    };
+    for door in ["i", "d"] {
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        top(cx);
+        cx.simulate_keystrokes(door);
+        wait(cx, door, |cx| in_pane(&view, cx, field));
+        assert!(in_line(&view, cx), "{door}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    top(cx);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| {
+        in_pane(&view, cx, "refused yd-p1js 31590")
+    });
+    assert!(in_pane(&view, cx, "send yd-p1js 31590"));
 }

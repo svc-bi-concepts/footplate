@@ -795,6 +795,11 @@ pub struct Footplate {
     /// The run cards whose commands have been in view to their end
     /// (`Footplate::command_unread`), by [`decide::CommandAt::card`].
     commands_read: std::collections::HashSet<u64>,
+    /// Where the fields and the buttons of the card open under Put Aside or
+    /// Answered stood in the last frame, and whether they are to be shown
+    /// after the next one (`Footplate::recheck_dealt`).
+    dealt_row: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    dealt_shows: Cell<bool>,
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
@@ -1751,6 +1756,8 @@ impl Footplate {
             decide_command: Default::default(),
             decide_foot_top: Default::default(),
             commands_read: Default::default(),
+            dealt_row: Default::default(),
+            dealt_shows: Default::default(),
             answer_wanted: None,
             filed_from: None,
             card_turned: None,

@@ -9212,9 +9212,11 @@ impl Footplate {
             Some(Selected::Decision(_) | Selected::Waiting(_)) => self
                 .talk_decide(model, window, palette, cx)
                 .into_any_element(),
-            Some(Selected::Decided(bead, ask)) => self
-                .talk_decided(model, bead, *ask, palette, cx)
-                .into_any_element(),
+            Some(Selected::Decided(bead, ask)) => {
+                self.recheck_dealt(window, cx);
+                self.talk_decided(model, bead, *ask, palette, cx)
+                    .into_any_element()
+            }
             // The Yard view's: no row of a mode opens them.
             Some(people @ (Selected::Grants | Selected::Teammates | Selected::Pairing)) => self
                 .talk_people(model, people, room, palette, cx)
