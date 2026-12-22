@@ -1312,9 +1312,10 @@ impl Footplate {
     /// open is held aside in its turn where `keep` says so, and is
     /// followed no longer where not.
     pub(crate) fn show(&mut self, yard: &str, keep: bool, cx: &mut Context<Self>) {
-        let Some(held) = self.held.remove(yard) else {
+        let Some(mut held) = self.held.remove(yard) else {
             return;
         };
+        let typed_on = std::mem::take(&mut held.typed_on);
         // The first run is of the yard that is left: it fills the window, and
         // would stand over the one that opens, whichever way that one came
         // (the switcher, or a yard added or removed in the settings).
@@ -1324,6 +1325,7 @@ impl Footplate {
         self.leave_yard(yard, keep, cx);
         self.put(held);
         self.arrive(cx);
+        self.kept_words_said(typed_on, cx);
         self.retarget_addresses(cx);
         self.switch_reset();
         self.agents_reset(cx);
@@ -1385,6 +1387,7 @@ impl Footplate {
             returns_read: None,
             line_filing: false,
             commenting: false,
+            typed_on: Vec::new(),
         };
         // A save made by an earlier following may never be answered: the
         // editor kept for the yard waits for it no longer.
@@ -1534,6 +1537,7 @@ impl Footplate {
                 .update(cx, |selection, cx| selection.clear(cx));
         }
         let mut was = Held {
+            typed_on: self.asks_on_screen(),
             session: self.session,
             entry: self.entry.take(),
             client: self.client.take(),

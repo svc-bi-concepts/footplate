@@ -1803,20 +1803,27 @@ impl Footplate {
     /// What a read of the yard of the following `session` said of the
     /// writes that got no answer: those it took have what the window kept
     /// of them taken out ([`Footplate::taken_in`]), and each that it did
-    /// not record says so on its card.
+    /// not record says so on its card. Where the question was dealt with
+    /// another way that card is open no more, so the window says that the
+    /// words did not go ([`Footplate::kept_words_said`]).
     pub(crate) fn settled(
         &mut self,
         session: u64,
         not_recorded: Vec<(String, u64, Write)>,
         cx: &mut Context<Self>,
     ) {
-        let taken = match self.model_in(session) {
-            Some(model) => model.take_taken(),
-            None => Vec::new(),
+        let (taken, mut not_sent) = match self.model_in(session) {
+            Some(model) => (model.take_taken(), model.take_elsewhere()),
+            None => (Vec::new(), Vec::new()),
         };
         for taken in taken {
             self.taken_in(session, taken, cx);
         }
+        not_sent.extend(
+            not_recorded
+                .iter()
+                .map(|(bead, ask, _)| (bead.clone(), *ask)),
+        );
         for (bead, ask, write) in not_recorded {
             self.refused_in(session, (bead, ask), write.not_taken().to_string(), cx);
         }
@@ -1853,6 +1860,11 @@ impl Footplate {
                     held.refused.remove(&at);
                 }
             }
+        }
+        if session == self.session {
+            self.kept_words_said(not_sent, cx);
+        } else if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
+            held.typed_on.extend(not_sent);
         }
         cx.notify();
     }
@@ -3034,9 +3046,9 @@ impl Footplate {
 
     /// `typed` was being written on the ask `at` when it was dealt with
     /// elsewhere. It is kept with the ask: the notice says so and leads
-    /// there, for which the history is read where it lacks the ask. A write
-    /// of this window's that is not settled yet says itself what became of
-    /// its words.
+    /// there, for which the history is read where it lacks the ask. What became
+    /// of the words of a write that is not settled yet is not known: they are
+    /// told of once it is ([`Footplate::settled`]).
     pub(crate) fn words_left(&mut self, at: &(String, u64), typed: &str, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
@@ -3054,9 +3066,29 @@ impl Footplate {
             model::Notice::done(WORDS_KEPT.to_string()).with(show),
             cx,
         );
-        if !self.answer_known(&at.0, at.1) {
+        // A yard that is away is asked for nothing: it is read when it is
+        // back.
+        if !self.answer_known(&at.0, at.1) && self.down.is_none() {
             self.run(vec![Effect::Asks(Width::Whole)], cx);
         }
+    }
+
+    /// Says of each ask of `at` that was dealt with another way, and has words
+    /// kept with it, where they are ([`Footplate::words_left`]). For what
+    /// became of an ask while nothing could be said of it: a write of it was
+    /// with the yard as its card gave way, or another yard was shown.
+    pub(crate) fn kept_words_said(&mut self, at: Vec<(String, u64)>, cx: &mut Context<Self>) {
+        for at in at {
+            let kept = self.ask_words.get(&at).cloned().unwrap_or_default();
+            self.words_left(&at, &kept, cx);
+        }
+    }
+
+    /// The asks the person can be typing on: the open card's, and those with
+    /// a card of their own in the conversation or on the page that shows.
+    pub(crate) fn asks_on_screen(&self) -> Vec<(String, u64)> {
+        let inline = self.inline_cards.keys().cloned();
+        self.open_ask().into_iter().chain(inline).collect()
     }
 
     /// The card the words in the line belong to: the open ask, in view or

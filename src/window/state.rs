@@ -605,6 +605,11 @@ pub(crate) struct Held {
     pub(crate) line_filing: bool,
     /// The same of a comment on a page of its.
     pub(crate) commenting: bool,
+    /// The asks whose words the person may take for sent: the ones on the
+    /// screen as the yard was left, and those a write of theirs was found not
+    /// to have gone for since. What became of them is said when the yard
+    /// shows again ([`Footplate::kept_words_said`]).
+    pub(crate) typed_on: Vec<(String, u64)>,
 }
 
 /// A pairing approval's sitting: the transient the approval answered,

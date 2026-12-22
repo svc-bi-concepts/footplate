@@ -1314,6 +1314,119 @@ fn words_typed_on_a_question_answered_elsewhere_stay_with_it(cx: &mut TestAppCon
     }
 }
 
+/// An answer that got no reply did not go: the question was dealt with
+/// another way meanwhile. Its card gives way to the next as the queue says so,
+/// so the window says where the words are, as for words that were never sent.
+/// The same where the yard was lost with the answer and found again, by
+/// whichever read says it first.
+#[gpui::test]
+fn words_of_an_answer_that_was_not_the_one_taken_are_told_of(cx: &mut TestAppContext) {
+    let no_such = r#"{"error": {"code": "error", "message": "no such method UserOpenAsks"}}"#;
+    for (away, dealt) in [
+        (false, "answered"),
+        (false, "taken back"),
+        (false, "declined"),
+        (true, "answered"),
+        (true, "taken back"),
+    ] {
+        let yard = Yard::start();
+        let (view, cx) = on_the_only_question(&yard, cx);
+        cx.simulate_keystrokes("1 i");
+        cx.simulate_input("not before May");
+        one_question_each(&yard, Some(dealt));
+        yard.answer_nothing("AnswerAsk");
+        match away {
+            false => cx.simulate_keystrokes("enter"),
+            true => {
+                // The state of a yard this old carries the history itself.
+                yard.answer("UserOpenAsks", no_such);
+                view.update_in(cx, |v, window, cx| {
+                    v.decide(window, cx);
+                    v.down = Some("away".into());
+                });
+                wait(cx, "the words back", |cx| {
+                    typed(&view, cx) == "not before May"
+                });
+                let state = session::load(&yard.client(), "jo").unwrap();
+                view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+            }
+        }
+        wait(cx, "the notice", |cx| {
+            notice(&view, cx).contains("kept with it")
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decision("bead-a".into()))
+        );
+        assert_eq!(typed(&view, cx), "");
+        assert_eq!(offered(&view, cx), show("bead-b", 9));
+        assert_eq!(yard.asked("AnswerAsk").len(), 1);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-b".to_string(), 9)], "not before May")
+        });
+    }
+}
+
+/// The question the words are typed on is answered on the phone while another
+/// yard shows: back in this one, on the next card, the window says so and
+/// where they are. The same for its card on the bead's page, and for an answer
+/// that got no reply before the yard was left.
+#[gpui::test]
+fn words_on_a_question_answered_while_another_yard_showed_are_told_of(cx: &mut TestAppContext) {
+    for (page, sent) in [(false, false), (true, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        one_question_each(&near, None);
+        a_second_yard_of_jo(&second);
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        to_decisions(&view, cx);
+        wait(cx, "the rows", |cx| drawn(cx, "decide row bead-b 9"));
+        click_on(cx, "decide row bead-b 9");
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-b"));
+        match page {
+            true => {
+                let bead = Selected::Bead("bead-b".into());
+                view.update_in(cx, |v, window, cx| v.select(bead, window, cx));
+                wait(cx, "its card there", |cx| drawn(cx, "words bead-b 9"));
+                click_on(cx, "words bead-b 9");
+            }
+            false => cx.simulate_keystrokes("1 i"),
+        }
+        cx.simulate_input("not before May");
+        if sent {
+            view.update_in(cx, |v, window, cx| v.decide(window, cx));
+        }
+        view.update(cx, |v, cx| v.show("second home", true, cx));
+        one_question_each(&near, Some("answered"));
+        near.answer_nothing("AnswerAsk");
+        near.emit(&noted_on_the_links(21));
+        wait(cx, "the answer there", |cx| {
+            view.read_with(cx, |v, _| {
+                let held = v.held["this machine"].model.as_ref().unwrap();
+                !held.asks_still("bead-b", 9) && !held.unsettled("bead-b", 9)
+            })
+        });
+        assert_eq!(notice(&view, cx), "");
+        view.update(cx, |v, cx| v.show("this machine", true, cx));
+        wait(cx, "the notice", |cx| {
+            notice(&view, cx).contains("kept with it")
+        });
+        assert_eq!(offered(&view, cx), show("bead-b", 9));
+        assert_eq!(typed(&view, cx), "");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-b".to_string(), 9)], "not before May")
+        });
+        // Said once: the yard shown again another time says nothing of it.
+        view.update(cx, |v, cx| {
+            v.show("second home", true, cx);
+            v.show("this machine", true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+    }
+}
+
 /// Put Aside went out as the yard went away, and the yard took it: found
 /// again, the words that were typed are with the question that was put aside,
 /// and not on the one in its place.

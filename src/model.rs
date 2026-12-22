@@ -3138,6 +3138,10 @@ pub struct Model {
     /// The writes a read said the yard took, which the window has not
     /// taken back what it kept of yet ([`Model::take_taken`]).
     taken: Vec<Taken>,
+    /// The asks a read said were dealt with another way than a write of this
+    /// window's that got no answer, which the window has not told the person
+    /// of yet ([`Model::take_elsewhere`]).
+    elsewhere: Vec<(String, u64)>,
     /// The last ask answered here, which Take back opens again.
     pub last_answered: Option<(String, u64)>,
     /// The last outcome for this yard. Empty text leaves the window clear.
@@ -8345,6 +8349,13 @@ impl Model {
         std::mem::take(&mut self.taken)
     }
 
+    /// The asks a read said were dealt with another way while a write of this
+    /// window's on them had no answer, since last asked: that write did not
+    /// go, and the words it carried are with the ask.
+    pub fn take_elsewhere(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.elsewhere)
+    }
+
     /// Whether a write of this window's on the ask is with the yard, or is
     /// known to be taken and what was kept of it not yet taken out
     /// ([`Model::take_taken`]).
@@ -8370,7 +8381,9 @@ impl Model {
     ///   queue holds of a value. An approval's card says what ran, which is
     ///   what an answered call would have said ([`Model::notice`]).
     /// - One it has declined or taken back, or no longer has, was not
-    ///   written to from here, and its card says what became of it.
+    ///   written to from here, and its card says what became of it: another
+    ///   card is open by then, so the window says where the words are
+    ///   ([`Model::take_elsewhere`]).
     /// - One where it was, open or put aside (or answered otherwise, for a
     ///   pick or a give), was not recorded, where the read is newer than
     ///   the call's end: the writes returned are those, for the window to
@@ -8416,6 +8429,7 @@ impl Model {
                 }
                 Verdict::Elsewhere => {
                     self.sending.remove(&at);
+                    self.elsewhere.push(at);
                 }
             }
         }
@@ -36010,6 +36024,9 @@ mod tests {
         m.decided[0].state = "declined".into();
         m.write_unanswered("yd-link", 2710, Write::Approval, String::new());
         assert!(m.settle_writes(u64::MAX).is_empty());
+        // But which ask it was: words that came back with it are told of.
+        assert_eq!(m.take_elsewhere(), [(bead(), 2710)]);
+        assert!(m.take_elsewhere().is_empty());
         assert_eq!(
             (m.sending("yd-link", 2710), m.notice.text.as_str()),
             (None, "")
