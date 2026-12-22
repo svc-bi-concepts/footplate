@@ -306,3 +306,43 @@ fn a_yard_with_no_token_of_this_device_reads_as_not_paired(cx: &mut TestAppConte
     assert_eq!(listed, "Paired \u{b7}");
     assert_eq!(pairs(cx), "Pair Again\u{2026}");
 }
+
+/// A yard this person is a member of has its pairing as a button on its row,
+/// and that goes by the name it has everywhere else: again, and so shorter,
+/// only where this device has a token of it.
+#[gpui::test]
+fn a_member_s_pairing_button_goes_by_the_one_name(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let far = Yard::start_tcp();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    let (token, session) = ("yard-south.token", "yard-south.session");
+    view.update(cx, |v, cx| {
+        let mut set = v.settings.clone();
+        set.yards.push(settings::Yard {
+            edge_yard: "alice/barn".to_string(),
+            ..settings::Yard::hosted("south", far.address(), token, session)
+        });
+        v.set(set, cx);
+    });
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    let called = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let label = view.read_with(cx, |v, _| v.pair_label(v.settings.yard("south").unwrap()));
+        (label, bounds_now(cx, "yard pair this south").size.width)
+    };
+    let (label, device) = called(cx);
+    assert_eq!(label, "Pair Device\u{2026}");
+    yard::keep_token(
+        &dir.path().join("footplate").join(token),
+        crate::fake::TOKEN,
+    )
+    .unwrap();
+    let (label, again) = called(cx);
+    assert_eq!(label, "Pair Again\u{2026}");
+    assert!(again < device, "{again:?} {device:?}");
+}

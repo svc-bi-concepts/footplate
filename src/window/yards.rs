@@ -1497,12 +1497,14 @@ impl Footplate {
         // button is theirs, beside the yard.
         if listed.member().is_some() {
             acts = acts.child(
-                in_row(button_bezel(format!("yard pair this {name}"), PAIR_DEVICE)).on_click(
-                    cx.listener({
-                        let name = name.clone();
-                        move |this, _, window, cx| this.pair_this_device(&name, window, cx)
-                    }),
-                ),
+                in_row(button_bezel(
+                    format!("yard pair this {name}"),
+                    self.pair_label(listed),
+                ))
+                .on_click(cx.listener({
+                    let name = name.clone();
+                    move |this, _, window, cx| this.pair_this_device(&name, window, cx)
+                })),
             );
         }
         // The ⋯ and, while it stands open, its kit menu hung under it.
