@@ -34,7 +34,7 @@ use super::state::{
 use super::ui::{
     self, Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
     in_row, keys_hint, kit_link, measure, pane_head, scrolls, set_input_value, setting_note,
-    status_mark, tip_of, tip_words, tipped, tipped_row,
+    status_mark, text_measured, tip_of, tip_words, tipped, tipped_row,
 };
 use super::words::begun;
 use super::yard::LOGIN;
@@ -1368,12 +1368,14 @@ impl Footplate {
         }
     }
     /// What a yard's row says before how it is reached: that this device is
-    /// sealed to it, or paired with it. A yard of this machine
-    /// is the usual one, and is not said to be.
+    /// sealed to it, or paired with it, which it is only where it has a token
+    /// of it. A yard of this machine is the usual one, and is not said to be.
     fn yard_kind(&self, yard: &settings::Yard) -> Option<&'static str> {
-        match (yard.sealed(self.kept.as_deref()), yard.kind()) {
+        let file = self.kept.as_deref();
+        match (yard.sealed(file), yard.kind()) {
             (true, _) => Some("Sealed to this yard"),
             (false, "local") => None,
+            (false, _) if !yard.has_token(file) => Some("Not paired"),
             (false, _) => Some("Paired"),
         }
     }
@@ -2145,7 +2147,10 @@ impl Footplate {
                     .flex_none()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
-                    .child(format!("{kind}{mark}")),
+                    .child(text_measured(
+                        &format!("switch kind {name}"),
+                        format!("{kind}{mark}"),
+                    )),
             )
         };
         let second = div()

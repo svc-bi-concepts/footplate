@@ -182,6 +182,13 @@ impl Yard {
         matches!(yard::channel_for(&token, &address), Ok(Some(_)))
     }
 
+    /// Whether this device has a token of this yard: whether the file it is
+    /// kept in is there. Nothing of it is read, so one of another yard's
+    /// counts too.
+    pub fn has_token(&self, file: Option<&Path>) -> bool {
+        self.is_far() && yard::token_path(&self.token_file, file).is_ok_and(|path| path.is_file())
+    }
+
     /// A hosted yard of another account, one the account is a member of, as
     /// its `edge_yard` names it: its owner's handle and the yard's name.
     /// None for any other yard: one reached direct, the account's own yard
@@ -2806,6 +2813,7 @@ mod tests {
             )
             .unwrap();
         let south = set.yard("south").unwrap();
+        assert!(!south.has_token(Some(&file)));
         let mac = set.yard("mac").unwrap();
         assert!(!south.sealed(Some(&file)));
         // A channel key kept beside the hosted yard's token seals it;
@@ -2830,6 +2838,10 @@ mod tests {
         .unwrap();
         assert!(south.sealed(Some(&file)));
         assert!(!mac.sealed(Some(&file)));
+        // Only the device's token pairs it: another file of the yard's does
+        // not, and a yard of this machine has none.
+        assert!(south.has_token(Some(&file)) && !mac.has_token(Some(&file)));
+        assert!(!Yard::near(HERE, "").has_token(Some(&file)));
         // Removing the yard takes its channel key with its token's.
         let (less, _, _) = set.without("south", Some(&file));
         assert!(less.yard("south").is_none());

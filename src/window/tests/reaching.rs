@@ -250,3 +250,46 @@ fn a_yard_s_words_and_its_buttons_stand_apart_at_the_floor(cx: &mut TestAppConte
         assert!(act.right() <= row.right(), "{at}: {act:?} {row:?}");
     }
 }
+
+/// A yard at an address reads as paired only where this device has a token of
+/// it: signed in to and never paired, as after a code that ran out, its rows
+/// say "not paired" beside the button that pairs it.
+#[gpui::test]
+fn a_yard_with_no_token_of_this_device_reads_as_not_paired(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let far = Yard::start_tcp();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened_kept(&yard, &file, cx);
+    view.update(cx, |v, cx| {
+        let mut set = v.settings.clone();
+        let (token, session) = ("yard-south.token", "yard-south.session");
+        set.yards.push(settings::Yard::hosted(
+            "south",
+            far.address(),
+            token,
+            session,
+        ));
+        v.set(set, cx);
+    });
+    let says = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("secondary-,");
+        click_on(cx, "settings section yards");
+        assert!(drawn(cx, "yard reach south"));
+        let row = crate::window::ui::key_tip_given("yard reach south").unwrap();
+        cx.simulate_keystrokes("secondary-,");
+        click_on(cx, "yard chip");
+        let listed = measured_text("switch kind south").0;
+        cx.simulate_keystrokes("escape");
+        (row, listed)
+    };
+    let (row, listed) = says(cx);
+    assert!(row.starts_with("Not paired \u{b7} "), "{row}");
+    assert_eq!(listed, "Not paired \u{b7}");
+    let token = dir.path().join("footplate/yard-south.token");
+    yard::keep_token(&token, crate::fake::TOKEN).unwrap();
+    let (row, listed) = says(cx);
+    assert!(row.starts_with("Paired \u{b7} "), "{row}");
+    assert_eq!(listed, "Paired \u{b7}");
+}
