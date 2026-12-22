@@ -390,9 +390,9 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
         ],
         KeysView::Settings => vec![("escape", "back to what was open")],
         KeysView::Agents => vec![
-            ("tab · shift-tab", "the next, the previous band, then entry"),
+            ("tab · shift-tab", "the next, the previous row, then page"),
             ("↑↓", "the route before, after, on Routing"),
-            ("space", "pull the band's switch"),
+            ("space", "turn the row's switch on or off"),
             (
                 "enter",
                 "edit an agent group or a route's links, or save the edit",
@@ -402,7 +402,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 "put back what the last edit, add or delete did",
             ),
             ("n", "a new route, on Routing"),
-            (".", "open the band's menu"),
+            (".", "open the row's menu"),
             ("g", "a provider's groups, a route's group"),
             ("secondary-r", "ask the providers' limits again"),
             (
@@ -411,7 +411,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ),
             (
                 "secondary-c",
-                "copy the band's command, on Agent Groups and Routing",
+                "copy the row's command, on Agent Groups and Routing",
             ),
             ("escape", "back to what was open"),
         ],
