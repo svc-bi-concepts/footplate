@@ -1591,7 +1591,10 @@ pub(super) fn command_home() -> Result<Option<&'static Path>, String> {
 /// asked of the real yard. A name it does not know is refused, before any
 /// window opens.
 pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
-    let state = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+    let Ok(state) = std::env::var("FOOTPLATE_SHOT") else {
+        return (env, None);
+    };
+    read_switches();
     if state.is_empty() {
         return (env, None);
     }
@@ -1664,6 +1667,108 @@ fn size_from(words: &str) -> Option<(f32, f32)> {
     let (width, height) = words.split_once('x')?;
     let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
     (width > 0 && height > 0).then_some((width as f32, height as f32))
+}
+
+/// What draws any state another way, each asked of the environment on its
+/// own: the switches of the picture tool. None of them is a state's: the
+/// yard and what it serves are the same with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Switches {
+    /// `FOOTPLATE_SHOT_TEXT`: the size of the window's text, in pixels,
+    /// whatever the state's settings say.
+    pub(crate) text: Option<u8>,
+    /// `FOOTPLATE_SHOT_OTHER`: the window as a system that is no Mac has it,
+    /// under a title bar the desktop draws, so with no band at its top and
+    /// no traffic lights over it.
+    pub(crate) other: bool,
+    /// `FOOTPLATE_SHOT_HINTS`: the key hints drawn, as the `key-hints`
+    /// state has them.
+    pub(crate) hints: bool,
+}
+
+static SWITCHES: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
+
+/// The switches this run's shot was asked for: none in every other run.
+pub(crate) fn switches() -> Switches {
+    SWITCHES.get().copied().unwrap_or_default()
+}
+
+/// Reads the switches of a run that names a state, once, as it starts. One
+/// that is worded awry is refused before any window opens, as an unknown
+/// state is: a picture is never taken without what it was asked for.
+fn read_switches() {
+    let asked = |name: &str| std::env::var(name).unwrap_or_default();
+    match switches_from(
+        &asked("FOOTPLATE_SHOT_TEXT"),
+        &asked("FOOTPLATE_SHOT_OTHER"),
+        &asked("FOOTPLATE_SHOT_HINTS"),
+    ) {
+        Ok(switches) => SWITCHES.set(switches).expect("one shot per run"),
+        Err(why) => {
+            eprintln!("footplate: {why}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The switches as their three variables word them, else why not: a text
+/// size the settings could hold, and a 1 for each of the others. Empty, as
+/// the scripts pass one that nobody asked for, is off.
+fn switches_from(text: &str, other: &str, hints: &str) -> Result<Switches, String> {
+    use crate::settings::{TEXT_MAX, TEXT_MIN};
+
+    let text = match text {
+        "" => None,
+        words => match words.parse() {
+            Ok(size) if (TEXT_MIN..=TEXT_MAX).contains(&size) => Some(size),
+            _ => {
+                return Err(format!(
+                    "FOOTPLATE_SHOT_TEXT={words:?} is no text size: {TEXT_MIN} to {TEXT_MAX}"
+                ));
+            }
+        },
+    };
+    Ok(Switches {
+        text,
+        other: switched_on("FOOTPLATE_SHOT_OTHER", other)?,
+        hints: switched_on("FOOTPLATE_SHOT_HINTS", hints)?,
+    })
+}
+
+/// Whether the switch called `name` is on: 1 is, and empty is not.
+fn switched_on(name: &str, words: &str) -> Result<bool, String> {
+    match words {
+        "" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("{name}={words:?} is no switch: 1, or left out")),
+    }
+}
+
+/// Where a picture's pointer stands. The picture harness alone reads it
+/// (`picture`, below), since no run on a screen moves the real one there.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+struct Pointer {
+    /// `FOOTPLATE_SHOT_HOVER`: the debug selector of the element whose
+    /// middle it is over.
+    over: String,
+    /// `FOOTPLATE_SHOT_PRESS`: its left button is held down there.
+    press: bool,
+}
+
+/// The pointer as its two variables word it, none where nothing is asked,
+/// else why not: a press with no place to press is a mistake.
+#[cfg(test)]
+fn pointer_from(over: &str, press: &str) -> Result<Option<Pointer>, String> {
+    let press = switched_on("FOOTPLATE_SHOT_PRESS", press)?;
+    match over {
+        "" if press => Err("FOOTPLATE_SHOT_PRESS=1 needs FOOTPLATE_SHOT_HOVER to say where".into()),
+        "" => Ok(None),
+        over => Ok(Some(Pointer {
+            over: over.to_string(),
+            press,
+        })),
+    }
 }
 
 /// The capture the feedback shot sends to, which stands in for PostHog.
@@ -9604,6 +9709,62 @@ mod tests {
         }
     }
 
+    /// Each switch is asked for on its own, and is off where it is empty,
+    /// as the scripts pass one nobody asked for. One worded awry is refused
+    /// by its name, and no picture is taken without what it was asked for.
+    #[test]
+    fn a_shot_s_switches_are_each_on_or_refused_by_name() {
+        let off = Switches::default();
+        assert_eq!(switches_from("", "", ""), Ok(off));
+        for size in [11, 18, 20] {
+            assert_eq!(
+                switches_from(&size.to_string(), "", ""),
+                Ok(Switches {
+                    text: Some(size),
+                    ..off
+                })
+            );
+        }
+        assert_eq!(
+            switches_from("", "1", ""),
+            Ok(Switches { other: true, ..off })
+        );
+        assert_eq!(
+            switches_from("", "", "1"),
+            Ok(Switches { hints: true, ..off })
+        );
+        for (text, other, hints, named) in [
+            ("10", "", "", "FOOTPLATE_SHOT_TEXT=\"10\""),
+            ("21", "", "", "FOOTPLATE_SHOT_TEXT=\"21\""),
+            ("large", "", "", "FOOTPLATE_SHOT_TEXT=\"large\""),
+            ("", "0", "", "FOOTPLATE_SHOT_OTHER=\"0\""),
+            ("", "", "yes", "FOOTPLATE_SHOT_HINTS=\"yes\""),
+        ] {
+            let why = switches_from(text, other, hints).unwrap_err();
+            assert!(why.starts_with(named), "{why}");
+        }
+    }
+
+    /// A picture's pointer stands over the element it is given by name, and
+    /// presses it where it is told to. A press on nothing is refused.
+    #[test]
+    fn a_picture_s_pointer_is_over_what_it_names() {
+        assert_eq!(pointer_from("", ""), Ok(None));
+        for (press, down) in [("", false), ("1", true)] {
+            assert_eq!(
+                pointer_from("rail chat", press),
+                Ok(Some(Pointer {
+                    over: "rail chat".into(),
+                    press: down,
+                }))
+            );
+        }
+        for (over, press) in [("", "1"), ("rail chat", "down")] {
+            let why = pointer_from(over, press).unwrap_err();
+            assert!(why.starts_with("FOOTPLATE_SHOT_PRESS="), "{why}");
+        }
+    }
+
     #[test]
     fn screenshot_yards_use_private_directories_and_remove_them_on_drop() {
         use crate::setup::{Yardr, standin};
@@ -9800,6 +9961,33 @@ mod tests {
         }
     }
 
+    /// Each shot script runs footplate in an environment of its own making,
+    /// so a switch it does not pass on is a picture without it. All three
+    /// pass the ones that draw the window another way, and the pointer's go
+    /// through the one that can pose it.
+    #[test]
+    fn the_shot_scripts_pass_the_switches_on() {
+        let png = include_str!("../scripts/shot-png.sh");
+        for switch in ["TEXT", "OTHER", "HINTS"] {
+            for (name, script) in [
+                ("shot-png.sh", png),
+                ("shot-mac.sh", include_str!("../scripts/shot-mac.sh")),
+                ("shot-linux.sh", include_str!("../scripts/shot-linux.sh")),
+            ] {
+                assert!(
+                    script.contains(&format!(" FOOTPLATE_SHOT_{switch}=")),
+                    "{name} does not pass FOOTPLATE_SHOT_{switch}"
+                );
+            }
+        }
+        for switch in ["HOVER", "PRESS"] {
+            assert!(
+                png.contains(&format!(" FOOTPLATE_SHOT_{switch}=")),
+                "shot-png.sh does not pass FOOTPLATE_SHOT_{switch}"
+            );
+        }
+    }
+
     /// The voice shot's stand-in makes a session as the window starts one,
     /// with the key the window gives it and a moment that is not past, and
     /// the person's words come once it stands: before it, the caption would
@@ -9853,17 +10041,20 @@ mod tests {
 /// makes and starts this one test in it. The window is the real one, drawn
 /// by gpui's headless renderer (Metal, read back from a texture) with the
 /// Mac's own text system; what the system draws itself is not in it: the
-/// traffic lights, a web view's page.
+/// traffic lights, a web view's page. The window's own pointer stands where
+/// a picture asks for it ([`Pointer`]), told to this window alone.
 #[cfg(all(test, target_os = "macos"))]
 mod picture {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use gpui::{
-        AppContext as _, Bounds, Focusable as _, HeadlessAppContext, PlatformHeadlessRenderer,
-        WindowBounds, WindowOptions, px, size,
+        AnyWindowHandle, AppContext as _, Bounds, Focusable as _, HeadlessAppContext, Modifiers,
+        MouseButton, PlatformHeadlessRenderer, TestAppContext, VisualTestContext, WindowBounds,
+        WindowOptions, px, size,
     };
 
+    use super::Pointer;
     use crate::window::Footplate;
 
     /// The traffic lights, painted where macOS stands them over the window
@@ -9897,6 +10088,68 @@ mod picture {
     /// the images a mail names are all in by then.
     const WAIT_MS: u64 = 2500;
 
+    /// A step of the window's clock, and how many of them its pointer rests
+    /// where it was put, and a button under it is held: a second and a fifth
+    /// of one. gpui and the kit both wait half a second before a tooltip
+    /// shows.
+    const STEP: Duration = Duration::from_millis(20);
+    const REST_STEPS: usize = 50;
+    const PRESS_STEPS: usize = 10;
+
+    /// One step, on the window's clock and on the wall's: the yard answers
+    /// from threads of its own, which only the wall's moves on.
+    fn step(cx: &HeadlessAppContext) {
+        cx.run_until_parked();
+        cx.advance_clock(STEP);
+        std::thread::sleep(STEP);
+    }
+
+    /// The window drawn anew, whole, as it stands now.
+    fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window draws");
+    }
+
+    /// Puts the window's pointer over the middle of the element `pointer`
+    /// names, as a hand does, and lets it rest until a tooltip shows; then
+    /// holds the left button down there, where it says so. An element that
+    /// is not in the window is refused by its name: the picture would be one
+    /// with no pointer in it.
+    fn point(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pointer: Pointer) {
+        let Pointer { over, press } = pointer;
+        let selector: &'static str = over.leak();
+        draw(cx, window);
+        // An element's bounds are told, and a pointer is moved, by a window
+        // test's context alone: this one is over the harness's own window.
+        let mut hand = TestAppContext::single();
+        hand.app = cx.app.clone();
+        hand.background_executor = cx.background_executor.clone();
+        hand.foreground_executor = cx.foreground_executor.clone();
+        let mut hand = VisualTestContext::from_window(window, &hand);
+        let Some(bounds) = hand.debug_bounds(selector) else {
+            panic!("FOOTPLATE_SHOT_HOVER={selector:?} is not drawn in this state");
+        };
+        let at = bounds.center();
+        let shown = hand.update(|window, _| Bounds {
+            origin: Default::default(),
+            size: window.viewport_size(),
+        });
+        assert!(
+            shown.contains(&at),
+            "FOOTPLATE_SHOT_HOVER={selector:?} is out of the window, its middle at {at:?}"
+        );
+        hand.simulate_mouse_move(at, None, Modifiers::none());
+        (0..REST_STEPS).for_each(|_| step(cx));
+        if press {
+            hand.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            (0..PRESS_STEPS).for_each(|_| step(cx));
+        }
+    }
+
     #[test]
     #[ignore = "draws FOOTPLATE_SHOT to the PNG SHOT_OUT names; scripts/shot-png.sh runs it"]
     fn a_shot_state_is_drawn_to_a_png() {
@@ -9906,8 +10159,15 @@ mod picture {
             .and_then(|ms| ms.parse().ok())
             .unwrap_or(WAIT_MS);
         let (width, height) = super::window_size().unwrap_or((960., 640.));
+        let asked = |name: &str| std::env::var(name).unwrap_or_default();
+        let pointer = super::pointer_from(
+            &asked("FOOTPLATE_SHOT_HOVER"),
+            &asked("FOOTPLATE_SHOT_PRESS"),
+        )
+        .unwrap_or_else(|why| panic!("{why}"));
         let env = crate::yard::Env::read();
         let (env, _shot) = super::start_if_asked(env);
+        let as_a_mac = !super::switches().other;
         let name = crate::session::login_name();
 
         let mut cx = HeadlessAppContext::with_platform(
@@ -9943,7 +10203,9 @@ mod picture {
                         let view = cx.new(|cx| {
                             let mut view =
                                 Footplate::opened(env, name, crate::settings::file(), window, cx);
-                            view.reaching_up();
+                            if as_a_mac {
+                                view.reaching_up();
+                            }
                             view
                         });
                         window.focus(&view.read(cx).line().focus_handle(cx), cx);
@@ -9958,23 +10220,20 @@ mod picture {
         // The clock goes at the wall's pace, so that what the window times
         // (a reread, a toast) comes due as it does in a run.
         let start = Instant::now();
-        let step = Duration::from_millis(20);
         while start.elapsed() < Duration::from_millis(wait) {
-            cx.run_until_parked();
-            cx.advance_clock(step);
-            std::thread::sleep(step);
+            step(&cx);
         }
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        })
-        .expect("the window draws");
+        if let Some(pointer) = pointer {
+            point(&mut cx, window, pointer);
+        }
+        draw(&mut cx, window);
         let image = cx
             .capture_screenshot(window)
             .expect("the headless renderer reads the frame back");
         let mut image = image;
-        lights(&mut image, width);
+        if as_a_mac {
+            lights(&mut image, width);
+        }
         image.save(&out).expect("the PNG is written");
         eprintln!(
             "shot: {}x{} to {}",

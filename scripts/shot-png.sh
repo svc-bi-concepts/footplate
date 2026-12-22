@@ -17,6 +17,15 @@
 # script builds it (cargo test --no-run), which takes a build's time once and
 # no time when nothing changed. Several run side by side: each has a
 # directory and a fake yard of its own.
+#
+# In the environment too, for any state: FOOTPLATE_SHOT_TEXT=<11 to 20> (the
+# text at that size), FOOTPLATE_SHOT_OTHER=1 (the window as a system that is
+# no Mac has it) and FOOTPLATE_SHOT_HINTS=1 (the key hints drawn), as
+# scripts/shot-mac.sh and scripts/shot-linux.sh take them; and here alone
+# FOOTPLATE_SHOT_HOVER=<debug selector>, which puts the window's pointer over
+# the middle of that element and lets it rest until a tooltip shows, with
+# FOOTPLATE_SHOT_PRESS=1 to hold the button down there. A selector that is
+# not drawn fails the picture, by its name.
 set -eu
 
 caller=$PWD
@@ -94,6 +103,11 @@ if ! env -i \
     SHOT_SIZE="$size" \
     SHOT_OUT="$out" \
     SHOT_WAIT="$wait_ms" \
+    FOOTPLATE_SHOT_TEXT="$shot_text" \
+    FOOTPLATE_SHOT_OTHER="$shot_other" \
+    FOOTPLATE_SHOT_HINTS="$shot_hints" \
+    FOOTPLATE_SHOT_HOVER="${FOOTPLATE_SHOT_HOVER:-}" \
+    FOOTPLATE_SHOT_PRESS="${FOOTPLATE_SHOT_PRESS:-}" \
     FOOTPLATE_SHOT="$state" \
     "$bin" --ignored --exact shot::picture::a_shot_state_is_drawn_to_a_png --test-threads=1 \
     > "$T/run.log" 2>&1; then

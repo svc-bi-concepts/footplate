@@ -489,6 +489,20 @@ size, and refuse it. For dark at 1200 by 800:
 
     SHOT_LOOK=dark SHOT_SIZE=1200x800 scripts/shot-linux.sh <state> "$shot"
 
+Five more variables change how any state is drawn. All three scripts take
+`FOOTPLATE_SHOT_TEXT=<11 to 20>` (the text at that size, whatever settings
+the state writes), `FOOTPLATE_SHOT_OTHER=1` (the window as a system that is
+no Mac has it, so with no traffic lights over the rail) and
+`FOOTPLATE_SHOT_HINTS=1` (the key hints drawn). `scripts/shot-png.sh` alone
+takes `FOOTPLATE_SHOT_HOVER=<debug selector>`, which puts the window's
+pointer over the middle of that element and lets it rest until a tooltip
+shows, and beside it `FOOTPLATE_SHOT_PRESS=1`, which holds the button down
+there; a selector the state does not draw is an error that names it, and no
+picture:
+
+    FOOTPLATE_SHOT_HOVER='rail chat' \
+        scripts/shot-png.sh decide-ask dark "$shot/decide-ask.png"
+
 The states are `yardmaster` (the conversation with the yardmaster, with a
 few mails), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread

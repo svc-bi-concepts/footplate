@@ -238,6 +238,11 @@
 # bubblewrap make its namespaces (seccomp, AppArmor and the masked /proc
 # relaxed) and /dev/net/tun for the Linux page cage proof, and builds in a
 # volume of its own, so its build never lands in Debian 13's tree.
+# In the environment too, for any state, as scripts/shot-png.sh and
+# scripts/shot-mac.sh take them: FOOTPLATE_SHOT_TEXT=<11 to 20> (the text at
+# that size, where SHOT_TEXT is refused as well), FOOTPLATE_SHOT_OTHER=1 (the
+# window as a system that is no Mac has it, which it is here already) and
+# FOOTPLATE_SHOT_HINTS=1 (the key hints drawn).
 set -e
 
 caller=$PWD
@@ -526,7 +531,7 @@ shoot_state() {
     if [ "'"$state"'" = far ] || [ "'"$state"'" = settings-yards-rename ]; then printf "%s\n" "{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\"$shot_json}" > "$scratch/config/footplate/settings.json"; fi
     if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != pages-edge ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ] && [ "'"$state"'" != yard-shell-cards-far ] && [ "'"$state"'" != yard-shell-cards-far-confirm ] && [ "'"$state"'" != yard-shell-cards-far-on ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
     chown -R shot:shot "$scratch"
-    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
+    su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT_TEXT='"$shot_text"' FOOTPLATE_SHOT_OTHER='"$shot_other"' FOOTPLATE_SHOT_HINTS='"$shot_hints"' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 
     # The window is waited for, not slept for: sway's tree names it by app_id.
     # Three seconds past that, the first paint is up, and grim shoots until

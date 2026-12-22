@@ -383,7 +383,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(window_bounds),
             display_id,
-            titlebar: Some(titlebar::options(cfg!(target_os = "macos"))),
+            titlebar: Some(titlebar::options(reaches_up())),
             // The 560 the list and the pane have between them, and the rail
             // beside them: every pane keeps its size. The height is what
             // the rail's foot needs for Providers, Feedback and the gear.
@@ -427,6 +427,18 @@ fn shot_size() -> Option<(f32, f32)> {
         return Some(asked);
     }
     window::place::posed().then_some((960., 640.))
+}
+
+/// Whether the window's content reaches up into its title bar: on a Mac,
+/// but for a debug build's shot of the window as another system has it
+/// (`shot::Switches::other`), which stands under the title bar the system
+/// draws, so that no traffic light is over it.
+fn reaches_up() -> bool {
+    #[cfg(all(debug_assertions, unix))]
+    if shot::switches().other {
+        return false;
+    }
+    cfg!(target_os = "macos")
 }
 
 /// gpui's window options have no icon. On macOS a program that is no bundle

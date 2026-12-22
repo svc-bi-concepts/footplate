@@ -26,6 +26,11 @@
 # the window (never a corner or the Dock) so gpui-pre does not hover under
 # wherever the pointer happens to rest; anyone at this Mac will see it move.
 #
+# In the environment too, for any state: FOOTPLATE_SHOT_TEXT=<11 to 20> (the
+# text at that size), FOOTPLATE_SHOT_OTHER=1 (the window as a system that is
+# no Mac has it, so under a title bar of its own here) and
+# FOOTPLATE_SHOT_HINTS=1 (the key hints drawn).
+#
 # The display is woken if it sleeps and held awake for as long as this runs
 # (caffeinate -d -u). On a Mac that asks for no password a sleeping display is
 # what reads as a locked screen: the session says it is locked, with
@@ -257,6 +262,9 @@ env -i \
     PATH="$T/home/.local/bin:/usr/bin:/bin" \
     SHOT_LOOK="$look" \
     SHOT_SIZE="$size" \
+    FOOTPLATE_SHOT_TEXT="$shot_text" \
+    FOOTPLATE_SHOT_OTHER="$shot_other" \
+    FOOTPLATE_SHOT_HINTS="$shot_hints" \
     FOOTPLATE_SHOT="$state" \
     "$bin" > "$T/footplate.log" 2>&1 &
 pid=$!

@@ -201,6 +201,10 @@ impl Footplate {
             // stand-in draws them, and the picture harness is one): the
             // key-hints state alone stands them on. A debug build's alone.
             this.means.hints = shot_hints(&state);
+            // The switches a picture of any state takes (shot.rs), over
+            // what the state itself has. A unix build's, as the shots are.
+            #[cfg(unix)]
+            shot_switched(crate::shot::switches(), &mut this.settings, &mut this.means);
             // A screenshot state that opens the settings (shot.rs): a debug
             // build's alone, on the section the state names.
             if let Some(section) = shot_section(&state) {
@@ -8771,6 +8775,28 @@ pub(crate) fn shot_hints(state: &str) -> bool {
     state == "key-hints" || settings::key_hints_default(true)
 }
 
+/// The window a screenshot is taken of as its switches ask for it (shot.rs),
+/// each of them on its own: its text at another size, the window as a
+/// system that is no Mac has it, under the desktop's own title bar, and the
+/// key hints drawn. A debug build's alone, and with a socket, as the shots.
+#[cfg(all(debug_assertions, unix))]
+fn shot_switched(
+    switches: crate::shot::Switches,
+    settings: &mut Settings,
+    means: &mut super::firstrun::Means,
+) {
+    if let Some(text) = switches.text {
+        settings.text = text;
+    }
+    if switches.other {
+        means.apple = false;
+        means.titlebar = None;
+    }
+    if switches.hints {
+        means.hints = true;
+    }
+}
+
 /// What a screenshot state takes the web view as at its address, in place
 /// of asking: answering for the page, mail, image, image-menu, mail-edge
 /// and yard-connection-edge shots, behind a login for the
@@ -9091,6 +9117,43 @@ mod tests {
         assert_eq!(shot_hints("decide-ask"), settings::key_hints_default(true));
         assert_eq!(shot_hints("settings"), settings::key_hints_default(true));
         assert!(shot_hints("key-hints"));
+    }
+
+    /// Each switch of a screenshot changes its own part of the window and
+    /// nothing else: the text's size, the system it is drawn as, the hints.
+    #[cfg(all(debug_assertions, unix))]
+    #[test]
+    fn a_shot_s_switches_each_change_one_thing() {
+        use crate::shot::Switches;
+        use crate::window::firstrun::Means;
+
+        let posed = |switches: Switches| {
+            let mut settings = Settings::default();
+            let mut means = Means {
+                apple: true,
+                hints: false,
+                titlebar: Some(Rc::new(|_, _, _| {})),
+                ..Means::real()
+            };
+            shot_switched(switches, &mut settings, &mut means);
+            (
+                settings.text,
+                means.apple,
+                means.titlebar.is_some(),
+                means.hints,
+            )
+        };
+        let off = Switches::default();
+        assert_eq!(posed(off), (settings::TEXT, true, true, false));
+        let text = Switches {
+            text: Some(18),
+            ..off
+        };
+        assert_eq!(posed(text), (18, true, true, false));
+        let other = Switches { other: true, ..off };
+        assert_eq!(posed(other), (settings::TEXT, false, false, false));
+        let hints = Switches { hints: true, ..off };
+        assert_eq!(posed(hints), (settings::TEXT, true, true, true));
     }
 
     /// The row that turns the key hints off says where the keys are found
