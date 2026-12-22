@@ -1967,9 +1967,6 @@ impl FirstRun {
                 // foot is "Continue" alone. (The button of a check that got
                 // no answer, above, stays.)
                 if !ready {
-                    body.push(faint(
-                        "Going on needs git, herdr and one harness installed. The page looks again by itself.",
-                    ));
                     acts.push(check);
                 }
                 let click =
