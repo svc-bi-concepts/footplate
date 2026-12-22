@@ -1484,6 +1484,7 @@ impl Footplate {
         // left on.
         self.decide_section = super::decide::DecideSection::Waiting;
         self.decide_parked_all = false;
+        self.keep_inline_words(cx);
         let words = std::mem::take(&mut self.ask_words);
         if !words.is_empty() {
             self.kept_words.insert(self.yard.clone(), words);
@@ -3871,6 +3872,7 @@ impl Footplate {
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         self.declining = None;
+        self.keep_inline_words(cx);
         self.keep_typed(&from, cx);
         let text = self.typed_for(to.as_ref());
         self.set_line_in_window(text, window, cx);

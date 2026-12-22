@@ -55,8 +55,8 @@ use super::ui::{
     button_bezel, button_symbol, empty_state, focus_ring, fold_chevron, group, group_row, in_row,
     input as kit_input, keys_row, measure, outcome_glyph, promise_row, scrolls, section_label,
     segmented, semaphore_glyph_at, send_held, set_input_masked, set_input_placeholder,
-    set_input_value, set_textarea_placeholder, textarea as kit_textarea, tip_of, tip_words, tipped,
-    tipped_row,
+    set_input_value, set_textarea_placeholder, set_textarea_value, textarea as kit_textarea,
+    tip_of, tip_words, tipped, tipped_row,
 };
 use super::words::{begun, decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -270,6 +270,7 @@ impl Footplate {
             .filter(|row| matches!(row, Selected::Conversation(_) | Selected::Bead(_)))
             .map(|row| (self.session, row));
         if self.inline_thread != place {
+            self.keep_inline_words(cx);
             self.inline_cards.clear();
             self.inline_thread = place;
         }
@@ -332,6 +333,10 @@ impl Footplate {
                             .submit_on_enter(true)
                             .placeholder("Words with the pick")
                     });
+                    // What was typed for the ask before, here or in Decide.
+                    if let Some(kept) = self.ask_words.remove(&at) {
+                        field.update(cx, |field, cx| field.set_value(kept, window, cx));
+                    }
                     let (bead, ask) = at.clone();
                     cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
                         match event {
@@ -359,6 +364,8 @@ impl Footplate {
             };
         }
         drop(seen);
+        // A card that is no longer here leaves its words with its ask.
+        keep_words(&mut self.ask_words, &mut previous, cx);
         // A live read can replace the focused card with its outcome.
         if previous
             .values()
@@ -370,6 +377,13 @@ impl Footplate {
             // it.
             self.card_shows(cx);
         }
+    }
+
+    /// What is typed on the cards of the conversation or the page that is
+    /// left stays with the asks it was typed for: it is on the card when that
+    /// stands again, and in Decide's line when the ask is opened there.
+    pub(super) fn keep_inline_words(&mut self, cx: &gpui::App) {
+        keep_words(&mut self.ask_words, &mut self.inline_cards, cx);
     }
 
     /// The line says whom it writes to, or what words on a card do.
@@ -1843,7 +1857,17 @@ impl Footplate {
             }
             return;
         }
-        gone_from(&mut self.ask_words, at, words);
+        // On its card in a letter or on its page, or kept with the ask: they
+        // are there or in the line, never in both.
+        if let Some(field) = (self.inline_cards.get(at)).and_then(|card| card.words.clone()) {
+            let typed = field.read(cx).value().to_string();
+            if let Some(rest) = draft::without_sent(typed.trim_start(), words) {
+                return set_textarea_value(self.handle, &field, rest, cx);
+            }
+        }
+        if gone_from(&mut self.ask_words, at, words) {
+            return;
+        }
         let typed = self.line.read(cx).value().to_string();
         if let Some(rest) = draft::without_sent(&typed, words) {
             self.set_line(rest, cx);
@@ -2490,6 +2514,11 @@ impl Footplate {
                 // The yard it was answered in has it, wherever the window
                 // is by now.
                 Ok(()) => {
+                    // A card in a letter or on its page kept its words while
+                    // they were sent, for a yard that would refuse them.
+                    if opening.is_none() && !words.is_empty() {
+                        this.words_gone(session, &(bead.clone(), ask), &words, cx);
+                    }
                     this.change_in(session, cx, |m| m.picked(&bead, ask, &picks, &words));
                     this.schedule_return_in(session, cx);
                     let said = (this.model_in(session))
@@ -2518,14 +2547,14 @@ impl Footplate {
                     if !lost {
                         this.change_in(session, cx, |m| m.write_refused(&at.0, at.1));
                     }
-                    // The inline field still holds its words. A refusal
-                    // must never put them in the conversation composer.
+                    // The inline field still holds its words, or they are
+                    // kept with the ask. A refusal must never put them in
+                    // the conversation composer.
                     if let Some(opening) = opening && !words.is_empty() {
                         this.words_back((&yard, opening), at.clone(), words.clone(), cx);
                     }
                     let why = format!("not answered: {err}");
-                    let restored = if opening.is_some() { words } else { String::new() };
-                    this.write_failed_in(session, at, write, lost, restored, why, cx);
+                    this.write_failed_in(session, at, write, lost, words, why, cx);
                 }
             },
         );
@@ -7293,21 +7322,39 @@ struct GiveStopped {
     values: Vec<(String, String)>,
 }
 
+/// Puts what is typed on `cards` with their asks in `kept`, before what is
+/// kept there already. Their fields go with it: one is made again, with the
+/// words in it, where its card stands on.
+fn keep_words(
+    kept: &mut HashMap<(String, u64), String>,
+    cards: &mut HashMap<(String, u64), InlineCard>,
+    cx: &gpui::App,
+) {
+    for (at, card) in cards {
+        let typed = (card.words.take()).map(|field| field.read(cx).value().to_string());
+        if let Some(typed) = typed.filter(|typed| !typed.is_empty()) {
+            let since = kept.remove(at).unwrap_or_default();
+            kept.insert(at.clone(), draft::rejoin(typed, since));
+        }
+    }
+}
+
 /// Takes the words that went from the start of what is kept for the ask
 /// `at`, where a read of the yard says it took them: what follows them,
 /// typed since, stays, and nothing is kept for an ask whose words are all
-/// gone.
-fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), words: &str) {
+/// gone. Whether they were there.
+fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), words: &str) -> bool {
     let Some(rest) = kept
         .get(at)
-        .and_then(|typed| draft::without_sent(typed, words))
+        .and_then(|typed| draft::without_sent(typed.trim_start(), words))
     else {
-        return;
+        return false;
     };
     match rest.is_empty() {
         true => kept.remove(at),
         false => kept.insert(at.clone(), rest),
     };
+    true
 }
 
 /// The QR string `qr` as a PNG of dark modules on a light ground:

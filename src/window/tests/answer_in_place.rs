@@ -150,11 +150,13 @@ fn the_keys_reach_a_page_s_cards(cx: &mut TestAppContext) {
 }
 
 /// What is typed on a card stands through another read of its bead, and
-/// goes as another page opens.
+/// stays with its ask: another page opened over it, or the ask opened in
+/// Decide, whose line has it, and it is on the card again after.
 #[gpui::test]
-fn a_page_s_words_stand_through_a_read_and_go_with_the_page(cx: &mut TestAppContext) {
+fn a_page_s_words_stay_with_their_ask(cx: &mut TestAppContext) {
     let yard = Yard::start();
-    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
     click_on(cx, "words bead-a 4");
     cx.simulate_input("keep these");
     let reads = yard.asked("Bead").len();
@@ -167,7 +169,111 @@ fn a_page_s_words_stand_through_a_read_and_go_with_the_page(cx: &mut TestAppCont
     });
     cx.run_until_parked();
     to_page(&view, "bead-a", cx);
-    assert_eq!(words_on(&view, 4, cx), "");
+    assert_eq!(words_on(&view, 4, cx), "keep these");
+    assert_eq!(words_on(&view, 3, cx), "");
+
+    click_on(cx, "inline open bead-a 4");
+    assert_eq!(current_ask_of(&view, cx), 4);
+    assert_eq!(typed(&view, cx), "keep these");
+    cx.simulate_keystrokes("i");
+    cx.simulate_input(" too");
+    to_page(&view, "bead-a", cx);
+    assert_eq!(words_on(&view, 4, cx), "keep these too");
+    assert_eq!(words_on(&view, 3, cx), "");
+}
+
+/// Words on a card in a letter stay with its ask as another conversation
+/// opens, and none of them goes to a line that writes mail.
+#[gpui::test]
+fn a_letter_s_card_keeps_its_words(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(4)]));
+    yard.answer("Bead", &bead_three());
+    let mail = "after ask 2 comes ask 4";
+    mails(&yard, &[mail]);
+    let (view, cx) = opened(&yard, &[mail], cx);
+    let there = "words bead-a 4";
+    wait(cx, "the card", |cx| drawn(cx, there));
+    cx.simulate_input("a letter begun");
+    click_on(cx, there);
+    cx.simulate_input("not on Friday");
+    let row = |name: &str| Selected::Conversation(name.into());
+    view.update_in(cx, |v, window, cx| v.select(row("assembly"), window, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "");
+    view.update_in(cx, |v, window, cx| v.select(row("yardmaster"), window, cx));
+    wait(cx, "the card again", |cx| drawn(cx, there));
+    assert_eq!(typed(&view, cx), "a letter begun");
+    assert_eq!(words_on(&view, 4, cx), "not on Friday");
+}
+
+/// Words that went with an answer are kept for nothing: not where the page
+/// was left while they were with the yard, and not where the answer to them
+/// was lost and the queue says the yard has it. What it refused is there.
+#[gpui::test]
+fn words_the_yard_took_are_kept_with_no_ask(cx: &mut TestAppContext) {
+    let kept = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.ask_words.get(&("bead-a".to_string(), 4)).cloned()
+        })
+    };
+    let typed_on = |cx: &mut VisualTestContext| {
+        click_on(cx, "words bead-a 4");
+        cx.simulate_input("not on Friday");
+        click_on(cx, "pick bead-a 4 2");
+    };
+    let taken = json!({"result": {"open": [], "decided": [{
+        "bead": "bead-a", "bead_title": "Move the links", "ask": 4,
+        "question": "q", "asker": "yardmaster",
+        "since": "2026-10-10T11:00:00Z", "state": "answered", "option": 2,
+        "option_label": "wait", "words": "not on Friday", "by": "jo",
+    }]}})
+    .to_string();
+    for (said, stays) in [
+        ("{}", false),
+        (r#"{"error":{"code":"error","message":"not now"}}"#, true),
+    ] {
+        let yard = Yard::start();
+        let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+        yard.answer("AnswerAsk", said);
+        typed_on(cx);
+        if !stays {
+            yard.answer("UserAsks", &taken);
+        }
+        // Another page is opened before the yard has said a word.
+        view.update_in(cx, |v, window, cx| {
+            v.answer_inline("bead-a".into(), 4, cx);
+            v.select(Selected::Bead("bead-b".into()), window, cx);
+            let at = ("bead-a".to_string(), 4);
+            assert_eq!(
+                v.ask_words.get(&at).map(String::as_str),
+                Some("not on Friday")
+            );
+        });
+        wait(cx, "what the yard said", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                model.writing("bead-a", 4).is_none()
+            })
+        });
+        assert_eq!(yard.asked("AnswerAsk").len(), 1);
+        let left = stays.then_some("not on Friday");
+        assert_eq!(kept(&view, cx).as_deref(), left, "{said}");
+    }
+
+    // The answer lost: the words stand until the queue says it was taken.
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    yard.answer_nothing("AnswerAsk");
+    typed_on(cx);
+    yard.answer("UserAsks", &taken);
+    click_on(cx, "send bead-a 4");
+    wait(cx, "the queue's word", |cx| {
+        !drawn(cx, "inline card bead-a 4")
+    });
+    cx.run_until_parked();
+    assert_eq!(kept(&view, cx), None);
 }
 
 /// A move that needs a note, pressed on a page taller than its window, has
