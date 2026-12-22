@@ -633,7 +633,8 @@ impl Footplate {
     fn band_edits(&self) -> bool {
         let editing = self.agents_editing.is_some()
             || self.agents_route_editing.is_some()
-            || self.agents_route_confirm.is_some();
+            || self.agents_route_confirm.is_some()
+            || self.group_prompt_shown();
         self.agents_shown()
             && !editing
             && match self.yard_entry() {

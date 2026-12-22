@@ -2507,7 +2507,15 @@ impl Footplate {
         let card = div()
             .id(name)
             .debug_selector(move || name.to_string())
-            .when(fills || floor, |el| el.flex_1())
+            // An editor's sheet is its usual height in a pane with the room,
+            // and never less than its parts at their least: what a save
+            // reaches, weighs and was refused for is not cut to that height.
+            .when(floor, |el| el.flex_1())
+            .when(!floor && fills, |el| {
+                el.flex_grow(0.)
+                    .flex_shrink(1.)
+                    .flex_basis(px(BUILD_SHEET_HIGH))
+            })
             .when(!fills && !floor, |el| el.flex_none())
             // The cards' view is no higher than its pane, however many cards
             // there are: they scroll inside it. An editor's sheet is as high
@@ -2542,7 +2550,6 @@ impl Footplate {
                 let margin = build_margin(pane);
                 let card = ui::floating(card, ui::Level::Sheet, palette)
                     .w(px(build_sheet_wide(pane)))
-                    .when(fills, |el| el.max_h(px(BUILD_SHEET_HIGH)))
                     .when(!fills, |el| el.max_h_full());
                 let layer = overlay
                     .px(px(margin))

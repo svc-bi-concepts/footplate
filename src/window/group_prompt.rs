@@ -207,6 +207,21 @@ impl Footplate {
             return;
         };
         let (depot, owner) = (open.depot().to_string(), open.owner());
+        // Cancel and a save both leave no editor, the save perhaps once the
+        // page was left. What it did the toast says, since no panel stands
+        // under the sheet to say it.
+        if open.opened
+            && !(self.stage_edit.as_ref()).is_some_and(|edit| editor_is(&edit.at, &depot, &owner))
+        {
+            let saved = (self.stage_saved.as_ref())
+                .filter(|saved| editor_is(&saved.at, &depot, &owner))
+                .map(|saved| saved.words.clone());
+            self.shut_group_prompt(cx);
+            if let Some(words) = saved {
+                self.done(format!("{}: {words}", open.group), cx);
+            }
+            return;
+        }
         if !self.group_prompt_shown() || self.model.is_none() {
             let typed = (self.stage_edit.as_ref())
                 .filter(|edit| editor_is(&edit.at, &depot, &owner))
@@ -224,18 +239,6 @@ impl Footplate {
             return self.change(cx, move |model| model.open_assist(&on));
         }
         if open.opened {
-            // Cancel and a save both leave no editor: a save has said what
-            // it did, which the toast says here, where no panel stands
-            // under the sheet to say it.
-            if !(self.stage_edit.as_ref()).is_some_and(|edit| editor_is(&edit.at, &depot, &owner)) {
-                let saved = (self.stage_saved.as_ref())
-                    .filter(|saved| editor_is(&saved.at, &depot, &owner))
-                    .map(|saved| saved.words.clone());
-                self.shut_group_prompt(cx);
-                if let Some(words) = saved {
-                    self.done(format!("{}: {words}", open.group), cx);
-                }
-            }
             return;
         }
         let Some(model) = self.model.as_ref() else {

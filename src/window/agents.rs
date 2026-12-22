@@ -2052,7 +2052,8 @@ impl Footplate {
     /// Enter on Agent groups: the Edit panel's Save where one stands open,
     /// else the Edit of the band walked to (or whose menu stands open).
     pub(crate) fn edit_walked(&mut self, cx: &mut Context<Self>) {
-        if !self.agent_groups_shown() {
+        // Nor under a prompt's editor, which may keep a panel of its own.
+        if !self.agent_groups_shown() || self.group_prompt_shown() {
             return;
         }
         if self.agents_editing.is_some() {
@@ -4141,6 +4142,7 @@ impl Footplate {
                     )
                     // Its words end where the fields over it do.
                     .mr(px(-8.))
+                    .disabled(draft.sending)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_panel_prompt(&name, window, cx);
                     })),

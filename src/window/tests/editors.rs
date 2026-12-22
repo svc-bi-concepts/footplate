@@ -136,6 +136,56 @@ fn a_review_keeps_its_consequences_and_buttons_in_view(cx: &mut TestAppContext) 
     }
 }
 
+/// What a prompt's save reaches is read before its Save: with the whole list
+/// asked for, a depot that was not read and a refusal in the foot, the sheet
+/// grows past its usual height, and none of it is behind the weight line or
+/// the buttons.
+#[gpui::test]
+fn a_prompt_s_review_shows_all_it_reaches_over_its_weight(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let mut line = panel_line(&numbered("the check", 3));
+    let prompt = line["result"]["flows"][0]["stages"][1]["route"]["chain"][0]["prompt"].clone();
+    line["result"]["crew"] = (1..=12)
+        .map(|n| json!({"name": format!("hand-{n}"), "prompt": prompt.clone()}))
+        .collect();
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let owner = model::PromptOwner::Group("reviewers".into());
+    for (wide, high) in [(WINDOW_MIN, WINDOW_MIN_H), (960., 640.), (1280., 860.)] {
+        let (view, cx) = opened_in_build(&yard, "default", wide, high, cx);
+        view.update_in(cx, |v, window, cx| {
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let over = model::line_prompt_of(line, &owner).unwrap().clone();
+            v.edit_prompt("yardr", &owner, &over, window, cx);
+        });
+        wait(cx, "the sheet", |cx| drawn(cx, "build prompt editor"));
+        stage_type(&view, cx, &numbered("another rule", 30));
+        view.update_in(cx, |v, window, cx| {
+            v.review_stage_edit(window, cx);
+            let edit = v.stage_edit.as_mut().unwrap();
+            let reach = edit.reach.as_mut().unwrap();
+            reach.all = true;
+            for depot in ["web", "docs"] {
+                let why = format!("the store of {depot} is busy");
+                (reach.reads).push((depot.into(), stagefile::DepotRead::Failed(why)));
+            }
+            edit.said = Some("the prompt was not saved, as the yard says. ".repeat(6));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let editor = "build prompt editor";
+        let weight = bounds_now(cx, &format!("{editor} review weight"));
+        let confirm = bounds_now(cx, &format!("{editor} confirm"));
+        assert!(weight.bottom() <= confirm.top(), "{weight:?} {confirm:?}");
+        for part in ["assigned", "uses", "unread web", "unread docs"] {
+            let at = bounds_now(cx, &format!("{editor} review reach {part}"));
+            assert!(at.bottom() <= weight.top(), "{part} {at:?} {weight:?}");
+        }
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+    }
+}
+
 /// The Yard view's Agent Groups with the builders' Edit panel open, its
 /// number of agents one more than it was.
 fn an_edit_panel<'a>(
@@ -255,6 +305,55 @@ fn a_prompt_half_edited_waits_for_the_page_to_be_back(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+}
+
+/// While the prompt stands no Edit panel can be opened under it, by the menu
+/// bar's Edit… or a key: it would take the place of the one that is kept.
+#[gpui::test]
+fn no_edit_panel_opens_under_the_prompt_s_editor(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = an_edit_panel(&yard, &routes_answer(), cx);
+    let draft = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.agents_editing.as_ref()).map(|draft| (draft.group.clone(), draft.now.limit))
+        })
+    };
+    let changed = draft(cx).expect("the panel");
+    click_on(cx, "agents edit prompt text");
+    wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    view.update(cx, |v, cx| {
+        v.agents_band = Some("builders".into());
+        v.edit_walked(cx);
+    });
+    assert_eq!(draft(cx), None);
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the panel again", |cx| drawn(cx, "agents edit save"));
+    assert_eq!(draft(cx), Some(changed));
+}
+
+/// A prompt's save that the yard takes once the page is left is said by the
+/// toast there, as it is on the page.
+#[gpui::test]
+fn a_prompt_saved_as_the_page_is_left_says_so(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = an_edit_panel(&yard, &routes_answer(), cx);
+    click_on(cx, "agents edit prompt text");
+    wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    stage_type(&view, cx, "Build the thing well.\n");
+    click_on(cx, "agents prompt editor save");
+    unlock_as(&view, cx, true, true);
+    view.update_in(cx, |v, window, cx| {
+        v.confirm_stage_edit(cx);
+        v.toggle_agents(window, cx);
+        assert!(!v.agents_shown());
+    });
+    wait(cx, "the save said", |cx| {
+        view.read_with(cx, |v, _| {
+            let notice = &v.model.as_ref().unwrap().notice;
+            !notice.fault && notice.text.starts_with("builders: ")
+        })
+    });
+    assert!(view.read_with(cx, |v, _| v.agents_prompt.is_none()));
 }
 
 /// Where no depot's line reads the prompt a notice says so, and the panel

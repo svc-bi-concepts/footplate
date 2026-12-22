@@ -1002,7 +1002,7 @@ pub struct Footplate {
     /// the page and the view shut.
     agents_editing: Option<agents::GroupDraft>,
     /// The editor of a group's prompt while it stands in the Yard view's
-    /// Agent groups entry (`group_prompt.rs`).
+    /// Agent Groups entry (`group_prompt.rs`).
     agents_prompt: Option<group_prompt::GroupPrompt>,
     /// Distinguishes a new Edit of the same group from one whose save is
     /// still on its way.
@@ -21091,9 +21091,9 @@ yardr.dev
     /// Cancel and another Edit ask again, and an Edit that finds the editor
     /// open asks nothing. Until they answer the editor says it is reading; a
     /// depot whose line could not be read is named and the rest still show;
-    /// a depot's own file of another depot is no use; past eight rows the
+    /// a depot's own file of another depot is no use; past four rows the
     /// list ends in "and K more", which a press opens; the review stands the
-    /// same list under its weight line; and a crew member's prompt is listed
+    /// same list over its weight line; and a crew member's prompt is listed
     /// by the same rule.
     #[gpui::test]
     fn a_prompt_editor_lists_where_the_prompt_is_used_before_its_save(cx: &mut TestAppContext) {
@@ -21295,7 +21295,7 @@ yardr.dev
         assert!(drawn(cx, "context prompt editor reach use 10"));
         assert!(reach(&view, cx).2);
 
-        // The review stands the same list under its weight line, and no
+        // The review stands the same list over its weight line, and no
         // step of the editor asks the yard for a line again.
         stage_type(&view, cx, "Build the thing.\nThen test it.\n");
         click_on(cx, "context prompt editor save");
