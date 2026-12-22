@@ -511,6 +511,9 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
     colours.secondary_active = hex(held);
     colours.switch = hex(palette.strong);
     colours.switch_thumb = hex(rgb(0xffffff));
+    // A scrollbar stands over what it scrolls, whatever ground that has: its
+    // track would cut off the end of a filled row.
+    colours.scrollbar = hex(rgba(0x00000000));
     colours.scrollbar_thumb = hex(palette.strong);
     colours.accent = hex(palette.open);
     colours.list_active = hex(palette.open);
@@ -1423,6 +1426,7 @@ mod tests {
                 ),
                 "{look:?}: ground"
             );
+            assert_eq!(theme.colors.scrollbar.a, 0., "{look:?}: scrollbar's track");
             assert_eq!(
                 (theme.foreground, theme.popover_foreground),
                 (kit(palette.text), kit(palette.text)),
