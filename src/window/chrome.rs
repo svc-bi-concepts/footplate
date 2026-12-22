@@ -3948,9 +3948,10 @@ impl Footplate {
             }
             // The Lines details of a bead with moves end with the same
             // line: its note is the card's, kept the same way. A bead with
-            // no moves draws no line to type in.
+            // no moves draws no line to type in. Moves read for the page
+            // alone are gone by the time it is left, so they are not asked.
             Selected::Bead(bead) => {
-                if self.model.as_ref().is_some_and(|m| m.has_moves(bead)) {
+                if !typed.is_empty() {
                     self.ask_words.insert((bead.clone(), 0), typed);
                 }
             }

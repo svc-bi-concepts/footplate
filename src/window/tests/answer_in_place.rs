@@ -182,6 +182,38 @@ fn a_page_s_words_stay_with_their_ask(cx: &mut TestAppContext) {
     assert_eq!(words_on(&view, 3, cx), "");
 }
 
+/// The note for a move, typed on the page of a bead whose moves the yard tells
+/// for its page alone, stays with the bead too: another page opened over it, it
+/// is in the line again once its moves are read.
+#[gpui::test]
+fn a_page_s_note_stays_with_its_bead(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let mut moves: Value = serde_json::from_str(&parked_board()).unwrap();
+    let mut moves = moves["result"][0].take();
+    moves["bead"] = json!("bead-a");
+    yard.answer("Waiting", r#"{"result": []}"#);
+    yard.answer("BeadMoves", r#"{"result": null}"#);
+    let moves = json!({ "result": moves }).to_string();
+    yard.answer_for("BeadMoves", "bead", "bead-a", &moves);
+    let bead = json!({"result": {"id": "bead-a", "title": "Move the links",
+        "stage": "triage", "labels": [], "notes": [], "asks": []}});
+    yard.answer_for("Bead", "bead", "bead-a", &bead.to_string());
+    let (view, cx) = page_of(&yard, &[], "bead-a", cx);
+    wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-a 2"));
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("page 2 fails the check");
+    assert_eq!(typed(&view, cx), "page 2 fails the check");
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Bead("bead-b".into()), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "");
+    to_page(&view, "bead-a", cx);
+    wait(cx, "the note again", |cx| {
+        typed(&view, cx) == "page 2 fails the check"
+    });
+}
+
 /// Words on a card in a letter stay with its ask as another conversation
 /// opens, and none of them goes to a line that writes mail.
 #[gpui::test]
