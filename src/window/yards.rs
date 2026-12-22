@@ -11,7 +11,6 @@ use gpui::{
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -31,6 +30,7 @@ use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
 use crate::model::{self, Entry, Model};
+use crate::select::Tooltip;
 use crate::session;
 use crate::settings::{self, Section};
 use crate::setup;

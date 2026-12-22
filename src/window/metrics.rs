@@ -2,9 +2,10 @@
 //! fit a pane or a drawer beside them. In pixels where the frame stands
 //! fixed, in rems where the words in it set the size.
 
-use gpui::{Div, Pixels, div, prelude::*, px, rems};
+use gpui::{Div, Pixels, Rems, div, prelude::*, px, rems};
 
 use super::providers;
+use crate::select;
 use crate::titlebar;
 
 /// How high an image of a mail stands in the conversation, whatever its own
@@ -113,6 +114,25 @@ pub(crate) const LEVER_H: f32 = 32.;
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
 pub(crate) const RADIUS_CARD: f32 = 8.;
 
+/// The kit's button at its usual size, in rems (its `h_8`): the control's 32
+/// at the usual text size. Words that stand beside one in a row aligned at
+/// its top are centred in this, so that their first line is level with the
+/// button's label.
+pub(crate) const KIT_BUTTON: f32 = 2.;
+/// The kit's small and smallest buttons, in rems (its `h_6` and `h_5`): 24
+/// and 20 at the usual text size.
+pub(crate) const KIT_BUTTON_SMALL: f32 = 1.5;
+pub(crate) const KIT_BUTTON_XSMALL: f32 = 1.25;
+
+/// The margin over and under a button `high` rems high that stands beside
+/// one line of text of `size` rems: what the button reaches past the line is
+/// given back, so that its label is level with the words, in a row aligned
+/// at its top as in one aligned at its middle, and the row keeps the line's
+/// own height.
+pub(crate) fn on_line(high: f32, size: f32) -> Rems {
+    (select::line_of(size) - rems(high)) / 2.
+}
+
 /// The rail's width in pixels, fixed: room for a label under each
 /// icon, as the review has it.
 pub(crate) const RAIL: f32 = 64.;
@@ -135,12 +155,15 @@ pub(crate) const WINDOW_MIN_H: f32 = 360. + 2. * RAIL_WORD_TILE;
 /// the rail with its padding on both sides, 6 + 52 + 6.
 pub(crate) const RAIL_TILE: f32 = 52.;
 
-/// What a rail tile of a word alone takes of the foot's height in pixels,
-/// as Feedback's and the Yard's are: its label's line (the 10 pixels of
-/// [`RAIL_LABEL`] at gpui's line height of 1.618, 16.2), 4 of padding
-/// above and below it, and the 4 of margin that parts it from the tile
-/// above, rounded up. The foot of the rail holds one such tile more than
-/// it did, and the window's least height is raised by this much.
+/// What a rail tile of a word alone is given of the foot's height in
+/// pixels, as Feedback's and the Yard's are: its label's line as it was
+/// measured (the 10 pixels of [`RAIL_LABEL`] at gpui's line height of
+/// 1.618, 16.2), 4 of padding above and below it, and the 4 of margin
+/// that parts it from the tile above, rounded up. The foot of the rail
+/// holds one such tile more than it did, and the window's least height is
+/// raised by this much. On the window's own line (`select::LEADING`) the
+/// label's line is 14 and the tile takes 26: the foot has 3 to spare for
+/// each, and the window's least height is left where it was.
 pub(crate) const RAIL_WORD_TILE: f32 = 29.;
 
 /// A rail label's size in pixels, fixed with its tile.
@@ -525,10 +548,11 @@ pub(crate) const LINE_COLUMN: f32 = 176.;
 /// words under it, bottom-aligned, so a column whose group wraps onto a
 /// second or third line puts its rule level with a shorter group. The
 /// row's rules make one straight track, as the panel's heads have it.
-/// A name line with three group lines at gpui's line height,
-/// 1.42 with 3 × 1.21, rounded up. A group that wants a fourth line
-/// makes its own column taller, as a panel head does.
-pub(crate) const LINE_HEAD: f32 = 5.2;
+/// A name line with three group lines on the window's line
+/// (`select::LEADING`), 1.23 with 3 × 1.05, rounded up past what a line
+/// gains where it is snapped to the screen's pixel. A group that wants a
+/// fourth line makes its own column taller, as a panel head does.
+pub(crate) const LINE_HEAD: f32 = 4.5;
 
 /// The departures board's columns in pixels at the usual text size,
 /// drawn once: the expected arrival in mono, the bead's title with its
@@ -646,6 +670,47 @@ mod tests {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16.), 290.);
         assert_eq!(pane_width(px(960.), 16.), 608.);
+    }
+
+    /// A Board column's head holds its name over three lines of group words
+    /// at every text size, each line snapped to the pixel of a screen that
+    /// has one or two of them to the point, and is less than half a line
+    /// taller: more would stand as loose room over every name.
+    #[test]
+    fn a_board_column_s_head_holds_its_name_and_three_lines_of_group_words() {
+        use crate::settings::{Settings, TEXT_MAX, TEXT_MIN};
+        for text in TEXT_MIN..=TEXT_MAX {
+            let rem = f32::from(
+                Settings {
+                    text,
+                    ..Settings::default()
+                }
+                .rem(),
+            );
+            for scale in [1., 2.] {
+                let line = |size: f32| (select::line_of(size).0 * rem * scale).round() / scale;
+                let (name, group) = (line(0.875), line(0.75));
+                let spare = LINE_HEAD * rem - (name + 3. * group);
+                assert!(
+                    (0. ..group / 2.).contains(&spare),
+                    "at {text} px on a screen of {scale} the head has {spare} to spare"
+                );
+            }
+        }
+    }
+
+    /// The kit's small buttons beside a line of text: with the margin they
+    /// are given, each takes the line's own height and no more.
+    #[test]
+    fn a_small_button_beside_a_line_takes_the_line_s_height() {
+        for high in [KIT_BUTTON_SMALL, KIT_BUTTON_XSMALL] {
+            for size in [0.75, 0.8125] {
+                let margin = on_line(high, size).0;
+                assert!(margin < 0., "{high} is no taller than a line of {size}");
+                let taken = high + 2. * margin;
+                assert!((taken - select::line_of(size).0).abs() < 1e-6);
+            }
+        }
     }
 
     /// The providers' bands stand on one line in the pane a window of 1280

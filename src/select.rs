@@ -17,13 +17,14 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui::{
-    AnyTooltip, AnyView, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Display,
-    Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Style, Styled, StyledText, TextAlign, TextLayout,
-    TextRun, TextStyle, TextStyleRefinement, UnderlineStyle, Window, fill, point, px, rems, size,
+    AnyTooltip, AnyView, App, Bounds, ClipboardItem, Context, CursorStyle, DefiniteLength,
+    DispatchPhase, Display, Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, SharedString,
+    Style, StyleRefinement, Styled, StyledText, TextAlign, TextLayout, TextRun, TextStyle,
+    TextStyleRefinement, UnderlineStyle, Window, fill, point, px, relative, rems, size,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tooltip::Tooltip as KitTooltip;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::markdown::{self, Align, Block, Cell, Kind, Marks, NamedLink};
@@ -1016,9 +1017,8 @@ const NEAR: f32 = 0.3;
 /// code is wrapped and not scrolled, and the mark says the break is not one
 /// of the code's own.
 const WRAPPED: &str = "↪";
-/// How far the copy control of a code block stands in from the top right
-/// of its ground, and how large it is, in rems: room for "copied" at any
-/// text size.
+/// How far the copy control of a code block stands in from the right of its
+/// ground, and how large it is, in rems: room for "copied" at any text size.
 const COPY_INSET: f32 = 0.25;
 const COPY_WIDTH: f32 = 4.;
 const COPY_HEIGHT: f32 = 1.5;
@@ -1030,6 +1030,84 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 /// text while it renders reads it here, not from `window.text_style()`,
 /// which answers gpui's 1 rem until the root's element lays out.
 pub(crate) const ROOT_TEXT_REM: f32 = 0.875;
+
+/// The line the window's text stands on, as a share of its size: the root
+/// sets it and what stands under it inherits it, as the size is, floats and
+/// all. gpui's own is 1.618, which sets 13 px text on a 21 px line where a
+/// Mac sets it on 16 to 18. gpui snaps a line to the screen's own pixel, so
+/// at the usual rem the roles stand on 31 (question), 21 (title), 18 (body,
+/// label, section), 17 (meta, code) and 15 (caption; 15.5 on a screen of two
+/// pixels to the point). A view that sets its lines by hand keeps them, as
+/// the Yard view's bands do. What stands outside the root is given this
+/// line by hand: the kit's own layers (a dialog, a kit button's tooltip) by
+/// the kit's root, which `Footplate::bare` sets it on, and a tooltip the
+/// window builds itself by [`Tooltip`].
+pub(crate) const LEADING: f32 = 1.4;
+/// The line of reading text, which is the text of the talk drawn at the
+/// root's own size (a mail, a bead's words, a note): 14 px on 21. It is read
+/// and not scanned, so it keeps more air than the window's other text.
+pub(crate) const LEADING_READ: f32 = 1.5;
+
+/// One line of text of `size` rems on the window's line, in rems: the room a
+/// mark is centred in to stand level with the first line of the words beside
+/// it, whatever [`LEADING`] is.
+pub(crate) fn line_of(size: f32) -> Rems {
+    rems(size * LEADING)
+}
+
+/// The line a text of the talk stands on, where the window gave it `base`:
+/// reading text, which is drawn at the root's own size under the root's own
+/// line, stands on [`LEADING_READ`]; a text at a role's size, or under a
+/// line its view set, keeps the line it was given.
+fn line(base: &TextStyle, rem: Pixels) -> DefiniteLength {
+    let size = f32::from(base.font_size.to_pixels(rem));
+    let reading = base.line_height == relative(LEADING)
+        && (size - f32::from(rem) * ROOT_TEXT_REM).abs() < 0.01;
+    match reading {
+        true => relative(LEADING_READ),
+        false => base.line_height,
+    }
+}
+
+/// A tooltip the window builds itself: gpui-kit's, on the window's line.
+/// gpui lays such a tooltip out apart from every element, where neither the
+/// root's line nor the kit root's reaches and gpui's own 1.618 would stand,
+/// so each is given [`LEADING`] as it is made. Every tooltip of the window
+/// is built through this one type: a test walks the sources for the kit's
+/// own, since no test and no picture of the shot states shows a tooltip.
+pub(crate) struct Tooltip(KitTooltip);
+
+impl Tooltip {
+    /// A tooltip of words.
+    pub(crate) fn new(text: impl Into<gpui_kit::component::text::Text>) -> Self {
+        Self::lined(KitTooltip::new(text))
+    }
+
+    /// A tooltip of what `builder` draws, which stands on the window's line
+    /// where it sets none of its own.
+    pub(crate) fn element<E, F>(builder: F) -> Self
+    where
+        E: IntoElement,
+        F: Fn(&mut Window, &mut App) -> E + 'static,
+    {
+        Self::lined(KitTooltip::element(builder))
+    }
+
+    fn lined(tip: KitTooltip) -> Self {
+        Self(tip.line_height(relative(LEADING)))
+    }
+
+    /// The view gpui shows under the pointer.
+    pub(crate) fn build(self, window: &mut Window, cx: &mut App) -> AnyView {
+        self.0.build(window, cx)
+    }
+}
+
+impl Styled for Tooltip {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
 
 /// A monospaced face this machine has, for code: the first of these.
 const MONO: [&str; 7] = [
@@ -1299,15 +1377,16 @@ fn wrapped_rows(layout: &TextLayout, text: &str) -> Vec<Point<Pixels>> {
     rows
 }
 
-/// The copy control of a code block: a fixed-size chip at the top right
-/// of its ground. Fixed so a click lands where the control was drawn,
-/// whatever it reads.
-fn copy_chip(frame: Bounds<Pixels>, rem: Pixels) -> Bounds<Pixels> {
+/// The copy control of a code block whose lines are `line` high: a
+/// fixed-size chip at the right of its ground, level with the first of
+/// them, so that it stands in the middle of a block of one. Fixed so a
+/// click lands where the control was drawn, whatever it reads.
+fn copy_chip(frame: Bounds<Pixels>, line: Pixels, rem: Pixels) -> Bounds<Pixels> {
     let chip = size(rem * COPY_WIDTH, rem * COPY_HEIGHT);
     Bounds::new(
         point(
             frame.right() - rem * COPY_INSET - chip.width,
-            frame.top() + rem * COPY_INSET,
+            frame.top() + rem * CODE_ABOVE + (line - chip.height) / 2.,
         ),
         chip,
     )
@@ -1668,7 +1747,13 @@ impl Text {
                 .zip(self.blocks.iter())
                 .enumerate()
                 .filter(|(_, (_, shown))| shown.block.kind == Kind::Code)
-                .map(|(ix, (laid, _))| (ix, copy_chip(laid.bounds, rem)))
+                .filter_map(|(ix, (laid, _))| match &laid.text {
+                    LaidText::One { styled, .. } => {
+                        let line = styled.layout().line_height();
+                        Some((ix, copy_chip(laid.bounds, line, rem)))
+                    }
+                    LaidText::Table { .. } => None,
+                })
                 .collect(),
             cells: laid
                 .iter()
@@ -1720,6 +1805,7 @@ impl Element for Text {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let palette = Palette::now(window, cx);
         let (base, rem, mono) = (window.text_style(), window.rem_size(), mono(cx));
+        let line = line(&base, rem);
         let selected = self.selection.read(cx).range_in(self.key, &self.text);
         let mut laid = Vec::with_capacity(self.blocks.len());
         let mut before = None;
@@ -1789,6 +1875,7 @@ impl Element for Text {
                         // line where its alignment says.
                         let size = TextStyleRefinement {
                             font_size: Some(face.font_size),
+                            line_height: Some(line),
                             text_align: Some(align),
                             ..Default::default()
                         };
@@ -1856,6 +1943,7 @@ impl Element for Text {
             // the runs.
             let size = TextStyleRefinement {
                 font_size: Some(face.font_size),
+                line_height: Some(line),
                 ..Default::default()
             };
             let (text, ()) = window.with_text_style(Some(size), |window| {
@@ -2524,14 +2612,32 @@ mod tests {
     }
 
     #[test]
-    fn a_code_block_s_copy_control_is_a_chip_at_its_ground_s_top_right() {
-        let frame = Bounds::new(point(px(10.), px(20.)), size(px(300.), px(100.)));
-        let chip = copy_chip(frame, px(16.));
-        // Fixed size, whatever the control reads, and inside the ground.
-        assert_eq!(chip.size, size(px(64.), px(24.)));
-        assert_eq!(chip.origin, point(px(10. + 300. - 4. - 64.), px(20. + 4.)));
-        assert!(frame.contains(&chip.origin));
-        assert!(frame.contains(&chip.bottom_right()));
+    fn a_code_block_s_copy_control_is_a_chip_level_with_its_first_line() {
+        let ground = |line: f32, lines: f32| {
+            let high = 2. * CODE_ABOVE * 16. + lines * line;
+            Bounds::new(point(px(10.), px(20.)), size(px(300.), px(high)))
+        };
+        // The code's 12 px on the talk's line, on the window's, and on a
+        // line as low as text is drawn on at all.
+        for line in [18., 17., 14.] {
+            for lines in [1., 5.] {
+                let frame = ground(line, lines);
+                let chip = copy_chip(frame, px(line), px(16.));
+                // Fixed size, whatever the control reads, and inside the
+                // ground, at its right.
+                assert_eq!(chip.size, size(px(64.), px(24.)));
+                assert_eq!(chip.right(), px(10. + 300. - 4.));
+                assert!(frame.contains(&chip.origin), "{chip:?} in {frame:?}");
+                assert!(frame.contains(&chip.bottom_right()));
+                // Level with the first line, however many follow it, and so
+                // in the middle of a ground of one.
+                let first = px(20. + CODE_ABOVE * 16. + line / 2.);
+                assert_eq!(chip.center().y, first, "{line} {lines}");
+                if lines == 1. {
+                    assert_eq!(chip.center().y, frame.center().y);
+                }
+            }
+        }
     }
 
     #[test]
@@ -2580,6 +2686,129 @@ mod tests {
         let item = one("- one");
         let indent = gpui::DefiniteLength::from(rems(ITEM_INDENT));
         assert_eq!(frame(&item, None).padding.left, indent);
+    }
+
+    /// How far a line of `line` pixels is from a whole pixel.
+    fn off_whole(line: f32) -> f32 {
+        (line - line.round()).abs()
+    }
+
+    /// A line as gpui draws it on a screen of `scale` pixels to the point:
+    /// snapped to the nearest of the screen's own pixels.
+    fn snapped(line: f32, scale: f32) -> f32 {
+        (line * scale).round() / scale
+    }
+
+    #[test]
+    fn the_leading_sets_every_size_near_a_whole_pixel() {
+        use crate::theme::{TYPE_BODY, TYPE_META, TYPE_QUESTION, TYPE_TITLE};
+        let rem = 16.;
+        // The five sizes the window's text is set in, in rems: the question,
+        // a title, the body (a label's and a section's size too), the meta
+        // (and code) and the caption, which the Yard view names. gpui snaps
+        // a line to the screen's own pixel, and one that fell on the half
+        // would go up or down by the rounding alone: at the usual rem none
+        // is as far as half a pixel from a whole one (30.8, 21, 18.2, 16.8
+        // and 15.4 today).
+        let roles = [TYPE_QUESTION, TYPE_TITLE, TYPE_BODY, TYPE_META];
+        let caption = 11. / 16.;
+        for size in roles.into_iter().chain([caption]) {
+            let line = size * rem * LEADING;
+            assert!(
+                off_whole(line) < 0.5,
+                "{} px text stands on a {line} px line",
+                size * rem
+            );
+            // A mark beside a first line is centred in that line's room.
+            let room = f32::from(line_of(size).to_pixels(px(rem)));
+            assert!((room - line).abs() < 0.001, "{room} {line}");
+        }
+        // The roles the theme names stand on the same line on a screen of
+        // one pixel to the point and on one of two (31, 21, 18 and 17 today),
+        // so a row of them is as tall on a Linux desktop as on a Mac's. The
+        // caption is the one size that is let differ (15 and 15.5 today).
+        for size in roles {
+            let line = size * rem * LEADING;
+            assert_eq!(snapped(line, 1.), snapped(line, 2.), "{} px", size * rem);
+        }
+        // Reading text is the root's own size on its own line: 14 on 21,
+        // whichever the screen.
+        let read = ROOT_TEXT_REM * rem * LEADING_READ;
+        assert!(off_whole(read) < 0.5, "reading text on a {read} px line");
+        assert_eq!(snapped(read, 1.), snapped(read, 2.));
+        // The window's line is no tighter than a Mac's own for its body (13
+        // on 16), and reading text keeps more air than the rest.
+        const { assert!(16. / 13. <= LEADING && LEADING < LEADING_READ) }
+    }
+
+    #[test]
+    fn reading_text_takes_its_own_line_and_a_role_keeps_the_root_s() {
+        use crate::theme::{TYPE_BODY, TYPE_META, TYPE_QUESTION};
+        let under = |size: f32, line: DefiniteLength| TextStyle {
+            font_size: rems(size).into(),
+            line_height: line,
+            ..Default::default()
+        };
+        let (root, read) = (relative(LEADING), relative(LEADING_READ));
+        // The talk's text at the root's size under the root's line is read,
+        // whatever rem the person's text size makes.
+        for rem in [px(13.), px(16.), px(20.)] {
+            assert_eq!(line(&under(ROOT_TEXT_REM, root), rem), read);
+        }
+        // A card's words at a role's size are scanned: the root's line.
+        for size in [TYPE_QUESTION, TYPE_BODY, TYPE_META] {
+            assert_eq!(line(&under(size, root), px(16.)), root);
+        }
+        // A view that set a line of its own keeps it, at the root's size
+        // too: gpui's own, as the terminal has it, and a band's 17.
+        for own in [gpui::phi(), rems(17. / 16.).into()] {
+            assert_eq!(line(&under(ROOT_TEXT_REM, own), px(16.)), own);
+        }
+    }
+
+    #[test]
+    fn a_tooltip_is_made_on_the_window_s_line() {
+        let line = Some(relative(LEADING));
+        // Words, what a builder draws, and one styled further once it is
+        // made, as the link's is, which is held to a width.
+        let mut words = Tooltip::new("Open");
+        assert_eq!(words.style().text.line_height, line);
+        let mut built = Tooltip::element(|_, _| gpui::div());
+        assert_eq!(built.style().text.line_height, line);
+        let mut held = Tooltip::new("https://example.org/a").max_w(rems(30.));
+        assert_eq!(held.style().text.line_height, line);
+    }
+
+    /// gpui lays a tooltip out apart from the window's root and the kit's,
+    /// so one built from the kit's own type stands on gpui's line of 1.618,
+    /// and no test and no picture of the shot states shows a tooltip to
+    /// tell. So the kit's type is named in this file alone, found by walking
+    /// `src/`: a new tooltip needs nothing listed by hand.
+    #[test]
+    fn every_tooltip_the_sources_build_is_the_window_s() {
+        fn walk(dir: &std::path::Path, src: &std::path::Path, naming: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("src reads") {
+                let path = entry.expect("an entry reads").path();
+                if path.is_dir() {
+                    walk(&path, src, naming);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("a source reads");
+                    if text.contains("tooltip::Tooltip") || text.contains("tooltip::{") {
+                        let file = path.strip_prefix(src).expect("under src");
+                        naming.push(file.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut naming = Vec::new();
+        walk(&src, &src, &mut naming);
+        assert_eq!(
+            naming,
+            ["select.rs"],
+            "gpui-kit's Tooltip is named outside src/select.rs: build the tooltip \
+             through select::Tooltip, which sets it on the window's line"
+        );
     }
 
     #[test]

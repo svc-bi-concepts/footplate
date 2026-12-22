@@ -9,12 +9,12 @@ use super::{
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
+use crate::select::Tooltip;
 use crate::theme::{Palette, TYPE_META, TYPE_TITLE};
 use gpui::{
     Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
     prelude::*, px, rems,
 };
-use gpui_kit::component::tooltip::Tooltip;
 use serde_json::json;
 use std::{
     sync::Arc,

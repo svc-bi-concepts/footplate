@@ -8,6 +8,7 @@
 use super::*;
 use crate::api::Route;
 use crate::setup::Yardr;
+use crate::window::metrics::{KIT_BUTTON_SMALL, on_line};
 
 /// The name field of the picked stage, while it is being renamed.
 pub(crate) struct BuildRename {
@@ -260,6 +261,7 @@ impl Footplate {
             stage: stage.stage.clone(),
         };
         let label = div()
+            .debug_selector(|| "build caption Name".to_string())
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child("Name");
@@ -275,6 +277,7 @@ impl Footplate {
                 Button::new("build rename")
                     .ghost()
                     .small()
+                    .my(on_line(KIT_BUTTON_SMALL, TYPE_META))
                     .label("Rename")
                     .debug_selector(|| "build rename".to_string())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -284,7 +287,6 @@ impl Footplate {
             return column
                 .child(
                     div()
-                        .min_h(px(20.))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -313,7 +315,7 @@ impl Footplate {
         let save = (!blocked)
             .then(|| cx.listener(|this, _, window, cx| this.build_rename_stage(window, cx)));
         column
-            .child(div().min_h(px(20.)).flex().items_center().child(label))
+            .child(label)
             .child(
                 div()
                     .debug_selector(|| "build rename field".to_string())

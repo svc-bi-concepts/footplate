@@ -43,7 +43,6 @@ use gpui_kit::component::{
     menu::{PopupMenu, PopupMenuItem},
     switch::Switch,
     tag::Tag,
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -64,7 +63,7 @@ use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
 use crate::model::{self, Model, Need, StepCard};
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 

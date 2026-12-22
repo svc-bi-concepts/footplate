@@ -25,7 +25,6 @@ use gpui_kit::component::{
     button::{Button, ButtonGroup, ButtonRounded, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
-    tooltip::Tooltip,
 };
 
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
@@ -36,7 +35,7 @@ use crate::model::{
     Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::session::{self, Update};
 use crate::settings::{self, Notify, Section, Settings};
 use crate::setup;
@@ -3738,7 +3737,10 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use super::{
-            agents::FOOT_HIGH, ask::card_kit_button, metrics::RADIUS_CARD, ui::outcome_glyph,
+            agents::FOOT_HIGH,
+            ask::card_kit_button,
+            metrics::{KIT_BUTTON, RADIUS_CARD},
+            ui::outcome_glyph,
         };
         use crate::theme::{TYPE_BODY, TYPE_CODE};
         let notice = self
@@ -3765,13 +3767,28 @@ impl Footplate {
         }
         let notice = &self.model.as_ref()?.notice;
         let ink = notice_ink(notice, palette);
+        // The toast's row stays aligned at its top, so that a long refusal
+        // keeps its mark and Close beside its first line. What the mark and
+        // that line are centred in is the line itself, or a button's height
+        // where the toast has a button: a line is shorter than a button, and
+        // at the row's top the words would ride above its label. The words
+        // keep the same room under their last line, so that they stand as
+        // far from the toast's foot as from its top, however many they are.
+        let line = select::line_of(TYPE_BODY);
+        let button =
+            notice.fault || notice.restore_worker.is_some() || notice.restore_flow.is_some();
+        let first = match button {
+            true => rems(KIT_BUTTON),
+            false => line,
+        };
         let mut words = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(rems(TYPE_BODY));
+            .text_size(rems(TYPE_BODY))
+            .py((first - line) / 2.);
         if let Some(parts) = &notice.approval {
             words = words
                 .child(
@@ -3827,19 +3844,25 @@ impl Footplate {
             .bg(palette.raised)
             .text_color(ink)
             .on_hover(cx.listener(|this, over, _, cx| this.hover_toast(*over, cx)))
-            .child(if notice.fault {
-                div()
-                    .debug_selector(|| "toast fault".into())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("!")
-            } else {
-                div()
-                    .debug_selector(|| "toast done".into())
-                    .child(outcome_glyph(model::Outcome::Approved, 16., ink))
-            })
+            .child(
+                if notice.fault {
+                    div()
+                        .debug_selector(|| "toast fault".into())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("!")
+                } else {
+                    div()
+                        .debug_selector(|| "toast done".into())
+                        .child(outcome_glyph(model::Outcome::Approved, 16., ink))
+                }
+                .h(first)
+                .flex()
+                .items_center(),
+            )
             .child(
                 words
                     .id("toast words")
+                    .debug_selector(|| "toast words".into())
                     .max_h(window.viewport_size().height / 3.)
                     .overflow_y_scroll(),
             )
@@ -8096,7 +8119,7 @@ impl Footplate {
         let lamp = div()
             .flex_none()
             .w(px(ROW_LAMP + ROW_LAMP_GAP))
-            .h(rems(TYPE_LABEL * 1.5))
+            .h(select::line_of(TYPE_LABEL))
             .flex()
             .items_center()
             .children(dot);

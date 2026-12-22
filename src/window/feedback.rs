@@ -12,7 +12,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     dialog::{Dialog, DialogFooter},
     input::{Enter, InputEvent, InputState, TextareaState},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -22,6 +21,7 @@ use super::ui::{
     input as kit_input, set_input_value, set_textarea_value, textarea as kit_textarea,
 };
 use crate::feedback;
+use crate::select::Tooltip;
 use crate::theme::Palette;
 
 /// What the form says of its fields, and of what came of a send.

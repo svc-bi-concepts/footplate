@@ -25,9 +25,7 @@ use gpui_kit::component::input::{
 };
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
-use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, tooltip::Tooltip,
-};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, Size as KitSize};
 
 use super::Expanded;
 use super::ask::ask_preview_head;
@@ -53,7 +51,7 @@ use crate::model::{
     Outcome, Selected, Target, Top,
 };
 use crate::save;
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 

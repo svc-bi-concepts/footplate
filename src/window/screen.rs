@@ -3,19 +3,19 @@
 //! printed — from the `SessionScreen` answer, parsed by [`crate::ansi`].
 
 use gpui::{
-    Context, Div, FocusHandle, FontStyle, FontWeight, MouseButton, Rgba, SharedString, Stateful,
-    StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, rgba,
+    Context, DefiniteLength, Div, FocusHandle, FontStyle, FontWeight, MouseButton, Rgba,
+    SharedString, Stateful, StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, phi,
+    prelude::*, px, rgb, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::tooltip::Tooltip;
 
 use super::Footplate;
 use super::metrics::IMAGE_MARGIN;
 use crate::ansi::{self, Color, Span};
 use crate::model;
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::theme::{Look, Palette};
 
 /// The screen open over the window: the session it reads, what the read
@@ -55,6 +55,12 @@ pub(crate) const SCREEN_TIP: &str = "screen: what the session's pane shows";
 /// A monospaced character's width, in ems: Menlo, the widest face
 /// [`select::mono`] names, measures about 0.602.
 pub(super) const CHAR_ADVANCE: f32 = 0.602;
+/// The line a row of the screen stands on, as a share of its text's size:
+/// gpui's own, which every text of the window stood on until the root took
+/// [`select::LEADING`]. The screen is the terminal's and keeps its pitch (its
+/// 14 px text on 23 at the usual rem, 22.5 on a screen of two pixels to the
+/// point), whatever the window's other text does.
+const SCREEN_LEADING: DefiniteLength = phi();
 /// How narrow the card never is, in rems: an empty screen still stands
 /// with its head and its refresh.
 const CARD_MIN: f32 = 20.;
@@ -362,7 +368,11 @@ impl Footplate {
                 // The lines do not shrink, as the cells in their rows do
                 // not: they stand as wide as their longest row, whatever
                 // the card is (see the scroll below).
-                let mut lines = div().flex().flex_col().flex_none();
+                let mut lines = div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .line_height(SCREEN_LEADING);
                 for line in &screen.lines {
                     let mut row = div().flex().flex_row();
                     if line.is_empty() {

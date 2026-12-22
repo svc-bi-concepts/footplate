@@ -22,7 +22,7 @@ use gpui::{
     px, relative, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, tag::Tag, tooltip::Tooltip,
+    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, tag::Tag,
 };
 
 use super::Footplate;
@@ -37,7 +37,7 @@ use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
 use crate::model::{self, Model, Need, ProviderStep, StepCard};
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 
 /// What a group's or a crew member's model says where it names none: the

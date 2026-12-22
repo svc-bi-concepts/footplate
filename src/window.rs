@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Image,
     ImageFormat, KeyBinding, ListAlignment, ListState, Pixels, ScrollHandle, Size, Task, Window,
-    actions, div, prelude::*, rems,
+    actions, div, prelude::*, relative, rems,
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 
@@ -1085,6 +1085,19 @@ impl Footplate {
         // The title in the window's options reaches a macOS and an X11
         // window; a Wayland one has only what is set on it.
         window.set_window_title(crate::NAME);
+        // The kit's root stands over this view and holds the kit's own
+        // layers (a dialog, a kit button's tooltip), which the line this
+        // view's root element sets does not reach. Its surface is given the
+        // same line once the window has it as its root, which it has when
+        // this runs; a bare test window has no such root and no such layer.
+        window.defer(cx, |window, cx| {
+            if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
+                root.update(cx, |root, cx| {
+                    root.text_style().line_height = Some(relative(select::LEADING));
+                    cx.notify();
+                });
+            }
+        });
         let line = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
@@ -2030,7 +2043,10 @@ impl Render for Footplate {
             .flex()
             .bg(palette.ground)
             .text_color(palette.text)
-            .text_size(rems(select::ROOT_TEXT_REM));
+            .text_size(rems(select::ROOT_TEXT_REM))
+            // Every text of the window stands on this line unless its view
+            // sets one of its own: gpui's 1.618 is far looser than a Mac's.
+            .line_height(relative(select::LEADING));
         // Where the content reaches up into the title bar, a drag on the
         // window's top moves it, and the band across the rail and the list
         // leaves that strip to the traffic lights.
@@ -2241,6 +2257,7 @@ mod tests {
     // `src/window/tests/`, each a module in here: `use super::*;` at a
     // file's top gives it the helpers of this one.
     mod hints;
+    mod leading;
     mod place;
 
     #[test]
@@ -11872,9 +11889,14 @@ yardr.dev
         // its edges are the card's at most.
         let window = bounds_of(cx, "screen overlay").size;
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(600.)));
+        // The yard's words twice over, so that the wrapped line is taller
+        // than the card at the window's least height, where it is scrolled
+        // below: once over it wraps to 14 lines there, which the card holds
+        // whole on the window's line.
+        let words = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
         yard.answer(
             "SessionScreen",
-            &json!({"error": {"code": "error", "message": "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm)."}}).to_string(),
+            &json!({"error": {"code": "error", "message": format!("{words} {words}")}}).to_string(),
         );
         click_on(cx, "screen refresh");
         wait(cx, "the long refusal", |cx| {
@@ -24696,6 +24718,15 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         assert!(drawn(cx, "feedback said"));
         assert!(posthog.sent().is_empty());
+        // The form is the kit's dialog, a layer of the kit's root and not
+        // of this view's root element: its words stand on the window's line
+        // all the same, which the kit's root is given. That one line of the
+        // form's small text (gpui's `text_sm`, 0.875 rem) tells, which
+        // gpui's own 1.618 would stand three pixels taller.
+        let rem = cx.update(|window, _| window.rem_size());
+        let said = bounds_of(cx, "feedback said").size.height;
+        let line = rem * 0.875 * select::LEADING;
+        assert!(f32::from(said - line).abs() <= 0.5, "{said:?} for {line:?}");
 
         // Tab and shift+Tab move between the two fields and step nothing
         // behind the form.
@@ -33549,6 +33580,17 @@ yardr.dev
             assert_eq!(frame, bounds_of(cx, "composer"));
             assert!(!toast.intersects(&frame), "{toast:?} {frame:?}");
             assert!(near(toast.right(), px(width - 12.)), "{toast:?}");
+            // The mark and the one line of words stand level with Close:
+            // each has a button's height to be centred in, whatever line
+            // the window's text stands on.
+            let close = bounds_of(cx, "toast close");
+            for at in ["toast fault", "toast words"] {
+                let part = bounds_of(cx, at);
+                assert!(
+                    near(part.top(), close.top()) && near(part.bottom(), close.bottom()),
+                    "{at} {part:?} is not level with Close {close:?}"
+                );
+            }
             click_on(cx, "toast close");
             assert!(!drawn(cx, "notice"));
         }
@@ -35018,8 +35060,10 @@ yardr.dev
                             rem * 1.5 < f32::from(group.size.height),
                             "at {text} px the group stands one line high, truncated, in {name} {flow_name} {stage_name}: {group:?}"
                         );
+                        // Three lines are 3.2 rems at the most here, as
+                        // gpui snaps them, and four 4.1 at the least.
                         assert!(
-                            f32::from(group.size.height) < rem * 4.2,
+                            f32::from(group.size.height) < rem * 3.7,
                             "at {text} px the group wraps past three lines in {name} {flow_name} {stage_name}: {group:?}"
                         );
                         let (lines, widest) = dejavu_lines(&words, 0.75 * rem, available);
@@ -35106,7 +35150,7 @@ yardr.dev
                 "at {text} px the long group is truncated to one line: {wrapped:?}"
             );
             assert!(
-                f32::from(wrapped.size.height) < rem * 4.2,
+                f32::from(wrapped.size.height) < rem * 3.7,
                 "at {text} px the long group wraps past three lines: {wrapped:?}"
             );
             let single = bounds_now(cx, "column default review group");
@@ -40600,11 +40644,11 @@ yardr.dev
             "the away lead is {lead:?}, a line {one:?}"
         );
         let again = bounds_of(cx, "pair again").size.height;
-        // One small button stands a base line and its padding tall
-        // here; two of its lines with the row's gap stand past one
-        // and three fifths.
+        // The button is a control's height, which is more than a line
+        // of the window's text and less than two: a row that wrapped
+        // to two would stand two lines tall at the least.
         assert!(
-            again < one * 1.6,
+            again < one * 2.,
             "the pair-again row is {again:?}, a line {one:?}"
         );
         for way in ["way near", "way far"] {
@@ -40614,7 +40658,7 @@ yardr.dev
             let again = bounds_of(cx, "pair again");
             // The help wraps to its lines: one line's height here means
             // the rest of its text spills over the pair-again row, past
-            // its bounds. One line stands near 22px; the short help
+            // its bounds. One line stands near 20px; the short help
             // wraps to three.
             assert!(
                 help.size.height > px(30.),
@@ -42188,9 +42232,12 @@ yardr.dev
                 "{selector} is {height:?}, a line {one:?}"
             );
         }
+        // A button is a control's height, which is more than a line of the
+        // window's text and less than two: one whose label wrapped would
+        // stand two lines tall at the least.
         let buttons = bounds_of(cx, "setup path add").size.height;
         assert!(
-            buttons < one * 1.5,
+            buttons < one * 2.,
             "the buttons are {buttons:?}, a line {one:?}"
         );
         // Nothing is written until the person says.
@@ -51149,8 +51196,8 @@ yardr.dev
     }
 
     /// Two asks whose context runs past the fold, from the yard's own cards
-    /// of 3 Dec 2026, each told four times over to pass it: the core
-    /// question is the newer, so that Decide stands it first.
+    /// of 3 Dec 2026, each told six times over to pass it by more than a
+    /// page: the core question is the newer, so that Decide stands it first.
     fn long_asks() -> String {
         json!({"result": {"open": [
             {"bead": "yardr-55a8", "bead_title": "Use a provider", "ask": 31600,
@@ -51171,7 +51218,10 @@ yardr.dev
             "The cost of cutting in place: the core gets no smaller than about 98,000 lines. It stops growing and loses its knowledge of harnesses, herdr and Google, but it does not become slim.",
             "The count is not hard yet. 28 files are marked unsure, and 8,200 lines of record kinds the rule does not name were counted as core on my reading, not yours.",
         ];
-        let context: Vec<&str> = told.iter().cycle().take(16).copied().collect();
+        // Six times over: on the window's line the four that passed the fold
+        // on gpui's left less than a page under it, and a Page Down then
+        // moves to the card's end and not by a page.
+        let context: Vec<&str> = told.iter().cycle().take(24).copied().collect();
         json!({"result": {
             "id": bead, "title": "The core", "body": "", "stage": "decide",
             "labels": [], "notes": [],

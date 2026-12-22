@@ -57,7 +57,6 @@ use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Enter, InputEvent, TextareaState},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -70,6 +69,7 @@ use super::providers::{PANE_HEAD, meta_line, quiet};
 use super::ui::{kit_link, set_textarea_value, textarea as kit_textarea};
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
+use crate::select::Tooltip;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
 

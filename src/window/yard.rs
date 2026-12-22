@@ -21,7 +21,6 @@ use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup},
     input::InputState,
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -35,7 +34,7 @@ use super::state::SwitchFor;
 use super::ui::{input as kit_input, kit_link};
 use crate::api::{Address, Reach};
 use crate::model::{self, Effect, Model};
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::setup;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, yard_color};
 

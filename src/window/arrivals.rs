@@ -11,7 +11,6 @@ use gpui::{
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonRounded},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -37,7 +36,7 @@ use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
 use crate::model::{
     self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, stage_age, you_first,
 };
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
 };
@@ -102,7 +101,7 @@ fn lines_row(
         div()
             .flex_none()
             .w(px(ROW_LAMP + ROW_LAMP_GAP))
-            .h(rems(TYPE_LABEL * 1.5))
+            .h(select::line_of(TYPE_LABEL))
             .flex()
             .items_center()
             .children(lamp)

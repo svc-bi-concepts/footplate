@@ -17,7 +17,7 @@ use gpui::{
     Context, Div, FontWeight, InteractiveElement, MouseDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative, rems,
 };
-use gpui_kit::component::{ThemeStyled as _, tooltip::Tooltip};
+use gpui_kit::component::ThemeStyled as _;
 
 use super::Footplate;
 use super::agents::kit_hang;
@@ -26,7 +26,7 @@ use super::ui::kit_link;
 use super::yard::YardEntry;
 use crate::api::{ProviderStatus, Providers};
 use crate::model::Model;
-use crate::select;
+use crate::select::{self, Tooltip};
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
 /// The panel's width.

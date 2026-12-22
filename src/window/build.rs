@@ -1582,6 +1582,7 @@ impl Footplate {
         let (works, served, meta) = model::build_works(stage);
         let label = |words: &'static str| {
             div()
+                .debug_selector(move || format!("build caption {words}"))
                 .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(words)

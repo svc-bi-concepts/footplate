@@ -42,8 +42,9 @@ use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD,
-    RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, KIT_BUTTON_XSMALL, LAMP_LINE_OFFSET,
+    LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H,
+    THREAD_PIC_W, on_line,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -4380,6 +4381,7 @@ impl Footplate {
                 .map(|file| self.ask_file(file, layout == OptionLayout::Tiles, palette, cx));
             let pick_id = format!("pick {bead_id} {ask_seq} {n}");
             let words_id = format!("pick words {bead_id} {ask_seq} {n}");
+            let plate_id = format!("pick plate {bead_id} {ask_seq} {n}");
             let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
             let def_id = format!("default {bead_id} {ask_seq} {n}");
             let why_id = format!("recommended why {bead_id} {ask_seq}");
@@ -4451,6 +4453,7 @@ impl Footplate {
                     })
                     .child(
                         div()
+                            .debug_selector(move || plate_id.clone())
                             .flex_none()
                             .px_2()
                             .py_0p5()
@@ -4469,9 +4472,13 @@ impl Footplate {
                             .child(lever_plate(n)),
                     )
                     .child(
+                        // The plate's own padding over the words, so that
+                        // their first line is level with its number and
+                        // with the box.
                         div()
                             .flex_1()
                             .min_w_0()
+                            .pt_0p5()
                             .flex()
                             .flex_col()
                             .gap_0p5()
@@ -5708,6 +5715,7 @@ impl Footplate {
                 Button::new(SharedString::from(copy_id.clone()))
                     .ghost()
                     .xsmall()
+                    .my(on_line(KIT_BUTTON_XSMALL, TYPE_CODE))
                     .debug_selector(move || copy_id.clone())
                     .child("Copy")
                     .on_click(move |_, _, cx| {
@@ -7541,7 +7549,7 @@ fn decided_lines(
             div()
                 .flex_none()
                 .w(px(ROW_LAMP + ROW_LAMP_GAP))
-                .h(rems(TYPE_LABEL * 1.5))
+                .h(select::line_of(TYPE_LABEL))
                 .flex()
                 .items_center()
                 .debug_selector(move || format!("{kind} icon {icon_key}"))

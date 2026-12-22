@@ -306,6 +306,7 @@ impl WorkerEdit {
             .debug_selector(|| "build worker".into())
             .child(
                 div()
+                    .debug_selector(|| "build caption Who works it".to_string())
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child("Who works it"),

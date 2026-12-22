@@ -974,7 +974,7 @@ impl Footplate {
                 div()
                     .flex_none()
                     .w(px(ROW_LAMP + ROW_LAMP_GAP))
-                    .h(rems(TYPE_META * 1.5))
+                    .h(select::line_of(TYPE_META))
                     .flex()
                     .items_center()
                     .children(lamp),
