@@ -7623,7 +7623,7 @@ fn option_marks(bead: &str, ask: u64, n: u64, marks: &[Mark], palette: Palette) 
 }
 
 /// A line of what an approval weighs or crosses: read first and never quiet.
-fn consequence_line(selector: String) -> Div {
+pub(super) fn consequence_line(selector: String) -> Div {
     div()
         .debug_selector(move || selector)
         .text_size(rems(TYPE_BODY))

@@ -20,7 +20,7 @@ use gpui_kit::component::{Disableable as _, IconName};
 use super::Footplate;
 use super::agents::{self, page_group, page_row, share_out};
 use super::ask::teammate_role;
-use super::asks::qr_png;
+use super::asks::{consequence_line, qr_png};
 use super::expanded_text_key;
 use super::metrics::{FORM_WIDTH, PANE_SIDE, RADIUS_CARD, TABLE_MAX};
 use super::providers::counted;
@@ -520,18 +520,11 @@ impl Footplate {
             .into_iter()
             .enumerate()
             .map(|(n, line)| {
-                div()
-                    .debug_selector({
-                        let selector = format!("{} {n}", named("weight"));
-                        move || selector
-                    })
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.text_accent)
-                    .child(select::text(
-                        expanded_text_key(key, "weight", n, &line),
-                        line,
-                        &self.selection,
-                    ))
+                consequence_line(format!("{} {n}", named("weight"))).child(select::text(
+                    expanded_text_key(key, "weight", n, &line),
+                    line,
+                    &self.selection,
+                ))
             })
             .collect::<Vec<_>>();
         let revoke = model::grant_revoke(source, call, grant);
