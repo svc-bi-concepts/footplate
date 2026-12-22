@@ -60,7 +60,7 @@ use super::providers::{
 };
 use super::ui::{
     self, Choice, Picker, Tip, input as kit_input, key_tip, promise_row, select as kit_select,
-    tip_of, yard_glyph,
+    tip_of, tip_words, tipped_row, yard_glyph,
 };
 use super::yard::{YardEntry, step};
 use crate::api::{
@@ -2497,45 +2497,52 @@ impl Footplate {
         for entry in self.yard_entries() {
             let id = format!("agents entry {}", entry.key());
             let count_selector = format!("{id} count");
+            let words = count(entry);
+            // The line under the name is cut where the column is too narrow
+            // for it, so the row says it whole under the pointer.
+            let row = row_shell(id.clone(), shown == entry, palette);
+            let row = match &words {
+                Some(words) => tipped_row(row, &id, tip_words(words.clone())),
+                None => row,
+            };
             rows.push(
-                row_shell(id, shown == entry, palette)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agents_entry = entry;
-                        // A menu or a popover stands over its band: it goes
-                        // with the entry, and so does the walk.
-                        this.next_provider_act();
-                        this.agents_band = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(rems(TYPE_LABEL))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(entry.name()),
-                            )
-                            .children(count(entry).map(|words| {
-                                meta_line(words, palette)
-                                    .truncate()
-                                    .debug_selector(move || count_selector.clone())
-                            })),
-                    )
-                    .when(entry == YardEntry::Providers && dot, |el| {
-                        el.child(
+                row.on_click(cx.listener(move |this, _, _, cx| {
+                    this.agents_entry = entry;
+                    // A menu or a popover stands over its band: it goes
+                    // with the entry, and so does the walk.
+                    this.next_provider_act();
+                    this.agents_band = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
                             div()
-                                .debug_selector(|| "agents entry dot".to_string())
-                                .flex_none()
-                                .size(px(RAIL_DOT))
-                                .rounded_full()
-                                .bg(palette.accent),
+                                .text_size(rems(TYPE_LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(entry.name()),
                         )
-                    })
-                    .into_any_element(),
+                        .children(words.map(|words| {
+                            meta_line(words, palette)
+                                .truncate()
+                                .debug_selector(move || count_selector.clone())
+                        })),
+                )
+                .when(entry == YardEntry::Providers && dot, |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "agents entry dot".to_string())
+                            .flex_none()
+                            .size(px(RAIL_DOT))
+                            .rounded_full()
+                            .bg(palette.accent),
+                    )
+                })
+                .into_any_element(),
             );
             if entry == YardEntry::Routing && shown == YardEntry::Routing {
                 let shown = shown_stage(&stages, self.agents_stage.as_deref());

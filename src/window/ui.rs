@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, BoxShadow, ClickEvent, ClipboardItem, Context,
-    DismissEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Length, Pixels, Rgba,
+    DismissEvent, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, Length, Pixels, Rgba,
     ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
@@ -32,8 +32,7 @@ use super::metrics::{
 use crate::model::Outcome;
 use crate::select::Tooltip;
 use crate::theme::{
-    LINE_META, LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION,
-    TYPE_TITLE,
+    LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
 };
 
 /// A rail glyph's canvas: [`RAIL_GLYPH`] pixels, drawn from the mock's geometry
@@ -523,7 +522,6 @@ pub(crate) fn tip_of(title: impl Into<SharedString>, key: Option<String>) -> Tip
 }
 
 /// The tip of what is no command: a sentence, and no key.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tip_words(words: impl Into<SharedString>) -> Tip {
     tip_of(words, None)
 }
@@ -614,7 +612,6 @@ pub(crate) fn tipped(mut button: Button, id: &str, tip: Tip) -> Button {
 }
 
 /// [`tipped`] for what is no kit button: a row, a tile, a chip.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tipped_row(row: Stateful<Div>, id: &str, tip: Tip) -> Stateful<Div> {
     let said = tip_said(&tip);
     key_tip_kept(id, &said);
@@ -640,9 +637,38 @@ fn button_of(id: SharedString, label: SharedString, color: Option<Rgba>) -> Butt
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(rems(TYPE_LABEL))
-                .when_some(color, |el, color| el.text_color(color))
-                .child(label),
+                .child(match color {
+                    Some(color) => Worded { label, color }.into_any_element(),
+                    None => label.into_any_element(),
+                }),
         )
+}
+
+/// A button's label in a colour of its own, which it keeps under the pointer
+/// and pressed. A button that is off has the kit's quiet words like any other.
+#[derive(IntoElement)]
+struct Worded {
+    label: SharedString,
+    color: Rgba,
+}
+
+impl RenderOnce for Worded {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let given = window.text_style().color;
+        div()
+            .text_color(word_color(given, cx.theme().button_foreground, self.color))
+            .child(self.label)
+    }
+}
+
+/// What the words of a button with a colour of its own are drawn in: that
+/// `own` colour where the kit gave them a live button's (`live`), and what it
+/// gave (`given`) where the button is off.
+fn word_color(given: Hsla, live: Hsla, own: Rgba) -> Hsla {
+    match given == live {
+        true => own.into(),
+        false => given,
+    }
 }
 
 /// The one act of a view, filled.
@@ -1033,16 +1059,15 @@ pub(crate) fn setting_row(
         .child(div().flex_none().child(control))
 }
 
-/// Words of consent, cost or consequence under a setting: small and quiet,
-/// and always whole.
+/// Words of consent, cost or consequence under a setting: quiet, always
+/// whole, and at the size of what is read, never a caption's.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
     let selector = id.to_string();
     div()
         .debug_selector(move || selector)
         .w_full()
-        .text_size(rems(TYPE_META))
-        .line_height(rems(TYPE_META * LINE_META))
+        .text_size(rems(TYPE_BODY))
         .text_color(palette.faint)
         .child(words.into())
 }
@@ -1098,7 +1123,8 @@ pub(crate) fn empty_state(
 
 /// A choice of a few that stand side by side, one of them chosen: the kit's
 /// segmented tabs. Each segment is its selector, its label and what it says
-/// under the pointer where it says anything.
+/// under the pointer where it says anything. A press leaves the keys where
+/// they are, in a field or with the view: the kit's own tabs take them.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn segmented(
     id: &str,
@@ -1124,7 +1150,10 @@ pub(crate) fn segmented(
         }
         bar = bar.child(tab);
     }
-    bar
+    div()
+        .flex_none()
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .child(bar)
 }
 
 /// A choice of on and off, which acts at once: the kit's small switch. A
@@ -2024,6 +2053,7 @@ pub(crate) fn gallery(palette: Palette) -> impl IntoElement {
             )))
             .child(sized(button_bezel(at("off"), "Save").disabled(true)))
             .child(sized(button_filled(at("filled off"), "Send").disabled(true)))
+            .child(sized(button_danger(at("danger off"), "Delete", palette).disabled(true)))
     };
     let float = |level: Level, name: &'static str| {
         floating(div(), level, palette)
@@ -2154,6 +2184,14 @@ fn pieces_of_a_pane(palette: Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_that_is_off_has_no_colour_of_its_own() {
+        let (live, off) = (gpui::black(), gpui::black().opacity(0.5));
+        let red = gpui::rgb(0xb01e2b);
+        assert_eq!(word_color(live, live, red), red.into());
+        assert_eq!(word_color(off, live, red), off);
+    }
 
     #[test]
     fn a_tip_says_its_title_its_key_and_its_sentence() {

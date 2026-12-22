@@ -18,6 +18,7 @@ where
         theme::kit_follow(palette, window.rem_size(), cx);
         div()
             .size_full()
+            .line_height(gpui::relative(select::LEADING))
             .flex()
             .flex_col()
             .items_start()
@@ -315,6 +316,31 @@ fn a_switch_says_its_state_and_a_choice_its_segments(cx: &mut TestAppContext) {
     );
 }
 
+/// A press on a segment leaves the keys where they were: what is typed next
+/// still goes to the field, and is no key of the window's.
+#[gpui::test]
+fn a_choice_takes_no_keys_from_a_field(cx: &mut TestAppContext) {
+    let field = cx.update(|cx| cx.focus_handle());
+    let (held, seen) = (field.clone(), Rc::new(Cell::new(0)));
+    let chosen = seen.clone();
+    let cx = alone(cx, move |_, _, _| {
+        let chosen = chosen.clone();
+        div()
+            .child(div().id("field").size(px(20.)).track_focus(&held))
+            .child(ui::segmented(
+                "views",
+                &[("view list", "List", None), ("view board", "Board", None)],
+                0,
+                move |at, _, _| chosen.set(*at),
+            ))
+            .into_any_element()
+    });
+    cx.update(|window, cx| field.focus(window, cx));
+    click_on(cx, "view board");
+    assert_eq!(seen.get(), 1);
+    assert!(cx.update(|window, _| field.is_focused(window)));
+}
+
 /// What is code wraps and is whole, and its button copies all of it; an
 /// empty pane has its one button; a mark keeps to a lamp's room.
 #[gpui::test]
@@ -355,7 +381,7 @@ fn code_is_copied_whole_and_an_empty_pane_has_its_button(cx: &mut TestAppContext
     assert_eq!(kept.as_deref(), Some(command.as_str()));
     let (empty, button) = (bounds_of(cx, "nothing"), bounds_of(cx, "show"));
     assert!(empty.size.width <= px(440.) && button.bottom() <= empty.bottom());
-    assert!(drawn(cx, "note"));
+    reads_as_body(cx, "note");
     for name in ["dot", "ring", "triangle"] {
         assert_eq!(bounds_of(cx, name).size, gpui::size(px(8.), px(8.)));
     }
@@ -392,4 +418,31 @@ fn a_list_s_row_starts_its_words_at_the_head_s_inset(cx: &mut TestAppContext) {
             px(metrics::HEAD_INSET)
         );
     }
+}
+
+/// What an entry of the Yard view's column says under its name stands on one
+/// line, cut where it must be, and the row says it whole under the pointer.
+#[gpui::test]
+fn an_entry_s_count_line_is_whole(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let routes: Vec<_> = (0..12)
+        .map(|n| json!({"id": format!("r-{n}"), "stage": "new", "group": "workers"}))
+        .collect();
+    yard.answer("Flows", &flows_board());
+    yard.answer("Providers", &providers_answer(""));
+    yard.answer("Groups", &groups_answer());
+    yard.answer("Routes", &json!({ "result": routes }).to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the routes", |cx| routes_of(&view, cx).is_some());
+    click_on(cx, "agents tile");
+    let count = "agents entry routing count";
+    wait(cx, "the view", |cx| drawn(cx, count));
+    let high = f32::from(bounds_of(cx, count).size.height);
+    assert!(high < 2. * 11. * select::LEADING - 1., "{high}");
+    assert_eq!(
+        ui::key_tip_given("agents entry routing").as_deref(),
+        Some("the yard default \u{b7} 12 routes")
+    );
+    assert_eq!(ui::key_tip_given("agents entry connection"), None);
 }
