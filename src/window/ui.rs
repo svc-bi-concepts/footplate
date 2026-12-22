@@ -9,8 +9,10 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
+#[cfg(debug_assertions)]
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon, IconName, IndexPath, Sizable,
+    ActiveTheme, Icon, IconName, IndexPath, Sizable,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
@@ -807,9 +809,11 @@ impl PaneHead {
 
 /// How much sooner than the title the quiet words of a pane's head give
 /// way: they are gone before the title loses a letter.
+#[cfg_attr(not(test), allow(dead_code))]
 const QUIET_SHRINK: f32 = 10_000.;
 
 /// The height of a pane head's second row, in pixels.
+#[cfg_attr(not(test), allow(dead_code))]
 const PANE_HEAD_SECOND: f32 = 36.;
 
 impl RenderOnce for PaneHead {

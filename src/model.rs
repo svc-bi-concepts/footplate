@@ -4479,6 +4479,7 @@ impl Model {
     }
 
     /// Every ask the history holds, as the last whole read left it.
+    #[cfg(any(test, debug_assertions))]
     pub fn decided_rows(&self) -> &[DecidedAsk] {
         &self.decided
     }
