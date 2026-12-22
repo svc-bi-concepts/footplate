@@ -478,6 +478,45 @@ fn a_refusal_is_said_at_the_pinned_row(cx: &mut TestAppContext) {
     assert!(said.size.height < px(100.), "{said:?}");
 }
 
+/// With a refusal in the foot as without one, a question's options are in
+/// view, repeated over its answer row or led to from it, whatever the
+/// window's height.
+#[gpui::test]
+fn a_refusal_leaves_the_options_or_the_way_to_them(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_tall_question(&yard, cx);
+    let mut led = 0;
+    for refused in [false, true] {
+        view.update(cx, |v, _| {
+            let at = ("yd-p1js".to_string(), 31590);
+            match refused {
+                true => v.refused.insert(at, "the bead was closed".into()),
+                false => v.refused.remove(&at),
+            };
+        });
+        for high in (420..=1100).step_by(20) {
+            cx.simulate_resize(gpui::size(px(960.), px(high as f32)));
+            // What the foot holds goes by the places of the frame before.
+            for _ in 0..3 {
+                view.update(cx, |v, cx| {
+                    v.decision.set_offset(gpui::Point::default());
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+            let own = bounds_of(cx, "pick yd-p1js 31590 1");
+            let foot = bounds_of(cx, "decide pinned");
+            let link = drawn(cx, "decide show all");
+            led += usize::from(link && refused);
+            assert!(
+                own.top() < foot.top() || drawn(cx, "pinned pick yd-p1js 31590 1") || link,
+                "{high} refused: {refused}"
+            );
+        }
+    }
+    assert!(led > 0, "no height was low enough");
+}
+
 #[gpui::test]
 fn a_refused_move_is_said_at_the_pinned_row(cx: &mut TestAppContext) {
     let yard = Yard::start();

@@ -863,10 +863,7 @@ impl Footplate {
         let high = f32::from(pane.size.height);
         let next = high >= NEXT_LEAST;
         let options = self.pinnable(model).is_some_and(|(options, gated)| {
-            let rem = f32::from(window.rem_size());
-            let refused = (model.current_ask()).is_some_and(|at| self.refused.contains_key(&at));
-            let rest = foot_rest(rem, f32::from(pane.size.width), next, gated)
-                + if refused { REFUSED_HIGH * rem } else { 0. };
+            let rest = self.rest_under_options(model, f32::from(window.rem_size()), gated);
             // None of the card's own rows shows where their place is not
             // known yet: the frame after says.
             let under =
@@ -1007,10 +1004,21 @@ impl Footplate {
         }
         let (options, gated) = self.pinnable(model)?;
         let pane = self.decision.bounds();
-        let (high, wide) = (f32::from(pane.size.height), f32::from(pane.size.width));
+        let high = f32::from(pane.size.height);
         let under = self.decide_options_top.get()? - f32::from(pane.top());
-        let rest = foot_rest(rem, wide, high >= NEXT_LEAST, gated);
+        let rest = self.rest_under_options(model, rem, gated);
         super::ask::links_options(options, under, rest, high).then_some(options)
+    }
+
+    /// The height of the open question's foot without its options, with a
+    /// refusal where one stands there: the foot repeats the options, or leads
+    /// to them, by this one height, so that never neither does.
+    fn rest_under_options(&self, model: &Model, rem: f32, gated: bool) -> f32 {
+        let pane = self.decision.bounds();
+        let (high, wide) = (f32::from(pane.size.height), f32::from(pane.size.width));
+        let refused = (model.current_ask()).is_some_and(|at| self.refused.contains_key(&at));
+        foot_rest(rem, wide, high >= NEXT_LEAST, gated)
+            + if refused { REFUSED_HIGH * rem } else { 0. }
     }
 
     /// Brings the open card's foot into view, once the line for a move's note

@@ -874,7 +874,7 @@ fn a_weighty_card_s_button_waits_for_its_number(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         notice(&view, cx),
-        "ask 7's number was not typed back, so nothing was done"
+        "Ask 7's number was not typed back, so nothing was done"
     );
     cx.simulate_keystrokes("backspace");
     cx.simulate_input("7");
