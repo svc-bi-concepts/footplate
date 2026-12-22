@@ -201,21 +201,31 @@ The window, its state and the yard:
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
     `Footplate::ask_words`, an inline card's in its own field (`ask_turned` in
-    `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`, `words_kept`).
-    The words of a refused or unsure write come back to their ask
-    (`words_back`) until the yard is known to have taken them (`taken_in`,
+    `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`). Put Aside
+    keeps what was typed before it went and after (`words_kept`). The words of
+    a refused or unsure write come back to their ask, in the yard of that name
+    (`words_back`), until the yard is known to have taken them (`taken_in`,
     `words_gone`). Where the ask was dealt with elsewhere as they were typed,
     a toast says that they are kept with it and leads there (`words_left`,
     quiet about a write of this window's own that is not settled,
-    `Model::unsettled`). A decided card has a field for them once another pick
-    stands or some are there (`words_want_pick`, `Model::unchanged`), and one
-    that takes none shows them under "Not sent"; its boxes stand as the answer
-    does (`Model::ticks`).
+    `Model::unsettled`). The toast says so later (`kept_words_said`) of an ask
+    that `settled` finds dealt with another way (`Model::take_elsewhere`), and
+    of the ones that were on the screen as their yard was left
+    (`asks_on_screen`), but not of one put aside from here (`put_aside_here`).
+    A decided card has a field for them once another pick stands or some are
+    there (`words_want_pick`, `Model::unchanged`), and one that takes none
+    shows them under "Not sent"; its boxes stand as the answer does
+    (`Model::ticks`).
 
-    A decline that waits for its words (`Footplate::declining`, `declines`)
-    lets nothing else of the card go. What a system unlock lets by is weighed
-    again as it is passed: it goes nowhere where the ask is being declined,
-    has another write out or is open no more (`turned_from`).
+    A decline begun is the model's to keep (`Model::declines`;
+    `Footplate::declining` is the open card's), so no view ends it. While it
+    waits for its words nothing else of the card goes, and the ask's card in a
+    letter or on a page has only the way back to it (`inline_declining`). What
+    a system unlock lets by is weighed again as it is passed, whichever card
+    or yard is open: it goes nowhere where the ask is being declined, has
+    another write out or is open no more (`turned_from`), or was put aside
+    since the press (`put_aside_since`). `Footplate::test_prompt` lets a test
+    hold that prompt (`src/window/tests/declines.rs`).
 
     A press never answers the card that opened under it. A card that opened by
     itself, as the yard took the one before it, takes no answer for
@@ -281,7 +291,11 @@ The window, its state and the yard:
     the texts it reads folded at eight lines (`build_read`). An Edit on a
     stage file or a prompt opens `stagefile.rs`'s editor in a sheet
     (`build_sheet`, `build_prompt_sheet`, in `build_layer`), and what a stage
-    file's save left stands under its read here too (`build_restore`).
+    file's save left stands under its read here too (`build_restore`;
+    `build_panel_is_of` says whether the open panel has it). The sheet of an
+    editor with no place of its own left, a crew member's prompt among them,
+    is drawn over any flow (`editor_unplaced`, asked by `build_editor_stands`
+    in `layer.rs` too).
 
     The line stays in view while it is read again, and nothing is written from
     it until that read is there (`line_held`, `line_stale`); a read that
@@ -384,8 +398,9 @@ The window, its state and the yard:
     that no Remove… is asked under it. What a start did not start is
     `switch_troubles`, said in the status row, or over the window while the
     yard reconnects, until it is started again or the yard answers
-    (`troubles_healed`). Stop (`stop_yard`) opens the Yard view (`go_to_stop`,
-    which notes in `stop_from` what stood open) and asks yardr first, and its
+    (`troubles_healed`, which leaves what Start at Login's services were
+    refused). Stop (`stop_yard`) opens the Yard view (`go_to_stop`, which
+    notes in `stop_from` what stood open) and asks yardr first, and its
     question comes only where the person is still at the view's Stop by then,
     or has done nothing since (`ask_at_stop`, `stays_at_stop`): else nothing
     is stopped, and `StopLetGo` is the line under Stop that says so until it
@@ -407,8 +422,12 @@ The window, its state and the yard:
     (`Model::open_context`), as Build does. Its Stage, Prompt and Role tabs
     draw `stagefile.rs`'s editor in the text's place, its Group tab
     `line.rs`'s Served-by picker, and its foot Copy Path and Edit… with what
-    an edit does (`edit_note`). A crew drawer's Prime tab is not the line's:
-    it lists the yard's `Prime` answer for its member
+    an edit does (`edit_note`). `context_shows` says whether the drawer has
+    what is edited in view: on its tab, with its stage, group or member still
+    in the line. `open_crew_context` reads the line of the depot whose editor
+    stands over the member's prompt, and else the first depot's, since the
+    crew's prompts read the same from any. A crew drawer's Prime tab is not
+    the line's: it lists the yard's `Prime` answer for its member
     (`Model::prime_read_for`), asked for when the drawer opens, on the socket
     alone (a yard at an address says the prime is read on the yard's machine,
     and is not asked), so it stands with the line unread or refused.
@@ -479,7 +498,8 @@ The window, its state and the yard:
     and the drawer), opens the editor over the first that names the prompt,
     and lets go once the editor has shut. With text typed it waits for its
     page to be back instead. While it stands every letter is text, and Esc
-    shuts it only with nothing typed.
+    shuts it only with nothing typed. `group_prompt_opened` says whether an
+    editor is the one opened here, whatever page is open.
   - `src/window/invite.rs`: the Teammates page's Invite form (`n` or the
     head's Invite…), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -707,10 +727,14 @@ The window, its state and the yard:
     `StageEdit`), and an Edit elsewhere never drops text typed in it. With
     text typed it is kept with its yard where another is opened (`edit_of`
     finds it in either place), and a save answered meanwhile is told of in
-    that yard's toast (`save_answered_away`). It has two steps (`StageStep`):
-    the text, then Review…, with the change line by line (`model::line_diff`,
-    drawn by `change_box`, as on Build's cards), what the save weighs, and the
-    button that saves.
+    that yard's toast (`save_answered_away`). The same role file at another
+    commit is the same editor. One whose flow is gone from the line goes on to
+    the flow of the same bead type (`stage_editor_follows`); one with no place
+    left, its flow, group, crew member or depot being gone (`editor_unplaced`,
+    `depot_gone`), is held as moved, and Build draws it. The editor has two
+    steps (`StageStep`): the text, then Review…, with the change line by line
+    (`model::line_diff`, drawn by `change_box`, as on Build's cards), what the
+    save weighs, and the button that saves.
 
     A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
     (`Footplate::unlock_then`) or, where there is none, the stage's, the
@@ -724,7 +748,11 @@ The window, its state and the yard:
     (`StageSaved`, drawn by `stage_file_saved` while no editor stands over the
     file): a stage file has Restore Prior Text…, the same review over the text
     before; a prompt names the file its old text is kept in (`prompt_saved`).
-    A crew member's proposal is still a card, in Decide.
+    Where neither the editor nor that line is in view the toast says what came
+    of it (`save_unseen`, `answered_words`), and `save_unsaid` takes a
+    refusal's down as the save is tried again or is seen to have gone. A stage
+    file's line names Restore Prior Text… (`saved_line`), which the toast does
+    not (`saved_words`). A crew member's proposal is still a card, in Decide.
 
     A role file (`EditAt::RoleFile`, by `model::prompt_is_role_file`) is the
     repository's, which the yard does not write to: File Bead files a bead in
@@ -759,9 +787,10 @@ The window, its state and the yard:
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, with what of theirs is still with the yard, `line_filing` and
-    `commenting`; `Counts`), how the open yard stands and what mends it
-    (`SwitchState`, `Status`, `Fix`), and what the switch and the settings are
-    asking (`Removal`), doing or let go of (`StopLetGo`).
+    `commenting`, and the asks to tell of when it shows again, `typed_on`;
+    `Counts`), how the open yard stands and what mends it (`SwitchState`,
+    `Status`, `Fix`), and what the switch and the settings are asking
+    (`Removal`), doing or let go of (`StopLetGo`).
   - `src/window/ui.rs`: the pieces every view is drawn with, so that a head, a
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:
@@ -803,11 +832,13 @@ The window, its state and the yard:
     is what the picked move needs (`noting_move`): a press on a move that
     wants words draws the line and makes nothing (`note_move`). The pick and
     the rows are the model's (`src/model.rs`); a card's note is kept under ask
-    0, which no ask has. The block ends the bead's page, and stands on
-    Decide's card only where the moves fold or the flow is broken
-    (`waiting_card` answers for both, so the keys and the note are one). On a
-    yard from before the call one line stands in its place (`stage_help_line`,
-    `Model::stage_help`).
+    0, which no ask has, and with it the move it was written for as the card
+    or the page is left (`keep_noted_move`, by `keep_typed` in `chrome.rs`).
+    `waiting_keys` goes by whether the one move is picked. The block ends the
+    bead's page, and stands on Decide's card only where the moves fold or the
+    flow is broken (`waiting_card` answers for both, so the keys and the note
+    are one). On a yard from before the call one line stands in its place
+    (`stage_help_line`, `Model::stage_help`).
   - `src/window/words.rs`: the window's words for its rows (what its heads and
     counts say), and the colours and shapes that say what waits and for whom
     (`lamp_color`, `lamp_shape`). What is pressed is in Title Case
@@ -849,7 +880,9 @@ The window, its state and the yard:
     why the yard is away, `away_as`, and what may be done, with the act that
     rights it filled, `away_acts`), and the yard row's notices (`talk_yard`),
     a hook delivery's with `Read Whole` for the operator's window alone, which
-    draws `asks.rs`'s `outside_block`.
+    draws `asks.rs`'s `outside_block`. `written_in` says what the yard
+    followed as a session is called now, for words that come back after it was
+    given another name.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
   them and keeps only the text and its SGR styling.
@@ -871,15 +904,31 @@ The window, its state and the yard:
 
   A yard lost and found is `Model::resumed` (`src/window/tests/seams.rs`):
   what the person had open, picked, folded and filtered stands as it stood.
-  The row, a card's pick while its ask is the same (`carry_picks`), a bead's
-  moves and the one picked (`carry_moves`), a flow's view, the context drawer
-  and the prompt editor (`stand_beside`), and the line they read, which is
-  drawn and not written from until it is read again (`carry_line`,
-  `Model::line_now`). The pick of a move is the move and not its number
-  (`moves_picked`, a `PickedMove`): each read of the bead's moves seats it
-  anew, or lets it go where that move is offered no more (`seat_move`). One
-  made on the bead's own page (`on_page`) waits, while another row or yard is
-  open, for that page to read its moves again (`moves_unread`).
+  The row, a card's pick while its ask is the same (`carry_picks`), the
+  declines begun (`declines`), a bead's moves and the one picked
+  (`carry_moves`), a flow's view, the context drawer and the prompt editor
+  (`stand_beside`), and the line they read, which is drawn and not written
+  from until it is read again (`carry_line`, `Model::line_now`). The pick of a
+  move is the move and not its number (`moves_picked`, a `PickedMove`): each
+  read of the bead's moves seats it anew, or lets it go where that move is
+  offered no more (`seat_move`). One made on the bead's own page (`on_page`)
+  waits, while another row or yard is open, for that page to read its moves
+  again (`moves_unread`). A lone move stands picked unless the person had
+  another before them (`picked_move`, over `moves_stood`: what stood picked,
+  with its stage). `keep_move` notes that before each read of the moves and as
+  a card is left with a note; it is forgotten as the move is made, another is
+  picked or the card is left with no note (`forget_move`), and not by Esc
+  (`clear_move`).
+
+  A decline begun is one mark, by ask (`declines`): `begin_decline` sets it,
+  and it ends as it is left (`leave_decline`), as an option is picked, or once
+  the history says that the ask was dealt with (`drop_dealt_declines`). A late
+  unlock goes by `decline_begun`, and a card by the method `declines`: not
+  while it is with the yard, on a secret, or where the card only reads. An
+  answer, a decline (of what was put aside too, `declined`) and a lost write
+  found taken let go of what was picked on the ask (`drop_picks`). A lost
+  write on an ask that was settled another way is `elsewhere`, for the window
+  to tell of (`take_elsewhere`).
 
   The person's queue is read in two widths (`Width`, which `Effect::Asks`
   carries): the open asks alone, which the state, every event's reread and the
@@ -1353,7 +1402,8 @@ Setup, release and tests:
   JSON out, PATH from doctor's data, never through a shell); and the one line
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the
   shell's startup file on the person's yes alone (`Reach`, `startup_file`:
-  plain functions, tested with no screen).
+  plain functions, tested with no screen). `Up::not_started` is the one place
+  that says what a start did not start.
 - `src/shot.rs` (debug builds only): scripted states against a fake yard for
   screenshots (`STATES`), named by `FOOTPLATE_SHOT`, and the switches that
   draw any of them another way (`Switches`); the voice state stands a session
