@@ -748,8 +748,8 @@ its body), `lines-asked` (the details of a bead with an open ask put to the
 viewer, showing the "Answer in Decide" button in place of the plain asks
 words), `lines-panel` (the arrivals panel over that
 yard with a second flow beside its default, holding a worked bead and a held
-one, its five head pills with "in transit" picked), `lines-panel-moving` and
-`lines-panel-turn` (the same panel with "moving" or "your turn" picked, the
+one, its five filters with "All" picked), `lines-panel-moving` and
+`lines-panel-turn` (the same panel with "Moving" or "Waiting for You" picked, the
 flows without such a bead gone), `lines-departures` (that yard's board with its banner, counting
 the same), `lines-siding` (that yard's default flow open from its tree: its
 list grouped by stage, the siding's head saying its one waiting bead against
@@ -762,7 +762,9 @@ contributors.pr),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
 stage, the empty stages folded), `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,
-and the stages after it stand where its rows were),
+and the stages after it stand where its rows were), `lines-usage` (that list
+with three providers' usage in the head and the usage panel open),
+`lines-board-wide` (that flow's Board, with more stages than the pane holds),
 `lines-view-refused` (Stops on yardr's default flow with the Linux user
 namespace refusal), `settings-view-refused` (the same refusal under Stops in
 Settings → Plugins). Both shots use the embedded Stops fixture and simulate

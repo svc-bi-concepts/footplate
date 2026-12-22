@@ -21,28 +21,32 @@ use gpui::{
 use super::Footplate;
 use super::agents::{EDIT_TALL, kit_hang, kit_hang_beside, popped};
 use super::metrics::{
-    PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X, RAIL_FILL_Y,
-    RAIL_LABEL, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
+    CONTROL_H, PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X,
+    RAIL_FILL_Y, RAIL_LABEL, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
 };
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
-use super::ui::{kit_link, tip_of, tipped_row};
+use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
 use super::yard::YardEntry;
 use crate::api::{ProviderStatus, Providers};
 use crate::model::Model;
-use crate::select::{self, Tooltip};
+use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
 /// The panel's width.
 const USAGE_WIDE: f32 = 340.;
 const USAGE_SPOT: &str = "usage chip";
 const RAIL_SPOT: &str = "rail usage";
-/// The chip's height, which holds a dial; a dial's width in rems, so that it
-/// grows with the text in it, its ring's share of that width and its
+/// A dial's width in rems, so that it grows with the text in it and stands
+/// inside a control's height, its ring's share of that width and its
 /// number's size; and a window's bar in the panel.
-const CHIP_HIGH: f32 = 30.;
 const DIAL: f32 = 26. / 16.;
 const DIAL_RING: f32 = 0.11;
 const DIAL_NUMBER: f32 = 9.5 / 16.;
+/// The room at the chip's two sides, between two of its meters and between
+/// the parts of one, in pixels at the usual text size.
+const CHIP_SIDE: f32 = 8.;
+const METER_GAP: f32 = 12.;
+const PART_GAP: f32 = 6.;
 /// A provider's logo, in rems.
 const LOGO: f32 = 14. / 16.;
 /// A provider's logo at the rail's foot and the gap between it and its dial,
@@ -398,6 +402,36 @@ fn rail_help(meter: &Meter, live: bool) -> String {
     said.join(", ")
 }
 
+/// How wide the chip stands, in pixels at the usual text size: its meters,
+/// each a logo or a short name, a dial and the account's kind, and `+N` for
+/// the `more` it has none for. What a flow's head is laid out by.
+pub(crate) fn chip_wide(meters: &[Meter], more: usize) -> f32 {
+    let words = |words: &str| words.chars().count() as f32 * META_ADVANCE;
+    let mut parts: Vec<f32> = meters
+        .iter()
+        .map(|meter| {
+            let whose = match provider_logo(&meter.word) {
+                Some(_) => LOGO * 16.,
+                None => words(&meter.label),
+            };
+            let account = match meter.account.is_empty() {
+                true => 0.,
+                false => PART_GAP + words(&meter.account),
+            };
+            whose + PART_GAP + DIAL * 16. + account
+        })
+        .collect();
+    if more > 0 {
+        parts.push(words(&format!("+{more}")));
+    }
+    let gaps = parts.len().saturating_sub(1) as f32 * METER_GAP;
+    2. * CHIP_SIDE + parts.iter().sum::<f32>() + gaps
+}
+
+/// The advance of a character at the small size, in pixels at the usual text
+/// size, as DejaVu Sans draws it.
+const META_ADVANCE: f32 = 6.6;
+
 /// What a window's row says beside its bar: of its pace (`pace 40%`,
 /// `over pace`, `used up`), of its reset (`resets 14:30`, or `until 14:30`
 /// while it is used up), and whether it is a warning. Each is empty where
@@ -580,14 +614,15 @@ fn dial(filled: f32, number: String, fill: gpui::Rgba, palette: Palette) -> Div 
                 .justify_center()
                 .text_size(rems(DIAL_NUMBER))
                 .line_height(rems(DIAL_NUMBER))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .child(number),
         )
 }
 
 impl Footplate {
-    /// The chip in the flow head, with its panel while that is open; none
+    /// The chip in the flow head, with its panel while that is open, and how
+    /// wide it stands ([`chip_wide`]); none
     /// where the yard told no usage (a window not the operator's, a yard
     /// from before the status, or no provider read yet).
     pub(crate) fn usage_chip(
@@ -595,27 +630,39 @@ impl Footplate {
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<(Div, f32)> {
         let now = chrono::Local::now();
         let rows = usage_rows(model.provider_status()?, model.providers(), &now);
         if rows.is_empty() {
             return None;
         }
         let (meters, more) = usage_meters(&rows);
+        let wide = chip_wide(&meters, more);
         let open = self.usage_open == Some(UsageFrom::Head);
+        // On the chip's open fill a ring's ground is a step darker, as at the
+        // rail's foot.
+        let drawn = match open {
+            true => Palette {
+                open: palette.strong,
+                ..palette
+            },
+            false => palette,
+        };
         let mut chip = div()
             .id(USAGE_SPOT)
             .debug_selector(|| USAGE_SPOT.to_string())
-            .h(px(CHIP_HIGH))
-            .px_2()
-            .rounded_md()
+            .min_h(rems(CONTROL_H / 16.))
+            .px(px(CHIP_SIDE))
+            .rounded(px(RADIUS_CONTROL))
             .flex()
             .flex_row()
+            // On the window's floor a pane is narrower than three dials:
+            // they stand on two lines and none is cut.
+            .flex_wrap()
             .items_center()
-            .gap_3()
-            .cursor_pointer()
-            .hover(|el| el.bg(palette.under_pointer(open)))
-            .active(|el| el.mt(px(1.)))
+            .gap_x(rems(METER_GAP / 16.))
+            .hover(move |el| el.bg(palette.under_pointer(open)))
+            .active(|el| el.bg(palette.pressed))
             .when(open, |el| el.bg(palette.open))
             .on_click(cx.listener(|this, _, _, cx| this.press_usage(UsageFrom::Head, cx)));
         for (at, meter) in meters.into_iter().enumerate() {
@@ -636,8 +683,8 @@ impl Footplate {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_1p5()
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .gap(rems(PART_GAP / 16.))
+                    .tooltip(tip_words(tip).build())
                     // The provider's logo says whose the dial is, its short
                     // name where it has none; the account's kind after it
                     // tells two logins of one provider apart.
@@ -651,7 +698,7 @@ impl Footplate {
                                 .child(meter.label),
                         ),
                     })
-                    .child(dial(meter.filled, meter.number, fill, palette))
+                    .child(dial(meter.filled, meter.number, fill, drawn))
                     .children((!meter.account.is_empty()).then(|| {
                         div()
                             .debug_selector(move || format!("usage meter {at} account"))
@@ -673,11 +720,14 @@ impl Footplate {
             );
         }
         let panel = open.then(|| self.usage_panel(&rows, UsageFrom::Head, palette, cx));
-        Some(kit_hang(
-            div().flex_none().child(chip),
-            USAGE_SPOT.to_string(),
-            &self.panel_spots,
-            panel,
+        Some((
+            kit_hang(
+                div().max_w_full().child(chip),
+                USAGE_SPOT.to_string(),
+                &self.panel_spots,
+                panel,
+            ),
+            wide,
         ))
     }
 
@@ -882,7 +932,7 @@ impl Footplate {
                             .debug_selector(move || format!("usage model {at} {named}"))
                             .mt_1()
                             .text_size(rems(TYPE_META))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(group.to_string()),
                     );
                 }
@@ -926,17 +976,11 @@ impl Footplate {
                                     .id(("usage account", at))
                                     .debug_selector(move || format!("usage account {at}"))
                                     .flex_none()
-                                    .px_1p5()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(palette.strong)
                                     .text_size(rems(TYPE_META))
                                     .text_color(palette.faint)
                                     .whitespace_nowrap()
                                     .child(row.account.clone())
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(plan.clone()).build(window, cx)
-                                    })
+                                    .tooltip(tip_words(plan).build())
                             }))
                             .children((!row.login.is_empty()).then(|| {
                                 div()
@@ -961,16 +1005,19 @@ impl Footplate {
                     .child(windows),
             );
         }
+        let providers = in_row(button_bezel("usage providers", "Open Providers"));
         let panel = panel
             .child(blocks)
-            .child(div().flex_none().flex().justify_end().child(
-                kit_link("usage providers".to_string(), "Providers →").on_click(cx.listener(
-                    |this, _, window, cx| {
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(providers.on_click(cx.listener(|this, _, window, cx| {
                         this.usage_open = None;
                         this.open_providers(window, cx);
-                    },
-                )),
-            ));
+                    }))),
+            );
         let hang = self.panel_spots.hang(from.spot(), EDIT_TALL);
         popped(panel, "usage panel", hang, palette, cx)
     }

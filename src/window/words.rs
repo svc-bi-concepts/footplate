@@ -45,14 +45,14 @@ pub(crate) fn decide_move_words(
     (decide, to_move)
 }
 
-/// What the Overview's "N your turn" says under the pointer: the split
+/// What the Overview's "Waiting for You" says under the pointer: the split
 /// `decide_move_words` words, one part where the other is none ("1 to
 /// decide, 11 to move", "3 to move"). A yard from before `Waiting` says
-/// nothing of the split, so its pill says "waiting on you". None where
+/// nothing of the split, so its segment says "waiting for you". None where
 /// nothing waits.
 pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Option<String> {
     if too_old {
-        return Some("waiting on you".to_string());
+        return Some("waiting for you".to_string());
     }
     let (decide, to_move) = decide_move_words(decide, to_move);
     let parts: Vec<String> = decide.into_iter().chain(to_move).collect();
@@ -60,7 +60,7 @@ pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Opt
 }
 
 /// What the Overview's "N moving" says under the pointer: the kinds line
-/// `working_words` makes, then each working group with its seats on the
+/// `working_words` makes, then each working group with its agents on the
 /// lines after it, as `working_tip` lists them. None where nothing moves.
 pub(crate) fn moving_tip(moving: usize, split: &WorkingSplit) -> Option<String> {
     if moving == 0 {
@@ -92,10 +92,10 @@ pub(crate) fn landed_age(waits: &str) -> String {
 /// name, then what the stage waits for. A siding says this depot's waiting
 /// beads against its fold (`1 of 4 to fold`), not that it waits on a
 /// person: the yard folds it by itself. Any other manual group says it
-/// waits on a person, and no seats: its limit is a ceiling nobody reaches
+/// waits on a person, and no agents: its limit is a ceiling nobody reaches
 /// and its `taken` counts the group's beads in every depot, where the
 /// count before these words is this depot's. A group the yard serves says
-/// its seats. A group with no route says why, as does a paused one, which
+/// its agents. A group with no route says why, as does a paused one, which
 /// a siding's fold gives way to: a stage nothing can move through is the
 /// one a person most needs named.
 pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
@@ -112,18 +112,18 @@ pub(crate) fn stage_group_words(stage: &FlowStage) -> String {
             words.push_str(&format!(" · {} of {fold} to fold", stage.beads.len()));
         }
         (Some(limit), Some(taken), None) if !stage.human => {
-            words.push_str(&format!(" · {taken} of {limit} seats"));
+            words.push_str(&format!(" · {taken} of {limit} agents"));
         }
         _ => {}
     }
     words
 }
 
-/// Whether the bead waits for a seat at its stage: unclaimed, its
+/// Whether the bead waits for an agent at its stage: unclaimed, its
 /// remark naming no held, blocked or waiting state, and its group's
-/// seats all taken across the yard. Only a routed group with a limit
+/// agents all taken across the yard. Only a routed group with a limit
 /// above 0 can be full; a late mark names no state that explains the
-/// bead standing still, so it waits for a seat too.
+/// bead standing still, so it waits for an agent too.
 pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
     if bead.working {
         return false;
@@ -257,11 +257,6 @@ pub(crate) fn line_counts(
     }
 }
 
-/// What a line's head says it carries: the number with "flow".
-pub(crate) fn flow_words(flows: usize) -> String {
-    plural(flows, "", "flow", "flows")
-}
-
 /// A depot's tree row gives `fault` priority over `you`, then `moving`
 /// and `turn` across its flows, just as a flow does across its stages.
 pub(crate) fn depot_lamp(
@@ -294,14 +289,74 @@ pub(crate) fn moving_quiet_words(moving: usize, quiet: usize) -> Option<String> 
     }
 }
 
-/// What a tree row's rust count says: how many wait on the reader.
+/// What a depot's row says at its right: how many wait for the reader.
 pub(crate) fn on_you_words(on_you: usize) -> String {
-    plural(on_you, "", "on you", "on you")
+    waits_head(on_you)
 }
 
-/// What the Depots head says stands under it: the rows with beads.
-pub(crate) fn with_beads_words(rows: usize) -> String {
-    plural(rows, "no beads", "with a bead", "with beads")
+/// What a flow's row says under its name, a part at a time and whether the
+/// part is the reader's: how many wait for them, how many are worked, and a
+/// quiet flow's backlog. Nothing at none.
+pub(crate) fn flow_row_words(
+    on_you: usize,
+    working: usize,
+    backlog: usize,
+    quiet: bool,
+) -> Vec<(String, bool)> {
+    let mut parts = Vec::new();
+    if on_you > 0 {
+        parts.push((waits_head(on_you), true));
+    }
+    if working > 0 {
+        parts.push((working_words(working, &[]), false));
+    }
+    if quiet && backlog > 0 {
+        parts.push((backlog_words(backlog), false));
+    }
+    parts
+}
+
+/// How many beads stand in a backlog, in words.
+pub(crate) fn backlog_words(backlog: usize) -> String {
+    format!("{backlog} in backlog")
+}
+
+/// What a flow is called beside its name: its type where it has one, else
+/// where it comes from. Nothing for the usual flow, the yard's own with no
+/// type, so that only what is out of the ordinary is said.
+pub(crate) fn flow_kind_words(flow: &Flow) -> String {
+    match (flow.flow_type.as_str(), flow.source.as_str()) {
+        ("", "" | "store") => String::new(),
+        ("", source) => model::source_words(source),
+        (kind, _) => format!("type {kind}"),
+    }
+}
+
+/// What a flow's name says under the pointer after what a flow is: its type
+/// and where it comes from, whole.
+pub(crate) fn flow_origin_words(flow: &Flow) -> String {
+    let mut parts = Vec::new();
+    if !flow.flow_type.is_empty() {
+        parts.push(format!("type {}", flow.flow_type));
+    }
+    match flow.source.as_str() {
+        "" => {}
+        "store" => parts.push("kept in the yard's store".to_string()),
+        source => parts.push(format!("from {}", model::source_words(source))),
+    }
+    parts.join(" \u{b7} ")
+}
+
+/// What a stage's mark on a track says under the pointer, by the node
+/// [`station_node`] gives it.
+pub(crate) fn node_words(node: &str) -> &'static str {
+    match node {
+        "you" => "A bead here waits for you.",
+        "work" => "An agent is working here.",
+        "people" => "People work this stage.",
+        "end" => "The end of the flow.",
+        _ => "Agents work this stage.",
+    }
 }
 
 /// What a track's head says at its right: who the flow waits on, in
@@ -475,7 +530,7 @@ pub(crate) fn working_words(working: usize, kinds: &[(String, usize)]) -> String
 }
 
 /// What the panel's "N working" tooltip says: each working group with
-/// its seats, one per line. None where no worked bead names a group,
+/// its agents, one per line. None where no worked bead names a group,
 /// so an old yard shows no tooltip.
 pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
     if groups.is_empty() {
@@ -491,17 +546,17 @@ pub(crate) fn working_tip(groups: &[WorkingGroup]) -> Option<String> {
 }
 
 /// What the tooltip says for one working group: its name with its
-/// seats where a current stage names them, the name alone where none
+/// agents where a current stage names them, the name alone where none
 /// does. Paused reads as paused, as a stage column's head does.
 pub(crate) fn working_group_words(group: &WorkingGroup) -> String {
     match (group.limit, group.taken) {
         (Some(0), _) => format!("{} · paused", group.name),
         (Some(limit), Some(taken)) => {
-            let seats = match limit {
-                1 => "seat",
-                _ => "seats",
+            let agents = match limit {
+                1 => "agent",
+                _ => "agents",
             };
-            format!("{} · {taken} of {limit} {seats}", group.name)
+            format!("{} · {taken} of {limit} {agents}", group.name)
         }
         _ => group.name.clone(),
     }

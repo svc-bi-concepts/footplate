@@ -1113,7 +1113,8 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
     let launches = crate::plugins::supported().is_ok();
     assert!(drawn(cx, "line view keys") && drawn(cx, "line view key tab"));
     assert_eq!(drawn(cx, "line view key 0"), launches);
-    assert!(!drawn(cx, "line view retry"));
+    // The button under the reason stands with the bar as without it.
+    assert_eq!(drawn(cx, "line view retry"), launches);
     let (status, bar) = (
         bounds_of(cx, "line view status"),
         bounds_now(cx, "line view keys"),
@@ -1126,19 +1127,15 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
     assert!(!drawn(cx, "line view key 0"));
     let off = bounds_of(cx, "line view status");
     assert_eq!(off.size, status.size);
-    // Where it can be drawn again a button under the reason says so, the
-    // two centred in a body taller by the bar. Where it cannot, the reason
-    // alone is, half the bar lower.
+    // Where it can be drawn again a button under the reason says so, with
+    // the bar as without it; in a body taller by the bar the two stand half
+    // of it lower.
     assert_eq!(drawn(cx, "line view retry"), launches);
     let lower = status.center().y + px(agents::FOOT_HIGH / 2.);
-    match launches {
-        true => {
-            let retry = bounds_now(cx, "line view retry");
-            assert!(retry.top() >= off.bottom(), "{retry:?} under {off:?}");
-            let middle = (off.top() + retry.bottom()) / 2.;
-            assert!((middle - lower).abs() <= px(1.), "{middle:?} at {lower:?}");
-        }
-        false => assert_eq!(off.center().y, lower),
+    assert_eq!(off.center().y, lower);
+    if launches {
+        let retry = bounds_now(cx, "line view retry");
+        assert!(retry.top() >= off.bottom(), "{retry:?} under {off:?}");
     }
     if launches {
         assert_eq!(

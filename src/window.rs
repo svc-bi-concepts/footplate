@@ -634,6 +634,8 @@ pub struct Footplate {
     build_scroll: ScrollHandle,
     /// Build's depot picker (the kit's Select), made when Build first draws.
     build_depot_picker: Option<ui::Picker>,
+    /// The picker of that depot's flows beside it, as the depot's is.
+    build_flow_picker: Option<ui::Picker>,
     /// Whether the `build-depots` shot asks to open Build's depot list once
     /// Build stands drawn.
     #[cfg(debug_assertions)]
@@ -1566,6 +1568,7 @@ impl Footplate {
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
             build_depot_picker: None,
+            build_flow_picker: None,
             #[cfg(debug_assertions)]
             build_depots_asked: false,
             #[cfg(debug_assertions)]
@@ -1864,6 +1867,7 @@ impl Render for Footplate {
         self.sync_route_fields(window, cx);
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
+        self.sync_flow_picker(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
@@ -2097,12 +2101,11 @@ mod tests {
     use super::ui::{measured_reach, measured_text};
     use super::words::{
         LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
-        decide_words, decided_words, depot_lamp, flow_path, flow_status, flow_words,
-        footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words, moving_tip,
-        next_stage, on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp,
-        stage_state, station_node, unread_words, waiting_words, waits_for_seat, with_beads_words,
-        worker_words, working_group_words, working_tip, working_words, yardr_place, yardr_words,
-        your_turn_tip,
+        decide_words, decided_words, depot_lamp, flow_path, flow_status, footplate_words,
+        headcode_color, lamp_color, line_counts, moving_quiet_words, moving_tip, next_stage,
+        on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
+        station_node, unread_words, waiting_words, waits_for_seat, worker_words,
+        working_group_words, working_tip, working_words, yardr_place, yardr_words, your_turn_tip,
     };
     use super::*;
     use crate::api::{Bead, Flow, FlowBead, FlowDepot, FlowStage, Reach};
@@ -18429,14 +18432,14 @@ yardr.dev
         assert_eq!(typed(&view, cx), "");
         to_chat(&view, cx);
         assert_eq!(typed(&view, cx), "abc");
-        // Nothing in transit: the row says so, in timetable.
+        // Nothing under way: the row says so, in timetable.
         to_timetable(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row arrivals"));
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.model.as_ref().unwrap().arrivals_row().line,
-                "none in transit"
+                "nothing under way"
             );
         });
     }
@@ -20591,10 +20594,7 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "row arrivals"));
         view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().arrivals_row().line,
-                "3 in transit"
-            );
+            assert_eq!(v.model.as_ref().unwrap().arrivals_row().line, "3 under way");
         });
         // The board on a click: the rows flat in the served order, no
         // grouping by platform.
@@ -23010,7 +23010,6 @@ yardr.dev
         });
         assert!(drawn(cx, "waits banner"));
         assert!(!drawn(cx, "waits yd-zulu"));
-        assert!(!drawn(cx, "waits title yd-zulu"));
         assert!(!drawn(cx, "waits open yd-zulu"));
         let banner = bounds_of(cx, "waits banner").bottom();
         let head = bounds_of(cx, "departures head").top();
@@ -23018,6 +23017,8 @@ yardr.dev
             banner <= head,
             "the banner stands below the table: {banner:?} {head:?}"
         );
+        // And no row per bead between the two.
+        assert!(head - banner < px(24.), "{banner:?} {head:?}");
         click_on(cx, "waits banner");
         wait(cx, "the decisions mode", |cx| {
             rail_mode(&view, cx) == Mode::Decisions
@@ -23329,7 +23330,8 @@ yardr.dev
                     stage_lamp(&default.stages[1], &on_you, me, waiting_too_old),
                     palette
                 ),
-                palette.accent
+                // The lamp says it; the rule under the head stays quiet.
+                palette.line
             );
             assert_eq!(
                 stage_lamp(&issue.stages[0], &on_you, me, waiting_too_old),
@@ -23476,9 +23478,9 @@ yardr.dev
     /// to move after them in quiet words, each where any are.
     #[test]
     fn the_banner_counts_what_waits_on_you() {
-        assert_eq!(waits_head(1), "1 waits on you");
-        assert_eq!(waits_head(2), "2 wait on you");
-        assert_eq!(waits_head(55), "55 wait on you");
+        assert_eq!(waits_head(1), "1 waiting for you");
+        assert_eq!(waits_head(2), "2 waiting for you");
+        assert_eq!(waits_head(55), "55 waiting for you");
         assert_eq!(
             decide_move_words(1, 6),
             (
@@ -23512,11 +23514,8 @@ yardr.dev
         assert_eq!(moving_quiet_words(1, 0), Some("1 flow moving".to_string()));
         assert_eq!(moving_quiet_words(0, 1), Some("1 quiet".to_string()));
         assert_eq!(moving_quiet_words(0, 0), None);
-        assert_eq!(on_you_words(3), "3 on you");
-        assert_eq!(on_you_words(1), "1 on you");
-        assert_eq!(with_beads_words(4), "4 with beads");
-        assert_eq!(with_beads_words(1), "1 with a bead");
-        assert_eq!(with_beads_words(0), "no beads");
+        assert_eq!(on_you_words(3), "3 waiting for you");
+        assert_eq!(on_you_words(1), "1 waiting for you");
         let bead = |working: bool, remark: &str| FlowBead {
             bead: "yd-a".to_string(),
             working,
@@ -23542,7 +23541,10 @@ yardr.dev
             ..Flow::default()
         };
         // Waiting on the reader first, then working, then waiting.
-        assert_eq!(flow_status(&flow, 3), ("3 wait on you".to_string(), "you"));
+        assert_eq!(
+            flow_status(&flow, 3),
+            ("3 waiting for you".to_string(), "you")
+        );
         assert_eq!(flow_status(&flow, 0), ("1 working".to_string(), "working"));
         let waiting = Flow {
             stages: vec![stage(
@@ -23582,7 +23584,7 @@ yardr.dev
         assert_eq!(lamp_color("moving", palette), Some(palette.ok));
         assert_eq!(lamp_color("none", palette), None);
         assert_eq!(column_rule_color("fault", palette), palette.warn);
-        assert_eq!(column_rule_color("you", palette), palette.accent);
+        assert_eq!(column_rule_color("you", palette), palette.line);
         assert_eq!(column_rule_color("turn", palette), palette.line);
         assert_eq!(column_rule_color("none", palette), palette.line);
         // A chip waits on the reader unworked, from the on-you set
@@ -23764,7 +23766,7 @@ yardr.dev
             };
         assert_eq!(
             stage_group_words(&stage("muse-builders", false, Some(3), Some(2))),
-            "muse-builders · 2 of 3 seats"
+            "muse-builders · 2 of 3 agents"
         );
         // A person's group has no seats to count: a manual group's limit
         // is a ceiling nobody reaches, and its taken counts its beads in
@@ -23916,7 +23918,7 @@ yardr.dev
                 group("old-builders", None, None),
             ]),
             Some(
-                "muse-builders · 3 of 5 seats\nopus-builders · 2 of 2 seats\nfootplate-assembly · 1 of 1 seat\nold-builders"
+                "muse-builders · 3 of 5 agents\nopus-builders · 2 of 2 agents\nfootplate-assembly · 1 of 1 agent\nold-builders"
                     .to_string()
             )
         );
@@ -23940,7 +23942,7 @@ yardr.dev
         };
         assert_eq!(
             moving_tip(5, &split).as_deref(),
-            Some("5 working: 3 claude, 1 codex\nopus-builders · 3 of 5 seats\ncodex-builders")
+            Some("5 working: 3 claude, 1 codex\nopus-builders · 3 of 5 agents\ncodex-builders")
         );
         let lone = WorkingSplit {
             kinds: vec![],
@@ -23957,7 +23959,10 @@ yardr.dev
         assert_eq!(your_turn_tip(false, 0, 11).as_deref(), Some("11 to move"));
         assert_eq!(your_turn_tip(false, 3, 0).as_deref(), Some("3 to decide"));
         assert_eq!(your_turn_tip(false, 0, 0), None);
-        assert_eq!(your_turn_tip(true, 0, 0).as_deref(), Some("waiting on you"));
+        assert_eq!(
+            your_turn_tip(true, 0, 0).as_deref(),
+            Some("waiting for you")
+        );
     }
 
     /// A bead waits for a seat where it is unclaimed, its remark names
@@ -29815,14 +29820,12 @@ yardr.dev
         assert_eq!(ask_words(12), "12 questions, among your decisions");
     }
 
-    /// A stage's head counts its beads, and a line's head its flows.
+    /// A stage's head counts its beads.
     #[test]
-    fn a_stage_counts_its_beads_and_a_line_its_flows() {
+    fn a_stage_counts_its_beads() {
         assert_eq!(bead_words(0), "0 beads");
         assert_eq!(bead_words(1), "1 bead");
         assert_eq!(bead_words(2), "2 beads");
-        assert_eq!(flow_words(1), "1 flow");
-        assert_eq!(flow_words(2), "2 flows");
     }
 
     /// A bead's id line drops the stage where a route strip under it
@@ -29906,7 +29909,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.travelling(), 4);
-            assert_eq!(model.arrivals_row().line, "4 in transit");
+            assert_eq!(model.arrivals_row().line, "4 under way");
             assert_eq!(
                 model
                     .line_rows()
@@ -29914,8 +29917,8 @@ yardr.dev
                     .map(|row| (row.name.clone(), row.line.clone()))
                     .collect::<Vec<_>>(),
                 [
-                    ("yardr".to_string(), "3 in transit".to_string()),
-                    ("footplate".to_string(), "1 in transit".to_string()),
+                    ("yardr".to_string(), "3 under way".to_string()),
+                    ("footplate".to_string(), "1 under way".to_string()),
                 ]
             );
             assert_eq!(model.no_line_row(), None);
@@ -30071,10 +30074,12 @@ yardr.dev
             )
         });
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
-        // The crumbs with the source and the toggle, on the list.
+        // The crumbs and the views, on the list. Where the flow comes from is
+        // said under the pointer on its name.
         assert!(drawn(cx, "flow depot yardr default"));
         assert!(drawn(cx, "flow head yardr default"));
-        assert!(drawn(cx, "flow source yardr default"));
+        assert!(!drawn(cx, "flow source yardr default"));
+        assert!(ui::key_tip_given("flow head yardr default").is_some());
         assert!(drawn(cx, "flow list"));
         assert!(drawn(cx, "flow board"));
         // One group per stage with beads, the landings under the
@@ -30313,10 +30318,11 @@ yardr.dev
         };
         let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
         let (backlog, new, review) = (top(cx, "backlog"), top(cx, "new"), top(cx, "review"));
-        assert!(near(new - backlog, head.size.height));
+        let between = new - backlog;
+        assert!(between >= head.size.height && between <= head.size.height + px(20.));
 
         // A press on the backlog's head stands its two rows again, the heads
-        // after it move down their height (a row is 40 high), and nothing
+        // after it move down their height (a row is 32 high), and nothing
         // else moves against its own head: the stage after it keeps its
         // three rows.
         click_on(cx, "flow group default backlog");
@@ -30324,7 +30330,7 @@ yardr.dev
         assert!(drawn(cx, "flow row yd-b1"));
         assert!(!folded(&view, cx, "backlog") && folded(&view, cx, "approved"));
         assert!(near(top(cx, "backlog"), backlog));
-        assert!(near(top(cx, "new"), new + px(80.)));
+        assert!(near(top(cx, "new"), new + px(64.)));
         assert!(near(top(cx, "review") - top(cx, "new"), review - new));
         // The landed end's head, pressed, stands its landings.
         click_on(cx, "flow group default approved");
@@ -30343,7 +30349,7 @@ yardr.dev
         assert!(near(top(cx, "review"), review));
         click_on(cx, "flow group default new");
         wait(cx, "the new stage folded", |cx| {
-            near(top(cx, "review"), review - px(120.))
+            near(top(cx, "review"), review - px(96.))
         });
         assert!(folded(&view, cx, "new"));
         click_on(cx, "flow group default new");
@@ -30806,10 +30812,10 @@ yardr.dev
         assert_eq!(typed(&view, cx), "");
         assert_eq!(placeholder(&view, cx), "");
         assert_eq!(bounds_of(cx, "flow build").left(), px(RAIL));
-        // The column named the yard: without it the line still stands under
-        // the yard's name, which opens another.
+        // The column named the yard: without it the line's own head starts
+        // with the yard's name, which opens another.
         let (chip, pane) = (bounds_of(cx, "yard chip"), bounds_of(cx, "flow build"));
-        assert!(chip.left() == px(RAIL) && chip.bottom() <= pane.top());
+        assert!(chip.left() >= px(RAIL) && chip.bottom() <= pane.top());
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -31521,8 +31527,9 @@ yardr.dev
             view.read_with(cx, |v, _| v.build_cards.is_some())
         };
 
-        // Nothing is proposed: the head says so and offers no Undo or Save.
-        assert!(drawn(cx, "build changes"));
+        // Nothing is proposed: the head says what the flow is, and offers no
+        // Undo or Save.
+        assert!(drawn(cx, "build meta") && !drawn(cx, "build changes"));
         assert!(!drawn(cx, "build undo") && !drawn(cx, "build save"));
         click_on(cx, "build stage merged");
         wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
@@ -32444,7 +32451,7 @@ yardr.dev
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile text"));
         assert!(!drawn(cx, "build delete new"));
-        // The head says where the flow comes from, under its name, and the
+        // The head says where the flow comes from, on the row under its name, and the
         // stage says nothing of it again; the stage file has an Edit.
         assert!(drawn(cx, "build source words"));
         assert!(drawn(cx, "build source copy"));
@@ -32456,7 +32463,7 @@ yardr.dev
             bounds_of(cx, "build meta"),
             bounds_of(cx, "build source words"),
         );
-        assert!(source.top() >= meta.bottom(), "{source:?} under {meta:?}");
+        assert!(source.left() >= meta.right(), "{source:?} after {meta:?}");
         assert!(meta.top() >= name.bottom(), "{meta:?} under {name:?}");
 
         // Its sheet's review says the save copies the depot's flows first,
@@ -32750,7 +32757,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.travelling(), 4);
-            assert_eq!(model.no_line_row().unwrap().line, "2 in transit");
+            assert_eq!(model.no_line_row().unwrap().line, "2 under way");
         });
         let yardr = bounds_of(cx, "row yardr").top();
         let no_line = bounds_of(cx, "row No flow").top();
@@ -32859,8 +32866,8 @@ yardr.dev
                 words,
                 [
                     "mckean · waiting on a person",
-                    "muse-builders · 2 of 3 seats",
-                    "muse-reviewers · 2 of 2 seats",
+                    "muse-builders · 2 of 3 agents",
+                    "muse-reviewers · 2 of 2 agents",
                     "decisions · waiting on a person · paused",
                     "no route matches",
                     "no route matches",
@@ -32877,10 +32884,24 @@ yardr.dev
         assert!(drawn(cx, "backlog more default"));
         // One card per bead, with its worker, age, expected arrival
         // and remark each where it holds.
+        let expected = |view: &Entity<Footplate>, cx: &mut VisualTestContext, bead: &str| {
+            view.read_with(cx, |v, _| {
+                let depot = v.model.as_ref().unwrap().depot("yardr").unwrap();
+                (depot.flows[0].stages.iter())
+                    .flat_map(|stage| &stage.beads)
+                    .any(|row| row.bead == bead && row.expected != "—")
+            })
+        };
+        assert!(expected(&view, cx, "yd-zulu"));
         for bead in ["yd-work", "yd-zulu", "yd-blocked", "yd-plain"] {
             assert!(drawn(cx, &format!("card {bead}")), "{bead}");
             assert!(drawn(cx, &format!("card title {bead}")), "{bead}");
-            assert!(drawn(cx, &format!("card expected {bead}")), "{bead}");
+            // A bead the yard expects at no time says nothing of one.
+            assert_eq!(
+                drawn(cx, &format!("card expected {bead}")),
+                expected(&view, cx, bead),
+                "{bead}"
+            );
         }
         assert!(drawn(cx, "card meta yd-work"));
         assert!(!drawn(cx, "card remark yd-work"));
@@ -32929,7 +32950,7 @@ yardr.dev
         // The flow with no landings, on its own board, keeps the
         // empty-stage line and has no landing list.
         open_flow_board(&view, cx, "yardr", "no-landings");
-        assert!(drawn(cx, "column no-landings merged empty"));
+        assert!(!drawn(cx, "column no-landings merged empty"));
         open_flow_board(&view, cx, "yardr", "default");
         // A landing's tap opens the whole bead, and back returns to
         // the line.
@@ -33020,7 +33041,8 @@ yardr.dev
                 "{bead}"
             );
         }
-        assert!(drawn(cx, "column default closed empty"));
+        // An empty stage is its head alone.
+        assert!(!drawn(cx, "column default closed empty"));
     }
 
     /// A line's held beads read red only where the reader holds
@@ -33109,7 +33131,6 @@ yardr.dev
         assert!(drawn(cx, "elsewhere count"));
         assert!(drawn(cx, "elsewhere card yardr-pinned"));
         assert!(drawn(cx, "elsewhere card title yardr-pinned"));
-        assert!(drawn(cx, "elsewhere card expected yardr-pinned"));
         let flow = bounds_of(cx, "panel track yardr default").top();
         let elsewhere = bounds_of(cx, "elsewhere").top();
         let pinned = bounds_of(cx, "elsewhere card yardr-pinned").top();
@@ -33734,7 +33755,12 @@ yardr.dev
             let backlog = format!("panel head {depot} {flow} backlog");
             assert!(drawn(cx, &track), "{track}");
             assert!(drawn(cx, &head), "{head}");
-            assert!(drawn(cx, &backlog), "{backlog}");
+            let waiting = view.read_with(cx, |v, _| {
+                let depot = v.model.as_ref().unwrap().depot(depot).unwrap();
+                let flow = depot.flows.iter().find(|row| row.name == flow).unwrap();
+                (flow.stages.iter()).any(|at| at.stage == "backlog" && !at.beads.is_empty())
+            });
+            assert_eq!(drawn(cx, &backlog), waiting, "{backlog}");
             let head = bounds_of(cx, &head);
             let station = bounds_of(cx, &format!("panel station {depot} {flow} {first}"));
             assert!(
@@ -33772,7 +33798,6 @@ yardr.dev
         assert!(drawn(cx, "panel node yardr design draft people"));
         assert!(drawn(cx, "panel node yardr design critique people"));
         assert!(drawn(cx, "panel node footplate default new crew"));
-        assert!(drawn(cx, "panel legend"));
         // One chip and "+N" past two beads; two where two stand; every
         // other bead on its station.
         assert!(drawn(cx, "panel chip footplate-p512"));
@@ -33802,6 +33827,7 @@ yardr.dev
         // them, and no switch: the list's rows choose the view.
         assert!(drawn(cx, "arrivals head"));
         assert!(drawn(cx, "panel stats"));
+        let late = view.read_with(cx, |v, _| v.model.as_ref().unwrap().overview_stats().late);
         for stat in [
             "stat transit",
             "stat moving",
@@ -33809,9 +33835,9 @@ yardr.dev
             "stat held",
             "stat late",
         ] {
-            assert!(drawn(cx, stat), "{stat}");
+            // A filter that would show nothing is not offered.
+            assert_eq!(drawn(cx, stat), stat != "stat late" || late > 0, "{stat}");
         }
-        assert!(drawn(cx, "stat moving dot"));
         view.read_with(cx, |v, _| {
             assert_eq!(v.model.as_ref().unwrap().overview_filter(), None);
         });
@@ -34166,8 +34192,8 @@ yardr.dev
     /// press on it again, or on "in transit", brings the rest back. A
     /// depot whose flows could not be read stands whatever is picked. A
     /// picked filter whose count falls to none on a new read says
-    /// "Nothing held." and stays picked; once unpicked, its pill at none
-    /// takes no press.
+    /// "Nothing held." and stays picked; once unpicked, a pill of none is
+    /// not drawn.
     #[gpui::test]
     fn the_panel_s_pills_narrow_it_in_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -34263,9 +34289,8 @@ yardr.dev
         wait(cx, "every flow once unpicked", |cx| {
             drawn(cx, "panel track yardr default") && drawn(cx, "stat transit picked")
         });
-        // At none and not picked, it takes no press.
-        click_on(cx, "stat held");
-        cx.run_until_parked();
+        // At none and not picked, it is not offered.
+        wait(cx, "no filter of none", |cx| !drawn(cx, "stat held"));
         assert_eq!(filter(&view, cx), None);
         assert!(drawn(cx, "panel track yardr design"));
     }
@@ -34392,6 +34417,9 @@ yardr.dev
                 format!("panel head {depot} {flow}"),
                 format!("panel head {depot} {flow} backlog"),
             ] {
+                if part.ends_with(" backlog") && !drawn(cx, &part) {
+                    continue;
+                }
                 let at = bounds_of(cx, &part);
                 assert!(
                     at.right() <= px(WINDOW_MIN),
@@ -34401,11 +34429,14 @@ yardr.dev
             // The head's meta stands on one line with its status: the
             // backlog never wraps under it starting with its dot.
             let status = bounds_of(cx, &format!("panel head {depot} {flow} status"));
-            let backlog = bounds_of(cx, &format!("panel head {depot} {flow} backlog"));
-            assert!(
-                (status.top() - backlog.top()).abs() < px(1.),
-                "the {depot} {flow} meta wraps under its status: {status:?} {backlog:?}"
-            );
+            let backlog = format!("panel head {depot} {flow} backlog");
+            if drawn(cx, &backlog) {
+                let backlog = bounds_now(cx, &backlog);
+                assert!(
+                    (status.top() - backlog.top()).abs() < px(1.),
+                    "the {depot} {flow} meta wraps under its status: {status:?} {backlog:?}"
+                );
+            }
             for stage in stages {
                 let station = bounds_of(cx, &format!("panel station {depot} {flow} {stage}"));
                 assert!(
@@ -34428,7 +34459,10 @@ yardr.dev
             let yard = Yard::start();
             a_yard_of_jo(&yard);
             yard.answer("Arrivals", &arrivals_board());
-            yard.answer("Flows", &flows_panel());
+            // The chip says a flow that is not a plain one of the yard's.
+            let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+            flows["result"]["depots"][0]["flows"][0]["source"] = json!("repo@abcdef0");
+            yard.answer("Flows", &flows.to_string());
             let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
             to_timetable(&view, cx);
             cx.run_until_parked();
@@ -34616,8 +34650,8 @@ yardr.dev
     }
 
     /// The departures board holds its rows: with the cap's fifteen
-    /// arrivals, the waits banner over their head and the cap's line
-    /// under them, the banner, the head, each row and the line stand one
+    /// arrivals, the waits banner over them and the cap's line
+    /// under them, the banner, each row and the line stand one
     /// under another at every text size, and each row holds its cells.
     /// The board is a scrolling column, whose children shrink under their
     /// content where they carry a minimum height of their own, as the
@@ -34648,7 +34682,7 @@ yardr.dev
         });
         wait(cx, "the board", |cx| drawn(cx, "arrival yd-r15"));
         let beads: Vec<String> = (1..=15).map(|n| format!("yd-r{n:02}")).collect();
-        let mut order = vec!["waits banner".to_string(), "departures head".to_string()];
+        let mut order = vec!["waits banner".to_string()];
         order.extend(beads.iter().map(|bead| format!("arrival {bead}")));
         order.push("arrivals capped".to_string());
         for text in [settings::TEXT_MIN, settings::TEXT, settings::TEXT_MAX] {
@@ -34661,8 +34695,8 @@ yardr.dev
             });
             // One frame, read whole: a redraw per row would draw the
             // window again for each.
-            drawn(cx, "departures head");
-            // The banner, the head, the rows and the cap's line, each
+            drawn(cx, "arrivals capped");
+            // The banner, the rows and the cap's line, each
             // under the one before.
             let mut last = ("the pane's title", bounds_now(cx, "arrivals head").bottom());
             for what in &order {
@@ -34782,8 +34816,8 @@ yardr.dev
             view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
             wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
             let panel = bounds_of(cx, "panel");
-            // The body's side padding, 16 pixels each side.
-            let wanted = panel.size.width - px(32.);
+            // The body's side padding, 24 pixels each side.
+            let wanted = panel.size.width - px(48.);
             for track in [
                 "panel track yardr default",
                 "panel track yardr design",
@@ -34838,9 +34872,15 @@ yardr.dev
                     let name = &flow.name;
                     let card = bounds_now(cx, &format!("panel track {depot} {name}"));
                     // The head's parts stand inside the card: a part
-                    // past its edge would be cut. Every flow here is
-                    // typed or sourced, so the chip stands on each.
+                    // past its edge would be cut. The chip stands on each
+                    // typed flow alone, and the backlog where it holds a bead.
                     for part in ["name", "chip", "status", "backlog"] {
+                        let at = format!("panel head {depot} {name} {part}");
+                        if (part == "chip" && flow.flow_type.is_empty())
+                            || (part == "backlog" && !drawn(cx, &at))
+                        {
+                            continue;
+                        }
                         let at = bounds_now(cx, &format!("panel head {depot} {name} {part}"));
                         assert!(
                             card.left() <= at.left() && at.right() <= card.right(),
@@ -34871,7 +34911,7 @@ yardr.dev
     /// text size: each column's head stands whole on one line, each
     /// group wraps whole onto a second line at most, and the board's
     /// platform, line and expected stand whole in their cells, while
-    /// titles and remarks truncate to one line as designed. The columns
+    /// titles truncate to one line and a status wraps, as designed. The columns
     /// are in rems with their usual widths as the floor, so they grow
     /// with the text as the words do; in pixels they cut the words at
     /// the larger sizes.
@@ -34900,9 +34940,9 @@ yardr.dev
             // expected arrival at three quarters in mono.
             let sm = 0.875 * rem;
             // The longest platform, line and expected stand whole in
-            // their cells, as DejaVu draws them; the overlong title and
-            // remark truncate to one line, and every row stands one
-            // line high.
+            // their cells, as DejaVu draws them; the overlong title
+            // truncates to one line, and a row is the bead's line with its
+            // words under it where one line would not hold them.
             view.update_in(cx, |v, window, cx| {
                 v.select(Selected::Arrivals, window, cx);
                 v.set_departures(true, cx);
@@ -34910,15 +34950,15 @@ yardr.dev
             wait(cx, "the board", |cx| drawn(cx, "arrival yd-hosted"));
             // One frame, read whole: a redraw per cell would draw the
             // board dozens of times.
-            drawn(cx, "departures head");
+            drawn(cx, "arrival yd-hosted");
             for (bead, platform, line, expected) in [
                 ("yd-hosted", "review-security", "yardr-hosted", "20m–35m"),
                 ("yd-design", "new", "yardr-design", "—"),
             ] {
                 let row = bounds_now(cx, &format!("arrival {bead}"));
                 assert!(
-                    f32::from(row.size.height) < rem * 2.5,
-                    "at {text} px the {bead} row wraps to two lines: {row:?}"
+                    f32::from(row.size.height) < rem * 5.5,
+                    "at {text} px the {bead} row runs past the bead's line and two under it: {row:?}"
                 );
                 for (part, words) in [("platform", platform), ("line", line)] {
                     let cell = bounds_now(cx, &format!("arrival {part} {bead}"));
@@ -34942,13 +34982,21 @@ yardr.dev
                     "at {text} px the expected overflows its cell in {bead}: {wide} wide in {cell:?}"
                 );
             }
-            for part in ["title", "remark"] {
-                let cell = bounds_now(cx, &format!("arrival {part} yd-hosted"));
-                assert!(
-                    f32::from(cell.size.height) < rem * 1.6,
-                    "at {text} px the overlong {part} wraps: {cell:?}"
-                );
-            }
+            // The overlong title gives way on its line; what the bead's
+            // status says is never cut, and wraps inside its row.
+            let title = bounds_now(cx, "arrival title yd-hosted");
+            assert!(
+                f32::from(title.size.height) < rem * 1.6,
+                "at {text} px the overlong title wraps: {title:?}"
+            );
+            let row = bounds_now(cx, "arrival yd-hosted");
+            let remark = bounds_now(cx, "arrival remark yd-hosted");
+            assert!(
+                row.left() <= remark.left()
+                    && remark.right() <= row.right()
+                    && remark.bottom() <= row.bottom() + px(1.),
+                "at {text} px the status runs past its row: {remark:?} in {row:?}"
+            );
             // Every line: each column's head stands whole on one line,
             // as DejaVu draws it bold with the lamp beside it, and each
             // group wraps whole onto a second line at most. The test
@@ -35004,8 +35052,8 @@ yardr.dev
                         let words = stage_group_words(&stage);
                         let group = bounds_now(cx, &group);
                         assert!(
-                            rem * 1.5 < f32::from(group.size.height),
-                            "at {text} px the group stands one line high, truncated, in {name} {flow_name} {stage_name}: {group:?}"
+                            column.left() <= group.left() && group.right() <= column.right(),
+                            "at {text} px the group runs past its column in {name} {flow_name} {stage_name}: {group:?}"
                         );
                         // Three lines are 3.2 rems at the most here, as
                         // gpui snaps them, and four 4.1 at the least.
@@ -35144,8 +35192,8 @@ yardr.dev
     }
 
     /// At the narrowest window the arrivals panes hold: the list's row
-    /// inside the column, the departures board's rows one line high in
-    /// the board's column order with the rest scrolling sideways, and
+    /// inside the column, the departures board's rows two lines
+    /// high with nothing past the pane's edge, and
     /// the bead's head and asks line inside the pane too.
     #[gpui::test]
     fn the_arrivals_panes_hold_at_the_narrowest_window(cx: &mut TestAppContext) {
@@ -35167,9 +35215,8 @@ yardr.dev
             row.right() <= edge,
             "the arrivals row runs past the column: {row:?} past {rows:?}"
         );
-        // The board: the head over the rows, each row one line high
-        // with its cells in the board's order, the later columns past
-        // the pane's edge scrolling sideways. The row stands below the
+        // The board: each row the bead over its stage and depot, whole
+        // inside the pane, under no column heads. The row stands below the
         // fold at this height, so the board is opened as a click opens
         // it, and the click itself is the wider window's test.
         view.update_in(cx, |v, window, cx| {
@@ -35178,7 +35225,7 @@ yardr.dev
         });
         wait(cx, "the arrivals", |cx| drawn(cx, "arrival footplate-p512"));
         let right = px(WINDOW_MIN);
-        assert!(drawn(cx, "departures head"));
+        assert!(!drawn(cx, "departures head"));
         for bead in ["yd-zulu", "yd-alpha", "footplate-p512"] {
             let row = bounds_of(cx, &format!("arrival {bead}"));
             let expected = bounds_of(cx, &format!("arrival expected {bead}"));
@@ -35187,7 +35234,7 @@ yardr.dev
             let line = bounds_of(cx, &format!("arrival line {bead}"));
             assert!(
                 expected.left() < title.left()
-                    && title.left() < platform.left()
+                    && title.bottom() <= platform.top() + px(1.)
                     && platform.left() < line.left(),
                 "the cells stand out of the board's order: {bead}"
             );
@@ -35202,8 +35249,8 @@ yardr.dev
                 "the expected runs past the pane: {expected:?}"
             );
             assert!(
-                right < line.right(),
-                "the line stands whole, and nothing scrolls: {line:?}"
+                line.right() <= right && title.right() <= right,
+                "the row runs past the pane: {title:?} {line:?}"
             );
         }
         // The bead: its head and asks line inside the pane.
@@ -52928,10 +52975,10 @@ yardr.dev
                 - bounds_of(cx, "flow group default backlog").top()
         };
         // The backlog's two rows stand under its head.
-        assert!(after(cx) > head.size.height + px(79.));
+        assert!(after(cx) > head.size.height + px(63.));
         click_on(cx, "flow group default backlog");
         wait(cx, "the folded backlog", |cx| {
-            (after(cx) - head.size.height).abs() < px(0.5)
+            after(cx) <= head.size.height + px(20.)
         });
         let key = (
             "yardr".to_string(),
@@ -52961,12 +53008,12 @@ yardr.dev
         // The list stands folded as it was left: the head with the next
         // one under it, and no rows between.
         wait(cx, "the folded backlog again", |cx| {
-            drawn(cx, "flow group default new") && (after(cx) - head.size.height).abs() < px(0.5)
+            drawn(cx, "flow group default new") && after(cx) <= head.size.height + px(20.)
         });
         // A press on the head stands its rows again.
         click_on(cx, "flow group default backlog");
         wait(cx, "the backlog's rows", |cx| {
-            after(cx) > head.size.height + px(79.)
+            after(cx) > head.size.height + px(63.)
         });
         view.read_with(cx, |v, _| {
             assert!(!v.model.as_ref().unwrap().folded_stages().contains(&key))

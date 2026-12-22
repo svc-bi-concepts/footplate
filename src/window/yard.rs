@@ -632,6 +632,14 @@ impl Footplate {
         (!self.list_stands()).then(|| self.yard_button(palette, cx).into_any_element())
     }
 
+    /// The status row under a head that starts with [`Footplate::yard_lead`]:
+    /// how the yard is, where no list column stands to say it.
+    pub(crate) fn lead_status(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        (!self.list_stands())
+            .then(|| self.status_row(palette, cx))
+            .flatten()
+    }
+
     /// The open yard, as the button that opens another: a dot in its own
     /// colour, as the switcher's rows have it, its name, and a chevron. Under
     /// the pointer it says how the yard is reached and how it stands. The one

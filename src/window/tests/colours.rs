@@ -181,7 +181,7 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
     let [name, under] = [TYPE_LABEL, TYPE_META].map(|size| select::line_of(size).to_pixels(rem));
     assert!(name > under);
     let tall = f32::from(name + under) + 2. * (6. + 1.);
-    let lists: [(&str, &[&str]); 5] = [
+    let lists: [(&str, &[&str]); 4] = [
         (
             "rail chat",
             // The yardmaster's mark says all there is: one line.
@@ -197,10 +197,6 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
                 "row teammates",
                 "row pairing",
             ],
-        ),
-        (
-            "rail timetable",
-            &["row arrivals", "row arrivals board", "row yardr"],
         ),
         (
             "agents tile",
@@ -219,6 +215,19 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
             );
         }
     }
+    // Lines' places say one line each, alike; a flow under its depot says two
+    // and stands as the rows above.
+    click_on(cx, "rail timetable");
+    wait(cx, "the depots", |cx| drawn(cx, "row yardr"));
+    let one = bounds_of(cx, "row arrivals").size.height;
+    assert!(f32::from(one) < tall - 8., "{one} beside {tall}");
+    for row in ["row arrivals board", "row yardr"] {
+        assert_eq!(bounds_of(cx, row).size.height, one, "{row}");
+    }
+    click_on(cx, "row yardr");
+    wait(cx, "its flows", |cx| drawn(cx, "flow row yardr default"));
+    let two = bounds_of(cx, "flow row yardr default").size.height;
+    assert!((f32::from(two) - tall).abs() <= 1., "{two}, not {tall}");
 }
 
 /// The person's own message stands on a ground of its own, which is there

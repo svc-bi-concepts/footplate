@@ -4,6 +4,8 @@
 use gpui::{AnyElement, Div, div, prelude::*, px, rems};
 
 use super::READING_WIDTH;
+use super::metrics::RADIUS_CARD;
+use super::ui::{MarkShape, empty_state, status_mark, track_glyph_at};
 use crate::model;
 use crate::theme::{LINE_META, Palette, TYPE_META};
 
@@ -56,14 +58,11 @@ pub(crate) fn reading_row(row: AnyElement, apart: bool) -> AnyElement {
 }
 
 /// What the board's banner says waits on the person reading, on a yard
-/// from before `Waiting`: `1 waits on you`, `2 wait on you`. One that
+/// from before `Waiting`: `1 waiting for you`. One that
 /// serves the call counts the open asks with the beads to move after
 /// them instead.
 pub(crate) fn waits_head(waiting: usize) -> String {
-    match waiting {
-        1 => "1 waits on you".to_string(),
-        waiting => format!("{waiting} wait on you"),
-    }
+    format!("{waiting} waiting for you")
 }
 
 /// A stage name in the panel: GPUI can break an overlong hyphenated
@@ -81,15 +80,46 @@ pub(crate) fn panel_stage_name(stage: &str, human: bool) -> String {
 /// place of the arrivals or the flows it would draw: plain words in the
 /// faint colour, never a notice.
 pub(crate) fn lines_too_old(palette: Palette) -> Div {
+    empty_state(
+        "lines too old",
+        track_glyph_at(40., palette.faint).into_any_element(),
+        "Lines Needs a Newer yardr",
+        model::LINES_TOO_OLD,
+        None,
+        palette,
+    )
+}
+
+/// What went wrong with a read, in one sentence behind the fault's mark,
+/// and under it what the yard said of it, as sent. `selector` names it.
+pub(crate) fn fault_line(selector: String, words: &str, said: &str, palette: Palette) -> Div {
     div()
-        .debug_selector(|| "lines too old".to_string())
-        .text_color(palette.faint)
-        .child(model::LINES_TOO_OLD)
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .items_start()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .child(
+            div()
+                .h(crate::select::line_of(TYPE_META))
+                .flex()
+                .items_center()
+                .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_color(palette.warn).child(words.to_string()))
+                .child(div().text_color(palette.faint).child(said.to_string())),
+        )
 }
 
 /// A track's card: a surface of its own under its head and its
-/// stations, on the raised ground with the border's hairline and the
-/// kit's 8-pixel radius, as wide as the pane, so the tracks stand as
+/// stations, on the raised ground in a hairline, as wide as the pane, so the tracks stand as
 /// bands one under another. The card never shrinks: squeezed below its
 /// content it would spill its chips over the next row, so the panel
 /// scrolls instead.
@@ -100,9 +130,9 @@ pub(crate) fn panel_card(palette: Palette) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .px_3()
+        .px_4()
         .py_3()
-        .rounded_lg()
+        .rounded(px(RADIUS_CARD))
         .border_1()
         .border_color(palette.line)
         .bg(palette.raised)
@@ -120,18 +150,17 @@ pub(crate) fn buffer_stop(selector: String, palette: Palette) -> Div {
         .bg(palette.faint)
 }
 
-/// The colour of a stage column's rule: red for fault, rust for the
-/// reader's own turn (`you`), and the quiet border colour otherwise.
+/// The colour of a stage column's rule: red for fault, and the quiet
+/// border colour otherwise. What waits for the reader is the lamp's to say.
 pub(crate) fn column_rule_color(lamp: &str, palette: Palette) -> gpui::Rgba {
     match lamp {
         "fault" => palette.warn,
-        "you" => palette.accent,
         _ => palette.line,
     }
 }
 
 /// The rule under a stage column's head: the track, 1 pixel in the
-/// border colour, in the lamp's colour where fault or `you` burns,
+/// border colour, red where a fault burns,
 /// dashed where people handle the stage.
 pub(crate) fn column_rule(lamp: &str, human: bool, palette: Palette) -> Div {
     let color = column_rule_color(lamp, palette);

@@ -599,18 +599,72 @@ pub(crate) const LINE_COLUMN: f32 = 176.;
 /// fourth line makes its own column taller, as a panel head does.
 pub(crate) const LINE_HEAD: f32 = 4.5;
 
-/// The departures board's columns in pixels at the usual text size,
-/// drawn once: the expected arrival in mono, the bead's title with its
-/// headcode, the platform, the line, and the remark. Drawn through
-/// [`grown`], so each stands its width at the usual size and grows with
-/// the text above it. Past the pane's edge the board scrolls sideways;
-/// the panel fits instead. The line holds this yard's longest depot
-/// names: 88 cut `yardr-hosted` even at the usual size, so 92.
-pub(crate) const BOARD_EXPECTED: f32 = 80.;
-pub(crate) const BOARD_BEAD: f32 = 280.;
-pub(crate) const BOARD_PLATFORM: f32 = 120.;
-pub(crate) const BOARD_LINE: f32 = 92.;
-pub(crate) const BOARD_REMARK: f32 = 220.;
+/// The room Lines' choice of List, Board and Build takes in a flow's head,
+/// in pixels at the usual text size, and the head's two gaps beside it.
+const FLOW_VIEWS: f32 = 176.;
+
+/// Whether one row of a flow's head holds its crumbs, the usage chip and the
+/// choice of views: `crumbs` and `chip` are the pixels they ask for, `chip`
+/// 0 where the window has none, and `pane` is the pane's width. Where it
+/// does not the chip has a second row for itself, since it is never cut.
+pub(crate) fn flow_head_fits(pane: f32, rem: f32, crumbs: f32, chip: f32) -> bool {
+    let gaps = match chip > 0. {
+        true => 2. * 0.75 * rem,
+        false => 0.75 * rem,
+    };
+    crumbs + chip + FLOW_VIEWS * rem / 16. + gaps <= pane - 2. * PANE_SIDE
+}
+
+/// What `chars` characters at the label's size take at the most, in pixels.
+pub(crate) fn words_wide(chars: usize, rem: f32) -> f32 {
+    chars as f32 * WORD_ADVANCE * rem / 16.
+}
+
+/// The advance of a character of the label's size as DejaVu Sans, the widest
+/// face the window meets, draws words.
+const WORD_ADVANCE: f32 = 7.6;
+
+/// The arrivals board's columns beside the bead's, in pixels: each as wide as
+/// its longest words, so that no word in them is cut, and the bead's takes
+/// what they leave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BoardColumns {
+    pub expected: f32,
+    pub stage: f32,
+    pub line: f32,
+    pub status: f32,
+}
+
+/// The least a bead's title keeps on the board beside the other columns, in
+/// pixels at the usual text size.
+const BOARD_TITLE_LEAST: f32 = 180.;
+/// What a status takes on one line at the most: a longer one wraps.
+const BOARD_STATUS_MOST: f32 = 240.;
+
+/// The board's columns in a pane `pane` pixels wide, for rows whose longest
+/// cells are `longest` characters (expected, stage, line and status), with
+/// `more` pixels for what stands after the status. None where they would
+/// leave the title too little: there a row is two lines, the title over the
+/// others, and nothing scrolls sideways.
+pub(crate) fn board_columns(
+    pane: f32,
+    rem: f32,
+    longest: [usize; 4],
+    more: f32,
+) -> Option<BoardColumns> {
+    let [expected, stage, line, status] = longest.map(|chars| words_wide(chars, rem));
+    let columns = BoardColumns {
+        expected,
+        stage,
+        line,
+        status: status.min(BOARD_STATUS_MOST * rem / 16.),
+    };
+    // Inside the group: its two sides, its hairlines and the four gaps.
+    let fixed = 2. * 16. + 2. + 4. * 0.75 * rem + more;
+    let table = (pane - 2. * PANE_SIDE).min(TABLE_MAX * rem / 16.) - fixed;
+    let taken = columns.expected + columns.stage + columns.line + columns.status;
+    (table - taken >= BOARD_TITLE_LEAST * rem / 16.).then_some(columns)
+}
 
 /// A column `usual` pixels wide at the usual text size: that wide at
 /// smaller sizes too, and growing with the text above it, since the
@@ -682,7 +736,6 @@ pub(crate) const PANE_SIDE: f32 = 24.;
 // drops its allowance.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const FORM_WIDTH: f32 = 560.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const TABLE_MAX: f32 = 1040.;
 pub(crate) const ALONE_WIDTH: f32 = 440.;
 
@@ -695,7 +748,6 @@ pub(crate) const SETTING_ROW: f32 = 44.;
 pub(crate) const STATUS_ROW: f32 = 28.;
 
 /// The room between two groups of rows, in pixels.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const GROUP_GAP: f32 = 20.;
 
 /// A control's height, in pixels at the usual text size, for a view to draw
@@ -957,6 +1009,47 @@ mod tests {
         // Its head's first item clears the traffic lights and stands over
         // the rows' words, the row's inset and its padding.
         assert_eq!(HEAD_INSET, 20.);
+    }
+
+    #[test]
+    fn a_flow_s_head_has_the_usage_chip_a_second_row_where_one_is_too_short() {
+        // Crumbs of a depot and a flow of this yard, and the chip of one, two
+        // and three dials with the kind of account after each.
+        let (crumbs, chips) = (words_wide(16, 16.) + 24., [118., 220., 322.]);
+        let fits = |window: f32| {
+            let pane = pane_width(px(window), 16., true);
+            chips.map(|chip| flow_head_fits(pane, 16., crumbs, chip))
+        };
+        assert_eq!(fits(1280.), [true, true, true]);
+        assert_eq!(fits(960.), [true, false, false]);
+        assert_eq!(fits(624.), [false, false, false]);
+        // With no chip the crumbs, which can end in an ellipsis, and the
+        // views share the one row at the first launch's size and at 960.
+        assert!(flow_head_fits(
+            pane_width(px(960.), 16., true),
+            16.,
+            crumbs,
+            0.
+        ));
+        // At a larger text the same window has less room.
+        let pane = pane_width(px(1280.), 20., true);
+        assert!(!flow_head_fits(pane, 20., crumbs * 1.25, 322. * 1.25));
+    }
+
+    #[test]
+    fn the_board_s_columns_are_their_words_and_leave_the_title_its_room() {
+        let longest = [9, 15, 12, 12];
+        let wide = board_columns(pane_width(px(1280.), 16., true), 16., longest, 0.).unwrap();
+        assert_eq!(wide.stage, words_wide(15, 16.));
+        assert_eq!(wide.status, words_wide(12, 16.));
+        // A long status wraps: the title keeps its room beside it.
+        let long = board_columns(1200., 16., [9, 15, 12, 90], 0.).unwrap();
+        assert_eq!(long.status, BOARD_STATUS_MOST);
+        // Where the title would have less than its least, a row is two lines.
+        for window in [960., 624.] {
+            let pane = pane_width(px(window), 16., true);
+            assert_eq!(board_columns(pane, 16., longest, 0.), None);
+        }
     }
 
     #[test]

@@ -51,9 +51,7 @@ use crate::model::{
     Selected, TextHeld,
 };
 use crate::select;
-use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_SECTION, TYPE_TITLE, veiled,
-};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled};
 
 /// The stage Build has picked: its depot, flow (name and type) and stage.
 /// A press on a stage picks it, and another press on it lets it go.
@@ -809,14 +807,6 @@ impl Footplate {
             .map(|(_, _, stage)| stage.clone())
             .collect();
         let stops = model::build_stops(&flow.stages, build_room(pane, rem), &open);
-        let folded = stops
-            .iter()
-            .filter(|stop| matches!(stop, BuildStop::Fold(_)))
-            .count();
-        // Where the flow's stage files come from, with its Copy flows into
-        // yard….
-        let source = self.flow_source_line(depot, flow, "build source", palette, cx);
-        let name = build_name(flow, folded, source, palette);
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
@@ -924,7 +914,6 @@ impl Footplate {
             }
             content = content.child(sheet);
             return body
-                .child(name)
                 .children(filed)
                 .children(moved)
                 .child(content)
@@ -939,7 +928,7 @@ impl Footplate {
                 .child(self.build_page(depot, flow, place, pane, palette, cx))
                 .into_any_element();
         }
-        let mut body = body.child(name).children(filed).children(moved);
+        let mut body = body.children(filed).children(moved);
         body = body.child(self.build_row(
             depot,
             flow,
@@ -3162,42 +3151,6 @@ pub(crate) fn sheet_from(
         );
     }
     from
-}
-
-/// The line's name and what it holds, which stand over the track and over
-/// the sheet, and under them where its stage files come from (`source`, the
-/// flow's top line, which has the copy's confirmation under it where that
-/// stands open).
-fn build_name(
-    flow: &LineFlow,
-    folded: usize,
-    source: Option<gpui::Div>,
-    palette: Palette,
-) -> gpui::Div {
-    div()
-        .px_4()
-        .pt_4()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .debug_selector(|| "build name".to_string())
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(TYPE_QUESTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(model::line_flow_heading(flow)),
-        )
-        .child(
-            div()
-                .debug_selector(|| "build meta".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(model::build_meta(flow, folded)),
-        )
-        .children(source)
 }
 
 /// The key a text of the panel stands open under: its depot, its flow, its

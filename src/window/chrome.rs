@@ -2183,6 +2183,17 @@ impl Footplate {
                     {
                         effects.extend(model.set_flow_view(crate::model::FlowView::Build));
                     }
+                    // The board of a flow with more stages than the pane has
+                    // room for, and a flow's list with the usage chip's panel
+                    // open, each as a press opens it. A debug build's alone.
+                    #[cfg(debug_assertions)]
+                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("lines-board-wide") => {
+                            effects.extend(model.set_flow_view(crate::model::FlowView::Board))
+                        }
+                        Ok("lines-usage") => self.usage_open = Some(super::usage::UsageFrom::Head),
+                        _ => {}
+                    }
                     // The crew shots open the drawer on the yardmaster's
                     // conversation, as a press on its Context button
                     // does: the first depot's line and the member's prime
@@ -8726,7 +8737,7 @@ impl Footplate {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(rems(TYPE_META))
                             .text_color(label)
                             .when(here, |el| el.font_weight(FontWeight::SEMIBOLD))
                             .child(stage.to_string()),
@@ -8965,7 +8976,7 @@ impl Footplate {
                     ),
                     Mode::Timetable => (
                         super::ui::track_glyph_at(32., palette.faint).into_any_element(),
-                        "None in transit.",
+                        "Nothing Under Way",
                         "",
                     ),
                 };
@@ -9332,6 +9343,8 @@ fn shot_selected() -> Option<Selected> {
         Ok(
             "lines-flow"
             | "lines-folded"
+            | "lines-usage"
+            | "lines-board-wide"
             | "lines-view-refused"
             | "lines-view-failed"
             | "settings-view-refused",

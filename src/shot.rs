@@ -349,6 +349,8 @@ pub const STATES: &[&str] = &[
     "lines-lamps",
     "lines-flow",
     "lines-folded",
+    "lines-usage",
+    "lines-board-wide",
     "lines-view-refused",
     "lines-view-failed",
     "settings-view-refused",
@@ -2647,12 +2649,16 @@ pub(crate) fn view_open() -> bool {
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
+    let named = state;
     // These shots differ only in what the window opens over the same yard.
     let state = match state {
         "lines-lamps" => "lines-arrivals",
-        "lines-folded" | "lines-view-refused" | "lines-view-failed" | "settings-view-refused" => {
-            "lines-flow"
-        }
+        "lines-folded"
+        | "lines-usage"
+        | "lines-board-wide"
+        | "lines-view-refused"
+        | "lines-view-failed"
+        | "settings-view-refused" => "lines-flow",
         // The decide-ask yard, drawn with the window's key hints on.
         "key-hints" => "decide-ask",
         // The decide-run yard, in a window behind another one.
@@ -3235,9 +3241,9 @@ fn populate(yard: &Yard, state: &str) {
             // has none of either.
             // Build's agent shot has the providers' usage too, so that
             // the flow head's usage chip and its panel stand in it.
-            if state == "build-agent" {
+            if matches!(named, "build-agent" | "lines-usage") {
                 yard.answer("Providers", &providers_ledger_shot());
-                yard.answer("ProviderStatus", &usage_status_shot(false));
+                yard.answer("ProviderStatus", &usage_status_shot(named == "lines-usage"));
             }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
@@ -8182,6 +8188,8 @@ mod tests {
                 | "lines-lamps"
                 | "lines-flow"
                 | "lines-folded"
+                | "lines-usage"
+                | "lines-board-wide"
                 | "lines-view-refused"
                 | "lines-view-failed"
                 | "settings-view-refused" => {

@@ -1,23 +1,24 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
 use super::keys::{MAC, row, spell};
-use super::metrics::DRAWER_WIDTH;
+use super::metrics::{DRAWER_WIDTH, RADIUS_CONTROL};
 use super::{
     Footplate,
     agents::key_bar_fitted,
-    ask::{move_button, section_head},
+    arrivals::depots_head,
     renderer::{Painted, Request, Screen, Snapshot, Worker},
-    ui::{key_tip, key_tipped},
+    ui::{
+        MarkShape, button_bezel, button_symbol, in_row, pane_head, status_mark, tip_of, tip_words,
+        tipped,
+    },
 };
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
-use crate::select::Tooltip;
-use crate::theme::{Palette, TYPE_META, TYPE_TITLE};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 use gpui::{
-    Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
-    prelude::*, px, rems,
+    Context, Div, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div, prelude::*, px, rems,
 };
-use gpui_kit::component::Sizable;
+use gpui_kit::{assets::IconName, component::Disableable};
 use serde_json::json;
 use std::{
     sync::Arc,
@@ -441,12 +442,7 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut list = self.list_body().child(section_head(
-            "Depots",
-            "Depots",
-            model.depots().len().to_string(),
-            palette,
-        ));
+        let mut list = self.list_body().child(depots_head(palette));
         for depot in model.depots() {
             list = list
                 .child(self.depot_tree_row(model, depot, palette, cx))
@@ -618,7 +614,7 @@ impl Footplate {
         let panel = &self.panel;
         let selected = selection(model);
         let title = match selected {
-            Some((d, Some(f))) => format!("{}  /  {}", d.name, Self::flow_label(d, f)),
+            Some((d, Some(f))) => format!("{} › {}", d.name, Self::flow_label(d, f)),
             Some((d, None)) => d.name.clone(),
             None => panel.plugin.as_ref().unwrap().label.clone(),
         };
@@ -644,46 +640,53 @@ impl Footplate {
         if failed {
             keys.push(row("0", "retry", MAC));
         }
-        let head = div()
-            .flex_none()
-            .h(px(52.))
-            .px_6()
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .children(
-                frame
-                    .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))
-                    .map(|(id, _)| {
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.link)
-                            .child(id.clone())
-                    }),
-            )
-            .children(frame.map(|_| {
-                div()
-                    .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(format!(
-                        "{count} {}",
-                        if count == 1 { "wagon" } else { "wagons" }
-                    ))
-            }));
+        // What the view shows, and which wagon the keys stand at.
+        let at = frame
+            .and_then(|p| panel.cursor.and_then(|i| p.wagons.get(i)))
+            .map(|(id, _)| id.clone());
+        let quiet = frame.map(|_| {
+            let count = format!("{count} {}", if count == 1 { "wagon" } else { "wagons" });
+            match at {
+                Some(at) => format!("{count} \u{b7} {at}"),
+                None => count,
+            }
+        });
+        let mut head = pane_head("line view", title, palette);
+        if let Some(yard) = self.yard_lead(palette, cx) {
+            head = head.lead(yard);
+        }
+        if let Some(quiet) = quiet {
+            head = head.quiet(quiet);
+        }
+        // While a bead's drawer stands beside the view its keys are the
+        // drawer's, so the tips say none.
+        let key = |key: &str| self.drawer.is_none().then(|| spell(key, MAC));
+        let still = frame.is_none();
+        let zoom = |id: &'static str, icon: IconName, title: &'static str, k: &str, dy: f32| {
+            button_symbol(id, icon, tip_of(title, key(k)))
+                .disabled(still)
+                .tab_stop(false)
+                .on_click(cx.listener(move |this, _, _, cx| this.panel.zoom([0., 0.], dy, cx)))
+        };
+        let head = head.trail(
+            div()
+                .flex()
+                .gap_1()
+                .child(zoom(
+                    "view zoom out",
+                    IconName::ZoomOut,
+                    "Zoom Out",
+                    "-",
+                    -100.,
+                ))
+                .child(zoom("view zoom in", IconName::ZoomIn, "Zoom In", "+", 100.))
+                .child(
+                    button_symbol("view fit", IconName::Scan, tip_of("Zoom to Fit", key("0")))
+                        .disabled(still && !failed)
+                        .tab_stop(false)
+                        .on_click(cx.listener(|this, _, _, cx| this.fit_line(cx))),
+                ),
+        );
         let entity = cx.weak_entity();
         let last = panel.screen;
         let centre = panel.centre;
@@ -798,7 +801,7 @@ impl Footplate {
                         .truncate()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.text)
-                        .rounded_md()
+                        .rounded(px(RADIUS_CONTROL))
                         .bg(palette.raised)
                         .border_1()
                         .border_color(palette.strong)
@@ -838,13 +841,12 @@ impl Footplate {
                         .top(pos.y - h / 2.)
                         .w(w)
                         .h(h)
-                        .rounded_md()
-                        .when(panel.can_open(), |el| el.cursor_pointer())
+                        .rounded(px(RADIUS_CONTROL))
                         .border_2()
                         .border_color(gpui::transparent_black())
-                        .when(picked, |el| el.border_color(palette.link))
-                        .hover(move |s| s.border_color(palette.link))
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .when(picked, |el| el.border_color(palette.accent))
+                        .when(!picked, |el| el.hover(|s| s.border_color(palette.strong)))
+                        .tooltip(tip_words(tip).build())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if this.panel.can_open() {
@@ -861,34 +863,45 @@ impl Footplate {
                 .as_deref()
                 .or_else(|| plugins::supported().err())
                 .unwrap_or_else(|| match selected {
-                    None if model.depots().is_empty() => "No depots",
-                    None => "Select a depot",
+                    None if model.depots().is_empty() => "There are no depots yet.",
+                    None => "Choose a depot to see its line.",
                     Some((d, _)) if !d.error.is_empty() => d.error.as_str(),
-                    _ if panel.requested.is_none() => "No stages",
+                    _ if panel.requested.is_none() => "This flow has no stages.",
                     _ => "Drawing the line…",
                 });
+            // What went wrong has its mark; what is only so has none.
+            let wrong = panel.failure.is_some() || plugins::supported().is_err();
             let status = div()
                 .debug_selector(|| "line view status".into())
-                .child(status.to_string());
-            // That a failed view can be drawn again is its bar's `0 retry`:
-            // with no bar a button says it, and does it. While a bead's
-            // drawer stands beside the view, `0` is not the view's.
-            let again = (failed && !self.hints()).then(|| {
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(wrong, |el| {
+                    el.text_color(palette.text).child(status_mark(
+                        MarkShape::Triangle,
+                        palette.warn,
+                        palette,
+                    ))
+                })
+                .child(div().min_w_0().child(status.to_string()));
+            // A failed view can be drawn again, as Zoom to Fit does. While a
+            // bead's drawer stands beside the view, `0` is not the view's.
+            let again = failed.then(|| {
                 let (id, label) = ("line view retry", "Try Again");
-                let press = cx.listener(|this, _, _, cx| this.fit_line(cx));
-                let button = move_button(id.into(), label.into(), None, false, Some(press)).small();
-                match self.drawer {
-                    None => key_tipped(button, id, key_tip(label, &spell("0", MAC))),
-                    Some(_) => button,
-                }
+                in_row(match key("0") {
+                    Some(key) => tipped(button_bezel(id, label), id, tip_of(label, Some(key))),
+                    None => button_bezel(id, label),
+                })
+                .tab_stop(false)
+                .on_click(cx.listener(|this, _, _, cx| this.fit_line(cx)))
             });
             body = body
                 .flex()
                 .items_center()
                 .justify_center()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .px_4()
-                .text_center()
                 .child(match again {
                     None => status,
                     Some(button) => div()
@@ -907,6 +920,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(head)
+            .children(self.lead_status(palette, cx))
             .child(
                 div()
                     .flex_1()

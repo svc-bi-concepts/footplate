@@ -96,9 +96,9 @@ impl Footplate {
             // Nor with the Feedback form over it, whose fields take any
             // letter a card's keys are.
             _ if self.feedback.is_some() => CONTEXT,
-            // Nor with Build's depot list open, whose search input takes
-            // letters when a yard has many depots.
-            _ if self.build_depot_open(cx) => CONTEXT,
+            // Nor with Build's list of depots or flows open, whose search
+            // input takes letters when there are many.
+            _ if self.build_depot_open(cx) || self.build_flow_open(cx) => CONTEXT,
             // Nor with the focus in the editor's field, a stage file's or a
             // prompt's, or the name it takes back, which take any letter a
             // card's keys are, nor in Build's command field, whose words
@@ -340,6 +340,21 @@ impl Footplate {
         vec![rail, list, question.into_any_element()]
     }
 
+    /// Whether the open pane's own head names the yard where no list does: a
+    /// conversation's, and Lines' places, but where one is gone and has no
+    /// head.
+    fn pane_names_yard(&self, model: &Model) -> bool {
+        if matches!(self.rail_view(), super::views::View::Plugin(_)) {
+            return true;
+        }
+        match model.selected() {
+            Some(Selected::Conversation(_) | Selected::Arrivals | Selected::NoLine) => true,
+            Some(Selected::Line(depot)) => model.depot(depot).is_some(),
+            Some(Selected::Flow(depot, name, kind)) => model.flow(depot, name, kind).is_some(),
+            _ => false,
+        }
+    }
+
     /// The window as it usually stands: the list, what is open in it, and at
     /// its right the bead drawer or the context drawer where one is open.
     pub(crate) fn main_place(
@@ -363,8 +378,7 @@ impl Footplate {
             return list.into_iter().chain([pieces]).collect();
         }
         let talk = self.talk(model, palette, window, cx).into_any_element();
-        // A conversation's own head names the yard.
-        let talk = match stands || model.selected_conversation().is_some() {
+        let talk = match stands || self.pane_names_yard(model) {
             true => talk,
             false => {
                 let body = div().flex_1().min_h_0().flex().child(talk);

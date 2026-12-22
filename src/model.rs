@@ -52,7 +52,7 @@ pub const ARRIVALS: &str = "arrivals";
 /// The timetable's row for the beads travelling with no flow: it stands
 /// last, and only while any travel. The details and the back link name
 /// it in lowercase, as the design quotes them (`no flow`).
-pub const NO_FLOW: &str = "No flow";
+pub const NO_FLOW: &str = "No Flow";
 
 /// What a window for the user `me` starts from, read at the seq `head`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -225,21 +225,20 @@ pub fn trusted(peers: &[Peer]) -> BTreeMap<String, String> {
     out
 }
 
-/// What the arrivals row says is in transit under it: the number, or
-/// that none is.
+/// What the arrivals row says is under way: the number, or that nothing
+/// is.
 fn transit_words(transit: usize) -> String {
     match transit {
-        0 => "none in transit".to_string(),
-        transit => format!("{transit} in transit"),
+        0 => "nothing under way".to_string(),
+        transit => format!("{transit} under way"),
     }
 }
 
-/// What a line's row says is in transit under it: the number, or that
-/// nothing is.
+/// What a line's row says is under way: the number, or that nothing is.
 fn line_transit_words(transit: usize) -> String {
     match transit {
-        0 => "nothing in transit".to_string(),
-        transit => format!("{transit} in transit"),
+        0 => "nothing under way".to_string(),
+        transit => format!("{transit} under way"),
     }
 }
 
@@ -1370,12 +1369,11 @@ pub enum OverviewFilter {
 }
 
 impl OverviewFilter {
-    /// The pill's word after its count, and the panel's "Nothing …." with
-    /// none to draw: the phone's words.
+    /// The panel's "Nothing …." where a filter has none to draw.
     pub fn words(self) -> &'static str {
         match self {
             OverviewFilter::Moving => "moving",
-            OverviewFilter::YourTurn => "your turn",
+            OverviewFilter::YourTurn => "waiting for you",
             OverviewFilter::Held => "held",
             OverviewFilter::Late => "late",
         }
@@ -13058,7 +13056,7 @@ pub fn moves_fold(moves: &[api::Move]) -> bool {
 /// place of the arrivals or the flows it would draw: plain words, never
 /// the wire's method names, and never in red.
 pub const LINES_TOO_OLD: &str =
-    "this yard's yardr is older than the Lines view (it needs yardr from 16 Oct 2026 or later)";
+    "This yard's yardr is older than the Lines view. It needs yardr from 16 Oct 2026 or later.";
 
 /// Whether the yard has no SourceGrants call: one from before the grants
 /// view, which says it has no such method. That is no error: the grants
@@ -21044,7 +21042,7 @@ mod tests {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         let row = m.arrivals_row();
         assert_eq!(row.name, "arrivals");
-        assert_eq!(row.line, "none in transit");
+        assert_eq!(row.line, "nothing under way");
         assert_eq!(row.unread, 0);
         assert!(!row.selected);
         // The served total, not the served rows: sixteen travel, fifteen
@@ -21057,12 +21055,12 @@ mod tests {
             "yd-a", "new", "yardr", "2h–3h", "", "none",
         )]));
         assert_eq!(m.travelling(), 16);
-        assert_eq!(m.arrivals_row().line, "16 in transit");
+        assert_eq!(m.arrivals_row().line, "16 under way");
         m.flows(Flows {
             travelling: 1,
             ..Flows::default()
         });
-        assert_eq!(m.arrivals_row().line, "1 in transit");
+        assert_eq!(m.arrivals_row().line, "1 under way");
         // Opening the board needs no call: its rows came with the state.
         assert_eq!(m.select(Selected::Arrivals), []);
         assert!(m.arrivals_row().selected);
@@ -21201,10 +21199,7 @@ mod tests {
             rows.iter()
                 .map(|r| (r.name.as_str(), r.line.as_str()))
                 .collect::<Vec<_>>(),
-            [
-                ("yardr", "2 in transit"),
-                ("footplate", "nothing in transit"),
-            ]
+            [("yardr", "2 under way"), ("footplate", "nothing under way"),]
         );
         assert!(rows.iter().all(|r| r.unread == 0));
         assert!(rows.iter().all(|r| !r.selected));
@@ -21384,8 +21379,8 @@ mod tests {
         assert_eq!(m.unassigned(), &[]);
         m.flows(flow_view());
         let row = m.no_line_row().unwrap();
-        assert_eq!(row.name, "No flow");
-        assert_eq!(row.line, "1 in transit");
+        assert_eq!(row.name, NO_FLOW);
+        assert_eq!(row.line, "1 under way");
         assert!(!row.selected);
         assert_eq!(m.unassigned().len(), 1);
         assert_eq!(m.unassigned()[0].bead, "yd-shed");
@@ -21579,10 +21574,7 @@ mod tests {
                 .iter()
                 .map(|r| (r.name.as_str(), r.line.as_str()))
                 .collect::<Vec<_>>(),
-            [
-                ("yardr", "2 in transit"),
-                ("footplate", "nothing in transit")
-            ]
+            [("yardr", "2 under way"), ("footplate", "nothing under way")]
         );
         assert_eq!(
             m.quiet_rows()
