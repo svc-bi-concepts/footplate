@@ -508,8 +508,12 @@ The window, its state and the yard:
     files, oldest first; any shown by `pick_version`), whose images and
     files `bead.rs`'s `picture` draws as a note's, its `page_from` by
     `bead_url`, its comments (`comments`: notes with none) and the note box,
-    a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
-    (`send_comment`). Where `Means::web` answers `Engine::Proved` (a Mac on
+    a kit `Textarea` whose Enter or Comment sends `AddNote` with no files, or
+    `CommentPage` where a slide or frame of the shown file (`BlobRef::anchors`)
+    is chosen in "Comment on" (`send_comment`; the kit Select kept by
+    `sync_comment_on`, whose choice is of one version and whose open list,
+    `Pages::choosing`, is a layer over a native page; a comment's place is
+    `BeadNote::on`, said by `on_words`). Where `Means::web` answers `Engine::Proved` (a Mac on
     `webview::PROVED_WEBKIT`, or Windows on `webview::PROVED_WEBVIEW2`
     by `windows_engine`, a plain function tested with the shipped list;
     `engine_here`; Linux by `linux_held` over `src/wpe.rs`'s read,

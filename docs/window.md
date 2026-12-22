@@ -707,7 +707,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
 | `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
-| `[`, `]`, `c`, `f`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
+| `[`, `]`, `c`, `f`, `a`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
@@ -1318,6 +1318,14 @@ walk the newer and older versions, stopping at either end. Under them stand the
 comments, oldest first, and the note box: Enter or **Comment** sends what it
 holds as a note on the page, with no files, which the yard takes to whoever
 published it; what the yard refuses stays in the box, with its words under it.
+
+Where the version shown is a deck or a board, **Comment on** stands over the
+note box: the whole page, or one of its slides or frames by its first heading
+(its id where it has none). A file with more than the yard lists says so
+beside it (`first 200 of 205`). The choice goes back to the whole page once the
+comment is sent, and on another version; a refused comment keeps it. A comment
+made on a slide or a frame says where under who wrote it, `on B: two steps,
+version 3`, and says the same after later versions.
 
 ### A page drawn in the window, on a Mac
 

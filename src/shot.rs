@@ -248,6 +248,7 @@ pub const STATES: &[&str] = &[
     "pages-edge",
     "pages-preedit",
     "pages-deck",
+    "pages-comment-on",
     "pages-checking",
     "pages-check-failed",
     "yard-telemetry-off",
@@ -492,14 +493,26 @@ fn shot_page(state: &str, page: &[u8]) -> String {
     if state == "pages-deck" {
         current["page_kind"] = json!("deck");
     }
+    let mut comment = json!({"seq": 4, "kind": "note", "author": "jo",
+        "text": "Can it show the landing times too?", "at": "2026-12-09T17:02:00Z"});
+    if state == "pages-comment-on" {
+        current["page_kind"] = json!("board");
+        current["anchors"] = json!([
+            {"id": "signup-a", "heading": "A: one step"},
+            {"id": "signup-b", "heading": "B: two steps"},
+            {"id": "signup-c"}
+        ]);
+        comment["text"] = json!("The second step can ask for the name.");
+        comment["on"] = json!({"hash": "cd".repeat(32), "id": "signup-b",
+            "heading": "B: two steps", "version": 1});
+    }
     json!({"result": {
         "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
         "page_from": "footplate-1wmf",
         "notes": [
             {"seq": 2, "kind": "note", "author": "yardmaster", "text": "The week in one page.",
              "at": "2026-12-09T15:40:00Z", "files": [html(&"cd".repeat(32), 14200)]},
-            {"seq": 4, "kind": "note", "author": "jo", "text": "Can it show the landing times too?",
-             "at": "2026-12-09T17:02:00Z"},
+            comment,
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
              "at": "2026-12-10T16:05:00Z", "files": [
@@ -522,10 +535,22 @@ const SCRIPT_TEST: &[u8] = include_bytes!("fixtures/script-test.html");
 /// progress (`Footplate::shot_preedit`).
 const PAGE_FIELD: &[u8] = include_bytes!("fixtures/page-field.html");
 
+/// The current version's page in the comment-on shot: a board of the three
+/// frames its file lists.
+const PAGE_BOARD: &[u8] = br#"<!doctype html><html><head><meta charset="utf-8">
+<meta name="yardr:kind" content="board"><style>
+body{font:14px system-ui;margin:16px;display:flex;gap:16px;background:#f7f7f6;color:#22242a}
+section{flex:1;height:180px;padding:12px;background:#fff;border:1px solid #cfcfcb}
+h2{font-size:15px;margin:0 0 8px}</style></head><body>
+<section class="frame" id="signup-a"><h2>A: one step</h2>Address and name together.</section>
+<section class="frame" id="signup-b"><h2>B: two steps</h2>The address first, then the name.</section>
+<section class="frame" id="signup-c">Notes on both.</section></body></html>"#;
+
 /// The current version's page the Pages state `state` shows.
 fn shot_page_html(state: &str) -> &'static [u8] {
     match state {
         "pages-preedit" => PAGE_FIELD,
+        "pages-comment-on" => PAGE_BOARD,
         _ => SCRIPT_TEST,
     }
 }
@@ -2732,6 +2757,7 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-edge"
             | "pages-preedit"
             | "pages-deck"
+            | "pages-comment-on"
             | "pages-checking"
             | "pages-check-failed"
     ) {
@@ -2771,6 +2797,7 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-edge"
         | "pages-preedit"
         | "pages-deck"
+        | "pages-comment-on"
         | "pages-checking"
         | "pages-check-failed"
         | "settings"
@@ -7391,6 +7418,7 @@ mod tests {
                 | "pages-edge"
                 | "pages-preedit"
                 | "pages-deck"
+                | "pages-comment-on"
                 | "pages-checking"
                 | "pages-check-failed"
                 | "settings"

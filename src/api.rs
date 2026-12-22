@@ -376,11 +376,43 @@ pub struct BlobRef {
     /// document, for a file that is no page, and from an older yard.
     #[serde(default)]
     pub page_kind: String,
+    /// A deck's slides or a board's frames, in file order: what a comment
+    /// on the page can point at ([`Client::comment_page`]). The yard lists
+    /// the first 200; empty on every other file and from an older yard.
+    #[serde(default, deserialize_with = "or_default")]
+    pub anchors: Vec<PageAnchor>,
+    /// How many slides or frames the file has, where that is more than
+    /// `anchors` lists; 0 otherwise.
+    #[serde(default)]
+    pub anchors_total: usize,
     /// On mail from a linked yard and on a hook delivery's file only: why
     /// this yard did not take the file, when it did not. There is none to
     /// ask for then, and no hash.
     #[serde(default)]
     pub not_taken: String,
+}
+
+/// One slide or frame of a page file: its element's `id`, and the first
+/// heading inside it, empty where it has none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PageAnchor {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub heading: String,
+}
+
+/// Where a comment on a page points: a slide or a frame of one version, as
+/// that version had it, whatever a later one holds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PageAt {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub heading: String,
+    /// The page's version, counted from 1.
+    #[serde(default)]
+    pub version: u64,
 }
 
 /// What `PutBlobPart` answers for a part: how many bytes of the file the
@@ -2747,6 +2779,10 @@ pub struct BeadNote {
     /// The files it carries, in the order they were attached with.
     #[serde(default, deserialize_with = "or_default")]
     pub files: Vec<BlobRef>,
+    /// The slide or frame a comment on a page points at; none on a comment
+    /// on the whole page and on every other note.
+    #[serde(default)]
+    pub on: Option<PageAt>,
 }
 
 /// A published page as `Pages` lists it: the page bead's handle and title,
@@ -6212,6 +6248,26 @@ impl Client {
             args["files"] = json!(files);
         }
         self.call("AddNote", args).map(drop)
+    }
+
+    /// Puts a comment on the page `bead` that points at one slide or frame
+    /// of it: the element `id` of the page file `hash`, which ties it to
+    /// that version's bytes. The yard refuses a place its versions do not
+    /// list. A comment on the whole page is [`Client::add_note`].
+    pub fn comment_page(
+        &self,
+        bead: &str,
+        text: &str,
+        hash: &str,
+        id: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let at = format!("{hash}#{id}");
+        self.call(
+            "CommentPage",
+            json!({ "bead": bead, "text": text, "at": at, "actor": actor }),
+        )
+        .map(drop)
     }
 
     /// Sends mail to a crew member or a user of this yard, with the files
@@ -13414,6 +13470,20 @@ mod tests {
             yard.asked("AddNote"),
             vec![json!({"bead": "yd-greet", "text": "the newcomer arrives Monday", "actor": "jo"})]
         );
+        // A comment on a page's slide names the file and the slide as one.
+        yard.answer(
+            "CommentPage",
+            r#"{"result": {"id": "total", "version": 1}}"#,
+        );
+        client
+            .comment_page("yd-report", "last week's", "a568", "total", "jo")
+            .unwrap();
+        assert_eq!(
+            yard.asked("CommentPage"),
+            vec![
+                json!({"bead": "yd-report", "text": "last week's", "at": "a568#total", "actor": "jo"})
+            ]
+        );
         // A note with files names each hash with its name; without, no
         // argument goes, and a yard from before takes the call as it
         // always did.
@@ -13697,6 +13767,8 @@ mod tests {
                 bytes: 70,
                 name: String::new(),
                 page_kind: String::new(),
+                anchors: Vec::new(),
+                anchors_total: 0,
                 not_taken: String::new()
             }
         );
@@ -13990,6 +14062,8 @@ mod tests {
             bytes: 70,
             name: "fence.png".into(),
             page_kind: String::new(),
+            anchors: Vec::new(),
+            anchors_total: 0,
             not_taken: String::new(),
         };
         assert_eq!(letters[0].files, vec![png.clone()]);
@@ -14061,6 +14135,8 @@ mod tests {
                         bytes: 70,
                         name: String::new(),
                         page_kind: String::new(),
+                        anchors: Vec::new(),
+                        anchors_total: 0,
                         not_taken: String::new(),
                     },
                     BlobRef {
@@ -14069,6 +14145,8 @@ mod tests {
                         bytes: 1048576,
                         name: "shed-plans.pdf".into(),
                         page_kind: String::new(),
+                        anchors: Vec::new(),
+                        anchors_total: 0,
                         not_taken: "document of 1048576 bytes, over the yard's limit of 8192"
                             .into(),
                     },

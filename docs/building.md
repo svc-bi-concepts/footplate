@@ -593,7 +593,10 @@ version, on Linux where WPE is proved: the page holds the keys and an input
 method's text in progress, `nǐhǎo`, stands in the field underlined, its
 last syllable as the part selected), `pages-deck` (the `pages` page as a
 deck, with Present beside Open, the engine posed on any system as a Mac's
-whose WebKit is not proved), `pages-checking` and
+whose WebKit is not proved), `pages-comment-on` (the `pages` page as a board
+of three frames, the second chosen in Comment on, and the comments open on one
+made on that frame in version 1, with the choice list open over the page),
+`pages-checking` and
 `pages-check-failed` (the `pages` page with the engine posed, on any system,
 as Linux's while footplate checks its WPE build, and where the check could not
 run because `/dev/net/tun` is not open: the sentence over Open),

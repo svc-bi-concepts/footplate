@@ -72,6 +72,7 @@ never otherwise: the microphone is open only while a session stands.
 | `AnswerAsk` | Enter, or the Answer button, on a card: the option chosen — the recommendation until another is picked — with the line's words in the one answer; an ask with no options is answered with words. A mapping pick sends `weighed` after the weighty gate, and a pick on a card with follow-ons sends `shown`, how many the card drew, after that gate where the card is weighty. Change on a card the yard took by default sends its pick the same way; a refusal of a pick on a question that names a default reads the queue and the bead again |
 | `AddNote` | Enter, with words and no option chosen and none recommended: a plain note, the ask stays open |
 | `AddNote`, with no files | Enter or Comment, in the note box under a page of the Pages list: a comment on the page, which the yard takes to whoever published it |
+| `CommentPage`, with `at` as `<file hash>#<id>` | the same, with a slide or a frame chosen in **Comment on**: a comment that points at it in the version shown |
 | `PutBlob` for each file, then `AddNote` with their hashes and names; `PutBlobPart` for each part of a file over 384 KiB in place of its `PutBlob` | Enter, on a card whose note has files attached; a large file goes as for a mail |
 | `DeferAsk` | `x`, on an open card: the ask put aside, to come back as the yard says |
 | `DeclineAsk` | `d`, on an open card: the ask declined with words, not a pick and not "you decide"; a secret ask with none |

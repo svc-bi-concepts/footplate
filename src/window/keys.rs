@@ -232,6 +232,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 ("c".into(), "opens or shuts the comments".into()),
                 ("f".into(), "opens or shuts the version's words and files".into()),
                 (
+                    "a".into(),
+                    "lists the slides or frames a comment can point at".into(),
+                ),
+                (
                     "o".into(),
                     "opens what the page asked to, in the browser, a second after it asked".into(),
                 ),

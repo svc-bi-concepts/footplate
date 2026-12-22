@@ -1813,7 +1813,8 @@ impl Footplate {
                         // its note box is made as the frame is drawn.
                         Ok(
                             "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-deck"
-                            | "pages-preedit" | "pages-checking" | "pages-check-failed",
+                            | "pages-comment-on" | "pages-preedit" | "pages-checking"
+                            | "pages-check-failed",
                         ) => {
                             self.pages.open = true;
                             self.read_pages(cx);
@@ -8364,6 +8365,7 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-held")
         | Ok("pages-preedit")
         | Ok("pages-deck")
+        | Ok("pages-comment-on")
         | Ok("pages-checking")
         | Ok("pages-check-failed")
         | Ok("mail")

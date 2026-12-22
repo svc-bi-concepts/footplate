@@ -158,6 +158,7 @@ actions!(
         VersionUp,
         VersionDown,
         PageComments,
+        PageCommentOn,
         PageFiles,
         PageOpenHost,
         PageOpenAsked,
@@ -328,6 +329,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("[", PageOlder, Some(PAGES_CONTEXT)),
         KeyBinding::new("]", PageNewer, Some(PAGES_CONTEXT)),
         KeyBinding::new("c", PageComments, Some(PAGES_CONTEXT)),
+        KeyBinding::new("a", PageCommentOn, Some(PAGES_CONTEXT)),
         KeyBinding::new("f", PageFiles, Some(PAGES_CONTEXT)),
         key("secondary-o", PageOpenHost, Some(PAGES_CONTEXT), cx),
         KeyBinding::new("o", PageOpenAsked, Some(PAGES_CONTEXT)),
@@ -1768,6 +1770,7 @@ impl Render for Footplate {
         // The Pages sheet's note box, where a shot opened the sheet with no
         // window at hand.
         self.pages_box(window, cx);
+        self.sync_comment_on(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
@@ -1816,6 +1819,8 @@ impl Render for Footplate {
             {
                 PAGE_WEB_CONTEXT
             }
+            // The open "Comment on" list and its search take the letters.
+            _ if self.pages.choosing => CONTEXT,
             // The Pages sheet's web view has its own keys, but for its note
             // box. Elsewhere its pane keeps the keys it had before the view.
             _ if self.pages_shown()
@@ -1918,6 +1923,9 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &VersionDown, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
+            .on_action(
+                cx.listener(|this, _: &PageCommentOn, window, cx| this.open_comment_on(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &PageOpenHost, _, cx| this.open_page_host(cx)))
             .on_action(cx.listener(|this, _: &PageOpenAsked, _, cx| this.open_asked(cx)))
             .on_action(cx.listener(|this, _: &PageDismissAsked, _, cx| this.dismiss_asked(cx)))
@@ -9029,6 +9037,84 @@ yardr.dev
                 .to_string()
         });
         assert_eq!(typed, "");
+        // It points at no slide, and the version lists none to choose.
+        assert!(!drawn(cx, "page comment on 9"));
+        assert!(!drawn(cx, "page comment on"));
+
+        // The current version lists its slides, one with no heading, and
+        // jo's second comment was made on one of version 3.
+        let anchored = |comments: &[(u64, &str)]| {
+            let bead = page_bead(&page, &image, &file, comments);
+            let mut bead: serde_json::Value = serde_json::from_str(&bead).unwrap();
+            let notes = bead["result"]["notes"].as_array_mut().unwrap();
+            notes[1]["files"][0]["anchors"] = json!([
+                {"id": "signup-a", "heading": "A: one step"},
+                {"id": "signup-b", "heading": "B: two steps"},
+                {"id": "signup-c"}
+            ]);
+            notes[1]["files"][0]["anchors_total"] = json!(205);
+            if let Some(note) = notes.iter_mut().find(|note| note["seq"] == 10) {
+                note["on"] = json!({"hash": page, "id": "signup-b",
+                    "heading": "B: two steps", "version": 3});
+            }
+            bead.to_string()
+        };
+        let one = anchored(&[(9, "Looks right.")]);
+        yard.answer_for("Bead", "bead", "pg-new", &one);
+        view.update(cx, |v, cx| v.open_page("pg-new".into(), cx));
+        wait(cx, "the slides offered", |cx| drawn(cx, "page comment on"));
+        assert!(drawn(cx, "page comment on first"));
+        let chosen = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            view.read_with(cx, |v, cx| v.comment_on_shown(cx))
+        };
+        let pick = |cx: &mut VisualTestContext, id: &str| {
+            click_on(cx, "page comment on");
+            let row = format!("page on {id}");
+            wait(cx, "the slides listed", |cx| drawn(cx, &row));
+            click_on(cx, &row);
+        };
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
+        // Another version, which lists none, takes the choice away for good.
+        pick(cx, "signup-c");
+        assert_eq!(chosen(&view, cx).as_deref(), Some("signup-c"));
+        view.update(cx, |v, cx| v.pick_version(1, cx));
+        assert!(!drawn(cx, "page comment on"));
+        view.update(cx, |v, cx| v.pick_version(2, cx));
+        assert!(drawn(cx, "page comment on"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
+
+        // A pick gives the box the keys; a refused comment keeps its words
+        // and its choice, and goes again to the same slide.
+        yard.answer(
+            "CommentPage",
+            r#"{"error": {"code": "error", "message": "the yard is busy"}}"#,
+        );
+        pick(cx, "signup-b");
+        cx.simulate_input("Ask for the name.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the refusal", |cx| drawn(cx, "page comment said"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some("signup-b"));
+        yard.answer(
+            "CommentPage",
+            r#"{"result": {"id": "signup-b", "version": 2}}"#,
+        );
+        let two = anchored(&[(9, "Looks right."), (10, "Ask for the name.")]);
+        yard.answer_for("Bead", "bead", "pg-new", &two);
+        click_on(cx, "page comment send");
+        wait(cx, "the comment on the slide", |cx| {
+            drawn(cx, "page comment on 10")
+        });
+        let sent = json!({"bead": "pg-new", "text": "Ask for the name.",
+            "at": format!("{page}#signup-b"), "actor": "jo"});
+        assert_eq!(yard.asked("CommentPage"), [sent.clone(), sent]);
+        assert_eq!(yard.asked("AddNote").len(), 1);
+        assert_eq!(
+            ui::measured_text("page comment on 10").0,
+            "on B: two steps, version 3"
+        );
+        assert!(!drawn(cx, "page comment on 9"));
+        assert_eq!(chosen(&view, cx).as_deref(), Some(""));
     }
 
     #[gpui::test]
@@ -9969,6 +10055,31 @@ yardr.dev
         assert!(drawn(cx, &format!("image open {image}")));
         cx.simulate_keystrokes("f");
         assert!(!drawn(cx, "page files open"));
+        // `a` opens the list of the page's frames, long enough to search. It
+        // floats over the page, so the web view hides while it stands, and
+        // what is typed there is the search's and folds nothing.
+        assert!(!drawn(cx, "page key a"));
+        let mut board = same_page_versions.clone();
+        let frames: Vec<_> = (1..=12)
+            .map(|n| json!({"id": format!("f{n}"), "heading": format!("Frame {n}")}))
+            .collect();
+        for note in board["result"]["notes"].as_array_mut().unwrap() {
+            if note["files"][0]["hash"] == json!(page) {
+                note["files"][0]["anchors"] = json!(frames);
+            }
+        }
+        yard.answer_for("Bead", "bead", "pg-new", &board.to_string());
+        view.update(cx, |v, cx| v.open_page("pg-new".into(), cx));
+        wait(cx, "the frames offered", |cx| drawn(cx, "page key a"));
+        cx.simulate_keystrokes("a");
+        wait(cx, "the frames listed", |cx| drawn(cx, "page on f1"));
+        assert!(seen.hidden.get());
+        cx.simulate_keystrokes("c f");
+        assert!(!drawn(cx, "page comments open") && !drawn(cx, "page files open"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "page on f1"));
+        assert!(!seen.hidden.get());
+        assert!(view.read_with(cx, |v, _| v.pages_shown()));
         // A press anywhere outside the page takes the keys back from it.
         let before = seen.keys_back.get();
         click_on(cx, "page title");

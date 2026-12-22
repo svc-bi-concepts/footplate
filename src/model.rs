@@ -18809,6 +18809,7 @@ mod tests {
             text: text.into(),
             at: format!("2026-12-15T06:{seq:02}:00Z"),
             files: vec![],
+            on: None,
         };
         // A group's (a builder session's) and a user's notes are none.
         let others = vec![
@@ -19209,6 +19210,8 @@ mod tests {
             bytes: 120,
             name: "before.png".into(),
             page_kind: String::new(),
+            anchors: Vec::new(),
+            anchors_total: 0,
             not_taken: String::new(),
         };
         let txt = BlobRef {
@@ -19217,6 +19220,8 @@ mod tests {
             bytes: 40,
             name: "draft.txt".into(),
             page_kind: String::new(),
+            anchors: Vec::new(),
+            anchors_total: 0,
             not_taken: String::new(),
         };
         m.bead_loaded(Bead {
@@ -21447,6 +21452,7 @@ mod tests {
                     text: "still late".into(),
                     at: "2026-10-10T11:30:00Z".into(),
                     files: vec![],
+                    on: None,
                 },
                 BeadNote {
                     seq: 3,
@@ -21455,6 +21461,7 @@ mod tests {
                     text: "running late".into(),
                     at: "2026-10-10T10:30:00Z".into(),
                     files: vec![],
+                    on: None,
                 },
             ],
             asks: vec![
@@ -32494,6 +32501,7 @@ mod tests {
                 text: "the test passed on a copy".into(),
                 at: "2026-10-10T09:30:00Z".into(),
                 files: vec![],
+                on: None,
             }],
             asks: vec![full_ask(3, links_options(), 1)],
         }
@@ -32791,6 +32799,7 @@ mod tests {
                 text: "main moved two commits since the review".into(),
                 at: "2026-10-10T09:45:00Z".into(),
                 files: vec![],
+                on: None,
             },
             BeadNote {
                 seq: 3,
@@ -32799,6 +32808,7 @@ mod tests {
                 text: "Review passed. The dock with three open asks.".into(),
                 at: "2026-10-10T09:40:00Z".into(),
                 files: vec![],
+                on: None,
             },
             BeadNote {
                 seq: 2,
@@ -32807,6 +32817,7 @@ mod tests {
                 text: "Built: the badge counts open asks.".into(),
                 at: "2026-10-10T09:30:00Z".into(),
                 files: vec![],
+                on: None,
             },
         ];
         m.bead_loaded(bead);
