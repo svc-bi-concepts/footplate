@@ -1401,3 +1401,30 @@ fn a_card_beside_build_keeps_its_keys(cx: &mut TestAppContext) {
     }
     assert!(yard.asked("AnswerAsk").is_empty());
 }
+
+/// A route half written waits for its stage, out of view: the rows of the
+/// stage that shows have their keys, and the panel has them once it is back.
+#[gpui::test]
+fn a_panel_that_waits_holds_no_key_of_the_page_in_view(cx: &mut TestAppContext) {
+    let yard = super::menus_at::a_yard_of_bands();
+    let (view, cx) = super::menus_at::on_the_page(&yard, "routing", "agents route r-1", cx);
+    cx.simulate_keystrokes("n");
+    wait(cx, "the panel", |cx| drawn(cx, "agents route new edit"));
+    assert_eq!(over(&view, cx), Some(Layer::RouteEdit));
+    click_on(cx, "agents edit label");
+    cx.simulate_input("urgent");
+
+    click_on(cx, "agents stage review");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "agents route new edit"));
+    assert_eq!(over(&view, cx), Some(Layer::Yard));
+    cx.simulate_keystrokes("down");
+    let walked = view.read_with(cx, |v, _| v.agents_band.clone());
+    assert_eq!(walked.as_deref(), Some("r-6"));
+    assert!(cx.update(|window, cx| view.read(cx).can(Id::BandEdit, window, cx)));
+
+    click_on(cx, "agents stage new");
+    cx.run_until_parked();
+    assert_eq!(over(&view, cx), Some(Layer::RouteEdit));
+    assert!(yard.asked("PutRoute").is_empty());
+}
