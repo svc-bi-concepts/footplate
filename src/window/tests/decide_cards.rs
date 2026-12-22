@@ -1634,6 +1634,228 @@ fn words_on_a_question_answered_while_another_yard_showed_are_told_of(cx: &mut T
     }
 }
 
+/// The window that left this machine's yard for the second one with words typed
+/// on the question of bead-b, which is answered on the phone meanwhile. Where
+/// `sent`, the question of bead-a was answered here right before.
+fn left_with_words<'a>(
+    dir: &std::path::Path,
+    (near, second): (&Yard, &Yard),
+    sent: bool,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    one_question_each(near, None);
+    a_second_yard_of_jo(second);
+    let (view, cx) = opened_on_two_yards(dir, (near, second), &Told::new(), false, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    to_decisions(&view, cx);
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Decision("bead-a".into()), window, cx)
+    });
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-a"));
+    view.update_in(cx, |v, window, cx| {
+        if sent {
+            v.pick(1, cx);
+            v.decide(window, cx);
+        }
+        v.select(Selected::Decision("bead-b".into()), window, cx);
+        v.set_line_in_window("not before May".to_string(), Some(window), cx);
+        v.set(v.settings.clone().opening("second home"), cx);
+        v.reopen(cx);
+        assert_eq!(v.yard, "second home");
+    });
+    one_question_each(near, Some("answered"));
+    near.emit(&noted_on_the_links(21));
+    wait(cx, "the answer there", |cx| {
+        view.read_with(cx, |v, _| {
+            let held = v.held[settings::HERE].model.as_ref().unwrap();
+            !held.asks_still("bead-b", 9) && held.sending("bead-a", 3).is_none()
+        })
+    });
+    (view, cx)
+}
+
+/// Two things end while another yard shows: an answer given here, or something
+/// that went wrong, and the question that words are typed on. What the yard said
+/// of the first stands as it shows again, and where the words are is said once
+/// that is gone: after its time, closed, or left behind for the other yard.
+#[gpui::test]
+fn what_a_yard_had_to_say_stands_before_where_the_words_are(cx: &mut TestAppContext) {
+    for (fault, left) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        let (view, cx) = left_with_words(dir.path(), (&near, &second), !fault, cx);
+        let first = match fault {
+            false => "Answered: Move them now",
+            true => "The page was not kept.",
+        };
+        view.update(cx, |v, cx| {
+            if fault {
+                v.notice_in(v.held[settings::HERE].session, first.to_string(), cx);
+            }
+            v.show(settings::HERE, true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), first);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(7));
+        cx.run_until_parked();
+        if fault {
+            assert_eq!(notice(&view, cx), first, "it waits to be closed");
+            match left {
+                false => click_on(cx, "toast close"),
+                true => view.update(cx, |v, cx| {
+                    v.show("second home", true, cx);
+                    v.show(settings::HERE, true, cx);
+                }),
+            }
+        }
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), super::super::asks::WORDS_KEPT);
+        assert_eq!(offered(&view, cx), show("bead-b", 9));
+        // Said once.
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+    }
+}
+
+/// Two answers given here did not count, since both questions were answered on
+/// the phone while another yard showed: each has its notice, the second once the
+/// first is gone, and none where the person has opened its words by then.
+#[gpui::test]
+fn words_on_two_questions_are_told_of_one_after_the_other(cx: &mut TestAppContext) {
+    for opened in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        one_question_each(&near, None);
+        a_second_yard_of_jo(&second);
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        to_decisions(&view, cx);
+        let asks = [("bead-a", 3), ("bead-b", 9)];
+        for (bead, _) in asks {
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Decision(bead.into()), window, cx)
+            });
+            wait(cx, "the card", |cx| has_bead(&view, cx, bead));
+        }
+        near.answer_nothing("AnswerAsk");
+        for (bead, _) in asks {
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Decision(bead.into()), window, cx);
+                v.pick(1, cx);
+                v.set_line_in_window(format!("words on {bead}"), Some(window), cx);
+                v.decide(window, cx);
+            });
+        }
+        view.update(cx, |v, cx| v.show("second home", true, cx));
+        let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+        queue["result"]["decided"] = asks
+            .map(|(bead, ask)| {
+                json!({"bead": bead, "bead_title": "", "topic": "", "ask": ask, "question": "",
+                    "asker": "yardmaster", "since": "2026-10-10T12:00:00Z",
+                    "state": "answered", "option": 2, "option_label": "After Friday"})
+            })
+            .into_iter()
+            .collect();
+        queue["result"]["open"] = json!([]);
+        serves_open_asks(&near, &queue.to_string());
+        near.emit(&noted_on_the_links(21));
+        wait(cx, "both settled", |cx| {
+            view.read_with(cx, |v, _| {
+                let held = v.held[settings::HERE].model.as_ref().unwrap();
+                (asks.iter()).all(|(bead, ask)| {
+                    !held.asks_still(bead, *ask) && held.sending(bead, *ask).is_none()
+                })
+            })
+        });
+        view.update(cx, |v, cx| v.show(settings::HERE, true, cx));
+        wait(cx, "the first", |cx| {
+            notice(&view, cx).contains("kept with it")
+        });
+        let first = offered(&view, cx);
+        let other = asks
+            .into_iter()
+            .find(|(bead, ask)| show(bead, *ask) != first);
+        let other = other.unwrap();
+        if opened {
+            open_decided(&view, cx, other.0, other.1);
+            assert_eq!(typed(&view, cx), format!("words on {}", other.0));
+        }
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            offered(&view, cx),
+            (!opened).then(|| show(other.0, other.1)).flatten()
+        );
+        view.update(cx, |v, cx| v.notice(String::new(), cx));
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+    }
+}
+
+/// A yard that is away as it shows says nothing of the words until it is read
+/// again: the question may be open once more, and there is nothing to say then.
+#[gpui::test]
+fn where_the_words_are_waits_for_a_yard_that_is_away(cx: &mut TestAppContext) {
+    for again in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        let (view, cx) = left_with_words(dir.path(), (&near, &second), false, cx);
+        view.update(cx, |v, cx| {
+            let held = v.held.get_mut(settings::HERE).unwrap();
+            held.down = Some("away".into());
+            v.show(settings::HERE, true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx), "");
+        if again {
+            one_question_each(&near, None);
+        }
+        let state = session::load(&near.client(), "jo").unwrap();
+        view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+        cx.run_until_parked();
+        assert_eq!(notice(&view, cx).contains("kept with it"), !again);
+        assert_eq!(
+            offered(&view, cx),
+            (!again).then(|| show("bead-b", 9)).flatten()
+        );
+    }
+}
+
+/// What is to be said of the words goes with their yard: under the name it is
+/// given meanwhile, and to nobody where it is removed. The yard that shows until
+/// then says nothing of it.
+#[gpui::test]
+fn where_the_words_are_is_said_in_their_own_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = left_with_words(dir.path(), (&near, &second), false, cx);
+    assert_eq!(notice(&view, cx), "");
+    view.update_in(cx, |v, window, cx| {
+        v.adding = Some(Adding::Rename(settings::HERE.into()));
+        (v.yard_name).update(cx, |field, cx| field.set_value("workshop", window, cx));
+        v.rename_yard(cx);
+        assert_eq!(v.yard_said, None);
+    });
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), "");
+    view.update(cx, |v, cx| v.show("workshop", true, cx));
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), super::super::asks::WORDS_KEPT);
+    assert_eq!(offered(&view, cx), show("bead-b", 9));
+
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let cx = &mut cx.cx.clone();
+    let (view, cx) = left_with_words(dir.path(), (&near, &second), false, cx);
+    view.update(cx, |v, cx| {
+        assert!(v.typed_on.contains_key(settings::HERE));
+        v.remove_yard(settings::HERE, cx);
+        assert!(!v.typed_on.contains_key(settings::HERE));
+    });
+}
+
 /// Put Aside keeps all that was typed on the card: what was there as it was
 /// pressed, and what was typed on until the yard said that it had taken it, or
 /// its queue did where its answer was lost.

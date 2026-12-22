@@ -1911,8 +1911,10 @@ impl Footplate {
         }
         if session == self.session {
             self.kept_words_said(not_sent, cx);
-        } else if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
-            held.typed_on.extend(not_sent);
+        } else if !not_sent.is_empty()
+            && let Some(yard) = self.yard_in(session)
+        {
+            self.typed_on.entry(yard).or_default().extend(not_sent);
         }
         cx.notify();
     }
@@ -1933,7 +1935,9 @@ impl Footplate {
         // The yard has no words of an ask it put aside: they are with it since
         // its card gave way, and what was typed after them too.
         if taken.write == Write::Later {
-            self.put_aside_here(session, &at);
+            if let Some(yard) = self.yard_in(session) {
+                self.put_aside_here(&yard, &at);
+            }
         } else if !taken.words.is_empty() {
             self.words_gone(session, &at, &taken.words, cx);
         }
@@ -1949,42 +1953,12 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The yard put aside the ask `at` of the following `session` as the
-    /// person asked it to from here: where they left that yard since, it is no
-    /// news to them as it shows again.
-    fn put_aside_here(&mut self, session: u64, at: &(String, u64)) {
-        if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
-            held.typed_on.retain(|on| on != at);
+    /// The yard called `yard` put aside the ask `at` as the person asked it to
+    /// from here: it is no news to them there.
+    fn put_aside_here(&mut self, yard: &str, at: &(String, u64)) {
+        if let Some(typed_on) = self.typed_on.get_mut(yard) {
+            typed_on.retain(|on| on != at);
         }
-    }
-
-    /// What was typed on the ask `at` of the following `session` stays with
-    /// it now that it is put aside, before what was typed there since: in the
-    /// line where its card is open again, and else for when it is.
-    fn words_kept(
-        &mut self,
-        session: u64,
-        at: &(String, u64),
-        words: String,
-        cx: &mut Context<Self>,
-    ) {
-        if words.is_empty() {
-            return;
-        }
-        if session == self.session && self.open_ask().as_ref() == Some(at) {
-            let since = self.line.read(cx).value().to_string();
-            return self.set_line(draft::rejoin(words, since), cx);
-        }
-        let yard = (self.held.iter())
-            .find(|(_, held)| held.session == session)
-            .map(|(yard, _)| yard.clone());
-        let kept = match yard {
-            _ if session == self.session => &mut self.ask_words,
-            Some(yard) => self.kept_words.entry(yard).or_default(),
-            None => return,
-        };
-        let kept = kept.entry(at.clone()).or_default();
-        *kept = draft::rejoin(words, std::mem::take(kept));
     }
 
     /// The words for the ask `at` of the following `session`, which came
@@ -2879,8 +2853,14 @@ impl Footplate {
             move |this, deferred, cx| match deferred {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.deferred(&bead, ask));
-                    this.put_aside_here(session, &at);
-                    this.words_kept(session, &at, words, cx);
+                    // The words stay with the ask now that it is put aside,
+                    // in a yard that was opened anew meanwhile too.
+                    if let Some(yard) = this.written_in(session, &yard, &identity) {
+                        this.put_aside_here(&yard, &at);
+                        if !words.is_empty() {
+                            this.words_back(&yard, at.clone(), words, cx);
+                        }
+                    }
                     this.schedule_return_in(session, cx);
                     let said = model::Notice::done("Put aside".to_string());
                     this.answered_in(session, from, (bead, ask), said, cx);
@@ -3101,14 +3081,20 @@ impl Footplate {
     /// elsewhere. It is kept with the ask: the notice says so and leads
     /// there, for which the history is read where it lacks the ask. What became
     /// of the words of a write that is not settled yet is not known: they are
-    /// told of once it is ([`Footplate::settled`]).
-    pub(crate) fn words_left(&mut self, at: &(String, u64), typed: &str, cx: &mut Context<Self>) {
+    /// told of once it is ([`Footplate::settled`]). Says whether there was
+    /// anything to tell.
+    pub(crate) fn words_left(
+        &mut self,
+        at: &(String, u64),
+        typed: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(model) = self.model.as_ref() else {
-            return;
+            return false;
         };
         if typed.trim().is_empty() || model.asks_still(&at.0, at.1) || model.unsettled(&at.0, at.1)
         {
-            return;
+            return false;
         }
         let show = NoticeAct::Show(model::Show::Answer {
             bead: at.0.clone(),
@@ -3124,16 +3110,44 @@ impl Footplate {
         if !self.answer_known(&at.0, at.1) && self.down.is_none() {
             self.run(vec![Effect::Asks(Width::Whole)], cx);
         }
+        // Said now, it is not said again where it waited to be.
+        if let Some(typed_on) = self.typed_on.get_mut(&self.yard) {
+            typed_on.retain(|on| on != at);
+        }
+        true
     }
 
     /// Says of each ask of `at` that was dealt with another way, and has words
     /// kept with it, where they are ([`Footplate::words_left`]). For what
     /// became of an ask while nothing could be said of it: a write of it was
-    /// with the yard as its card gave way, or another yard was shown.
+    /// with the yard as its card gave way, or another yard was shown. Each has
+    /// a notice of its own, which leads to it: the others wait for that to go.
     pub(crate) fn kept_words_said(&mut self, at: Vec<(String, u64)>, cx: &mut Context<Self>) {
-        for at in at {
-            let kept = self.ask_words.get(&at).cloned().unwrap_or_default();
-            self.words_left(&at, &kept, cx);
+        let mut at = at.into_iter();
+        while let Some(on) = at.next() {
+            let kept = self.ask_words.get(&on).cloned().unwrap_or_default();
+            if self.words_left(&on, &kept, cx) {
+                let typed_on = self.typed_on.entry(self.yard.clone()).or_default();
+                typed_on.extend(at.filter(|other| *other != on));
+                break;
+            }
+        }
+    }
+
+    /// Says what became of the words that were typed in the yard that shows
+    /// before it was left or opened anew. What the yard had to say meanwhile
+    /// stands first, since nobody saw it: this waits until that is gone. A yard
+    /// that is away is read again before, which says how the questions stand.
+    pub(crate) fn sync_typed_on(&mut self, cx: &mut Context<Self>) {
+        let quiet = self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.notice.text.is_empty());
+        if self.down.is_none()
+            && quiet
+            && let Some(typed_on) = self.typed_on.remove(&self.yard)
+        {
+            self.kept_words_said(typed_on, cx);
         }
     }
 

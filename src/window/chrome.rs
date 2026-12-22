@@ -1327,10 +1327,9 @@ impl Footplate {
     /// open is held aside in its turn where `keep` says so, and is
     /// followed no longer where not.
     pub(crate) fn show(&mut self, yard: &str, keep: bool, cx: &mut Context<Self>) {
-        let Some(mut held) = self.held.remove(yard) else {
+        let Some(held) = self.held.remove(yard) else {
             return;
         };
-        let typed_on = std::mem::take(&mut held.typed_on);
         // The first run is of the yard that is left: it fills the window, and
         // would stand over the one that opens, whichever way that one came
         // (the switcher, or a yard added or removed in the settings).
@@ -1340,7 +1339,6 @@ impl Footplate {
         self.leave_yard(yard, keep, cx);
         self.put(held);
         self.arrive(cx);
-        self.kept_words_said(typed_on, cx);
         self.retarget_addresses(cx);
         self.switch_reset();
         self.agents_reset(cx);
@@ -1402,7 +1400,6 @@ impl Footplate {
             returns_read: None,
             line_filing: false,
             commenting: false,
-            typed_on: Vec::new(),
         };
         // A save made by an earlier following may never be answered: the
         // editor kept for the yard waits for it no longer.
@@ -1551,8 +1548,12 @@ impl Footplate {
             self.selection
                 .update(cx, |selection, cx| selection.clear(cx));
         }
+        let on_screen = self.asks_on_screen();
+        if !on_screen.is_empty() {
+            let typed_on = self.typed_on.entry(self.yard.clone()).or_default();
+            typed_on.extend(on_screen);
+        }
         let mut was = Held {
-            typed_on: self.asks_on_screen(),
             session: self.session,
             entry: self.entry.take(),
             client: self.client.take(),
@@ -7657,6 +7658,9 @@ impl Footplate {
                 if let Some(picks) = self.kept_picks.remove(&from) {
                     self.kept_picks.insert(name.clone(), picks);
                 }
+                if let Some(typed_on) = self.typed_on.remove(&from) {
+                    self.typed_on.insert(name.clone(), typed_on);
+                }
                 if let Some(files) = self.kept_note_files.remove(&from) {
                     self.kept_note_files.insert(name.clone(), files);
                 }
@@ -7839,6 +7843,7 @@ impl Footplate {
             }
             self.kept_words.remove(name);
             self.kept_picks.remove(name);
+            self.typed_on.remove(name);
             self.kept_note_files.remove(name);
             self.kept_page_drafts.remove(name);
             self.kept_edits.remove(name);

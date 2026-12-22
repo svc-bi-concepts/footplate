@@ -368,3 +368,57 @@ fn a_pick_on_a_question_put_aside_stands_in_a_yard_opened_anew(cx: &mut TestAppC
     wait(cx, "the answer", |_| !near.asked("AnswerAsk").is_empty());
     assert_eq!(near.asked("AnswerAsk")[0]["option"], json!(2));
 }
+
+/// The question that words are typed on is answered on the phone while the
+/// session is out. Signed in to again, the yard says who is signed in, and then
+/// where the words are.
+#[gpui::test]
+fn words_on_a_question_answered_before_the_yard_was_opened_anew_are_told_of(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, far) = (Yard::start(), Yard::start_tcp());
+    let (edge, view, cx) = on_a_hosted_card(dir.path(), (&near, &far), cx);
+    begins(&view, SAID, cx);
+    signed_out(&edge, &view, cx);
+    let answered = json!({"state": "answered", "option": 2, "option_label": "After Friday"});
+    far.answer("UserAsks", &links_queue_after(3, answered));
+    signs_in_again(&view, cx);
+    let first = notice(&view, cx);
+    assert!(first.starts_with("Signed in"), "{first}");
+    view.update(cx, |v, cx| v.notice(String::new(), cx));
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), super::super::asks::WORDS_KEPT);
+    click_on(cx, "toast show");
+    wait(cx, "its card", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), 3))
+    });
+    assert_eq!(typed(&view, cx), SAID);
+}
+
+/// The yard is opened anew as Put Aside goes: the words that were on the card
+/// are with the question when the yard has put it aside, and that is no news.
+#[gpui::test]
+fn put_aside_keeps_the_words_as_its_yard_is_opened_anew(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    let (view, cx) = on_a_near_card(dir.path(), (&near, &second), cx);
+    view.update_in(cx, |v, window, cx| {
+        v.set_line_in_window(SAID.to_string(), Some(window), cx)
+    });
+    let aside = json!({"state": "put aside", "return_at": "2099-10-10T18:00:00Z"});
+    near.answer("UserAsks", &links_queue_after(3, aside));
+    view.update(cx, |v, cx| {
+        v.later_now(cx);
+        v.reopen_anew(Some(settings::HERE), cx);
+    });
+    wait(cx, "the yard again", |cx| {
+        is_read(&view, settings::HERE, cx)
+    });
+    wait(cx, "the words with the question", |cx| {
+        let at = ("bead-a".to_string(), 3);
+        view.read_with(cx, |v, _| v.ask_words.get(&at).is_some_and(|w| w == SAID))
+    });
+    assert_eq!(near.asked("DeferAsk").len(), 1);
+    assert_ne!(notice(&view, cx), super::super::asks::WORDS_KEPT);
+}

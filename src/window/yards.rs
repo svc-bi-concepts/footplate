@@ -112,13 +112,20 @@ impl Footplate {
         yard: &str,
         was: &Option<YardIdentity>,
     ) -> Option<String> {
+        self.yard_in(session)
+            .or_else(|| (self.yard_identity(yard) == *was).then(|| yard.to_string()))
+    }
+
+    /// What the yard that is followed as `session` is called, the open one or
+    /// one that is held.
+    pub(crate) fn yard_in(&self, session: u64) -> Option<String> {
         if session == self.session {
             return Some(self.yard.clone());
         }
         let held = (self.held.iter()).find(|(_, held)| held.session == session);
         held.map(|(name, _)| name.clone())
-            .or_else(|| (self.yard_identity(yard) == *was).then(|| yard.to_string()))
     }
+
     /// The switcher's list under the yard's name, or no longer: the yards
     /// the settings list, to open one of. While it shows, the window
     /// holds the keys, on the row of the open yard first. With one yard

@@ -772,6 +772,12 @@ pub struct Footplate {
     /// again with the words kept for them, which would go with another answer
     /// without them. The newest that was read of the yard stands.
     kept_picks: HashMap<String, model::Picks>,
+    /// The asks of each yard whose words the person may take for sent, by
+    /// yard: the ones on the screen as it was left or opened anew, and those a
+    /// write of theirs was found not to have gone for while another showed.
+    /// What became of them is said once the yard shows
+    /// ([`Footplate::sync_typed_on`]).
+    typed_on: HashMap<String, Vec<(String, u64)>>,
     /// The files attached to each ask's note of the open yard, by bead
     /// and ask, in the order they came: what a drop on the open card
     /// leaves for Enter to send with the words.
@@ -1789,6 +1795,7 @@ impl Footplate {
             ask_words: HashMap::new(),
             kept_words: HashMap::new(),
             kept_picks: HashMap::new(),
+            typed_on: HashMap::new(),
             note_files: HashMap::new(),
             kept_note_files: HashMap::new(),
             kept_page_drafts: HashMap::new(),
@@ -2107,6 +2114,7 @@ impl Render for Footplate {
         self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
+        self.sync_typed_on(cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
         window.set_rem_size(self.settings.rem());
