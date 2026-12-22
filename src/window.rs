@@ -2282,9 +2282,36 @@ mod tests {
     // Window tests of newer work stand in files of their own under
     // `src/window/tests/`, each a module in here: `use super::*;` at a
     // file's top gives it the helpers of this one.
+    mod access;
+    mod adding_yard;
+    mod answer_in_place;
+    mod build_track;
+    mod colours;
+    mod crew_talk;
+    mod decide_cards;
+    mod doors;
+    mod first_run;
+    mod going_to;
     mod hints;
+    mod labels;
     mod leading;
+    mod leave_order;
+    mod ledger;
+    mod lines_flow;
+    mod menu_bar;
+    mod menus_at;
+    mod motions;
+    mod notices;
+    mod other_menu;
+    mod pages_pane;
+    mod people;
+    mod pieces;
     mod place;
+    mod providers_page;
+    mod rail_frame;
+    mod settings_pane;
+    mod window_behind;
+    mod yard_tables;
 
     #[test]
     fn pairing_failures_name_the_pairing_and_give_a_next_step() {
