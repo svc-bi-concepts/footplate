@@ -391,15 +391,15 @@ drawn, and no count is ever a badge.
 
 ## Cards and the one-fill rule
 
-An open ask's card in Decide is flat on the pane: one column of at most
-720, its parts 12 apart, no frame round it. Under a letter in a
-conversation and on a bead's page the same card stands in a frame (`raised`,
-a hairline, a radius of 10, 16 of padding) with its question in the title
-role. From the top it is: what the yard says it weighs, in the body role,
-semibold and in the text's own colour; who asks, the kind, the depot, the bead,
-the ask and its age on one quiet line, with the card's ⋯ at its end, or in a
-frame Open in Decide; the question; its context in the read role; its files;
-and then the ask's own body, its field, its refusal and its buttons.
+An open ask's card in Decide is flat on the pane: one column of at most 720,
+its parts 12 apart, no frame round it. Under a letter in a conversation and on
+a bead's page the same card stands in a frame (`raised`, a hairline, a radius
+of 10, 16 of padding) with its question in the title role. From the top it is:
+what the yard says it weighs, in the body role, semibold and in the text's own
+colour, as on Grants (`consequence_line`); who asks, the kind, the depot, the
+bead, the ask and its age on one quiet line, with the card's ⋯ at its end, or
+in a frame Open in Decide; the question; its context in the read role; its
+files; and then the ask's own body, its field, its refusal and its buttons.
 
 A run ask keeps the two who speak apart. What the asker wrote stands under
 its name (`yardmaster says`) beside a 2-pixel bar (`asker_frame`), so that
@@ -630,18 +630,18 @@ group's prompt opened from Agent Groups has the same sheet over that pane
 yardmaster's conversation has room beside it.
 
 What is proposed stands dashed in the accent until the yard has it, with the
-word `proposed` under it in the meta role, quiet. A stage's disc
-takes a 2px dashed `accent` ring on the window's ground (the gpui shader lays
-the dashes as a browser does, two widths on and one off, round the corner), and
-the proposed command stands in the code role under the name. A text
-read in place takes a 1px dashed `accent` frame, 8 outside its box (the padding
-is the margin taken back, so the mark moves nothing), with the word after its
-title. While any change waits, Build's head holds Undo and Review… after their
-count. A script's command editor stands in the read's place: the title, the
-window's field in the code role, and under it a row with what Propose does in
-the body role, quiet, Cancel and Propose, the filled button, off where it is
-held. While mailed changes wait, the words of the mail stand under the head,
-the yardmaster's answer, Read Again and Clear.
+word `proposed` under it in the meta role, quiet. A stage's disc takes a 2px
+dashed `accent` ring on the window's ground (the gpui shader lays the dashes
+as a browser does, two widths on and one off, round the corner), and the
+proposed command stands in the code role under the name. A text read in place
+takes a 1px dashed `accent` frame, 8 outside its box (the padding is the
+margin taken back, so the mark moves nothing), with the word after its title.
+While any change waits, Build's head holds Undo and Review… after their count.
+A script's command editor stands in the read's place: the title, the window's
+field in the code role, and under it a row with what Propose does in the body
+role, quiet, Cancel and Propose, the filled button, off where it is held.
+While mailed changes wait, the words of the mail stand under the head, the
+yardmaster's answer, and Read Again and Clear as plain buttons.
 
 What a "+" asks stands under the track as a card like the panel's: `New stage
 between <stage> and <stage>`, a Name, Who works it (the groups there are, and
@@ -749,8 +749,8 @@ The Stage tab has one section for what can be done with the text
 `## Ask` stands first, right under the file line, in `warn` beside the red
 triangle: its words are the yard's. Where the yard says the store flow differs
 from the repository's, one line follows it, in the text's own colour and never
-in `warn`, since a difference is no error (`differs from the repository's
-file: …` on the stage whose file differs, `this flow differs from the
+in `warn`, since a difference is no error (`Differs from the repository's
+file: …` on the stage whose file differs, `This flow differs from the
 repository's: …` on any other stage of the flow). Then the controls: Edit…, or
 Add Stage File… where none stands, and Restore Prior Text… where the yard kept
 the text before the last save; a repository's stage has them too. What the
@@ -879,12 +879,11 @@ in code, and under it each rules file's path with its lines (`no
 rules`, and `no depots` where the yard has none). A title is one line
 of letters, whoever wrote it.
 
-Where the tab has no prime to list it says why, in one quiet line in
-place of the items and in no red: `The context drawer is the operator's.`
-where the window is not the operator's, `the prime is read on the yard's
-machine` (a yard at an address serves the call to no device), that the
-yard's yardr is older than the Prime read, the yard's own refusal, which
-names the depot and the file it could not read, over `Press Context
-again to try again.`, or `Reading the prime…` while it is read. The tab
-stands whether or not the Role tab's line was read. It lists, and
-carries no foot.
+Where the tab has no prime to list it says why, in one quiet line in place of
+the items and in no red: `The context drawer is the operator's.` where the
+window is not the operator's, `The prime is read on the yard's machine` (a
+yard at an address serves the call to no device), that the yard's yardr is
+older than the Prime read, the yard's own refusal, which names the depot and
+the file it could not read, over `Press Context again to try again.`, or
+`Reading the prime…` while it is read. The tab stands whether or not the Role
+tab's line was read. It lists, and carries no foot.
