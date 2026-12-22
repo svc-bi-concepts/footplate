@@ -770,7 +770,8 @@ pub struct Footplate {
     /// What was chosen on the cards of each yard that is opened anew, by yard,
     /// until it is read: the declines that were begun and the picks stand
     /// again with the words kept for them, which would go with another answer
-    /// without them. The newest that was read of the yard stands.
+    /// without them, and a write that got no answer is waited for still. The
+    /// newest that was read of the yard stands.
     kept_picks: HashMap<String, model::Picks>,
     /// The asks of each yard whose words the person may take for sent, by
     /// yard: the ones on the screen as it was left or opened anew, and those a

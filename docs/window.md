@@ -294,9 +294,10 @@ nothing until you pick again. Where the question was settled another way, the
 notice says that it is no longer open and that your words are kept, as above.
 Where the read does not show the write, the card says the yard has not
 recorded it, with the words kept, and sending them again is yours. A yard that
-is away is read when it is back. A refusal stays the yard's words, whole, and
-the words come back with it. Where the yard could not be reached, what you
-picked stays picked with them, so that the next Enter sends the same answer.
+is away is read when it is back, and once it was signed in to or paired again.
+A refusal stays the yard's words, whole, and the words come back with it.
+Where the yard could not be reached, what you picked stays picked with them,
+so that the next Enter sends the same answer.
 
 Words that come back stand before what you typed since, in the question's card
 wherever it is open by then (here, in a conversation or on the bead's page;

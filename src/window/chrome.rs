@@ -1289,9 +1289,10 @@ impl Footplate {
     }
 
     /// The yard called `name` is followed no longer as it was, and `model` is
-    /// what was read of it: what was chosen on its cards is kept beside the
-    /// words that were typed there, for when it is read anew. Of one that was
-    /// not read since it was last opened anew, what was kept then stands.
+    /// what was read of it: what was chosen on its cards, with the writes that
+    /// got no answer, is kept beside the words that were typed there, for when
+    /// it is read anew. Of one that was not read since it was last opened anew,
+    /// what was kept then stands.
     fn keep_picks(&mut self, name: &str, model: Option<&Model>) {
         if let Some(model) = model {
             self.kept_picks.insert(name.to_string(), model.picks());
@@ -1771,10 +1772,9 @@ impl Footplate {
                     Some(before) => before.resumed(state, self.settings.mode_of(&yard)),
                     None => {
                         let mut model = Model::new_aside(state);
-                        if let Some(picks) = self.kept_picks.remove(&yard) {
-                            model.carry_picks(picks);
-                        }
-                        (model, Vec::new())
+                        let picks = self.kept_picks.remove(&yard);
+                        let effects = picks.map(|picks| model.take_over(picks));
+                        (model, effects.unwrap_or_default())
                     }
                 };
                 // The state was read open alone: the history is read whole,
@@ -1923,7 +1923,7 @@ impl Footplate {
                         (model, effects)
                     }
                     None => {
-                        let (mut model, effects) = Model::new_returning(
+                        let (mut model, mut effects) = Model::new_returning(
                             state,
                             mode,
                             if forced_shot_mode.is_some() {
@@ -1937,7 +1937,7 @@ impl Footplate {
                             kept.flow_view,
                         );
                         if let Some(picks) = self.kept_picks.remove(&self.yard) {
-                            model.carry_picks(picks);
+                            effects.extend(model.take_over(picks));
                         }
                         (model, effects)
                     }

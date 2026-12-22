@@ -372,9 +372,10 @@ The window, its state and the yard:
     it), and shuts what is of it alone (a session's screen, a picture, the
     drawers); `arrive` shows the next one as it was left. A yard opened anew
     (`reopen_anew`: signed in to or paired again, or tried again) is read into
-    a new model, which takes over what was chosen on its cards alone
-    (`kept_picks`, beside `kept_words`; `src/window/tests/opened_anew.rs`). What
-    is kept by a yard's name goes with it in `rename_yard` and `forget_yard`.
+    a new model, which takes over what was chosen on its cards and the writes
+    that got no answer alone (`kept_picks`, beside `kept_words`;
+    `Model::take_over`; `src/window/tests/opened_anew.rs`). What is kept by a
+    yard's name goes with it in `rename_yard` and `forget_yard`.
     `change` and `change_in` apply a change of the model to the view;
     `sync_mail` tells the conversation's list what its rows are (a splice of
     what changed, or a reset for another conversation), and `keep_place`,

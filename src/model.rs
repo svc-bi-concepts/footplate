@@ -2433,6 +2433,13 @@ struct Held {
     seen: u64,
 }
 
+impl Held {
+    /// Whether its call ended with no answer.
+    fn unsure(&self) -> bool {
+        matches!(self.sending, Sending::Unsure { .. })
+    }
+}
+
 /// A write a read of the yard says it took, after a call with no answer:
 /// the window takes back out what it kept of it (the words that came back
 /// to the line, the value kept in the field of a give).
@@ -2662,9 +2669,10 @@ struct PickedMove {
 /// model it was chosen in: the picks, the asks they are declining, and which
 /// of a bead's asks is the open one. A yard that was lost and found has it in
 /// its next model, and so has one that is opened anew with another token or
-/// session ([`Model::carry_picks`]). It has nothing the yard said but the rows
+/// session ([`Model::take_over`]). It has nothing the yard said but the rows
 /// and the moves a pick is held to: no sign-in code, and nothing a call is made
-/// from.
+/// from. With it are the writes that got no answer, which the yard may have
+/// taken: what was chosen is not to be sent a second time before it says so.
 #[derive(Debug, Clone, Default)]
 pub struct Picks {
     chosen: HashMap<(String, u64), u64>,
@@ -2678,6 +2686,9 @@ pub struct Picks {
     /// The history's row of each ask that was picked on while it stood there:
     /// a pick changes that answer, and no other.
     dealt: HashMap<(String, u64), DecidedAsk>,
+    /// The writes whose call ended with no answer: never a value of a secret,
+    /// which a give is not held by.
+    unsure: HashMap<(String, u64), Held>,
 }
 
 impl Picks {
@@ -3596,25 +3607,47 @@ impl Model {
         if whole {
             m.settle_writes(0);
         }
-        let unsure = |held: &Held| matches!(held.sending, Sending::Unsure { .. });
-        if m.sending
-            .values()
-            .any(|held| unsure(held) && !matches!(held.write, Write::Note { .. }))
-        {
-            effects.push(Effect::Asks(Width::Whole));
+        effects.extend(m.unsure_reads());
+        (m, effects)
+    }
+
+    /// The reads that say what became of the writes that got no answer: the
+    /// whole queue, and for a note, which leaves its ask open, the bead.
+    fn unsure_reads(&self) -> Vec<Effect> {
+        let unsure = || self.sending.iter().filter(|(_, held)| held.unsure());
+        let mut reads = Vec::new();
+        if unsure().any(|(_, held)| !matches!(held.write, Write::Note { .. })) {
+            reads.push(Effect::Asks(Width::Whole));
         }
-        let mut noted: Vec<&str> = m
-            .sending
-            .iter()
-            .filter(|(_, held)| unsure(held) && matches!(held.write, Write::Note { .. }))
+        let mut noted: Vec<&str> = unsure()
+            .filter(|(_, held)| matches!(held.write, Write::Note { .. }))
             .map(|((bead, _), _)| bead.as_str())
             .collect();
         noted.sort_unstable();
         noted.dedup();
-        effects.extend(noted.into_iter().map(|bead| Effect::Bead {
+        reads.extend(noted.into_iter().map(|bead| Effect::Bead {
             bead: bead.to_string(),
         }));
-        (m, effects)
+        reads
+    }
+
+    /// The model of a yard that was opened anew takes over what was chosen in
+    /// the one before it ([`Model::carry_picks`]), and the writes of that which
+    /// got no answer: their cards wait for what the yard says of them, as in a
+    /// yard that was lost and found, and what is read for that is the effects.
+    /// A model that was given no history reads the queue whole of itself
+    /// ([`Model::seed`]).
+    pub fn take_over(&mut self, mut picks: Picks) -> Vec<Effect> {
+        self.sending = std::mem::take(&mut picks.unsure);
+        for held in self.sending.values_mut() {
+            // Its reads are counted from the start: each is made after the
+            // call had ended.
+            held.sending = Sending::Unsure { after: 0 };
+        }
+        self.carry_picks(picks);
+        let mut reads = self.unsure_reads();
+        reads.retain(|read| self.seeded || !matches!(read, Effect::Asks(_)));
+        reads
     }
 
     /// What stood beside the open row in `before` stands beside it still:
@@ -3684,13 +3717,17 @@ impl Model {
             picks.moves_stood.entry(bead.to_string()).or_insert(stood);
         }
         picks.moves_expanded = self.moves_expanded.clone();
+        picks.unsure = (self.sending.iter())
+            .filter(|(_, held)| held.unsure())
+            .map(|(at, held)| (at.clone(), held.clone()))
+            .collect();
         picks
     }
 
     /// What the person had chosen on the cards before the yard was lost, or
     /// before it was opened anew, stands chosen: Enter sends what they picked,
     /// and never the recommendation in its place.
-    pub fn carry_picks(&mut self, mut picks: Picks) {
+    fn carry_picks(&mut self, mut picks: Picks) {
         self.moves_picked = std::mem::take(&mut picks.moves_picked);
         self.moves_stood = std::mem::take(&mut picks.moves_stood);
         self.declines = std::mem::take(&mut picks.declines);
@@ -33154,7 +33191,7 @@ mod tests {
     /// a yard which was opened with another token or session.
     fn made_anew(before: &Model, state: State, open: Option<Selected>) -> Model {
         let (mut m, _) = Model::new(state, Mode::Decisions, open);
-        m.carry_picks(before.picks());
+        m.take_over(before.picks());
         m
     }
 
@@ -33214,6 +33251,49 @@ mod tests {
             anew.answer_action("yardr-n8ta", 7, ""),
             Some(AnswerAction::Answer { option: 2, words })
         );
+    }
+
+    /// A write that got no answer waits in a model made anew for what the yard
+    /// says of it, by the queue or for a note by the bead: no card offers it a
+    /// second time before. One whose call is out ends with the yard it was made
+    /// in, and is not waited for.
+    #[test]
+    fn a_write_with_no_answer_is_waited_for_in_a_model_made_anew() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        state.asks.decided = None;
+        let (mut m, _) = Model::new(state.clone(), Mode::Decisions, None);
+        // The reads of the yard that is left are not the new one's.
+        for _ in 0..3 {
+            m.reads().make();
+        }
+        let note = Write::Note { files: Vec::new() };
+        for (bead, ask, write) in [("yardr-n8ta", 3, Write::Approval), ("yardr-3msx", 4, note)] {
+            m.write_out(bead, ask, write.clone());
+            m.write_unanswered(bead, ask, write, "tonight".into());
+        }
+        m.write_out("yardr-n8ta", 9, Write::Later);
+        let bead = Effect::Bead {
+            bead: "yardr-3msx".into(),
+        };
+        // The history is read of itself where the state had none.
+        for (history, reads) in [
+            (None, vec![bead.clone()]),
+            (Some(Vec::new()), vec![Effect::Asks(Width::Whole), bead]),
+        ] {
+            state.asks.decided = history;
+            let (mut anew, _) = Model::new(state.clone(), Mode::Decisions, None);
+            assert_eq!(anew.take_over(m.picks()), reads);
+            assert_eq!(anew.sending("yardr-n8ta", 9), None);
+            for (bead, ask) in [("yardr-n8ta", 3), ("yardr-3msx", 4)] {
+                let waits = Some(Sending::Unsure { after: 0 });
+                assert_eq!(anew.sending(bead, ask), waits);
+            }
+            let stamp = anew.reads().make();
+            let not_taken = vec![("yardr-n8ta".to_string(), 3, Write::Approval)];
+            assert_eq!(anew.settle_writes(stamp), not_taken);
+            assert_eq!(anew.sending("yardr-n8ta", 3), None);
+        }
     }
 
     /// An ask that the state does not list may have been put aside, or

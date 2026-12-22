@@ -422,3 +422,129 @@ fn put_aside_keeps_the_words_as_its_yard_is_opened_anew(cx: &mut TestAppContext)
     assert_eq!(near.asked("DeferAsk").len(), 1);
     assert_ne!(notice(&view, cx), super::super::asks::WORDS_KEPT);
 }
+
+/// Sends what stands on the open card as the yard goes away, which leaves the
+/// write with no answer, and the words back where they were typed.
+fn goes_unanswered(view: &Entity<Footplate>, near: &Yard, ask: u64, cx: &mut VisualTestContext) {
+    near.answer_nothing("AnswerAsk");
+    near.answer_nothing("AddNote");
+    view.update_in(cx, |v, window, cx| {
+        v.decide(window, cx);
+        v.down = Some("away".into());
+    });
+    wait(cx, "that nobody answered", |cx| {
+        matches!(
+            sending_of(view, cx, "bead-a", ask),
+            Some(crate::model::Sending::Unsure { .. })
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(typed(view, cx), SAID);
+}
+
+/// An answer went with no word back, and its yard is opened anew before it was
+/// read for that: what its queue says settles the answer still. Where it was
+/// taken the words are gone, and nobody is told that they did not go. Where it
+/// was not the card says so, and where the question was answered another way the
+/// window says where the words are.
+#[gpui::test]
+fn an_answer_with_no_reply_is_settled_in_a_yard_that_is_opened_anew(cx: &mut TestAppContext) {
+    let (kept, refused) = (
+        super::super::asks::WORDS_KEPT,
+        crate::model::ANSWER_NOT_TAKEN,
+    );
+    for (option, history) in [
+        (Some(2), true),
+        (Some(2), false),
+        (None, true),
+        (None, false),
+        (Some(1), false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        let (view, cx) = on_a_near_card(dir.path(), (&near, &second), cx);
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input(SAID);
+        goes_unanswered(&view, &near, 3, cx);
+        // A yard of before `UserOpenAsks` has the history in its state.
+        let queue = match option {
+            Some(option) => links_queue_after(3, json!({"state": "answered", "option": option})),
+            None => asks_three(),
+        };
+        match history {
+            true => near.answer("UserAsks", &queue),
+            false => serves_open_asks(&near, &queue),
+        }
+        opens_anew(&view, cx);
+        wait(cx, "the answer settled", |cx| {
+            is_read(&view, settings::HERE, cx)
+                && sending_of(&view, cx, "bead-a", 3).is_none()
+                && decided_in_queue(&view, cx, "bead-a", 3) == option.is_some()
+        });
+        cx.run_until_parked();
+        let at = ("bead-a".to_string(), 3);
+        let with_it = view.read_with(cx, |v, _| v.ask_words.get(&at).cloned());
+        let with_it = with_it.unwrap_or_default();
+        let what = format!("{option:?}, history: {history}");
+        match option {
+            Some(2) => {
+                assert_eq!(
+                    (with_it.as_str(), notice(&view, cx).as_str()),
+                    ("", ""),
+                    "{what}"
+                );
+            }
+            Some(_) => {
+                assert_eq!((with_it.as_str(), notice(&view, cx).as_str()), (SAID, kept));
+            }
+            None => {
+                to_card(&view, "bead-a", cx);
+                assert_eq!(refused_of(&view, cx, "bead-a", 3), refused, "{what}");
+                assert_eq!(typed(&view, cx), SAID);
+                assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+            }
+        }
+        assert_eq!(near.asked("AnswerAsk").len(), 1);
+    }
+}
+
+/// A note leaves its question open, so nothing but the bead says that it was
+/// taken: the yard is opened anew, shown or not as it is read, and Return does
+/// not send the note once more.
+#[gpui::test]
+fn a_note_with_no_reply_is_not_sent_twice_where_its_yard_is_opened_anew(cx: &mut TestAppContext) {
+    for shown in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        let (view, cx) = on_a_near_card(dir.path(), (&near, &second), cx);
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 5, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window(SAID.to_string(), Some(window), cx)
+        });
+        goes_unanswered(&view, &near, 5, cx);
+        near.answer("Bead", &bead_three_with_note(SAID, 0));
+        if !shown {
+            view.update(cx, |v, cx| {
+                v.set(v.settings.clone().opening("second home"), cx);
+                v.reopen(cx);
+            });
+        }
+        opens_anew(&view, cx);
+        wait(cx, "the note settled", |cx| {
+            view.read_with(cx, |v, _| {
+                let held = v.held.get(settings::HERE).map(|held| &held.model);
+                let model = held.unwrap_or(&v.model).as_ref();
+                assert_eq!(held.is_none(), shown);
+                model.is_some_and(|m| m.has_bead("bead-a") && !m.unsettled("bead-a", 5))
+            })
+        });
+        view.update(cx, |v, cx| v.show(settings::HERE, true, cx));
+        to_card(&view, "bead-a", cx);
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 5, cx));
+        assert_eq!(typed(&view, cx), "", "shown: {shown}");
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
+        cx.run_until_parked();
+        assert_eq!(near.asked("AddNote").len(), 1);
+    }
+}
