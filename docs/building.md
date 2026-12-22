@@ -491,389 +491,378 @@ their own settings, which carry no text size, and refuse it. For dark at
     SHOT_LOOK=dark SHOT_SIZE=1200x800 scripts/shot-linux.sh <state> "$shot"
 
 Six more variables change how a state is drawn. All three scripts take
-`FOOTPLATE_SHOT_TEXT=<11 to 20>` (the text at that size, whatever settings
-the state writes), `FOOTPLATE_SHOT_OTHER=1` (the window as a system that is
-no Mac has it, so with the button of its own menu over the rail and no
-traffic lights) and `FOOTPLATE_SHOT_HINTS=1` (the key hints drawn, which no
-state but `key-hints` has without it). `scripts/shot-png.sh` alone
-takes `FOOTPLATE_SHOT_HOVER=<debug selector>`, which puts the window's
-pointer over the middle of that element and lets it rest until a tooltip
-shows, and beside it `FOOTPLATE_SHOT_PRESS=1`, which holds the button down
-there; a selector the state does not draw is an error that names it, and no
-picture. One that is drawn but covered (under a sheet, or scrolled out of its
-pane) is not told from one in view: the pointer is then over what covers it.
-It takes `FOOTPLATE_SHOT_STEP=<step>` as well, which poses the `setup` state at
-another step of the first run: `advanced` (the same step with Advanced open),
-`login`, `code` (the login asking for the page's code), `folder`, `work`,
-`refused` (yardr's refusal, at length), or `yards` (with another yard listed,
-so that the yard's button is there).
-For the rail's Crew under the pointer:
+`FOOTPLATE_SHOT_TEXT=<11 to 20>` (the text at that size, whatever settings the
+state writes), `FOOTPLATE_SHOT_OTHER=1` (the window as a system that is no Mac
+has it, so with the button of its own menu over the rail and no traffic
+lights) and `FOOTPLATE_SHOT_HINTS=1` (the key hints drawn, which no state but
+`key-hints` has without it). `scripts/shot-png.sh` alone takes
+`FOOTPLATE_SHOT_HOVER=<debug selector>`, which puts the window's pointer over
+the middle of that element and lets it rest until a tooltip shows, and beside
+it `FOOTPLATE_SHOT_PRESS=1`, which holds the button down there; a selector the
+state does not draw is an error that names it, and no picture. One that is
+drawn but covered (under a sheet, or scrolled out of its pane) is not told
+from one in view: the pointer is then over what covers it. It takes
+`FOOTPLATE_SHOT_STEP=<step>` as well, which poses the `setup` state at another
+step of the first run: `advanced` (the same step with Advanced open), `login`,
+`code` (the login asking for the page's code), `folder`, `work`, `refused`
+(yardr's refusal, at length), `yards` (with another yard listed, so that the
+yard's button is there), or `left` (the setup left at its login, over the
+stopped yard it made, with Continue Setup). On `settings-yards-rename` the
+step `remove` asks the question before the yard is taken off the list. For the
+rail's Crew under the pointer:
 
     FOOTPLATE_SHOT_HOVER='rail chat' \
         scripts/shot-png.sh decide-ask dark "$shot/decide-ask.png"
 
-The states are `yardmaster` (the conversation with the yardmaster, with a
-few mails), `demo` (the yard to try the window by hand with: Build's flow and
+The states are `yardmaster` (the conversation with the yardmaster, with a few
+mails), `demo` (the yard to try the window by hand with: Build's flow and
 groups, Decide's cards and parked beads, the pages, a conversation and the
-providers' usage, all in one), `pieces` (every shared piece of `src/window/ui.rs` in each of
-its states, beside that list), `crew` (chat with the sidebar's groups full: crew working
-and stopped, a linked yard's people, this yard's people, and unread
-notices), `rail-usage` (that chat with the usage panel open from the three
-dials at the rail's foot), `crew-empty` (the yardmaster's conversation before a
-word is said in it), `crew-none` (a yard with nobody to write to), `thread` (a
-long wrapped thread from alternating senders,
-the newest mail holding the whole-text Markdown sample, above one with an
-image), `column` (a long conversation over
-three days, grouped by sender, with short links, a correction and a
-code block of one line),
-`column-hover` (that conversation with the pointer on the code block's
-letter: Copy, the thumbs and its time beside it),
-`column-copy` (that with the pointer on the block itself: its copy
-control shows at the block's top right),
-`column-top` (that conversation scrolled to stand a letter at the top of
-the list, with the pointer on it: its actions beside it),
-`older-unread` (the yardmaster's conversation of 120 mails, ninety of
-them unread and forty of those older than its newest fifty, opened: the
-window reads back to the oldest unread mail, so the yardmaster's row
-shows no count while the assembly's, not open, shows its three),
-`plain` (an open decision card of a plain ask), `plain-select`
-(that card with a selection posed over its context), `lines` (that
-card with one of jo's beads changed, so Lines carries its dot), `page` (an
-open card whose note carries a page, an image and a file), `page-unset` (that
-card on a yard with no web view set: a page and a file, both with Save),
+providers' usage, all in one), `pieces` (every shared piece of
+`src/window/ui.rs` in each of its states, beside that list), `crew` (chat with
+the sidebar's groups full: crew working and stopped, a linked yard's people,
+this yard's people, and unread notices), `rail-usage` (that chat with the
+usage panel open from the three dials at the rail's foot), `crew-empty` (the
+yardmaster's conversation before a word is said in it), `crew-none` (a yard
+with nobody to write to), `thread` (a long wrapped thread from alternating
+senders, the newest mail holding the whole-text Markdown sample, above one
+with an image), `column` (a long conversation over three days, grouped by
+sender, with short links, a correction and a code block of one line),
+`column-hover` (that conversation with the pointer on the code block's letter:
+Copy, the thumbs and its time beside it), `column-copy` (that with the pointer
+on the block itself: its copy control shows at the block's top right),
+`column-top` (that conversation scrolled to stand a letter at the top of the
+list, with the pointer on it: its actions beside it), `older-unread` (the
+yardmaster's conversation of 120 mails, ninety of them unread and forty of
+those older than its newest fifty, opened: the window reads back to the oldest
+unread mail, so the yardmaster's row shows no count while the assembly's, not
+open, shows its three), `plain` (an open decision card of a plain ask),
+`plain-select` (that card with a selection posed over its context), `lines`
+(that card with one of jo's beads changed, so Lines carries its dot), `page`
+(an open card whose note carries a page, an image and a file), `page-unset`
+(that card on a yard with no web view set: a page and a file, both with Save),
 `page-unset-many` (that card with several pages: the sentence once under
-them), `mail` (a mail with
-a page and an image), `image` (that mail's image open full size over
-the window, with its Save beside the ×), `image-menu` (that mail's picture
-with the menu a right-click on it opens), `mail-refused` (that mail, its
-page alone, on a yard whose web view answers the edge's login, which no
-browser opening it carries the token for: the page's row says the web view
-is behind a login, with no Open), `mail-edge` (that mail, its page alone, on
-a far yard whose web view is the browser's address at the edge,
-`https://my.yardr.dev/y/mac/`: the page's row carries Open, and nothing
-is asked of the edge), `run` (an
-open card of a run ask: the forged one of the run card's test, whose
-question forges the yard's lines, and which carries two files), `run-texts`
-(that card with its tap open, each file under its name), `frame` (a short-command run ask
-with its bead's thread and image under it), `decide` (that card with the bead's flow
-served), `decide-triage` (36 parked triage issues, no asks, the first issue
-open),
-`decide-menu` (that pane with yardr-kmvb's ⋯ menu open), `decide-ask`
-(33 parked issues and three asks, the core question open), `key-hints` (that
-card with the window's key hints on: the bar of keys at the pane's foot), `other-menu` (that
-card in the window of a system with no menu bar, its own menu open on Card),
-`decide-unfolded`
+them), `mail` (a mail with a page and an image), `image` (that mail's image
+open full size over the window, with its Save beside the ×), `image-menu`
+(that mail's picture with the menu a right-click on it opens), `mail-refused`
+(that mail, its page alone, on a yard whose web view answers the edge's login,
+which no browser opening it carries the token for: the page's row says the web
+view is behind a login, with no Open), `mail-edge` (that mail, its page alone,
+on a far yard whose web view is the browser's address at the edge,
+`https://my.yardr.dev/y/mac/`: the page's row carries Open, and nothing is
+asked of the edge), `run` (an open card of a run ask: the forged one of the
+run card's test, whose question forges the yard's lines, and which carries two
+files), `run-texts` (that card with its tap open, each file under its name),
+`frame` (a short-command run ask with its bead's thread and image under it),
+`decide` (that card with the bead's flow served), `decide-triage` (36 parked
+triage issues, no asks, the first issue open), `decide-menu` (that pane with
+footplate-s5b9's ⋯ menu open), `decide-ask` (33 parked issues and three asks,
+the core question open), `key-hints` (that card with the window's key hints
+on: the bar of keys at the pane's foot), `other-menu` (that card in the window
+of a system with no menu bar, its own menu open on Card), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-run` (the security review's run open, its real one-line
-command, and a line the clerk signed onto it under the clerk's name), `behind`
-(that card in a window behind another one: Approve and the selection grey,
-what waits in its colour), `decide-many` (the last of the three asks open, above the parked
-queue), `toast-done` and `toast-fault` (the core question with the previous
-approval's command and result above its answer buttons), `toast-answered`
-(the core question with the answer to another one just given, and Change… in
-the toast), `toast-undo` (the core question with the words typed on it cleared
-by Esc, and Undo in the toast), `decide-ask-long`
-(the core question with its context told four times, its foot below the
-fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
-decide", the first and the third recommended and ticked),
+command, and a line the clerk signed onto it under the clerk's name),
+`decide-run-refused` (that card with the yard's refusal of its approval),
+`behind` (that card in a window behind another one: Approve and the selection
+grey, what waits in its colour), `decide-many` (the last of the three asks
+open, above the parked queue), `toast-done` and `toast-fault` (the core
+question with the previous approval's command and result above its answer
+buttons), `toast-answered` (the core question with the answer to another one
+just given, and Change… in the toast), `toast-undo` (the core question with
+the words typed on it cleared by Esc, and Undo in the toast), `toast-moved`
+(the triage queue once a bead of it was moved: the move and the bead in the
+toast, with Show), `decide-ask-long` (the core question with its context told
+four times, its foot below the fold: the pinned answer row and the next card's
+line), `decide-several` (an ask that takes several open, four findings and
+"You decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
 `decide-aside` (a question put aside until tomorrow, opened from Put Aside:
 its options, the recommendation chosen, "Put aside until" under the question,
 Answer and Decline…), `decide-aside-decline` (a run put aside, opened there
-with Decline… pressed, its words field asked for), `decide-aside-gone` (the Put
-Aside row is still in the history, but the bead read no longer has its ask; the
-card stands read-only with "No longer put aside"),
-`decide-default` (a question the yard will take the default of open, its
-line and its Default mark, with a plain question beside it, another of
-several picks under "Will Take Their Default" and one under "Taken by
-Default"), `decide-default-taken` (the one the yard took open, its line and
-Change), `decide-default-change` (that card with Change open on its pick),
-`decide-files` (an ask with a before and an after over three options with
-a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
-`decide-files-texts` (two drafts of a text side by side),
-`teammates` (an open card of a
-teammate invite), `teammates-list` (the Yard view on Teammates:
-every user with their role, a paired, an invited and an unmapped one),
-`teammates-invite` (that page with the Invite form open, eve typed, and
-the card's sentences the preview answered), `weighty` (a weighty run ask's
-card), `weighty-mapping` (a weighty mapping ask's
-card), `held-message` (a mapping card that holds a
-stranger's mail, which the operator reads on the card, above its options,
-before a pick), `delivered-message` (that card dealt with by "Let in,
-once", the mail its pick released read whole under it, as `Read message`
-shows it) and `hook-message` (Yard Notices with a hook delivery's notice read
-whole, as `Read whole` shows it; these two press their control themselves, as
-the script drives no pointer), `weighty-trojan` (a weighty run ask's
-card whose weight line carries a line file's Trojan name, read as
-letters), `yard-agents-you` (the Yard view on
-Agents & You, of this machine's yard), `yard-agents-you-member` (that entry
-for a member on this machine), `yard-shell-cards`,
-`yard-shell-cards-confirm`, `yard-shell-cards-on` and
-`yard-shell-cards-old` (that entry with its Shell cards switch off, its
-confirm open, on, and saying its yard is from before the switch),
-`yard-shell-cards-far`, `yard-shell-cards-far-confirm` and
+with Decline… pressed, its words field asked for), `decide-aside-gone` (the
+Put Aside row is still in the history, but the bead read no longer has its
+ask; the card stands read-only with "No longer put aside"), `decide-default`
+(a question the yard will take the default of open, its line and its Default
+mark, with a plain question beside it, another of several picks under "Will
+Take Their Default" and one under "Taken by Default"), `decide-default-taken`
+(the one the yard took open, its line and Change…), `decide-default-change`
+(that card with Change… pressed, its pick open), `decide-files` (an ask with a
+before and an after over three options with a picture each, as tiles;
+`SHOT_SIZE=624x800` stacks them), `decide-files-texts` (two drafts of a text
+side by side), `teammates` (an open card of a teammate invite),
+`teammates-list` (the Yard view on Teammates: every user with their role, a
+paired, an invited and an unmapped one), `teammates-invite` (that page with
+the Invite form open, eve typed, and the card's sentences the preview
+answered), `weighty` (a weighty run ask's card), `weighty-mapping` (a weighty
+mapping ask's card), `held-message` (a mapping card that holds a stranger's
+mail, which the operator reads on the card, above its options, before a pick),
+`delivered-message` (that card dealt with by "Let in, once", the mail its pick
+released read whole under it, as `Read Message` shows it) and `hook-message`
+(Yard Notices with a hook delivery's notice read whole, as `Read Whole` shows
+it; these two press their control themselves, as the script drives no
+pointer), `weighty-trojan` (a weighty run ask's card whose weight line carries
+a line file's Trojan name, read as letters), `yard-agents-you` (the Yard view
+on Agents & You, of this machine's yard), `yard-agents-you-member` (that entry
+for a member on this machine), `yard-shell-cards`, `yard-shell-cards-confirm`,
+`yard-shell-cards-on` and `yard-shell-cards-old` (that entry with its Shell
+cards switch off, its confirm open, on, and saying its yard is from before the
+switch), `yard-shell-cards-far`, `yard-shell-cards-far-confirm` and
 `yard-shell-cards-far-on` (that switch off, its confirm and on, on a yard at
-an address, the style above it read-only),
-`yard-connection` (the Yard view on
-Connection, of this machine's yard), `yard-connection-edge` (that entry
-for that far yard, whose operator is another, so that the list holds
-Agents & You and Connection alone and the head says the window is not its operator, and
-whose help says how a yard behind the edge is entered), `yard-telemetry`
-(the Yard view on Telemetry, on with the install id and the next payload),
-`yard-telemetry-off` (that entry off, with the consent words under its switch),
-`yard-start-at-login` (the Yard view on Start at Login, off, its yardr's
-services not installed) and `yard-start-at-login-on` (that entry on, the
-shot's yardr saying both services are installed), `yard-stop` (the question
-over the Yard view before a yard is stopped: two agents in the middle of
-something, by name, two idle, Leave Running and Stop Them),
-`pages` (the Pages list, newest first, and its newest page beside it: two
-versions, the current one's page with Open in Browser, its image and its file,
-and a comment under them, the view taken as acting as the window's user),
-`pages-crew` (the same window after a click on Crew, sent inside gpui
-once the page has drawn),
-`pages-held` (the same with the view taken as acting as another user, so that
-Open in Browser is off with its line), `pages-edge` (the same yard reached
-through the stand-in edge, its shown page with a host, where Open in Browser
-goes); on a Mac whose WebKit is proved the current
-version of the three is yd-hqz1's script test, drawn running in the pane's
-web view, `pages-preedit` (that page with a text field as its current
-version, on Linux where WPE is proved: the page holds the keys and an input
-method's text in progress, `nǐhǎo`, stands in the field underlined, its
-last syllable as the part selected), `pages-checking` and
-`pages-check-failed` (the `pages` page with the engine posed, on any system,
-as Linux's while footplate checks its WPE build, and where the check could not
-run because `/dev/net/tun` is not open: the sentence under Open in Browser),
-`stopped` (the screen of this machine's yard stopped, with Start and Add
-Yard…), `far` (a yard at an address, away), `add-yard` (what Add Yard… opens
-over a yard that answers: the dialog at At an Address, its fields empty), `settings` (the settings
-on their sections: `settings` is General, and
-`settings-appearance`, `settings-yards`,
+an address, the style above it read-only), `yard-connection` (the Yard view on
+Connection, of this machine's yard), `yard-connection-edge` (that entry for
+that far yard, whose operator is another, so that the list holds Agents & You
+and Connection alone and the head says the window is not its operator, and
+whose help says how a yard behind the edge is entered), `yard-telemetry` (the
+Yard view on Telemetry, on with the install id and the next payload),
+`yard-telemetry-off` (that entry off, with the consent words under its
+switch), `yard-start-at-login` (the Yard view on Start at Login, off, its
+yardr's services not installed) and `yard-start-at-login-on` (that entry on,
+the shot's yardr saying both services are installed), `yard-stop` (the
+question over the Yard view before a yard is stopped: two agents in the middle
+of something, by name, two idle, Leave Running and Stop Them), `pages` (the
+Pages list, newest first, and its newest page beside it: two versions, the
+current one's page with Open in Browser, its image and its file, and a comment
+under them, the view taken as acting as the window's user), `pages-unread`
+(the Pages list the yard would not give: its words, and Try Again),
+`pages-crew` (the same window after a click on Crew, sent inside gpui once the
+page has drawn), `pages-held` (the same with the view taken as acting as
+another user, so that Open in Browser is off with its line), `pages-edge` (the
+same yard reached through the stand-in edge, its shown page with a host, where
+Open in Browser goes); on a Mac whose WebKit is proved the current version of
+the three is yd-hqz1's script test, drawn running in the pane's web view,
+`pages-preedit` (that page with a text field as its current version, on Linux
+where WPE is proved: the page holds the keys and an input method's text in
+progress, `nǐhǎo`, stands in the field underlined, its last syllable as the
+part selected), `pages-checking` and `pages-check-failed` (the `pages` page
+with the engine posed, on any system, as Linux's while footplate checks its
+WPE build, and where the check could not run because `/dev/net/tun` is not
+open: the sentence under Open in Browser), `stopped` (the screen of this
+machine's yard stopped, with Start and Add Yard…), `far` (a yard at an
+address, away), `add-yard` (what Add Yard… opens over a yard that answers: the
+dialog at At an Address, its fields empty), `settings` (the settings on their
+sections: `settings` is General, and `settings-appearance`, `settings-yards`,
 `settings-notifications` and `settings-voice` the rest but Plugins, whose
 states stand further down, with `settings-voice-list` the voice section on,
 with a voice chosen and the list of voices open under its field, and
 `settings-voice-microphone` the same with a microphone chosen among a
-stand-in's and its list open),
-`voice` (the yardmaster's conversation with a voice session standing in
-it, against the fake yard and a stand-in for OpenAI's socket, with no
-microphone or speaker opened: the composer's button on Stop with
-`listening` beside it, the session's minutes and what they cost at the
-head's right, and the caption of what the person has said under the
-head, two asks with a pause between them, which it holds together until
-a request takes them), `voice-ready` and `voice-draft` (that conversation with voice on
-and no session standing: the composer's button on Voice, and on Send with a
-line typed in the composer),
-`settings-yards-rename` (the yards with the far yard's rename form open
-in its card), `reconnecting` (a running yard whose
-server is then stopped, with a draft in the composer, its Send held),
-`draft-over-edge` (the yardmaster's conversation with a screenshot of
-about 3 MB on its draft, posed as a send leaves it that the edge would not
-carry whole, to a yard from before the parts: the attachment pale in the
-warning's frame, the reason in plain words under it, and the line holding
-what was typed; `SHOT_SIZE=624x800`
-shoots it where the sentence wraps),
-`refusal` (the Add Yard dialog at At an Address over the screen of a yard that
-is away, with a pairing's http address refused under its fields), `undelivered` (the conversation with one of
-a linked yard whose mail was refused over the hour), `answered` (the
-Add Yard dialog at On This Machine, filled, over the yard that answered under
-it), `setup` (Create Your Yard, a step of setting up a yard here,
-posed: a canned doctor of two providers, the working styles, and the
+stand-in's and its list open), `voice` (the yardmaster's conversation with a
+voice session standing in it, against the fake yard and a stand-in for
+OpenAI's socket, with no microphone or speaker opened: the composer's button
+on Stop with `listening` beside it, the session's minutes and what they cost
+at the head's right, and the caption of what the person has said under the
+head, two asks with a pause between them, which it holds together until a
+request takes them), `voice-ready` and `voice-draft` (that conversation with
+voice on and no session standing: the composer's button on Voice, and on Send
+with a line typed in the composer), `settings-yards-rename` (the yards with
+the far yard's rename form open in its card), `reconnecting` (a running yard
+whose server is then stopped, with a draft in the composer, its Send held),
+`draft-over-edge` (the yardmaster's conversation with a screenshot of about 3
+MB on its draft, posed as a send leaves it that the edge would not carry
+whole, to a yard from before the parts: the attachment pale in the warning's
+frame, the reason in plain words under it, and the line holding what was
+typed; `SHOT_SIZE=624x800` shoots it where the sentence wraps), `refusal` (the
+Add Yard dialog at At an Address over the screen of a yard that is away, with
+a pairing's http address refused under its fields), `undelivered` (the
+conversation with one of a linked yard whose mail was refused over the hour),
+`answered` (the Add Yard dialog at On This Machine, filled, over the yard that
+answered under it), `setup` (Create Your Yard, a step of setting up a yard
+here, posed: a canned doctor of two providers, the working styles, and the
 yardmaster's model behind Advanced), `setup-terminal` (the step that asks
 whether the line that puts `~/.local/bin` on the PATH goes in the shell's
-startup file, posed on zsh with yardr, herdr and claude in that
-directory), `setup-other` (the step that lists what the machine has, posed
-with a claude on PATH that is not Claude Code, what it printed, and the
-claude fetched to `~/.local/bin` standing behind it), `setup-linux` (that
-step on a Linux box: herdr with its one-click install, git and a harness by
-hand), `setup-copy` (that step where yardr pins no file for herdr: its line
-of how to install it by hand, with Copy beside its command, pressed), `hosted` (the Add Yard dialog
-at Hosted, its five fields filled), `signedout` (the away
-screen of a hosted yard that is signed out, with Sign In Again… and Add
-Yard…), `away` (the away
-screen of a yard at an address that no longer lets the device in,
-with Pair Again… and Add Yard…), `arrivals` (Lines on its Overview, with its
-tracks, chips, a flow with two beads being worked and two waiting for a slot, and the quiet
-depots folded), `departures` (the Arrivals board, the beads by when each is expected, open from its row, with its
-banner), `arrival` (one
-bead's page opened from Lines, its body holding the whole-text
-Markdown sample, its notes under it), `flow` (yardr's
-depot page: each of its flows a track, and the bead in none under Elsewhere), `line-stage-edit` (the context drawer's Stage tab over yardr's depot page, on a line's flow before any edit: the yard's warning of an empty `## Ask` in red beside its mark, Edit and Restore Prior Text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, the stage's name to type back, and Save), `line-stage-drift-drawer` (the context drawer's Stage tab on a store flow's stage whose file was edited since the depot's flows were copied into the yard, with the line that says the file differs from the repository's), `old-lines` (the Lines pane against a yard too old to
-serve it, saying so in plain words), `grants` (the Yard view on Grants,
-with a read, an update and an `--as` grant, and a source's named
-read call and update call), `pairing` (the Yard view on Pair a Phone,
-with a pairing's QR, code and minutes left), `pair-ask` (a
-pairing run ask's card, with the door its approval crosses), `pair-qr`
-(that approval's QR screen, with its QR, code, minutes and End),
-`pair-ended` (its ended state), `secret` (an open card of a
-secret ask, with the yard's lines of what its value reaches, posed
-with a value typed and hidden), `secret-shown`
-(that card where the yard marks the value no secret: typed and
-shown), `secret-refused` (that card with the yard's refusal of
-its answer), `secret-harness` (the card of a harness key's ask, with
-no reach: its go-line is the harness's words, not a file's),
-`secret-harness-empty` (that card with nothing typed: its field says
-what it takes, naming the harness the key is of),
-`code-card` (an open card of a harness's device sign-in: the page to sign
-in on in its context, the code the yard holds drawn large under its
-question with Copy beside it, and its one option, Done),
-`switcher` (the switcher's
-list open over four yards, one of them away), `switcher-shut` (that
-list, shut a second after
-it drew as a click outside it shuts it: the scripts drive no pointer, so
-the state asks the window for what the click asks), `switcher-member`
-(that list over an own and a member hosted yard, the member marked with
-its operator's handle), `member-pair` (the settings' yards, with the Pair
-This Device dialog open for a member yard, asking for the operator-opened QR
-from the yard's own screen), `refs` (the conversation with the
-yardmaster, naming an ask and two bead ids: the ask's chip with its
-preview under the mail), `refs-default` (that conversation with the
-ask taking its default where no one answers: the preview's head waits
-on no one and the default's line stands under it), `inline-ask-run`
-(a run card under the mail that names it), `inline-ask-weighty` (a
-weighty pick with its follow-on and gate), `inline-ask-put` (a card at
-its asking time between two letters that do not name it), `inline-ask-plain`
-(the yardmaster's conversation naming a plain open option ask drawn
-inline with its recommendation and default line), `inline-ask-pictures`
-(an inline picture-tile ask under a letter), `inline-ask-several` (an
-inline several-pick ask with checkboxes), `inline-ask-answered` (three
-letters naming an answered, a taken-by-default and a taken-back ask
-showing their states inline with no live pick), `inline-ask-folded` (a
-six-option inline ask folded past four options, with the way to all of them
-in Decide), `decisions` (the decisions list with one
-open ask and the 156-item history open: day groups and a folded
-look-alike row, its first page of fifty and a row for the rest),
-`decisions-filtered` (that history with `docs` in its filter),
-`decisions-more` (that history with the list at its end, under the
-page's last rows, where the more row is), `waiting` (the Decide list
-with three beads parked for jo's move under the open ask, one of them open
-on its card with the moves the yard offers), `waiting-end` (that card at its end, the move back picked and
-its note typed), `waiting-many` (one bead served ten plain
-moves, open on its card at its end, folded behind the one control),
-`waiting-many-open` (that card with the moves unfolded), `old-waiting` (the
-Decide list on a yard whose yardr refuses the call by name, as one from before
-the call was a stable one does: no section, and the words that the yard is too
-old in its place, the open ask's card open), `lines-waiting`
-(the same bead's page in Lines, with the same moves in a row under its notes
-and Add a Note), `lines-waiting-end` (that
-page with the move back picked and its note typed),
-`lines-help` (the same page on a yard from before the call, which says who
-moves the stage in one line), `lines-first-stage` (the page of a bead at its
-flow's first stage, not in `Waiting`, with the moves `BeadMoves` serves under
-its notes), `lines-asked` (the page of a bead with an open ask put to the
-viewer, a card over the body to answer there), `lines-panel` (the Overview over that
-yard with a second flow beside its default, holding a worked bead and a held
-one, its filters with "All" picked), `lines-panel-moving` and
-`lines-panel-turn` (the same page with "Moving" or "Waiting for You" picked, the
-flows without such a bead gone), `lines-departures` (that yard's board with its banner, counting
-the same), `lines-siding` (that yard's default flow open from its tree: its
-list grouped by stage, the siding's head saying its one waiting bead against
-its fold, `1 · people · 1 of 4 to fold`), `lines-arrivals` (the
-Overview over the rich yard: the depots in the list, the head's
-filters, each moving flow a track of stations with its beads' chips, the quiet
-flows as one line each), `lines-lamps` (the same yard with footplate open
-in the tree, two beads worked in default and another person's turn in
-contributors.pr),
-`lines-flow` (yardr's default flow open from that tree: its list grouped by
-stage, the empty stages folded), `lines-folded` (that list with the backlog's
-group folded to its head: its count and words stay, its chevron turns right,
-and the stages after it stand where its rows were),
-`lines-board-wide` (that flow's Board, with more stages than the pane holds),
-`lines-view-failed` (Stops, a Lines view that failed on a system that can run
-it, with Try Again), `lines-view-refused` (Stops on yardr's default flow with
-the Linux user namespace refusal), `settings-view-refused` (the same refusal under Stops in
+startup file, posed on zsh with yardr, herdr and claude in that directory),
+`setup-other` (the step that lists what the machine has, posed with a claude
+on PATH that is not Claude Code, what it printed, and the claude fetched to
+`~/.local/bin` standing behind it), `setup-linux` (that step on a Linux box:
+herdr with its one-click install, git and a harness by hand), `setup-copy`
+(that step where yardr pins no file for herdr: its line of how to install it
+by hand, with Copy beside its command, pressed), `hosted` (the Add Yard dialog
+at Hosted, its five fields filled), `signedout` (the away screen of a hosted
+yard that is signed out, with Sign In Again… and Add Yard…), `away` (the away
+screen of a yard at an address that no longer lets the device in, with Pair
+Again… and Add Yard…), `arrivals` (Lines on its Overview, with its tracks,
+chips, a flow with two beads being worked and two waiting for a slot, and the
+quiet depots folded), `departures` (the Arrivals board, the beads by when each
+is expected, open from its row, with its banner), `arrival` (one bead's page
+opened from Lines, its body holding the whole-text Markdown sample, its notes
+under it), `flow` (yardr's depot page: each of its flows a track, and the bead
+in none under Elsewhere), `line-stage-edit` (the context drawer's Stage tab
+over yardr's depot page, on a line's flow before any edit: the yard's warning
+of an empty `## Ask` in red beside its mark, Edit… and Restore Prior Text…,
+and the text), `line-stage-review` (that drawer with the stage file editor at
+its review: the change line by line, the weight, the stage's name to type
+back, and Save), `line-stage-drift-drawer` (the context drawer's Stage tab on
+a store flow's stage whose file was edited since the depot's flows were copied
+into the yard, with the line that says the file differs from the
+repository's), `old-lines` (the Lines pane against a yard too old to serve it,
+saying so in plain words), `grants` (the Yard view on Grants, with a read, an
+update and an `--as` grant, and a source's named read call and update call),
+`pairing` (the Yard view on Pair a Phone, with a pairing's QR, code and
+minutes left), `pairing-new` (that page with no pairing open: whom the phone
+is for and what it is called), `pair-ask` (a pairing run ask's card, with the
+door its approval crosses), `pair-qr` (that approval's QR screen, with its QR,
+code, minutes and End), `pair-ended` (its ended state), `secret` (an open card
+of a secret ask, with the yard's lines of what its value reaches, posed with a
+value typed and hidden), `secret-shown` (that card where the yard marks the
+value no secret: typed and shown), `secret-refused` (that card with the yard's
+refusal of its answer), `secret-harness` (the card of a harness key's ask,
+with no reach: its go-line is the harness's words, not a file's),
+`secret-harness-empty` (that card with nothing typed: its field says what it
+takes, naming the harness the key is of), `code-card` (an open card of a
+harness's device sign-in: the page to sign in on in its context, the code the
+yard holds drawn large under its question with Copy beside it, and its one
+option, Done), `switcher` (the switcher's list open over four yards, one of
+them away), `switcher-shut` (that list, shut a second after it drew as a click
+outside it shuts it: the scripts drive no pointer, so the state asks the
+window for what the click asks), `switcher-member` (that list over an own and
+a member hosted yard, the member marked with its operator's handle),
+`member-pair` (the settings' yards, with the Pair This Device dialog open for
+a member yard, asking for the operator-opened QR from the yard's own screen),
+`refs` (the conversation with the yardmaster, naming an ask and two bead ids:
+the ask's chip with its preview under the mail), `refs-default` (that
+conversation with the ask taking its default where no one answers: the
+preview's head waits on no one and the default's line stands under it),
+`inline-ask-run` (a run card under the mail that names it),
+`inline-ask-weighty` (a weighty pick with its follow-on and gate),
+`inline-ask-put` (a card at its asking time between two letters that do not
+name it), `inline-ask-plain` (the yardmaster's conversation naming a plain
+open option ask drawn inline with its recommendation and default line),
+`inline-ask-pictures` (an inline picture-tile ask under a letter),
+`inline-ask-several` (an inline several-pick ask with checkboxes),
+`inline-ask-answered` (three letters naming an answered, a taken-by-default
+and a taken-back ask showing their states inline with no live pick),
+`inline-ask-folded` (a six-option inline ask folded past four options, with
+the way to all of them in Decide), `decisions` (the decisions list with one
+open ask and the 156-item history open: day groups and a folded look-alike
+row, its first page of fifty and a row for the rest), `decisions-filtered`
+(that history with `docs` in its filter), `decisions-more` (that history with
+the list at its end, under the page's last rows, where the more row is),
+`waiting` (the Decide list with three beads parked for jo's move under the
+open ask, one of them open on its card with the moves the yard offers),
+`waiting-end` (that card at its end, the move back picked and its note typed),
+`waiting-many` (one bead served ten plain moves, open on its card at its end,
+folded behind the one control), `waiting-many-open` (that card with the moves
+unfolded), `old-waiting` (the Decide list on a yard whose yardr refuses the
+call by name, as one from before the call was a stable one does: no section,
+and the words that the yard is too old in its place, the open ask's card
+open), `lines-waiting` (the same bead's page in Lines, with the same moves in
+a row under its notes and Add a Note), `lines-waiting-end` (that page with the
+move back picked and its note typed), `lines-help` (the same page on a yard
+from before the call, which says who moves the stage in one line),
+`lines-first-stage` (the page of a bead at its flow's first stage, not in
+`Waiting`, with the moves `BeadMoves` serves under its notes), `lines-asked`
+(the page of a bead with an open ask put to the viewer, a card over the body
+to answer there), `lines-panel` (the Overview over that yard with a second
+flow beside its default, holding a worked bead and a held one, its filters
+with "All" picked), `lines-panel-moving` and `lines-panel-turn` (the same page
+with "Moving" or "Waiting for You" picked, the flows without such a bead
+gone), `lines-departures` (that yard's board with its banner, counting the
+same), `lines-siding` (that yard's default flow open from its tree: its list
+grouped by stage, the siding's head saying its one waiting bead against its
+fold, `1 · people · 1 of 4 to fold`), `lines-arrivals` (the Overview over the
+rich yard: the depots in the list, the head's filters, each moving flow a
+track of stations with its beads' chips, the quiet flows as one line each),
+`lines-lamps` (the same yard with footplate open in the tree, two beads worked
+in default and another person's turn in contributors.pr), `lines-flow`
+(yardr's default flow open from that tree: its list grouped by stage, the
+empty stages folded), `lines-folded` (that list with the backlog's group
+folded to its head: its count and words stay, its chevron turns right, and the
+stages after it stand where its rows were), `lines-board-wide` (that flow's
+Board, with more stages than the pane holds), `lines-view-failed` (Stops, a
+Lines view that failed on a system that can run it, with Try Again),
+`lines-view-refused` (Stops on yardr's default flow with the Linux user
+namespace refusal), `settings-view-refused` (the same refusal under Stops in
 Settings → Plugins). The last two use the embedded Stops fixture and simulate
-the refusal before the worker can launch a renderer. They work on Linux
-and macOS without bubblewrap or a catalog fetch.
-In Settings → Plugins, `settings-catalog-missing` shows a 404 for
-`catalog.json` and `settings-catalog-down` shows a refused connection.
-Both simulate the failure without fetching the catalog.
+the refusal before the worker can launch a renderer. They work on Linux and
+macOS without bubblewrap or a catalog fetch. In Settings → Plugins,
+`settings-catalog-missing` shows a 404 for `catalog.json` and
+`settings-catalog-down` shows a refused connection. Both simulate the failure
+without fetching the catalog.
 
-`lines-board` (footplate's
-depot page with its pull-request flow as one track: a bead waiting for you at
-its first stage, and two terminals), `lines-context` (the Overview with a
-stage's context drawer open on footplate's default flow at new),
-`lines-served` (the Overview with the drawer's Group tab open on yardr's
-default flow at new, its serving picker open with a group marked),
+`lines-board` (footplate's depot page with its pull-request flow as one track:
+a bead waiting for you at its first stage, and two terminals), `lines-context`
+(the Overview with a stage's context drawer open on footplate's default flow
+at new), `lines-served` (the Overview with the drawer's Group tab open on
+yardr's default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
-five stages as a track of discs and the way back from review to new, with
-the yardmaster's
-conversation in the list's column; `SHOT_SIZE=624x418` shoots it without the
-column, which the floor has no room for), `build-depots` (that pane with
-Build's depot picker list open under its field), `build-twelve` (that pane
-with a line of twelve stages, whose runs the pane has no room for folded
-into two stops, a way on from approved to decide, and the same other
-flows; `SHOT_SIZE=624x418` shoots either at the window's floor),
-`build-agent` (that five-stage line with review picked, which agents work:
-its panel under the track, its stage file folded at eight of its twelve
-lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
-stage file open in the editor, in its sheet under the line's name, with a
-bullet put in and Review… to press, the yardmaster's column beside it;
-`SHOT_SIZE=624x418` shoots either of the two at the floor), `build-rename`
-(that panel with the stage's name in its field) and `build-worker` (that panel
-with the list of who can work the stage open, New Group… at its foot),
-`build-command` (the same line with merged picked, which a script works: its
-command whole), `build-command-edit` (that script's Edit pressed, with the
-kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
+five stages as a track of discs and the way back from review to new, with the
+yardmaster's conversation in the list's column; `SHOT_SIZE=624x418` shoots it
+without the column, which the floor has no room for), `build-depots` (that
+pane with Build's depot picker list open under its field), `build-twelve`
+(that pane with a line of twelve stages, whose runs the pane has no room for
+folded into two stops, a way on from approved to decide, and the same other
+flows; `SHOT_SIZE=624x418` shoots either at the window's floor), `build-agent`
+(that five-stage line with review picked, which agents work: its panel under
+the track, its stage file folded at eight of its twelve lines and the
+reviewers' prompt beside it), `build-agent-edit` (that panel's stage file open
+in the editor, in its sheet under the line's name, with a bullet put in and
+Review… to press, the yardmaster's column beside it; `SHOT_SIZE=624x418`
+shoots either of the two at the floor), `build-rename` (that panel with the
+stage's name in its field), `build-rename-refused` (approved's new name with
+the yard's refusal of it under the field), `build-line-failed` (that panel
+once the line was read again and refused: what stood stays, under the yard's
+words with Try Again) and `build-worker` (that panel with the list of who can
+work the stage open, New Group… at its foot), `build-command` (the same line
+with merged picked, which a script works: its command whole),
+`build-command-edit` (that script's Edit… pressed, with the kit's
+`scripts/land` typed in the field in the panel) and `build-command-proposed`
 (that command proposed: the disc and the read marked `proposed`, the head with
-`1 proposed change`, Undo and Review…), `build-person` (approved picked, which a person
-works: its members and its stage file with its `## Ask`), `build-hover` (the
-five-stage line with the "+" after review held in the fill the pointer gives it,
-since a shot has no pointer), `build-added` (a stage, `security`, added there:
-dashed and proposed, with no moves, the head with `1 proposed change`),
-`build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
-kit's line typed in it, and over the field whose it is and where it is used),
-`build-prompt-review` (that sheet with Review… pressed: the change line by
-line, where the prompt is used with the one depot that was not read, its
-weight, the group's name to type back, and Save),
-`build-command-card` (the script's command proposed as
-`scripts/assemble --squash` and Review… pressed), `build-flow-card` (the stage added and Review… pressed: the flow card
-with the stage's change box and the flow as a route strip), `build-delete-confirm`
-(the question under approved, with beads going from review to merged),
-`build-delete-confirm-shared` (the same question naming the footplate
-depot too), `build-delete-held` (three beads in review, with Close),
-`build-deleted-toast` (approved gone and Undo in the toast), `build-add-box`
-(the form between review and merged with an existing worker),
+`1 proposed change`, Undo and Review…), `build-person` (approved picked, which
+a person works: its members and its stage file with its `## Ask`),
+`build-hover` (the five-stage line with the "+" after review held in the fill
+the pointer gives it, since a shot has no pointer), `build-added` (a stage,
+`security`, added there: dashed and proposed, with no moves, the head with `1
+proposed change`), `build-prompt-edit` (review picked, the reviewers' prompt
+in its sheet with the kit's line typed in it, and over the field whose it is
+and where it is used), `build-prompt-review` (that sheet with Review… pressed:
+the change line by line, where the prompt is used with the one depot that was
+not read, its weight, the group's name to type back, and Save),
+`build-command-card` (the script's command proposed as `scripts/assemble
+--squash` and Review… pressed), `build-flow-card` (the stage added and Review…
+pressed: the flow card with the stage's change box and the flow as a route
+strip), `build-delete-confirm` (the question under approved, with beads going
+from review to merged), `build-delete-confirm-shared` (the same question
+naming the footplate depot too), `build-delete-held` (three beads in review,
+with Close), `build-deleted-toast` (approved gone and Undo in the toast),
+`build-add-box` (the form between review and merged with an existing worker),
 `build-add-new-group` (a new people group with jo selected),
-`build-added-toast` (approve in place with Undo), `build-typed`
-(the design flow, a flow of a bead type, open in Build: the "+" between connected stages) and `build-typed-added` (a stage,
-`brand`, added there after `critique`: dashed and proposed, the head with
-`1 proposed change`),
-`crew-context` (the yardmaster's conversation with the member's context
-drawer open on its Role tab), `crew-prime` (that drawer on its
-Prime tab: the yard's Prime answer as four numbered items, the memories
-three of seven titles, and one of two depots with its rules),
-`keys` (Keyboard Shortcuts open over an open card),
-`quick` (Go to… open over the asks of `decide-ask`, with nothing typed),
-`quick-typed` (the same with `ag` typed: the rows that leaves),
-`about` (the About card open over the yardmaster's conversation,
-naming footplate's version and the yardr's, with its path), `about-missing`
-(that card with no yardr on the machine), `feedback` (the Feedback form open over
-the yardmaster's conversation, with a message typed, against a capture of
-this machine's that stands in for PostHog), `agents` (the yardmaster's
-conversation with the rail's foot as an operator's window has it: Yard
-over the dials and Settings, with its dot, since the yard says Claude
-Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x418`
-shoots it at the window's floor), `agents-pane` (that window with the
-Yard view open in place of the list and the conversation, the open yard's
-state and Stop… over its list, on its
+`build-add-refused` (that form with the yard's refusal over its buttons),
+`build-added-toast` (approve in place with Undo), `build-typed` (the design
+flow, a flow of a bead type, open in Build: the "+" between connected stages)
+and `build-typed-added` (a stage, `brand`, added there after `critique`:
+dashed and proposed, the head with `1 proposed change`), `crew-context` (the
+yardmaster's conversation with the member's context drawer open on its Role
+tab), `crew-prime` (that drawer on its Prime tab: the yard's Prime answer as
+four numbered items, the memories three of seven titles, and one of two depots
+with its rules), `keys` (Keyboard Shortcuts open over an open card), `quick`
+(Go to… open over the asks of `decide-ask`, with nothing typed), `quick-typed`
+(the same with `ag` typed: the rows that leaves), `about` (the About card open
+over the yardmaster's conversation, naming footplate's version and the
+yardr's, with its path), `about-missing` (that card with no yardr on the
+machine), `feedback` (the Feedback form open over the yardmaster's
+conversation, with a message typed, against a capture of this machine's that
+stands in for PostHog), `agents` (the yardmaster's conversation with the
+rail's foot as an operator's window has it: Yard over the dials and Settings,
+with its dot, since the yard says Claude Code's sign-in was lost and Codex's
+5h window used up; `SHOT_SIZE=624x418` shoots it at the window's floor),
+`agents-pane` (that window with the Yard view open in place of the list and
+the conversation, the open yard's state and Stop… over its list, on its
 Providers entry, before the yard's status is read: a row for each provider
-that a group or crew member burns, named by its maker, with its harnesses
-and its uses, and the kinds not in use under "Not in Use"),
-`agents-providers` (the Providers entry as this yard runs its providers,
-with the yard's groups and routes read as well, so that the list counts them:
-five providers in use, the sign-in and the window that need you each a line in
-red under its provider and counted in the head),
-`agents-groups` (the same view on its Agent Groups entry, a table of eleven
-agent groups: each row with its harness, model and
+that a group or crew member burns, named by its maker, with its harnesses and
+its uses, and the kinds not in use under "Not in Use"), `agents-providers`
+(the Providers entry as this yard runs its providers, with the yard's groups
+and routes read as well, so that the list counts them: five providers in use,
+the sign-in and the window that need you each a line in red under its provider
+and counted in the head), `agents-groups` (the same view on its Agent Groups
+entry, a table of eleven agent groups: each row with its harness, model and
 prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
-and the head's `11 groups, 4 paused`; `SHOT_SIZE=624x800`
-shoots it with each row in lines), `agents-groups-menu` (that page with
-reviewers' ⋯ menu open over the row under it), `agents-groups-failed` (that
-page with kimi-builders' resume refused: the red triangle, Still paused under
-its name, and the popover at its switch, `kimi-builders
-went back to paused`, the yard's `Kimi is not signed in on this machine.` and
-the step that signs it in), `agents-groups-saved` (that page once builders'
-limit was saved: the toast with Undo, and the foot that says the change can be
-taken back),
+and the head's `11 groups, 4 paused`; `SHOT_SIZE=624x800` shoots it with each
+row in lines), `agents-groups-menu` (that page with reviewers' ⋯ menu open
+over the row under it), `agents-groups-failed` (that page with kimi-builders'
+resume refused: the red triangle, Still paused under its name, and the popover
+at its switch, `kimi-builders went back to paused`, the yard's `Kimi is not
+signed in on this machine.` and the step that signs it in),
+`agents-groups-saved` (that page once builders' limit was saved: the toast
+with Undo, and the foot that says the change can be taken back),
 `agents-groups-edit` (that page with builders' Edit panel open under its row,
 its model changed from `claude-sonnet-5-5` to `claude-opus-5-5`, the foot
 showing the change as before → after with the weight line, Cancel and Save),
@@ -881,81 +870,70 @@ showing the change as before → after with the weight line, Cancel and Save),
 over the panel's lower lines and foot, which stand where they stood),
 `agents-prompt` (that page with builders' prompt open in its editor over the
 pane, Discuss at its head, and the yardmaster's conversation where the list
-was),
-`agents-routing` (the same view on its Routing entry: the stages of the
+was), `agents-routing` (the same view on its Routing entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,
-each route a numbered row with its links left to right, from a yard that
-says nothing of now, so no mark, no state line and no answer in the head; the
-route of the depot `web`'s own and the two to a person's group or a script
-alone are not drawn), `agents-routing-new` (stage new's ten routes with what
-the yard says each link would do now, the label routes held on the machine's
-load at 82%, the difficulty routes on Claude's Weekly window, the head's `10
-routes, a plain task waits`, and the third row's ⋯ menu open; a mark on each
-stage of the column), `agents-routing-add` (that page with the New Route panel
-open under its button, nothing chosen yet), `agents-routing-edit`
-(that page with the seventh row's Edit Links… panel open under its ⋯, its
-three links as read with their conditions, what follows where none takes the
-bead, Add Link, Cancel and Save), `agents-routing-edit-pick` (that panel with its first
-group picker's list open; `SHOT_SIZE=960x480` shoots it flipping inside a
-short window), `agents-routing-delete` (that page with the seventh row's
-Delete Route… popover at its ⋯),
-`agents-windows` (the Providers entry with the yard's status,
-nothing needing the person: each provider's plan and usage windows in
-its row on one line, with their target ticks, Moonshot's failed answer, and no
-source reading Muse Code), `agents-needs` (that entry
-with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
-used up, each a line in red under its provider with its step, and counted in
-the head's `2 need you`; at `SHOT_SIZE=624x800`
-each row stands in lines), `agents-models-unknown` and `agents-models-earlier`
-(Claude Code signed in and under pace, its model list timed out. The first
-shows the warning under Anthropic and the name's tooltip. The second
-shows the Harness tooltip with the earlier list and why the yard kept it),
-`agents-ledger` (that entry as this yard stood on
-2 Dec 2026: Anthropic read under the machine's login and a group's own, each
-named in words before its windows, OpenAI under one, Moonshot's answer telling
-of no limit, and Google's Antigravity, which no source reads, its fourteen
-models listed under the pointer on its harness),
+each route a numbered row with its links left to right, from a yard that says
+nothing of now, so no mark, no state line and no answer in the head; the route
+of the depot `web`'s own and the two to a person's group or a script alone are
+not drawn), `agents-routing-new` (stage new's ten routes with what the yard
+says each link would do now, the label routes held on the machine's load at
+82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, a
+plain task waits`, and the third row's ⋯ menu open; a mark on each stage of
+the column), `agents-routing-add` (that page with the New Route panel open
+under its button, nothing chosen yet), `agents-routing-edit` (that page with
+the seventh row's Edit Links… panel open under its ⋯, its three links as read
+with their conditions, what follows where none takes the bead, Add Link,
+Cancel and Save), `agents-routing-edit-pick` (that panel with its first group
+picker's list open; `SHOT_SIZE=960x480` shoots it flipping inside a short
+window), `agents-routing-delete` (that page with the seventh row's Delete
+Route… popover at its ⋯), `agents-windows` (the Providers entry with the
+yard's status, nothing needing the person: each provider's plan and usage
+windows in its row on one line, with their target ticks, Moonshot's failed
+answer, and no source reading Muse Code), `agents-needs` (that entry with
+Claude Code's sign-in lost in crew shaper's session and Codex's 5h window used
+up, each a line in red under its provider with its step, and counted in the
+head's `2 need you`; at `SHOT_SIZE=624x800` each row stands in lines),
+`agents-models-unknown` and `agents-models-earlier` (Claude Code signed in and
+under pace, its model list timed out. The first shows the warning under
+Anthropic and the name's tooltip. The second shows the Harness tooltip with
+the earlier list and why the yard kept it), `agents-ledger` (that entry as
+this yard stood on 2 Dec 2026: Anthropic read under the machine's login and a
+group's own, each named in words before its windows, OpenAI under one,
+Moonshot's answer telling of no limit, and Google's Antigravity, which no
+source reads, its fourteen models listed under the pointer on its harness),
 `agents-fresh` (the view for a yard that runs nothing: on Providers, Claude
-Code installed and not signed in, with Sign In…, and Codex not installed,
-with Install…, under "Not in Use"; the kinds the yard cannot bring in on the
-line under the rows; the yard has no group and no route), `agents-unstaged` (Anthropic in use, and Codex
-installed and signed in with no group a route names: `no stage uses it yet`,
-in quiet words, and Kimi signed in with its one group paused, which says
-nothing of it),
-`agents-menu` (Anthropic in use, and OpenAI's Codex signed in with both its
-groups paused, its row's menu open over the page with Remove Codex's
-Sign-In…;
-`SHOT_SIZE=624x800` shoots it in lines), `agents-providers-menu`,
-`agents-providers-refused` and `agents-providers-remove` (six providers, with
-Claude over its pace and Kimi and Muse off: Muse's ⋯ menu open; Codex's off
-refused, its popover at the switch in the yard's words for a kind crew porter
-runs; and the popover of Remove Kimi's Sign-In…),
-`reactions` (the conversation with
-the parties' reactions under three mails), `reactions-hover` (that
-conversation with the actions beside one mail: Copy, the thumb up
-and down, its time), `reactions-zoom`
-(those with the pointer on a thumb), `reply` (the conversation
-with replies among its mails, each quoting the mail it answers where
-that is not the one just above), `notice` (the
-conversation with the toast a flows view that did not answer
-leaves), `drawer` (the conversation with the
-bead its chip names open in the drawer beside it, under Open and Close), `delivery`
-(Yard Notices open on a hook delivery whose photo the yard holds,
-with a document it did not take under the photo), `screen`
-(the yardmaster's screen open over the window, as Show Screen
-opens it), `screen-hosted` (that card on a hosted
-yard from before it served the screen down the link from its
-edge, which refuses the read as such, saying the screen is read
-on the yard's machine, with no Show Screen offered), `screen-refused`
-(that card on a yard that refuses the read in many words, which wrap
-inside it) and `screen-wide` (that card on a pane of 200 columns,
-wider than the window, scrolled to the end of its lines).
-With no state the first
-screen is shot, as
-above. A state is a debug build's alone: the
-binary reads it from `FOOTPLATE_SHOT`, and a release build does not read
-that variable.
+Code installed and not signed in, with Sign In…, and Codex not installed, with
+Install…, under "Not in Use"; the kinds the yard cannot bring in on the line
+under the rows; the yard has no group and no route), `agents-unstaged`
+(Anthropic in use, and Codex installed and signed in with no group a route
+names: `no stage uses it yet`, in quiet words, and Kimi signed in with its one
+group paused, which says nothing of it), `agents-menu` (Anthropic in use, and
+OpenAI's Codex signed in with both its groups paused, its row's menu open over
+the page with Remove Codex's Sign-In…; `SHOT_SIZE=624x800` shoots it in
+lines), `agents-providers-menu`, `agents-providers-refused` and
+`agents-providers-remove` (six providers, with Claude over its pace and Kimi
+and Muse off: Muse's ⋯ menu open; Codex's off refused, its popover at the
+switch in the yard's words for a kind crew porter runs; and the popover of
+Remove Kimi's Sign-In…), `reactions` (the conversation with the parties'
+reactions under three mails), `reactions-hover` (that conversation with the
+actions beside one mail: Copy, the thumb up and down, its time),
+`reactions-zoom` (those with the pointer on a thumb), `reply` (the
+conversation with replies among its mails, each quoting the mail it answers
+where that is not the one just above), `notice` (the conversation with the
+toast a flows view that did not answer leaves), `drawer` (the conversation
+with the bead its chip names open in the drawer beside it, under Open and
+Close), `delivery` (Yard Notices open on a hook delivery whose photo the yard
+holds, with a document it did not take under the photo), `screen` (the
+yardmaster's screen open over the window, as Show Screen opens it),
+`screen-hosted` (that card on a hosted yard from before it served the screen
+down the link from its edge, which refuses the read as such, saying the screen
+is read on the yard's machine, with no Show Screen offered), `screen-refused`
+(that card on a yard that refuses the read in many words, which wrap inside
+it) and `screen-wide` (that card on a pane of 200 columns, wider than the
+window, scrolled to the end of its lines). With no state the first screen is
+shot, as above. A state is a debug build's alone: the binary reads it from
+`FOOTPLATE_SHOT`, and a release build does not read that variable.
 
 In a Build shot left open with `scripts/shot-mac.sh build-rest dark hold`,
 try × at approved, Delete and Undo. Both shot scripts install the same
@@ -1349,6 +1327,7 @@ options have no icon, so the program sees to it when it starts
 | `src/window/add_yard.rs` | the dialog a yard is added in, and paired or signed in to again: the ways the system offers and the one it opens at, as plain functions, and the fields each asks for |
 | `src/window/shortcuts.rs`, `src/window/app_menu.rs` | the Keyboard Shortcuts sheet, and the window's own menu on Linux and Windows |
 | `src/window/layout.rs` | what stands in the window for each place, from the rail to the pane, and the layers over it |
+| `src/window/layer.rs` | the one table of what stands over the panes and has the keys, the topmost first, and what rests under it |
 | `src/window/ui.rs`, `src/window/metrics.rs`, `src/window/motion.rs` | the shared pieces, the measures and how what opens moves in ([the look](look.md)) |
 | `src/window/place.rs` | where the window opens and the frame it comes back to, as plain functions over the displays |
 | `src/window/feedback.rs` | the Feedback form over the window: its fields, and the send, off the window's thread |

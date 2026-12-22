@@ -453,14 +453,15 @@ The window, its state and the yard:
     `PAGE_WEB_CONTEXT`).
   - `src/window/layer.rs`: what stands over the panes, or in their place, and
     has the keys, in one table (`Layer`, `layers_standing`), the nearest to
-    the person first, which is the order Esc leaves them in. A key answers
-    what is in view and nothing under it, so whatever asks "is something over
-    this" asks here (`layer_over`, `stands`). `acts_rest` has each of the
-    root's acts rest under a layer it is not of, ahead of every listener of
-    the window's; `layer_context` is the context the keys answer in where the
-    layer has but one; and a field that kept the focus under Keyboard
-    Shortcuts, the usage panel or the question before a stop takes no key
-    (`field_rests`). A drawer beside a pane and the toast are no layers.
+    the person first, as Esc leaves them. A key answers what is in view and
+    nothing under it, so what stands over anything is asked here
+    (`layer_over`, `stands`). `acts_rest` has the root's acts rest under a
+    layer they are not of, ahead of the window's listeners (a card beside
+    Build keeps its keys while its conversation has the focus,
+    `talk_answers`); `layer_context` is the one context a layer's keys answer
+    in; and a field that kept the focus under Keyboard Shortcuts, the usage
+    panel or the question before a stop takes no key (`field_rests`). A drawer
+    beside a pane and the toast are no layers.
   - `src/window/layout.rs`: what stands in the window, a function for each
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements

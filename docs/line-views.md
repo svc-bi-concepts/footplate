@@ -1,7 +1,7 @@
 # Building a Lines view
 
 Open Settings → Plugins to review a signed view and its permissions.
-Choose Install from File… for a downloaded `.fpview`, or Install beside a
+Choose Install From File… for a downloaded `.fpview`, or Install beside a
 catalog entry. Footplate checks the catalog when you open the section and
 when you choose Check for Updates. Update accepts only a newer version and
 keeps the switch as you left it. The switch shows or hides the view below

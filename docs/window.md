@@ -1322,7 +1322,7 @@ as the list always does. Closing the list with nothing picked, or Esc, puts
 the stage back as it was. A press on the stage's own type lists every kind
 again.
 
-**Discuss** beside the stage file's Edit, where the yardmaster's conversation
+**Discuss** beside the stage file's Edit…, where the yardmaster's conversation
 stands beside Build, puts a line in its composer that names the stage, its
 depot and flow, the stage file's path and who works it, and quotes the lines
 you selected in the file. The focus goes to the line, and what you send
