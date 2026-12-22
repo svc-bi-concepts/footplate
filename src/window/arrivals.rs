@@ -16,8 +16,9 @@ use super::chrome::row_shell;
 use super::metrics::{
     BACKLOG_TITLES, BoardColumns, CONTROL_H, FLOW_ID, GROUP_GAP, LINE_COLUMN, LINE_HEAD, PANE_SIDE,
     QUIET_NAME, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, ROW_ONE, ROW_TWO, SUB_ROW_INDENT,
-    TABLE_MAX, TRACK_STATION, board_columns, build_room, flow_head_fits, flow_strip_overflows,
-    grown, panel_head_chip_fits, words_wide,
+    TABLE_MAX, TRACK_MARK, TRACK_STATION, board_columns, build_room, flow_head_fits,
+    flow_strip_overflows, grown, panel_head_backlog_fits, panel_head_chip_fits, segments_overflow,
+    track_overflows, words_wide,
 };
 use super::panel::{
     buffer_stop, column_rule, fault_line, lines_too_old, panel_card, panel_stage_name, waits_head,
@@ -26,15 +27,15 @@ use super::screen::screen_control;
 use super::ui::{
     Choice, MarkShape, Picker, SEARCH_AT, Tip, button_bezel, button_plain, empty_state,
     fold_chevron, group, group_row, in_row, measure, outcome_glyph, pane_head, segmented,
-    select as kit_select, status_mark, text_measured, tip_of, tip_words, tipped, tipped_row,
-    track_glyph_at,
+    select as kit_select, status_mark, text_measured, text_measured_in, tip_of, tip_words, tipped,
+    tipped_row, track_glyph_at,
 };
 use super::words::{
-    backlog_words, bead_words, chip_you, decide_move_words, depot_lamp, flow_kind_words,
-    flow_origin_words, flow_path, flow_row_words, flow_status, headcode_color, lamp_dot,
-    landed_age, line_counts, moving_quiet_words, moving_tip, next_stage, node_words, on_you_words,
-    panel_beads, remark_color, stage_group_words, stage_lamp, stage_state, station_node,
-    waiting_words, waits_for_seat, worker_words, your_turn_tip,
+    backlog_words, bead_waits, bead_words, chip_you, decide_move_words, depot_lamp,
+    flow_kind_words, flow_origin_words, flow_path, flow_row_words, flow_status, headcode_color,
+    lamp_dot, landed_age, line_counts, moving_quiet_words, moving_tip, next_stage, node_words,
+    on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
+    station_node, waiting_words, worker_words, your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
 use crate::model::{
@@ -193,13 +194,66 @@ fn flow_key(name: &str, flow_type: &str) -> String {
 /// its group with what it waits for.
 fn stage_about(model: &Model, stage: &FlowStage) -> String {
     let (on_you, me, old) = (model.on_you_beads(), model.me(), model.waiting_too_old());
-    let words = match stage_state(stage, &on_you, me, old) {
-        "fault" => "Something is wrong here.",
-        _ => node_words(station_node(stage, &on_you, me, old)),
-    };
+    let words = node_words(station_node(stage, &on_you, me, old));
     match stage.terminal {
         true => words.to_string(),
         false => format!("{words} {}", stage_group_words(stage)),
+    }
+}
+
+/// What stands at the trailing edge of a row that scrolls sideways past it:
+/// a ›, and for a track the piece of its line before it (`tie`).
+fn overflow_mark(tie: bool, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .when(tie, |el| {
+            el.child(
+                div()
+                    .w(px(20.))
+                    .h(px(2.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(palette.strong),
+            )
+        })
+        .child(
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child("›"),
+        )
+}
+
+/// `parts` in one line of a bead's row or card, and after them what it waits
+/// for, whose place in the line is told where it is the reader: that part is
+/// in the accent.
+fn waits_joined(
+    mut parts: Vec<String>,
+    waits: Option<(&str, bool)>,
+) -> (String, Option<std::ops::Range<usize>>) {
+    let Some((words, you)) = waits else {
+        return (parts.join(" · "), None);
+    };
+    parts.push(words.to_string());
+    let line = parts.join(" · ");
+    let from = line.len() - words.len();
+    let at = you.then_some(from..line.len());
+    (line, at)
+}
+
+/// That line as it is drawn, found in tests by `key`.
+fn waits_text(
+    key: &str,
+    (line, you): (String, Option<std::ops::Range<usize>>),
+    palette: Palette,
+) -> AnyElement {
+    match you {
+        Some(at) => text_measured_in(key, line, at, palette.text_accent),
+        None => text_measured(key, line),
     }
 }
 
@@ -1052,7 +1106,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let head = self.arrivals_head(model, palette, cx);
+        let head = self.arrivals_head(model, pane_width, rem, palette, cx);
         let body = match model.departures() {
             true => self
                 .departures_board(model, pane_width, rem, palette, cx)
@@ -1071,6 +1125,8 @@ impl Footplate {
     pub(crate) fn arrivals_head(
         &self,
         model: &Model,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1084,7 +1140,7 @@ impl Footplate {
         if let Some(yard) = self.yard_lead(palette, cx) {
             head = head.lead(yard);
         }
-        match self.panel_stats(model, cx) {
+        match self.panel_stats(model, pane_width, rem, palette, cx) {
             Some(filters) => head.second(filters),
             None => head,
         }
@@ -1097,10 +1153,14 @@ impl Footplate {
     /// never on unseen; a press on the picked one brings every flow back.
     /// None opens anything: Decide stays the place to act. Never on the
     /// arrivals board, whose banner counts the waits, nor where nothing is
-    /// under way.
+    /// under way. Where the pane cannot hold them all they scroll, and a ›
+    /// after them says that more follow.
     pub(crate) fn panel_stats(
         &self,
         model: &Model,
+        pane_width: f32,
+        rem: f32,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let stats = model.overview_stats();
@@ -1182,18 +1242,34 @@ impl Footplate {
             };
             this.set_overview_filter(to, cx)
         });
+        let chars: Vec<usize> = labels.iter().map(|label| label.chars().count()).collect();
+        let more = segments_overflow(pane_width, rem, &chars);
         Some(
-            // At the window's floor the last of them scroll into view.
             div()
-                .id("panel stats")
-                .debug_selector(|| "panel stats".to_string())
+                .w_full()
                 .min_w_0()
-                .overflow_x_scroll()
+                .flex()
+                .items_center()
                 .child(
+                    // At the window's floor the last of them scroll into view.
                     div()
-                        .debug_selector(move || picked_is.clone())
-                        .child(segmented("panel filters", &segments, chosen, on)),
-                ),
+                        .id("panel stats")
+                        .debug_selector(|| "panel stats".to_string())
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .child(
+                            div()
+                                .debug_selector(move || picked_is.clone())
+                                .child(segmented("panel filters", &segments, chosen, on)),
+                        ),
+                )
+                .when(more, |el| {
+                    el.child(
+                        overflow_mark(false, palette)
+                            .pl_2()
+                            .debug_selector(|| "panel stats more".to_string()),
+                    )
+                }),
         )
     }
 
@@ -1525,7 +1601,7 @@ impl Footplate {
             .id(Self::flow_element_id("panel stations", depot, flow))
             .flex()
             .flex_row()
-            .w_full()
+            .flex_1()
             .min_w_0()
             .overflow_x_scroll();
         let stages: Vec<&FlowStage> = flow
@@ -1554,12 +1630,28 @@ impl Footplate {
                 move || format!("panel track {selector}")
             })
             .child(self.panel_track_head(depot, flow, on_you, pane_width, rem, palette, cx))
-            .child(stations)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .child(stations)
+                    .when(track_overflows(pane_width, rem, stages.len()), |el| {
+                        el.child(
+                            // Level with the track's line through its marks.
+                            overflow_mark(true, palette)
+                                .h(px(TRACK_MARK))
+                                .debug_selector(move || format!("panel track more {selector}")),
+                        )
+                    }),
+            )
     }
 
     /// One track's head above its stages: the flow's name, its type or its
     /// source where that is not the yard's own, and at the right who the flow
-    /// waits for with its backlog where it has one. It opens the flow. The
+    /// waits for with its backlog where it has one and the name keeps its room
+    /// beside it (`panel_head_backlog_fits`). It opens the flow. The
     /// head holds one line: the name ends in gpui's `truncate()` ellipsis at
     /// its width, and what follows stands whole at the right. Where the chip
     /// would leave too little width to read the flow name, it yields, as
@@ -1581,9 +1673,20 @@ impl Footplate {
             "you" => palette.text_accent,
             _ => palette.faint,
         };
+        let name_len = flow.name.chars().count();
         let backlog = match model::backlog_count(flow) {
             0 => String::new(),
             backlog => backlog_words(backlog),
+        };
+        let backlog = match panel_head_backlog_fits(
+            pane_width,
+            rem,
+            name_len,
+            status.chars().count(),
+            backlog.chars().count(),
+        ) {
+            true => backlog,
+            false => String::new(),
         };
         // The name identifies where the chip classifies: where showing the
         // chip leaves the name narrower than both itself and four readable
@@ -1591,7 +1694,7 @@ impl Footplate {
         let show_chip = panel_head_chip_fits(
             pane_width,
             rem,
-            flow.name.chars().count(),
+            name_len,
             chip.chars().count(),
             status.chars().count(),
             backlog.chars().count(),
@@ -1812,13 +1915,13 @@ impl Footplate {
 
     /// A station's mark: the plain dot of a stage agents work, the hollow
     /// ring of one people do, the green ring of one that is being worked, the
-    /// accent's dot where a bead waits for the reader, or the square at the
-    /// end. The rings are one dot inside another, since the kit draws no
+    /// accent's dot where a bead waits for the reader, the fault's triangle, or
+    /// the square at the end. The rings are one dot inside another, since the kit draws no
     /// border widths of its own.
     fn panel_node(node: &str, palette: Palette) -> gpui::Div {
         let dot = |fill: gpui::Rgba| {
             div()
-                .size(px(14.))
+                .size(px(TRACK_MARK))
                 .rounded_full()
                 .flex_none()
                 .flex()
@@ -1839,8 +1942,9 @@ impl Footplate {
             "people" => ring(palette.faint, 10.),
             "work" => ring(palette.ok, 8.),
             "you" => dot(palette.accent),
+            "fault" => status_mark(MarkShape::Triangle, palette.warn, palette).size(px(TRACK_MARK)),
             "end" => div()
-                .size(px(14.))
+                .size(px(TRACK_MARK))
                 .rounded(px(3.))
                 .flex_none()
                 .bg(palette.faint),
@@ -2624,6 +2728,7 @@ impl Footplate {
             let knot = match station_node(stage, &on_you, me, waiting_too_old) {
                 "end" => knot.rounded(px(2.)).bg(palette.faint),
                 "you" => knot.rounded_full().bg(palette.accent),
+                "fault" => status_mark(MarkShape::Triangle, palette.warn, palette).size(px(10.)),
                 "work" => knot.rounded_full().border_2().border_color(palette.ok),
                 "people" => knot.rounded_full().border_2().border_color(palette.faint),
                 _ => knot.rounded_full().bg(palette.strong),
@@ -2686,32 +2791,13 @@ impl Footplate {
             .child(strip)
             .when(marks, |el| {
                 el.child(
-                    div()
+                    overflow_mark(true, palette)
                         .debug_selector({
                             let flow = flow.name.clone();
                             move || format!("flow strip more {flow}")
                         })
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
                         .pl_2()
-                        .pr_4()
-                        .child(
-                            div()
-                                .w(px(20.))
-                                .h(px(2.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(palette.strong),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child("›"),
-                        ),
+                        .pr_4(),
                 )
             })
     }
@@ -2874,10 +2960,15 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let name = bead.bead.clone();
         let backlog = stage.stage == "backlog";
+        let me = model.me();
+        let you = !backlog && chip_you(bead, me, &model.on_you_beads(), model.waiting_too_old());
         let meta = match backlog {
-            true => next_stage(flow)
-                .map(|next| format!("→ {next}"))
-                .unwrap_or_default(),
+            true => (
+                next_stage(flow)
+                    .map(|next| format!("→ {next}"))
+                    .unwrap_or_default(),
+                None,
+            ),
             false => {
                 let mut parts = Vec::new();
                 if !bead.worker.is_empty() {
@@ -2889,28 +2980,23 @@ impl Footplate {
                         parts.push(span);
                     }
                 }
-                if waits_for_seat(bead, stage) {
-                    parts.push("waits for an agent".to_string());
-                }
-                if parts.is_empty() && !bead.remark.is_empty() {
-                    parts.push(you_first(&bead.remark, model.me()));
-                }
-                parts.join(" · ")
+                // The row has one line: a remark that names the reader is
+                // said in it, since their dot never stands without words.
+                let remark = you_first(&bead.remark, me);
+                let waits = match bead_waits(bead, Some(stage), you, me) {
+                    None if you => Some((remark.as_str(), true)),
+                    None if parts.is_empty() && !remark.is_empty() => {
+                        Some((remark.as_str(), false))
+                    }
+                    waits => waits,
+                };
+                waits_joined(parts, waits)
             }
         };
         let lamp = match backlog {
             true => "none",
             false if bead.working => "moving",
-            false
-                if chip_you(
-                    bead,
-                    model.me(),
-                    &model.on_you_beads(),
-                    model.waiting_too_old(),
-                ) =>
-            {
-                "you"
-            }
+            false if you => "you",
             false => "none",
         };
         let mark = match backlog {
@@ -2927,7 +3013,7 @@ impl Footplate {
             &name,
             mark,
             text_measured(&title_at, bead.title.clone()),
-            text_measured(&meta_at, meta),
+            waits_text(&meta_at, meta, palette),
             mono,
             palette,
             cx,
@@ -3311,8 +3397,9 @@ impl Footplate {
     }
 
     /// One bead's card in a stage column or the Elsewhere column: the
-    /// short id and the title, then who works it, how long it has stood
-    /// at its stage and that it waits for an agent, each where it holds,
+    /// short id, with the accent's dot where it waits for the reader, and the
+    /// title, then who works it, how long it has stood at its stage and that
+    /// it waits for the reader or for an agent, each where it holds,
     /// the expected arrival in mono, and the remark in its tone.
     /// `stage` names where it stands; Elsewhere's cards stand in none,
     /// and read `elsewhere card` for the tests where a stage's reads
@@ -3337,6 +3424,10 @@ impl Footplate {
         let tip = worker_words(row).map(|(tip, _)| tip);
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
         let color = remark_color(&row.remark, &row.tone, &row.held_by, me, palette);
+        let you = self
+            .model
+            .as_ref()
+            .is_some_and(|model| chip_you(row, me, &model.on_you_beads(), model.waiting_too_old()));
         let mut meta = Vec::new();
         if !row.worker.is_empty() {
             meta.push(format!("worked by {}", row.worker));
@@ -3347,18 +3438,16 @@ impl Footplate {
         {
             meta.push(age);
         }
-        if stage.is_some_and(|stage| waits_for_seat(row, stage)) {
-            meta.push("waits for an agent".to_string());
-        }
+        let meta = waits_joined(meta, bead_waits(row, stage, you, me));
         // One line of the card, named for the tests by the part it is.
-        let part = |part: &str, words: String| {
+        let line = |part: &str| {
             let at = format!("{which} {part} {bead}");
             div()
                 .debug_selector(move || at.clone())
                 .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
-                .child(words)
         };
+        let part = |part: &str, words: String| line(part).child(words);
         let id = format!("{which} {bead}");
         let card = div()
             .id(SharedString::from(id.clone()))
@@ -3381,18 +3470,28 @@ impl Footplate {
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .child(
                 div()
-                    .text_size(rems(TYPE_CODE))
-                    .text_color(palette.faint)
-                    .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                    .child(short_bead(&row.bead)),
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when(you, |el| {
+                        el.children(lamp_dot("you", format!("{which} mark {bead}"), palette))
+                    })
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_CODE))
+                            .text_color(palette.faint)
+                            .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                            .child(short_bead(&row.bead)),
+                    ),
             )
             .child(
                 part("title", row.title.clone())
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.text),
             )
-            .when(!meta.is_empty(), |el| {
-                el.child(part("meta", meta.join(" · ")))
+            .when(!meta.0.is_empty(), |el| {
+                let at = format!("{which} meta {bead}");
+                el.child(line("meta").child(waits_text(&at, meta, palette)))
             })
             .when(row.expected != "—", |el| {
                 el.child(

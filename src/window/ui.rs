@@ -1473,6 +1473,30 @@ pub(crate) fn text_measured(key: &str, text: impl Into<SharedString>) -> AnyElem
     }
 }
 
+/// As [`text_measured`], with the part `at` of the text in `color`: one text,
+/// so that it ends in one ellipsis where it is cut.
+pub(crate) fn text_measured_in(
+    key: &str,
+    text: impl Into<SharedString>,
+    at: std::ops::Range<usize>,
+    color: Rgba,
+) -> AnyElement {
+    let styled = gpui::StyledText::new(text.into()).with_highlights([(
+        at,
+        gpui::HighlightStyle {
+            color: Some(color.into()),
+            ..Default::default()
+        },
+    )]);
+    #[cfg(test)]
+    TEXT_LAYOUTS.with(|map| {
+        (map.borrow_mut()).insert(key.to_string(), styled.layout().clone());
+    });
+    #[cfg(not(test))]
+    let _ = key;
+    styled.into_any_element()
+}
+
 /// Returns the last painted `(text, bounds)` captured by [`text_measured`]
 /// under `key`.
 #[cfg(test)]

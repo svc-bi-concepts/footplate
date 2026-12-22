@@ -217,6 +217,10 @@ pub(crate) const HEAD_TRAIL: f32 = 12.;
 /// pane's edge.
 pub(crate) const TRACK_STATION: f32 = 82.;
 
+/// A stage's mark on the Overview's track, in pixels: the board's 14, with
+/// the track's line through its middle.
+pub(crate) const TRACK_MARK: f32 = 14.;
+
 /// A quiet flow's name in its one line, in pixels at the usual text
 /// size, drawn through [`grown`]: the board's 150, past which the name
 /// ends in an ellipsis and the path takes the rest of the row.
@@ -277,6 +281,44 @@ pub(crate) fn flow_strip_overflows(pane: f32, rem: f32, labels: &[usize]) -> boo
         .sum();
     let ties = (labels.len() - 1) as f32 * (20. + 0.75 * rem);
     stations + ties > pane - 2. * rem + 16. * scale
+}
+
+/// Whether the segments of a head's second row, by their labels' characters,
+/// run past a pane `pane` pixels wide: the words of each at a typical
+/// advance, the kit's room at its sides and the bar's own. As
+/// [`flow_strip_overflows`], so that the mark stands only where they plainly
+/// run on.
+pub(crate) fn segments_overflow(pane: f32, rem: f32, labels: &[usize]) -> bool {
+    /// A character of a label at the usual text size, and what a segment
+    /// has at its two sides.
+    const ADVANCE: f32 = 6.4;
+    const SIDES: f32 = 22.;
+    let words: f32 = (labels.iter())
+        .map(|chars| *chars as f32 * ADVANCE * rem / 16. + SIDES)
+        .sum();
+    words > pane - 2. * PANE_SIDE
+}
+
+/// Whether the `stages` of one of the Overview's tracks run past its card in
+/// a pane `pane` pixels wide: each keeps [`TRACK_STATION`], and past that the
+/// track scrolls.
+pub(crate) fn track_overflows(pane: f32, rem: f32, stages: usize) -> bool {
+    // The pane's sides, the card's padding and its border.
+    let inner = pane - 2. * PANE_SIDE - 2. * rem - 2.;
+    stages as f32 * TRACK_STATION * rem / 16. > inner
+}
+
+/// Whether a track's head says its backlog beside who the flow waits for:
+/// only where the flow's name keeps its room then, by the sum its chip goes
+/// by. The flow's own page and its row say the backlog too.
+pub(crate) fn panel_head_backlog_fits(
+    pane: f32,
+    rem: f32,
+    name_len: usize,
+    status_len: usize,
+    backlog_len: usize,
+) -> bool {
+    panel_head_chip_fits(pane, rem, name_len, backlog_len, status_len, 0)
 }
 
 /// Build's measures are the kit's drawing of the line (`Build.jsx` and

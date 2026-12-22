@@ -23873,7 +23873,7 @@ yardr.dev
         ));
         assert!(!chip_you(&bead(true, "waits for jo"), "jo", &on_you, false));
         assert!(!chip_you(&bead(true, "waits for jo"), "jo", &empty, true));
-        // The end square, the rust fill for fault or reader-side you,
+        // The end square, the fault's triangle, the rust fill for reader-side you,
         // the hollow ring for another person's turn or a people stage,
         // the working ring, and the plain dot.
         assert_eq!(
@@ -23901,7 +23901,17 @@ yardr.dev
                 "jo",
                 false
             ),
-            "you"
+            "fault"
+        );
+        // A bead there that waits on the reader leaves it a fault.
+        assert_eq!(
+            station_node(
+                &stage("new", "fault", false, false, vec![bead(false, "")]),
+                &on_you,
+                "jo",
+                false
+            ),
+            "fault"
         );
         assert_eq!(
             station_node(

@@ -141,6 +141,30 @@ pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
     )
 }
 
+/// What a bead's row or card says it waits for, where its remark does not:
+/// the reader, where its dot is theirs (`you`), and an agent where its
+/// stage's are all taken. A question open on a bead holds it at an agents'
+/// stage too, and then the reader is the one it waits for. With it whether
+/// the words are the reader's, in the accent. None where the remark says it,
+/// naming them, and where it waits for neither.
+pub(crate) fn bead_waits(
+    bead: &FlowBead,
+    stage: Option<&FlowStage>,
+    you: bool,
+    me: &str,
+) -> Option<(&'static str, bool)> {
+    match you {
+        true => (!names_reader(&bead.remark, me)).then_some(("waits for you", true)),
+        false => (stage.is_some_and(|stage| waits_for_seat(bead, stage)))
+            .then_some(("waits for an agent", false)),
+    }
+}
+
+/// Whether a remark names the reader: `held by you`, `waits for you, ada`.
+pub(crate) fn names_reader(remark: &str, me: &str) -> bool {
+    model::you_first(remark, me) != remark
+}
+
 /// A stage's lamp as drawn for the reader: red for a served fault,
 /// rust (`you`) where a bead is in the model's on-you set or its chip
 /// reads as the reader's, `turn` where the yard serves a turn for
@@ -351,6 +375,7 @@ pub(crate) fn flow_origin_words(flow: &Flow) -> String {
 /// [`station_node`] gives it.
 pub(crate) fn node_words(node: &str) -> &'static str {
     match node {
+        "fault" => "Something is wrong here.",
         "you" => "A bead here waits for you.",
         "work" => "An agent is working here.",
         "people" => "People work this stage.",
@@ -392,22 +417,21 @@ pub(crate) fn chip_you(
             || (waiting_too_old && waits_on_you(&bead.remark, me)))
 }
 
-/// A station's node on the track: the end square where the stage
-/// closes the bead, rust where a fault burns or a bead waits on the
-/// reader, the hollow ring where a stage waits on another person's
-/// turn or people handle it, the working ring where a bead is worked,
-/// and plain for a crew stage.
+/// A station's node on the track: the fault's triangle where one burns,
+/// the end square where the stage closes the bead, rust where a bead
+/// waits on the reader, the hollow ring where a stage waits on another
+/// person's turn or people handle it, the working ring where a bead is
+/// worked, and plain for a crew stage.
 pub(crate) fn station_node(
     stage: &FlowStage,
     on_you: &HashSet<&str>,
     me: &str,
     waiting_too_old: bool,
 ) -> &'static str {
-    if stage.terminal {
-        return "end";
-    }
     match stage_state(stage, on_you, me, waiting_too_old) {
-        "fault" | "you" => "you",
+        "fault" => "fault",
+        _ if stage.terminal => "end",
+        "you" => "you",
         "turn" => "people",
         "moving" => "work",
         _ if stage.human => "people",

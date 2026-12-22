@@ -425,3 +425,173 @@ fn a_waiting_change_leaves_a_flow_s_source_and_its_copy_in_view(cx: &mut TestApp
     );
     assert!(save.bottom() <= confirm.top(), "{save:?} {confirm:?}");
 }
+
+/// A flow with a bead that a question holds at an agents' stage whose agents
+/// are all taken, one that waits there for an agent, one that is held at a
+/// stage gone wrong, and a bead off its flow that waits for the person.
+fn flows_that_wait() -> String {
+    let bead = |id: &str, remark: &str, tone: &str| {
+        json!({"bead": id, "title": format!("What {id} is"), "expected": "—",
+               "remark": remark, "tone": tone, "working": false, "entered_stage_at": "2026-10-12T11:07:00Z"})
+    };
+    json!({"result": {
+        "travelling": 5,
+        "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 5, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "jo", "human": true, "lamp": "none",
+                     "beads": [bead("yd-later", "", "none")]},
+                    {"stage": "new", "group": "muse-builders", "human": false,
+                     "lamp": "turn", "limit": 1, "taken": 1,
+                     "beads": [bead("yd-asked", "", "none"), bead("yd-queued", "late", "amber")]},
+                    {"stage": "review", "group": "muse-reviewers", "human": false,
+                     "lamp": "fault", "limit": 2, "taken": 0,
+                     "beads": [bead("yd-stuck", "held", "red"),
+                               bead("yd-named", "waits for jo, ada", "amber")]},
+                    {"stage": "merged", "group": "", "human": false, "lamp": "none",
+                     "terminal": true, "beads": []},
+                ]},
+            ], "elsewhere": [bead("yd-pinned", "", "none")]},
+        ],
+        "unassigned": [],
+    }})
+    .to_string()
+}
+
+/// A bead whose dot is the person's says in words that it waits for them, in
+/// a flow's List and on its Board, which has the dot too; "waits for an
+/// agent" is said of the ones no question holds alone, and a remark that
+/// names the person is said once.
+#[gpui::test]
+fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_that_wait());
+    yard.answer(
+        "Waiting",
+        &waiting_of(&["yd-asked", "yd-named", "yd-pinned"]),
+    );
+    let (view, cx) = on_lines(&yard, 1280., cx);
+    wait(cx, "the flow's row", |cx| drawn(cx, "row yardr"));
+    view.update_in(cx, |v, window, cx| {
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        v.select(flow, window, cx);
+        v.change(cx, |m| m.set_flow_view(FlowView::List));
+    });
+    wait(cx, "the list", |cx| {
+        drawn(cx, "flow row yd-asked meta") && drawn(cx, "flow row yd-queued meta")
+    });
+    let said = |id: &str| measured_text(&format!("flow row {id} meta")).0;
+    assert!(
+        said("yd-asked").ends_with("waits for you"),
+        "{}",
+        said("yd-asked")
+    );
+    assert!(!said("yd-asked").contains("agent"), "{}", said("yd-asked"));
+    assert!(said("yd-queued").ends_with("waits for an agent"));
+    assert!(
+        said("yd-named").ends_with("waits for you, ada"),
+        "{}",
+        said("yd-named")
+    );
+    assert_eq!(said("yd-named").matches("waits for").count(), 1);
+
+    open_flow_board(&view, cx, "yardr", "default");
+    wait(cx, "the board", |cx| drawn(cx, "card yd-asked"));
+    for (bead, you) in [
+        ("yd-asked", true),
+        ("yd-queued", false),
+        ("yd-stuck", false),
+        ("yd-named", true),
+    ] {
+        assert_eq!(drawn(cx, &format!("card mark {bead}")), you, "{bead}");
+    }
+    let said = |card: &str, bead: &str| measured_text(&format!("{card} meta {bead}")).0;
+    assert!(said("card", "yd-asked").ends_with("waits for you"));
+    assert!(said("card", "yd-queued").ends_with("waits for an agent"));
+    // Its remark says it, so the line over it does not.
+    assert!(drawn(cx, "card remark yd-named"));
+    assert!(!said("card", "yd-named").contains("waits for"));
+
+    // One that stands off every flow, on its depot's page.
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Line("yardr".into()), window, cx)
+    });
+    wait(cx, "the depot's page", |cx| {
+        drawn(cx, "elsewhere card yd-pinned")
+    });
+    assert!(drawn(cx, "elsewhere card mark yd-pinned"));
+    assert!(said("elsewhere card", "yd-pinned").ends_with("waits for you"));
+}
+
+/// A stage gone wrong has the fault's triangle on the Overview's track and on
+/// a flow's strip, though a bead there waits for the person, and says so
+/// under the pointer; the dot of the accent is a wait's alone.
+#[gpui::test]
+fn a_stage_gone_wrong_is_not_drawn_as_one_that_waits_for_you(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_that_wait());
+    yard.answer("Waiting", &waiting_of(&["yd-asked", "yd-named"]));
+    let (view, cx) = on_lines(&yard, 1280., cx);
+    wait(cx, "the track", |cx| drawn(cx, "panel track yardr default"));
+    wait(cx, "the marks", |cx| {
+        drawn(cx, "panel node yardr default new you")
+    });
+    assert!(drawn(cx, "panel node yardr default review fault"));
+    assert!(!drawn(cx, "panel node yardr default review you"));
+    view.update_in(cx, |v, window, cx| {
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        v.select(flow, window, cx);
+        v.change(cx, |m| m.set_flow_view(FlowView::List));
+    });
+    wait(cx, "the strip", |cx| drawn(cx, "flow knot default review"));
+    let about = said(cx, "flow knot default review");
+    assert!(about.contains("Something is wrong here."), "{about}");
+    let about = said(cx, "flow knot default new");
+    assert!(about.contains("A bead here waits for you."), "{about}");
+}
+
+/// Where the Overview's filters or a track's stages run past the pane a mark
+/// at its edge says that more follow, and a flow's name keeps its room before
+/// its backlog is said; where they fit there is no mark.
+#[gpui::test]
+fn the_overview_says_that_more_stands_past_its_edge(cx: &mut TestAppContext) {
+    use super::metrics::{PANE_SIDE, panel_head_backlog_fits, segments_overflow, track_overflows};
+    let filters = [6, 8, 17, 6, 6];
+    for (pane, more) in [(272., true), (390., true), (608., false), (932., false)] {
+        assert_eq!(segments_overflow(pane, 16., &filters), more, "{pane}");
+    }
+    // Two stages fit the pane the window's floor leaves, and three do not;
+    // nor do two at twice the text size.
+    let floor = WINDOW_MIN - 64. - 270.;
+    assert!(!track_overflows(floor, 16., 2) && track_overflows(floor, 16., 3));
+    assert!(track_overflows(floor, 32., 2));
+    assert!(floor - 2. * PANE_SIDE > 0.);
+    // "default", "2 waiting for you" and "2 in backlog".
+    assert!(!panel_head_backlog_fits(290., 16., 7, 17, 12));
+    assert!(panel_head_backlog_fits(608., 16., 7, 17, 12));
+    assert!(!panel_head_backlog_fits(608., 16., 7, 17, 0));
+
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &flows_that_wait());
+    yard.answer("Waiting", &waiting_of(&["yd-asked", "yd-named"]));
+    let (_view, cx) = on_lines(&yard, WINDOW_MIN, cx);
+    wait(cx, "the track", |cx| drawn(cx, "panel track yardr default"));
+    wait(cx, "who it waits for", |cx| {
+        drawn(cx, "panel head yardr default status")
+    });
+    for mark in ["panel stats more", "panel track more yardr default"] {
+        assert!(drawn(cx, mark), "{mark}");
+        let at = bounds_of(cx, mark);
+        assert!(at.right() <= px(WINDOW_MIN), "{mark} is cut: {at:?}");
+    }
+    assert!(!drawn(cx, "panel head yardr default backlog"));
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    for mark in ["panel stats more", "panel track more yardr default"] {
+        assert!(!drawn(cx, mark), "{mark}");
+    }
+    assert!(drawn(cx, "panel head yardr default backlog"));
+}
