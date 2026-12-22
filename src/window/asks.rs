@@ -2685,14 +2685,14 @@ impl Footplate {
                     this.answered_in(session, from, (bead, ask), model::Notice::done(said), cx);
                 }
                 Err(err) => {
-                    if this.yard_identity(&yard) != identity {
+                    let Some(yard) = this.written_in(session, &yard, &identity) else {
                         return this.notice(
                             format!(
                                 "not answered in {yard}: that yard entry was removed or changed, so its words were not restored"
                             ),
                             cx,
                         );
-                    }
+                    };
                     // The words are back in the line as they are for any
                     // failure; where the call got no answer they stay while
                     // the queue is read, and go again if it says the yard
@@ -2775,13 +2775,15 @@ impl Footplate {
                     // queue and the bead again.
                     this.write_over_in(session, &(bead, ask), cx);
                 }
-                Err(_) if this.yard_identity(&yard) != identity => this.notice(
-                    format!(
-                        "not noted in {yard}: that yard entry was removed or changed, so its words were not restored"
-                    ),
-                    cx,
-                ),
                 Err(unsent) => {
+                    let Some(yard) = this.written_in(session, &yard, &identity) else {
+                        return this.notice(
+                            format!(
+                                "not noted in {yard}: that yard entry was removed or changed, so its words were not restored"
+                            ),
+                            cx,
+                        );
+                    };
                     let write = Write::Note { files: attached };
                     this.note_back(session, &yard, (bead, ask), write, unsent, cx)
                 }
@@ -2883,11 +2885,12 @@ impl Footplate {
                 Err(err) => {
                     // Words are put back only into the yard they were
                     // typed in.
-                    let words = match this.yard_identity(&yard) == identity {
-                        true => words,
-                        false => String::new(),
+                    let yard = this.written_in(session, &yard, &identity);
+                    let words = match yard {
+                        Some(_) => words,
+                        None => String::new(),
                     };
-                    if !words.is_empty() {
+                    if let Some(yard) = yard.filter(|_| !words.is_empty()) {
                         this.words_back(&yard, at.clone(), words.clone(), cx);
                     }
                     if model::answer_lost(&err) {
@@ -2945,14 +2948,14 @@ impl Footplate {
                     this.answered_in(session, from, (bead, ask), said, cx);
                 }
                 Err(err) => {
-                    if this.yard_identity(&yard) != identity {
+                    let Some(yard) = this.written_in(session, &yard, &identity) else {
                         return this.notice(
                             format!(
                                 "not declined in {yard}: that yard entry was removed or changed, so its words were not restored"
                             ),
                             cx,
                         );
-                    }
+                    };
                     let in_line = this.words_back(&yard, at.clone(), words.clone(), cx);
                     if model::answer_lost(&err) {
                         return this.write_lost_in(session, at, Write::Decline, words, cx);

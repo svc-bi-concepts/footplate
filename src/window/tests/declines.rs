@@ -416,3 +416,60 @@ fn esc_leaves_no_decline_that_is_out_of_view(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |v, _| v.declining().is_none()));
 }
+
+/// A yard is given another name while a decline is on its way, and the decline
+/// does not go: its card, in the yard of the new name, has the words again and
+/// sends them. The same with the words of an answer.
+#[gpui::test]
+fn words_that_come_back_find_a_yard_that_was_renamed(cx: &mut TestAppContext) {
+    for decline in [true, false] {
+        for shown in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (near, second) = (Yard::start(), Yard::start());
+            a_command_and_questions(&near, &second);
+            let told = Told::new();
+            let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+            let call = ["AnswerAsk", "DeclineAsk"][usize::from(decline)];
+            near.answer(call, AWAY);
+            to_card(&view, "bead-a", cx);
+            match decline {
+                true => begins(&view, "not mine to take", cx),
+                false => {
+                    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+                    cx.simulate_keystrokes("2 i");
+                    cx.simulate_input("not mine to take");
+                }
+            }
+            // The refusal is heard once the yard has its new name: no turn is
+            // between the send and that.
+            view.update_in(cx, |v, window, cx| v.decide(window, cx));
+            view.update_in(cx, |v, window, cx| {
+                if !shown {
+                    v.show("second home", true, cx);
+                }
+                v.adding = Some(Adding::Rename(settings::HERE.into()));
+                (v.yard_name).update(cx, |field, cx| field.set_value("workshop", window, cx));
+                v.rename_yard(cx);
+                assert_eq!(v.yard_said, None);
+            });
+            wait(cx, "why it did not go", |_| near.asked(call).len() == 1);
+            wait(cx, "the card let go of", |cx| {
+                view.update(cx, |v, _| {
+                    let session = v.held.get("workshop").map_or(v.session, |h| h.session);
+                    v.model_in(session)
+                        .is_some_and(|m| m.sending("bead-a", 3).is_none())
+                })
+            });
+            if !shown {
+                view.update(cx, |v, cx| v.show("workshop", true, cx));
+            }
+            to_card(&view, "bead-a", cx);
+            assert_eq!(typed(&view, cx), "not mine to take", "{call}, {shown}");
+            assert_eq!(
+                asks_why(&view, "not mine to take", cx),
+                decline,
+                "{call}, {shown}"
+            );
+        }
+    }
+}
