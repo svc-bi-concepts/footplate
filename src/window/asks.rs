@@ -60,14 +60,23 @@ use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
 use crate::model::{
     self, AnswerAction, AskFileKind, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
-    DecisionDetail, Effect, Mode, Model, OptionLayout, Outcome, Selected, Sending, Taken, Width,
-    Write,
+    DecisionDetail, Effect, Mode, Model, NoticeAct, OptionLayout, Outcome, Selected, Sending,
+    Taken, Width, Write,
 };
 use crate::select::{self};
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE, yard_color,
 };
 use crate::unlock;
+
+/// An answered ask to open once the history holds it: in which yard's
+/// following, and where the person stood as they asked for it.
+pub(crate) struct AnswerWanted {
+    session: u64,
+    bead: String,
+    ask: u64,
+    from: (Mode, bool),
+}
 
 /// The width of the activity feed's day column, in pixels: room for
 /// "Yesterday" at the meta size.
@@ -1193,6 +1202,10 @@ impl Footplate {
                 match approved {
                     Ok(mut approved) => {
                         this.change_in(session, cx, |m| m.approved(&bead, ask, &approved));
+                        let ran = model::approved_parts(&approved).with(NoticeAct::Change {
+                            bead: bead.clone(),
+                            ask,
+                        });
                         this.schedule_return_in(session, cx);
                         // A pairing approval shows its QR screen in that
                         // sitting alone, instead of the notice line.
@@ -1202,10 +1215,10 @@ impl Footplate {
                                 bead.clone(),
                                 ask,
                                 pairing,
-                                model::approved_parts(&approved),
+                                ran,
                                 cx,
                             ),
-                            None => this.say_in(session, model::approved_parts(&approved), cx),
+                            None => this.say_in(session, ran, cx),
                         }
                     }
                     Err(err) if model::approves_elsewhere(&err) => {
@@ -2399,18 +2412,56 @@ impl Footplate {
         }
     }
 
-    /// ⌘Z: opens the last ask this window answered again, as the history
-    /// opens one dealt with, where it can be picked again (a newer pick
-    /// replaces the older). The yard reopens no answered ask, so the card
-    /// stands read-only with its options, in the Answered section.
+    /// ⌘Z where no sheet has an undo of its own. While a notice offers
+    /// Undo this is it: the notice is a second door to the same undo, and
+    /// words Esc cleared come back by either. Else it opens the last ask
+    /// this window answered again.
     pub(crate) fn answer_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let undo = self
+            .model
+            .as_ref()
+            .is_some_and(|m| matches!(m.notice.act, Some(NoticeAct::Undo(_))));
+        if undo {
+            return self.press_notice_act(window, cx);
+        }
         let Some((bead, ask)) = self.model.as_ref().and_then(|m| m.last_answered.clone()) else {
             return;
         };
+        // Until the history that was read holds it the menu's row is dim,
+        // and the key does as little.
         if !(self.model.as_ref()).is_some_and(|m| m.last_answer_held()) {
             return;
         }
-        // An approval from a conversation opens its history in Decide too.
+        self.open_answer(bead, ask, window, cx);
+    }
+
+    /// Opens an ask that was dealt with, as the history opens one, where it
+    /// can be picked again (a newer pick replaces the older). The yard
+    /// reopens no answered ask, so the card stands read-only with its
+    /// options, in the Answered section. An ask the history does not hold
+    /// yet is opened when a read of the whole queue brings it.
+    pub(crate) fn open_answer(
+        &mut self,
+        bead: String,
+        ask: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.is_none() {
+            return;
+        }
+        if !self.answer_known(&bead, ask) {
+            self.answer_wanted = Some(AnswerWanted {
+                session: self.session,
+                bead,
+                ask,
+                from: (self.mode(), self.sheet_open()),
+            });
+            return;
+        }
+        self.answer_wanted = None;
+        // An approval from a conversation opens its history in Decide too,
+        // and one under a sheet shuts it.
         self.set_mode(Mode::Decisions, window, cx);
         self.decide_section = super::decide::DecideSection::Answered;
         self.change(cx, |m| {
@@ -2421,6 +2472,74 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead, ask)));
             effects
         });
+    }
+
+    /// Whether the history holds the ask.
+    fn answer_known(&self, bead: &str, ask: u64) -> bool {
+        self.model.as_ref().is_some_and(|m| {
+            m.decided_rows()
+                .iter()
+                .any(|a| a.bead == bead && a.ask == ask)
+        })
+    }
+
+    /// A read of the whole queue of the yard of the following `session` is
+    /// in: an answered ask asked for before it is opened now. A person who
+    /// went to another place meanwhile is not taken from it, and an ask
+    /// this read does not hold is let go of.
+    pub(crate) fn open_wanted_in(&mut self, session: u64, cx: &mut Context<Self>) {
+        let Some(wanted) = self.answer_wanted.take_if(|w| w.session == session) else {
+            return;
+        };
+        if session != self.session
+            || wanted.from != (self.mode(), self.sheet_open())
+            || !self.answer_known(&wanted.bead, wanted.ask)
+        {
+            return;
+        }
+        let (view, handle) = (cx.entity().downgrade(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.open_answer(wanted.bead, wanted.ask, window, cx)
+                })
+            });
+        });
+    }
+
+    /// The card the words in the line belong to: the open ask, in view or
+    /// under a sheet, or a parked bead's moves, whose words are kept under
+    /// ask 0.
+    fn words_card(&self) -> Option<(String, u64)> {
+        let model = self.model.as_ref()?;
+        match model.selected()? {
+            Selected::Waiting(bead) => Some((bead.clone(), 0)),
+            Selected::Bead(bead) if model.has_moves(bead) => Some((bead.clone(), 0)),
+            _ => self.open_ask(),
+        }
+    }
+
+    /// Puts back the words Esc cleared from the card of `ask`: in the line
+    /// where that card is still the open one, before what was typed there
+    /// since, and else with the card, for when it is opened again. No other
+    /// card is opened for it.
+    pub(crate) fn draft_back(
+        &mut self,
+        bead: String,
+        ask: u64,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = (bead, ask);
+        if self.words_card().as_ref() == Some(&at) {
+            let all = draft::rejoin(text, self.line.read(cx).value().to_string());
+            self.set_line_in_window(all, Some(window), cx);
+        } else {
+            let since = self.ask_words.remove(&at).unwrap_or_default();
+            self.ask_words.insert(at, draft::rejoin(text, since));
+        }
+        cx.notify();
     }
 
     /// A number key chooses an option of the open card.
@@ -2680,6 +2799,8 @@ impl Footplate {
         if old == Some(ask) {
             return;
         }
+        // Another card than the one filed from a view.
+        self.filed_from = None;
         let typed = self.line.read(cx).value().to_string();
         if let Some(old) = old {
             self.ask_words.insert((bead.clone(), old), typed);

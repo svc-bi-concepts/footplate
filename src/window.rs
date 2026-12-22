@@ -739,6 +739,13 @@ pub struct Footplate {
     toast_timer: Option<chrome::ToastTimer>,
     /// Answer buttons and the composer laid out in this frame.
     toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    /// The answered ask a notice's act or ⌘Z asked to open before the
+    /// history held it: opened once it does (`Footplate::open_answer`).
+    answer_wanted: Option<asks::AnswerWanted>,
+    /// The view that filed the card open now, where a step of Providers or
+    /// an invite did: where its answer's notice leads back to.
+    #[cfg_attr(not(test), allow(dead_code))]
+    filed_from: Option<model::Show>,
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
     switching: Option<usize>,
@@ -1581,6 +1588,8 @@ impl Footplate {
             late: None,
             toast_timer: None,
             toast_avoid: Default::default(),
+            answer_wanted: None,
+            filed_from: None,
             switching: None,
             show_keys: false,
             about: None,
@@ -19299,7 +19308,10 @@ yardr.dev
             open_row(&view, cx) == Some(Selected::Decision("bead-s".into()))
         });
         cx.run_until_parked();
-        view.read_with(cx, |v, _| assert!(v.invite.is_none()));
+        view.read_with(cx, |v, _| {
+            assert!(v.invite.is_none());
+            assert_eq!(v.filed_from, Some(model::Show::Teammates));
+        });
         assert_eq!(
             yard.asked("InviteTeammate").last().unwrap(),
             &json!({"name": "eve", "email": "eve@example.net", "role": "member",
@@ -24989,6 +25001,11 @@ yardr.dev
             Some(Selected::Decision("yard-providers".into()))
         );
         assert!(!agents_open(&view, cx));
+        // The card is known to come from Providers, while it is the open one.
+        let from = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.filed_from.clone());
+        assert_eq!(from(cx), Some(model::Show::Providers));
+        view.update(cx, |v, cx| v.select_ask("yard-providers".into(), 99, cx));
+        assert_eq!(from(cx), None);
         // Back in the view, the row stands for the open card, and a press
         // opens it again with no second step asked.
         click_on(cx, "agents tile");
@@ -30996,13 +31013,10 @@ yardr.dev
             )
         });
         let restore = view.read_with(cx, |v, _| {
-            v.model
-                .as_ref()
-                .unwrap()
-                .notice
-                .restore_flow
-                .clone()
-                .unwrap()
+            match v.model.as_ref().unwrap().notice.act.clone() {
+                Some(model::NoticeAct::Undo(model::Undo::Flow(restore))) => restore,
+                act => panic!("an added stage's notice carries its undo, not {act:?}"),
+            }
         });
         standin::answers(
             &program,
@@ -45826,7 +45840,10 @@ yardr.dev
                 "bead-s".into(),
                 9,
                 api::AskPairing::default(),
-                approved_notice("nothing"),
+                approved_notice("nothing").with(model::NoticeAct::Change {
+                    bead: "bead-s".into(),
+                    ask: 9,
+                }),
                 cx,
             );
         });

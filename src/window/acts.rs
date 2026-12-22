@@ -12,11 +12,11 @@ use super::ask::Approval;
 use super::commands::{self, Bar, Id};
 use super::decide;
 use super::firstrun::SystemAct;
-use super::keys::AGENTS_CONTEXT;
+use super::keys::{AGENTS_CONTEXT, NO_LINE_CONTEXT};
 use super::state::SwitchFor;
 use super::yard::YardEntry;
 use super::{AskAbout, Expand, FocusFilter, FocusWords, Footplate, JumpNewest, JumpOldest};
-use crate::model::{FlowView, Mode, Model, Selected};
+use crate::model::{FlowView, Mode, Model, NoticeAct, Selected};
 use crate::theme::Look;
 
 /// The commands the application hears itself, wherever the focus is and
@@ -691,11 +691,24 @@ impl Footplate {
         }
     }
 
+    /// Whether ⌘Z reaches [`Footplate::answer_back`]: no field has the keys
+    /// and no sheet stands.
+    pub(crate) fn takes_back(&self, window: &Window, cx: &App) -> bool {
+        !self.sheet_open() && self.key_context(window, cx) == NO_LINE_CONTEXT
+    }
+
     /// What Edit's Undo would take back, in the words its title has after
     /// "Undo": a write that [`Footplate::take_back`] reverses. The last answer
     /// is none, since ⌘Z opens it and reverses nothing: its row is the Card
     /// menu's. None either where the keys go to something else.
     pub(crate) fn undo_stands(&self, window: &Window, cx: &App) -> Option<&'static str> {
+        // Elsewhere it is what a standing toast offers to undo.
+        if self.takes_back(window, cx) {
+            return match (self.model.as_ref())?.notice.act.as_ref()? {
+                NoticeAct::Undo(undo) => Some(undo.name()),
+                _ => None,
+            };
+        }
         if !self.agents_shown() || self.key_context(window, cx) != AGENTS_CONTEXT {
             return None;
         }

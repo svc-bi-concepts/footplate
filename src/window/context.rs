@@ -806,7 +806,7 @@ impl Footplate {
                 .track_scroll(&self.context_scroll)
                 .child(body),
         );
-        drawer = drawer.children(footer);
+        drawer = drawer.children(footer.map(|foot| self.foot_clear(foot)));
         Some(motion::enter(
             drawer,
             "context drawer enters",

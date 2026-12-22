@@ -2080,11 +2080,19 @@ impl Footplate {
             _ => place.child(quiet("page reading", "reading…".to_string(), palette)),
         };
 
-        frame
-            .child(head)
-            .children(asked)
-            .child(body)
-            .child(self.page_foot(page, shown, palette, cx))
+        // The toast stands clear of the foot, but where the page is a view
+        // of the system's own: that one draws over the window, and would
+        // cover the toast above the foot.
+        let native = !self.pages.hidden
+            && (self.pages.web.borrow().as_ref())
+                .is_some_and(|live| live.view.as_ref().is_ok_and(|view| !view.painted()));
+        let foot = self.page_foot(page, shown, palette, cx);
+        let foot = match native {
+            true => foot,
+            false => self.foot_clear(foot),
+        };
+
+        frame.child(head).children(asked).child(body).child(foot)
     }
 
     /// The web view's place: an element whose bounds, at each frame, are

@@ -208,6 +208,8 @@ pub const STATES: &[&str] = &[
     "pieces",
     "toast-done",
     "toast-fault",
+    "toast-answered",
+    "toast-undo",
     "decide-unfolded",
     "decide-run",
     "behind",
@@ -5429,7 +5431,8 @@ fn populate(yard: &Yard, state: &str) {
             );
         }
         "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
-        | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" => {
+        | "toast-answered" | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-many"
+        | "decide-ask-long" | "decide-none" => {
             // Decide's rows and one-card pane on the yard's own cards of 3
             // Dec 2026: 36 issues in triage, or 33 of them with three asks,
             // including the core question, the security review's run with
@@ -5461,6 +5464,14 @@ fn populate(yard: &Yard, state: &str) {
                     "since": days_ago(2), "answered_at": landed_at(0, 12),
                     "ran": {"argv": ["group", "set", "codex-builders", "model=gpt-6.2-sol"],
                         "result": result, "failed": failed}}),
+                );
+            }
+            if state == "toast-answered" {
+                decided.push(
+                    json!({"bead": "yardr-core", "ask": 31588, "state": "answered",
+                    "question": "Where is the core counted from?", "asker": "yardmaster",
+                    "option": 1, "option_label": "The norm pages",
+                    "since": days_ago(2), "answered_at": landed_at(0, 12)}),
                 );
             }
             yard.answer(
@@ -7699,6 +7710,7 @@ mod tests {
                 | "pair-ended"
                 | "toast-done"
                 | "toast-fault"
+                | "toast-answered"
                 | "delivered-message"
                 | "decide-several-decided"
                 | "decide-default"
@@ -8709,8 +8721,8 @@ mod tests {
                     }
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "toast-done"
-                | "toast-fault" | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
-                | "decide-ask-long" | "decide-none" => {
+                | "toast-fault" | "toast-answered" | "toast-undo" | "decide-unfolded"
+                | "decide-run" | "behind" | "decide-many" | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
@@ -8722,7 +8734,7 @@ mod tests {
                     } else {
                         36
                     };
-                    if state.starts_with("toast-") {
+                    if matches!(*state, "toast-done" | "toast-fault") {
                         let ran = loaded.asks.decided.as_ref().unwrap()[0]
                             .ran
                             .as_ref()
@@ -10226,7 +10238,13 @@ mod picture {
                             }
                             view
                         });
-                        window.focus(&view.read(cx).line().focus_handle(cx), cx);
+                        // Esc clears a card's words only once it has left
+                        // their line, so the keys are the window's then.
+                        let keys = match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                            Ok("toast-undo") => view.focus_handle(cx),
+                            _ => view.read(cx).line().focus_handle(cx),
+                        };
+                        window.focus(&keys, cx);
                         view
                     },
                 )

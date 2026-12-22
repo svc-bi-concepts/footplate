@@ -2864,6 +2864,7 @@ impl Footplate {
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
         };
+        let foot = foot.map(|foot| self.foot_clear(foot));
         self.pane_frame(entry, beside, pills, body, foot, narrow, palette)
     }
 

@@ -512,7 +512,6 @@ pub(crate) struct Tip {
 
 /// The tip of a command: its `title` as its menu says it, and its `key` as
 /// `keys::spell` spells it, quiet at the line's end.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tip_of(title: impl Into<SharedString>, key: Option<String>) -> Tip {
     Tip {
         title: title.into(),
@@ -528,7 +527,6 @@ pub(crate) fn tip_words(words: impl Into<SharedString>) -> Tip {
 }
 
 /// A tip's three parts as it says them: the title, the key and the sentence.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tip_text(tip: &Tip) -> (String, Option<String>, Option<String>) {
     (
         tip.title.to_string(),
@@ -539,7 +537,6 @@ pub(crate) fn tip_text(tip: &Tip) -> (String, Option<String>, Option<String>) {
 
 /// A tip as one line, which a screen reader is told and a test reads back
 /// (`key_tip_given`): the title, the key in brackets, then the sentence.
-#[cfg_attr(not(test), allow(dead_code))]
 fn tip_said(tip: &Tip) -> String {
     let (title, key, help) = tip_text(tip);
     let title = match key {
@@ -562,7 +559,6 @@ impl Tip {
 
     /// The view gpui shows under the pointer, for `.tooltip(..)`: the small
     /// text of a tooltip, at most as wide as a line of it reads well.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn build(self) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         move |window, cx| {
             let tip = self.clone();
@@ -601,7 +597,6 @@ impl Tip {
 }
 
 /// The most a tip is wide, in rems: some 45 characters of its text.
-#[cfg_attr(not(test), allow(dead_code))]
 const TIP_WIDTH: f32 = 17.5;
 
 /// `button` with `tip` under the pointer. `id` is the button's selector: a
@@ -609,7 +604,6 @@ const TIP_WIDTH: f32 = 17.5;
 /// tooltip has no selector and the test platform reads no text back. The
 /// kit's own `Button::tooltip` takes words alone, so the tip goes past it,
 /// and a screen reader has the button's name and not the sentence.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tipped(mut button: Button, id: &str, tip: Tip) -> Button {
     let said = tip_said(&tip);
     key_tip_kept(id, &said);
@@ -660,7 +654,6 @@ pub(crate) fn button_bezel(id: impl Into<SharedString>, label: impl Into<SharedS
 }
 
 /// An act beside the others that asks for no notice: words alone.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn button_plain(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     button_of(id.into(), label.into(), None).ghost()
 }

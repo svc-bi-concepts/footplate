@@ -1,7 +1,7 @@
 //! A station belongs to one flow, but its routes belong to each depot.
 use super::*;
 use crate::api::{FlowDepot, Group, Route, WAIT};
-use crate::model::{Notice, PreviousWorker, WorkerRestore};
+use crate::model::{Notice, NoticeAct, PreviousWorker, Undo, WorkerRestore};
 use crate::setup::Yardr;
 
 fn link(group: &str, when: &str) -> String {
@@ -282,11 +282,10 @@ impl ChangeWorker {
                 }
             }
         }
-        Ok(Notice {
-            text: format!("{} now works {}.", undo.group, undo.stage),
-            restore_worker: Some(Box::new(undo)),
-            ..Notice::default()
-        })
+        Ok(
+            Notice::done(format!("{} now works {}.", undo.group, undo.stage))
+                .with(NoticeAct::Undo(Undo::Worker(Box::new(undo)))),
+        )
     }
 }
 

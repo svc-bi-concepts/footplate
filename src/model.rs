@@ -1388,8 +1388,93 @@ pub struct Notice {
     pub text: String,
     pub fault: bool,
     pub approval: Option<ApprovalNotice>,
-    pub restore_flow: Option<Box<FlowRestore>>,
-    pub restore_worker: Option<Box<WorkerRestore>>,
+    /// The one act it offers. A fault has none: it has Close.
+    pub act: Option<NoticeAct>,
+}
+
+/// What a notice offers to do, one act at the most.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticeAct {
+    /// The write is reversed, or words that a key cleared are put back.
+    Undo(Undo),
+    /// That very answer is opened again, where another pick replaces it.
+    Change { bead: String, ask: u64 },
+    /// Nothing can be changed any more: go and look.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Show(Show),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// Build: a stage added, deleted or renamed.
+    Flow(Box<FlowRestore>),
+    /// Build: who works a stage.
+    Worker(Box<WorkerRestore>),
+    /// The Yard view: the last save of a group's settings.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Group,
+    /// The Yard view: the last change of a route.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Route,
+    /// The words Esc cleared from an ask's card. A secret never comes here.
+    Words {
+        bead: String,
+        ask: u64,
+        text: String,
+    },
+}
+
+/// Where a Show leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Show {
+    #[cfg_attr(not(test), allow(dead_code))]
+    Answer {
+        bead: String,
+        ask: u64,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    Bead(String),
+    Providers,
+    Teammates,
+}
+
+impl NoticeAct {
+    /// The words of its button.
+    pub fn label(&self) -> &'static str {
+        match self {
+            NoticeAct::Undo(_) => "Undo",
+            NoticeAct::Change { .. } => "Change\u{2026}",
+            NoticeAct::Show(_) => "Show",
+        }
+    }
+
+    /// The name of its button.
+    pub fn selector(&self) -> &'static str {
+        match self {
+            NoticeAct::Undo(Undo::Flow(_)) => "toast undo deletion",
+            NoticeAct::Undo(Undo::Worker(_)) => "toast undo worker",
+            NoticeAct::Undo(Undo::Group) => "toast undo group",
+            NoticeAct::Undo(Undo::Route) => "toast undo route",
+            NoticeAct::Undo(Undo::Words { .. }) => "toast undo words",
+            NoticeAct::Change { .. } => "toast take back",
+            NoticeAct::Show(_) => "toast show",
+        }
+    }
+}
+
+impl Undo {
+    /// What it takes back, as Edit's Undo says it after "Undo".
+    pub fn name(&self) -> &'static str {
+        match self {
+            Undo::Flow(flow) if flow.added.is_some() => "Add Stage",
+            Undo::Flow(flow) if flow.renamed.is_some() => "Rename Stage",
+            Undo::Flow(_) => "Delete Stage",
+            Undo::Worker(_) => "Worker Change",
+            Undo::Group => "Group Change",
+            Undo::Route => "Route Change",
+            Undo::Words { .. } => "Clear Draft",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1446,11 +1531,7 @@ impl FlowRestore {
             (None, Some(renamed)) => format!("{} renamed to {}.", renamed.from, self.stage),
             (None, None) => format!("{} deleted.", self.stage),
         };
-        Notice {
-            text,
-            restore_flow: Some(Box::new(self)),
-            ..Notice::default()
-        }
+        Notice::done(text).with(NoticeAct::Undo(Undo::Flow(Box::new(self))))
     }
 }
 
@@ -1474,6 +1555,14 @@ impl Notice {
         Self {
             text,
             ..Self::default()
+        }
+    }
+
+    /// The same notice, offering `act`. A fault offers none.
+    pub fn with(self, act: NoticeAct) -> Self {
+        Self {
+            act: (!self.fault).then_some(act),
+            ..self
         }
     }
 }
@@ -12677,7 +12766,10 @@ fn approval_state(ran: &Ran, command: &str) -> String {
 /// A queue read supplies the state line and the result separately.
 pub fn ran_notice(ask: &DecidedAsk, ran: &Ran) -> Notice {
     let command = ran_command(ask, ran);
-    approval_notice(ran, command, None)
+    approval_notice(ran, command, None).with(NoticeAct::Change {
+        bead: ask.bead.clone(),
+        ask: ask.ask,
+    })
 }
 
 fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>) -> Notice {
@@ -12702,8 +12794,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
     Notice {
         text: approval_state(ran, &command),
         fault: ran.failed,
-        restore_flow: None,
-        restore_worker: None,
+        act: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -34347,7 +34438,14 @@ mod tests {
             follows: None,
         };
         assert!(!Notice::done("saved".into()).fault);
-        assert!(Notice::fault("not saved".into()).fault);
+        let not_saved = Notice::fault("not saved".into());
+        assert!(not_saved.fault);
+        // A fault has Close, and offers nothing beside it.
+        assert_eq!(not_saved.with(NoticeAct::Undo(Undo::Group)).act, None);
+        let saved = Notice::done("saved".into());
+        assert_eq!(saved.act, None);
+        let undo = NoticeAct::Undo(Undo::Group);
+        assert_eq!(saved.with(undo.clone()).act, Some(undo));
         let done = approved_parts(&approved());
         assert!(!done.fault);
         assert_eq!(done.approval.unwrap().headline, "Approved, command ran");

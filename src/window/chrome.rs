@@ -20,8 +20,9 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
     Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonRounded, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
@@ -31,8 +32,8 @@ use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
 use crate::fetch::Seen;
 use crate::model::{
-    self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
-    Selected, Target, Top, Width,
+    self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, NoticeAct, Read, Route,
+    Row, Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
 use crate::select;
@@ -65,7 +66,7 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, Tip, band, gear_glyph, input as kit_input, key_tip, keys_hint,
+    self, Choice, Picker, SEARCH_AT, Tip, band, gear_glyph, input as kit_input, key_tip, keys_hint,
     kit_link, lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder,
     set_input_value, tip_of, tipped_row, track_glyph,
 };
@@ -224,6 +225,34 @@ pub(crate) struct ToastTimer {
     notice: model::Notice,
     remaining: Duration,
     running: Option<(std::time::Instant, Task<()>)>,
+}
+
+/// The most a toast is wide, in pixels, and how far it stands from the
+/// window's edges and from what it stands clear of.
+const TOAST_WIDTH: f32 = 480.;
+const TOAST_GAP: f32 = 12.;
+
+/// What stands under the pointer on a toast's act: the command as its menu
+/// says it, with ⌘Z's keys where that key does the very same. A Show, and
+/// a Change of an answer that is not the last one, have no key and no tip,
+/// nor has any act where ⌘Z is a field's (`keyed`).
+pub(crate) fn act_tip(
+    act: &NoticeAct,
+    last_answered: Option<&(String, u64)>,
+    keyed: bool,
+    mac: bool,
+) -> Option<ui::Tip> {
+    if !keyed {
+        return None;
+    }
+    let key = Some(spell("secondary-z", mac));
+    match act {
+        NoticeAct::Undo(_) => Some(ui::tip_of("Undo", key)),
+        NoticeAct::Change { bead, ask } => last_answered
+            .is_some_and(|last| (&last.0, last.1) == (bead, *ask))
+            .then(|| ui::tip_of("Change Last Answer", key)),
+        NoticeAct::Show(_) => None,
+    }
 }
 
 pub(crate) fn notice_ink(notice: &model::Notice, palette: Palette) -> Rgba {
@@ -1238,6 +1267,8 @@ impl Footplate {
             self.held.insert(from, was);
         }
         self.opening += 1;
+        self.answer_wanted = None;
+        self.filed_from = None;
         self.switching = None;
         self.away_details = false;
         self.images.clear();
@@ -1606,6 +1637,39 @@ impl Footplate {
                     let at = (ask.bead.clone(), ask.ask);
                     model.notice = model::ran_notice(ask, ran);
                     model.last_answered = Some(at);
+                }
+                // An answer that another pick can replace, and the words
+                // Esc cleared from the open card.
+                #[cfg(debug_assertions)]
+                if fresh {
+                    let act = match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("toast-answered") => model.decided_rows().first().map(|ask| {
+                            let at = (ask.bead.clone(), ask.ask);
+                            let said = format!("Answered: {}", ask.option_label);
+                            (
+                                said,
+                                Some(at.clone()),
+                                NoticeAct::Change {
+                                    bead: at.0,
+                                    ask: at.1,
+                                },
+                            )
+                        }),
+                        Ok("toast-undo") => Some((
+                            "Draft cleared".to_string(),
+                            None,
+                            NoticeAct::Undo(model::Undo::Words {
+                                bead: "yd-p1js".into(),
+                                ask: 31590,
+                                text: "Cut it, but count the rows again first.".into(),
+                            }),
+                        )),
+                        _ => None,
+                    };
+                    if let Some((said, last, act)) = act {
+                        model.notice = model::Notice::done(said).with(act);
+                        model.last_answered = last;
+                    }
                 }
                 // The departures shot opens the arrivals pane under the
                 // toggle: a debug build's alone, as the row above.
@@ -2456,6 +2520,8 @@ impl Footplate {
         if before_sel != after_sel {
             // Another row is open than the one the yard was left on.
             self.returning = None;
+            // And another than the card that was filed from a view.
+            self.filed_from = None;
             // A bead open full width shuts the drawer: one bead view
             // shows.
             if matches!(&after_sel, Some(Selected::Bead(_))) {
@@ -3741,6 +3807,9 @@ impl Footplate {
         self.schedule_return_in(session, cx);
         self.step_card_in(session, cx);
         self.invite_card_in(session, cx);
+        if history {
+            self.open_wanted_in(session, cx);
+        }
         true
     }
 
@@ -3763,6 +3832,7 @@ impl Footplate {
         }
         if let Some((bead, ask)) = model.provider_card_ready() {
             self.open_card(bead, ask, cx);
+            self.filed_from = Some(model::Show::Providers);
         }
     }
 
@@ -3890,8 +3960,76 @@ impl Footplate {
         }
     }
 
-    /// Use the actual buttons, including wrapped rows, pinned copies
-    /// and inline cards. Nothing moves underneath when a toast arrives.
+    /// Esc cleared the words typed on the card of `ask` (0 for a parked
+    /// bead's): the notice says so and has them back by its Undo. Blanks
+    /// alone are no draft.
+    pub(crate) fn draft_cleared(
+        &mut self,
+        bead: String,
+        ask: u64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let undo = model::Undo::Words { bead, ask, text };
+        self.say_in(
+            self.session,
+            model::Notice::done("Draft cleared".into()).with(NoticeAct::Undo(undo)),
+            cx,
+        );
+    }
+
+    /// The toast's button is pressed: the toast goes, and its act is done.
+    pub(crate) fn press_notice_act(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(act) = self.model.as_mut().and_then(|m| m.notice.act.take()) else {
+            return;
+        };
+        self.notice(String::new(), cx);
+        self.perform_notice_act(act, window, cx);
+    }
+
+    /// Does what a notice offers, by the function that is its own. No key
+    /// is sent, so it works in every view.
+    pub(crate) fn perform_notice_act(
+        &mut self,
+        act: NoticeAct,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match act {
+            NoticeAct::Undo(undo) => match undo {
+                model::Undo::Flow(restore) => self.build_set_flow(*restore, true, cx),
+                model::Undo::Worker(restore) => self.undo_worker(*restore, cx),
+                model::Undo::Group => self.undo_group_save(cx),
+                model::Undo::Route => self.undo_route_save(cx),
+                model::Undo::Words { bead, ask, text } => {
+                    self.draft_back(bead, ask, text, window, cx)
+                }
+            },
+            NoticeAct::Change { bead, ask } => self.open_answer(bead, ask, window, cx),
+            NoticeAct::Show(show) => match show {
+                model::Show::Answer { bead, ask } => self.open_answer(bead, ask, window, cx),
+                model::Show::Bead(bead) => self.select(Selected::Bead(bead), window, cx),
+                model::Show::Providers => {
+                    if !self.agents_shown() {
+                        self.toggle_agents(window, cx);
+                    }
+                    self.agents_entry = super::yard::YardEntry::Providers;
+                    cx.notify();
+                }
+                model::Show::Teammates => {
+                    self.set_mode(Mode::Decisions, window, cx);
+                    self.select(Selected::Teammates, window, cx);
+                }
+            },
+        }
+    }
+
+    /// A row whose controls the toast stands clear of. Use the actual
+    /// buttons, including wrapped rows, pinned copies and inline cards.
+    /// Nothing moves underneath when a toast arrives.
     pub(crate) fn clear_of_toast(&self, row: Div) -> Div {
         if self.model.as_ref().is_none_or(|m| m.notice.text.is_empty()) {
             return row;
@@ -3900,18 +4038,20 @@ impl Footplate {
         row.on_children_prepainted(move |bounds, _, _| avoid.borrow_mut().extend(bounds))
     }
 
+    /// A foot that stays at a pane's end, which the toast stands clear of
+    /// whole, its hairline and margins with it.
+    pub(crate) fn foot_clear(&self, foot: impl IntoElement) -> Div {
+        self.clear_of_toast(div().flex_none()).child(foot)
+    }
+
     pub(crate) fn notice_toast(
         &mut self,
         palette: Palette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use super::{
-            agents::FOOT_HIGH,
-            ask::card_kit_button,
-            metrics::{KIT_BUTTON, RADIUS_CARD},
-            ui::outcome_glyph,
-        };
+        use super::metrics::CONTROL_H;
+        use super::ui::{Level, button_bezel, button_plain, floating, outcome_glyph, tipped};
         use crate::theme::{TYPE_BODY, TYPE_CODE};
         let notice = self
             .model
@@ -3935,24 +4075,17 @@ impl Footplate {
             });
             self.hover_toast(false, cx);
         }
-        let notice = &self.model.as_ref()?.notice;
+        let model = self.model.as_ref()?;
+        let notice = &model.notice;
         let ink = notice_ink(notice, palette);
         // The toast's row stays aligned at its top, so that a long refusal
-        // keeps its mark and Close beside its first line. What the mark and
-        // that line are centred in is the line itself, or a button's height
-        // where the toast has a button: a line is shorter than a button, and
-        // at the row's top the words would ride above its label. The words
-        // keep the same room under their last line, so that they stand as
-        // far from the toast's foot as from its top, however many they are.
+        // keeps its mark and its button beside its first line. The mark and
+        // that line are centred in a button's height, whether the toast has
+        // one or not. The words keep the same room under their last line,
+        // so that they stand as far from the toast's foot as from its top.
         let line = select::line_of(TYPE_BODY);
-        let button =
-            notice.fault || notice.restore_worker.is_some() || notice.restore_flow.is_some();
-        let first = match button {
-            true => rems(KIT_BUTTON),
-            false => line,
-        };
+        let first = rems(CONTROL_H / 16.);
         let mut words = div()
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
@@ -3963,33 +4096,13 @@ impl Footplate {
             words = words
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(parts.headline),
-                        )
-                        .when(!notice.fault && !self.agents_shown(), |row| {
-                            let key = if cfg!(target_os = "macos") {
-                                "⌘Z"
-                            } else {
-                                "Ctrl+Z"
-                            };
-                            row.child(
-                                kit_link("toast take back".into(), format!("Take back ({key})"))
-                                    .ml_auto()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.notice(String::new(), cx);
-                                        window.dispatch_action(Box::new(super::TakeBack), cx);
-                                    })),
-                            )
-                        }),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(parts.headline),
                 )
                 .child(
                     div()
                         .text_size(rems(TYPE_CODE))
+                        .text_color(palette.text)
                         .when_some(select::mono(cx), |el, mono| el.font_family(mono))
                         .child(parts.command.clone()),
                 )
@@ -3999,32 +4112,51 @@ impl Footplate {
         } else {
             words = words.child(notice.text.clone());
         }
-        let mut toast = div()
-            .id("notice")
+        // One button at the trailing end: the act of what went well, and
+        // Close on a fault.
+        let button = match (&notice.act, notice.fault) {
+            (_, true) => Some(
+                tipped(
+                    button_plain("toast close", "Close"),
+                    "toast close",
+                    ui::tip_of("Close", Some(spell("escape", MAC))),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.notice(String::new(), cx))),
+            ),
+            (Some(act), false) => {
+                let last = (model.last_answered.as_ref()).filter(|_| model.last_answer_held());
+                let button = button_bezel(act.selector(), act.label())
+                    .on_click(cx.listener(|this, _, window, cx| this.press_notice_act(window, cx)));
+                Some(match act_tip(act, last, self.takes_back(window, cx), MAC) {
+                    Some(tip) => tipped(button, act.selector(), tip),
+                    None => button,
+                })
+            }
+            (None, false) => None,
+        };
+        let widest = (window.viewport_size().width - px(2. * TOAST_GAP)).min(px(TOAST_WIDTH));
+        let toast = floating(div().id("notice"), Level::Pop, palette)
             .debug_selector(|| "notice".into())
             .occlude()
             .flex()
             .items_start()
             .gap_2()
-            .p_4()
-            .w(px(480.))
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
+            .px_4()
+            .py_3()
+            .max_w(widest)
             .text_color(ink)
             .on_hover(cx.listener(|this, over, _, cx| this.hover_toast(*over, cx)))
             .child(
                 if notice.fault {
                     div()
                         .debug_selector(|| "toast fault".into())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("!")
+                        .child(Icon::new(IconName::TriangleAlert).size_4())
                 } else {
                     div()
                         .debug_selector(|| "toast done".into())
                         .child(outcome_glyph(model::Outcome::Approved, 16., ink))
                 }
+                .flex_none()
                 .h(first)
                 .flex()
                 .items_center(),
@@ -4036,35 +4168,17 @@ impl Footplate {
                     .max_h(window.viewport_size().height / 3.)
                     .overflow_y_scroll(),
             )
-            .when_some(notice.restore_worker.clone(), |el, undo| {
-                el.child(
-                    card_kit_button("toast undo worker".into(), true)
-                        .outline()
-                        .label("Undo")
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.undo_worker(*undo.clone(), cx)),
-                        ),
-                )
-            })
-            .when_some(notice.restore_flow.clone(), |el, edit| {
-                el.child(
-                    card_kit_button("toast undo deletion".into(), true)
-                        .outline()
-                        .label("Undo")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.build_set_flow(*edit.clone(), true, cx)
-                        })),
-                )
-            })
-            .when(notice.fault, |el| {
-                el.child(
-                    card_kit_button("toast close".into(), true)
-                        .ghost()
-                        .label("Close")
-                        .tooltip("Close (Esc)")
-                        .on_click(cx.listener(|this, _, _, cx| this.notice(String::new(), cx))),
-                )
-            })
+            .children(button.map(|button| div().flex_none().ml_auto().pl_2().child(button)));
+        // It drops in once for what it says. Its room is a box around it,
+        // since the root of a layout has no margin to travel by.
+        let mut toast = div()
+            .child(motion::enter(
+                toast,
+                SharedString::from(format!("toast enters: {}", notice.text)),
+                motion::Kind::Drop,
+                motion::Side::Below,
+                cx,
+            ))
             .into_any_element();
 
         // Prepaint last so even a card opened by the same answer has
@@ -4073,10 +4187,10 @@ impl Footplate {
         Some(
             gpui::canvas(
                 move |bounds, window, cx| {
-                    let gap = px(12.);
+                    let gap = px(TOAST_GAP);
                     let size = toast.layout_as_root(
                         gpui::size(
-                            gpui::AvailableSpace::MinContent,
+                            gpui::AvailableSpace::MaxContent,
                             gpui::AvailableSpace::MaxContent,
                         ),
                         window,
@@ -4084,7 +4198,7 @@ impl Footplate {
                     );
                     let mut at = gpui::point(
                         bounds.right() - size.width - gap,
-                        bounds.bottom() - px(FOOT_HIGH) - gap - size.height,
+                        bounds.bottom() - gap - size.height,
                     );
                     let mut buttons = avoid.borrow_mut();
                     buttons.sort_by_key(|b| std::cmp::Reverse(b.bottom()));
@@ -5578,7 +5692,10 @@ impl Footplate {
 
     /// What stands in the window for Esc to leave, as it is now.
     pub(crate) fn leave_state(&self, window: &Window, cx: &App) -> LeaveState {
-        let card = self.card();
+        // The away screen hides the cards of a yard that was read before:
+        // what is picked or typed on one is not in view, nor Esc's.
+        let hidden = self.down.is_some() && !self.reconnecting();
+        let card = self.card().filter(|_| !hidden);
         let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
         LeaveState {
             keys: self.show_keys,
@@ -5627,7 +5744,7 @@ impl Footplate {
             context: self.context.is_some(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
             history: self.decide_history_list(),
-            parked: self.waiting_card(),
+            parked: self.waiting_card().filter(|_| !hidden),
             card,
             in_secret: self.secret.focus_handle(cx).is_focused(window),
             in_number: self.typeback.focus_handle(cx).is_focused(window),
@@ -5769,8 +5886,10 @@ impl Footplate {
             // The one place Esc clears the words typed on an ask's card: a
             // parked bead's are `leave_waiting`'s.
             LeaveStep::Words { bead, ask } => {
+                let text = self.line.read(cx).value().to_string();
                 self.set_line_in_window(String::new(), Some(window), cx);
-                self.ask_words.remove(&(bead, ask));
+                self.ask_words.remove(&(bead.clone(), ask));
+                self.draft_cleared(bead, ask, text, cx);
             }
             LeaveStep::Nothing => {}
         }
@@ -7282,6 +7401,7 @@ impl Footplate {
                         .child(keys_hint("keys hint settings", cx)),
                 )
             });
+        let foot = self.foot_clear(foot);
         // The sheet stands centred in the window, over whatever stood
         // open: its own sections, not the timetable's rows beside them.
         let sheet = div()
@@ -8982,7 +9102,10 @@ fn shot_selected() -> Option<Selected> {
         Ok("decide-menu") => {
             return Some(Selected::Waiting("footplate-s5b9".into()));
         }
-        Ok("decide-ask" | "key-hints" | "toast-done" | "toast-fault")
+        Ok(
+            "decide-ask" | "key-hints" | "toast-done" | "toast-fault" | "toast-answered"
+            | "toast-undo",
+        )
         | Ok("decide-unfolded")
         | Ok("decide-ask-long") => {
             return Some(Selected::Decision("yd-p1js".into()));

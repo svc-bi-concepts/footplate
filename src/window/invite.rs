@@ -317,6 +317,7 @@ impl Footplate {
         }
         if let Some((bead, ask)) = model.invite_card_ready() {
             self.open_card(bead, ask, cx);
+            self.filed_from = Some(crate::model::Show::Teammates);
         }
     }
 

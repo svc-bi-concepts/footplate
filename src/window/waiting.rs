@@ -415,9 +415,11 @@ impl Footplate {
             cleared = m.clear_move(&bead);
             Vec::new()
         });
-        if !cleared && !self.line.read(cx).value().is_empty() {
+        let text = self.line.read(cx).value().to_string();
+        if !cleared && !text.is_empty() {
             self.set_line_in_window(String::new(), Some(window), cx);
-            self.ask_words.remove(&(bead, 0));
+            self.ask_words.remove(&(bead.clone(), 0));
+            self.draft_cleared(bead, 0, text, cx);
         }
     }
 }

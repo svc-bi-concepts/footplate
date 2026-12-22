@@ -768,8 +768,10 @@ impl Footplate {
             // The key hint bar is a key hint: where the window draws
             // none, the pane's body has its height.
             .children(self.hints().then(|| {
-                key_bar_fitted("decide", &keys, palette)
-                    .child(keys_hint("keys hint card", cx).flex_none())
+                self.foot_clear(
+                    key_bar_fitted("decide", &keys, palette)
+                        .child(keys_hint("keys hint card", cx).flex_none()),
+                )
             }))
     }
 
@@ -854,8 +856,7 @@ impl Footplate {
                 )
         });
         // A strip across the pane's foot centres it under the card.
-        let pinned = self
-            .clear_of_toast(div())
+        let pinned = div()
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
@@ -876,8 +877,9 @@ impl Footplate {
             }])
             .children(next)
             .child(answers);
+        // The toast stands clear of the whole foot, its edge with it.
         Some(
-            div()
+            self.clear_of_toast(div())
                 .absolute()
                 .bottom_0()
                 .left(px(PANE_SIDE))

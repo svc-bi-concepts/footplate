@@ -798,7 +798,7 @@ impl Footplate {
     /// sends without inserting a line break, and forwards the window's keys
     /// where the kit binds them inside its `Input` context.
     pub(crate) fn composer_box(&self, cx: &Context<Self>) -> Div {
-        self.composer_box_with(true, cx)
+        self.clear_of_toast(self.composer_box_with(true, cx))
     }
 
     /// Like [`Self::composer_box`], passing `appearance` through to the kit's

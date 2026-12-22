@@ -919,7 +919,7 @@ impl Footplate {
             // it draws none the picture has the bar's height.
             .children(
                 self.hints()
-                    .then(|| key_bar_fitted("line view", &keys, palette)),
+                    .then(|| self.foot_clear(key_bar_fitted("line view", &keys, palette))),
             )
     }
 }

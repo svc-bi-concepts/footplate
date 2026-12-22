@@ -957,7 +957,9 @@ impl Footplate {
         assert!(calls[9].starts_with("[flow] [set]"));
         standin::answers(&program, "flow-set", 0, &json!({}));
         standin::answers(&program, "route-add.7", 0, &json!({"id":"second"}));
-        let restore = run(p).unwrap().restore_flow.unwrap();
+        let Some(model::NoticeAct::Undo(model::Undo::Flow(restore))) = run(p).unwrap().act else {
+            panic!("an added stage's notice carries its undo");
+        };
         assert_eq!(restore.added.unwrap().route_ids, ["first", "second"]);
         cx.notify();
     }

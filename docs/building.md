@@ -555,7 +555,10 @@ command, and a line the clerk signed onto it under the clerk's name), `behind`
 (that card in a window behind another one: Approve and the selection grey,
 what waits in its colour), `decide-many` (the last of the three asks open, above the parked
 queue), `toast-done` and `toast-fault` (the core question with the previous
-approval's command and result above its answer buttons), `decide-ask-long`
+approval's command and result above its answer buttons), `toast-answered`
+(the core question with the answer to another one just given, and Change… in
+the toast), `toast-undo` (the core question with the words typed on it cleared
+by Esc, and Undo in the toast), `decide-ask-long`
 (the core question with its context told four times, its foot below the
 fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),

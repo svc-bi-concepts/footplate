@@ -137,11 +137,6 @@ pub(crate) const RADIUS_CARD: f32 = 10.;
 /// one less that gap.
 pub(crate) const RADIUS_FLOAT: f32 = 12.;
 
-/// The kit's button at its usual size, in rems (its `h_8`): the control's 32
-/// at the usual text size. Words that stand beside one in a row aligned at
-/// its top are centred in this, so that their first line is level with the
-/// button's label.
-pub(crate) const KIT_BUTTON: f32 = 2.;
 /// The kit's small and smallest buttons, in rems (its `h_6` and `h_5`): 24
 /// and 20 at the usual text size.
 pub(crate) const KIT_BUTTON_SMALL: f32 = 1.5;
