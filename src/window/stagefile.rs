@@ -956,6 +956,14 @@ impl Footplate {
                 return;
             }
             if open.changed(cx) || open.sending {
+                // A role file is told by the commit it was read at as well,
+                // which any landing in its depot changes: the same prompt is
+                // the same editor still, and its bead names the commit that
+                // the text was typed over.
+                if !review && at.prompt_of().is_some() && open.at.prompt_of() == at.prompt_of() {
+                    window.focus(&open.field.focus_handle(cx), cx);
+                    return;
+                }
                 let words = format!(
                     "finish or cancel the open edit of {} in {} first",
                     open.at.words(),

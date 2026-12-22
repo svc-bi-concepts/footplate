@@ -1574,6 +1574,59 @@ fn a_prompt_half_edited_is_there_after_another_yard(cx: &mut TestAppContext) {
     });
 }
 
+/// Edit Prompt… on a half edited role file that was kept is that same editor,
+/// though its depot has had a landing since: nothing asks for it to be
+/// finished first, and its bead names the commit its text was typed over.
+#[gpui::test]
+fn a_role_file_half_edited_is_the_same_after_a_landing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    near.answer("Flows", &stage_file_flows());
+    let line = |commit: &str| role_prompt_line("Build the thing.\n", "Mind the yard.\n", commit);
+    near.answer_for("Line", "depot", "yardr", &line(ROLE_COMMIT));
+    near.answer("Providers", &providers_answer(""));
+    near.answer("Groups", &groups_answer());
+    near.answer("Routes", &routes_answer());
+    near.answer("FileBead", &role_bead_filed());
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    let edit = |cx: &mut VisualTestContext| {
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        view.update(cx, |v, cx| v.edit_group_prompt("builders", cx));
+        wait(cx, "the editor", |cx| drawn(cx, "agents prompt editor"));
+    };
+    edit(cx);
+    stage_type(&view, cx, "Build it well.\n");
+    to_second(&view, cx);
+    let landed = "0".repeat(40);
+    near.answer_for("Line", "depot", "yardr", &line(&landed));
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    edit(cx);
+    assert_eq!(notice(&view, cx), "");
+    assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it well.\n"));
+    cx.update(|window, cx| {
+        let edit = view.read(cx).stage_edit.as_ref().unwrap();
+        assert!(edit.field.focus_handle(cx).is_focused(window));
+    });
+    click_on(cx, "agents prompt editor save");
+    click_on(cx, "agents prompt editor confirm");
+    wait(cx, "the bead", |_| near.asked("FileBead").len() == 1);
+    let body = near.asked("FileBead")[0]["body"].to_string();
+    assert!(
+        body.contains(&ROLE_COMMIT[..7]) && !body.contains(&landed[..7]),
+        "{body}"
+    );
+}
+
 /// Whether the window itself has the keys, and no field or line of it.
 fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
