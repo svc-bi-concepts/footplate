@@ -1372,10 +1372,9 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
         (model.fault, model.text)
     };
     let told = toast(cx);
-    assert!(
-        !told.0 && told.1.starts_with("The stage file of review: Saved."),
-        "{told:?}"
-    );
+    // No way back is named, since Build has no button for it here.
+    let saved = "The stage file of review: Saved.";
+    assert_eq!((told.0, told.1.as_str()), (false, saved));
 
     near.answer(
         "PutStageFile",

@@ -565,19 +565,35 @@ fn save_after_copy_failed_words(err: &Error) -> String {
     }
 }
 
-/// What the line under a stage says of a save the yard took: that it went,
+/// The way back, as the line under a stage file names it, where its button
+/// stands beside it.
+const RESTORE_WORDS: &str = "Restore Prior Text… puts back the text it replaced.";
+
+/// What is said of a stage file's save the yard took: that it went,
 /// that the depot's flows were copied first where they were, and where the
 /// yard found the file's `## Ask` broken, that it keeps it all the same.
 fn saved_words(copied: bool, warning: &str) -> String {
     match (copied, warning.is_empty()) {
-        (false, true) => "Saved. Restore Prior Text… puts back the text it replaced.".to_string(),
+        (false, true) => "Saved.".to_string(),
         (false, false) => {
             format!("Saved with a broken ## Ask, which the yard keeps all the same: {warning}")
         }
-        (true, true) => "The depot's flows are copied into the yard, and this stage file is saved. Restore Prior Text… puts back the text it replaced.".to_string(),
+        (true, true) => {
+            "The depot's flows are copied into the yard, and this stage file is saved.".to_string()
+        }
         (true, false) => format!(
             "The depot's flows are copied into the yard, and this stage file is saved with a broken ## Ask, which the yard keeps all the same: {warning}"
         ),
+    }
+}
+
+/// The same as the line under the stage file says it, with the way back. A
+/// toast has the words alone: it stands where the button does not.
+fn saved_line(copied: bool, warning: &str) -> String {
+    let words = saved_words(copied, warning);
+    match warning.is_empty() {
+        true => format!("{words} {RESTORE_WORDS}"),
+        false => words,
     }
 }
 
@@ -851,7 +867,7 @@ impl Footplate {
             self.stage_saved = Some(StageSaved {
                 at: EditAt::StageFile(at),
                 digest,
-                words: saved_words(true, &warning),
+                words: saved_line(true, &warning),
                 warning,
                 bead: None,
             });
@@ -1516,7 +1532,7 @@ impl Footplate {
                         }
                         this.stage_saved = Some(StageSaved {
                             digest: file.digest,
-                            words: saved_words(copied, &file.warning),
+                            words: saved_line(copied, &file.warning),
                             warning: file.warning,
                             at: EditAt::StageFile(at.clone()),
                             bead: None,

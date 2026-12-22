@@ -421,6 +421,8 @@ fn a_stage_file_saved_from_build_says_so_in_its_panel(cx: &mut TestAppContext) {
     click_on(cx, &format!("{editor} confirm"));
     wait(cx, "the line of the save", |cx| drawn(cx, saved));
     assert!(bounds_of(cx, saved).top() >= bounds_of(cx, "build read stagefile text").bottom());
+    let words = view.read_with(cx, |v, _| v.stage_saved.as_ref().unwrap().words.clone());
+    assert!(words.contains(stagefile::RESTORE), "{words}");
 
     // Another stage's file was not saved, nor is this one while it differs.
     click_on(cx, "build stage new");
