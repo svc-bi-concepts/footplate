@@ -3489,14 +3489,14 @@ pub(crate) fn edit_shell(
     let weight = shell.weight.map(|line| {
         div()
             .debug_selector(|| "agents edit weight".to_string())
-            .text_size(rems(TYPE_META))
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .child(line)
     });
     let said = shell.said.map(|(words, refused)| {
         div()
             .debug_selector(|| "agents edit said".to_string())
-            .text_size(rems(TYPE_META))
+            .text_size(rems(TYPE_BODY))
             .text_color(match refused {
                 true => palette.warn,
                 false => palette.faint,

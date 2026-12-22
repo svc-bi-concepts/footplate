@@ -325,7 +325,7 @@ impl Footplate {
             .children(why.map(|why| {
                 div()
                     .debug_selector(|| "build rename held".to_string())
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(why)
             }))

@@ -50,7 +50,7 @@ use super::words::plural;
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
 use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 use crate::unlock;
 
 /// How many unchanged lines stand either side of a change in the review.
@@ -1789,7 +1789,7 @@ impl Footplate {
     }
 
     /// A line of the section's words, in the size of the surface it is
-    /// drawn on: the drawer's meta where `drawer`, small text where not.
+    /// drawn on: the drawer's body where `drawer`, small text where not.
     fn stage_words(
         words: impl IntoElement,
         selector: String,
@@ -1800,7 +1800,7 @@ impl Footplate {
             .debug_selector(move || selector.clone())
             .text_color(color);
         match drawer {
-            true => line.text_size(rems(TYPE_META)),
+            true => line.text_size(rems(TYPE_BODY)),
             false => line.text_sm(),
         }
         .child(words)
@@ -2004,12 +2004,10 @@ impl Footplate {
             .items_center()
             .gap_x_2()
             .gap_y_1()
-            .child(Self::stage_words(
-                said.words,
-                format!("{selector} words"),
-                palette.faint,
-                true,
-            ));
+            .child(
+                Self::stage_words(said.words, format!("{selector} words"), palette.faint, true)
+                    .text_size(rems(TYPE_META)),
+            );
         // The repository file a copy stands in front of and the yard's command
         // for going back stay as a person types them: in the code face, as a
         // path is on Build's sheet, with the words after the file between.
@@ -2022,12 +2020,10 @@ impl Footplate {
             ));
         }
         if !said.then.is_empty() {
-            line = line.child(Self::stage_words(
-                said.then,
-                format!("{selector} then"),
-                palette.faint,
-                true,
-            ));
+            line = line.child(
+                Self::stage_words(said.then, format!("{selector} then"), palette.faint, true)
+                    .text_size(rems(TYPE_META)),
+            );
         }
         if let Some(back) = said.back {
             line = line.child(Self::code_chip(
@@ -2322,7 +2318,7 @@ impl Footplate {
             .child(link)
             .child(filed_after(depot));
         Some(match drawer {
-            true => line.text_size(rems(TYPE_META)),
+            true => line.text_size(rems(TYPE_BODY)),
             false => line.text_sm(),
         })
     }

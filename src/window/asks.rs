@@ -4158,7 +4158,7 @@ impl Footplate {
             card = card.child(
                 div()
                     .debug_selector(|| format!("default line {bead_id} {ask_seq}"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(select::text(
                         expanded_text_key(card_key, "default", 0, &ask.default_line),
@@ -5820,7 +5820,7 @@ impl Footplate {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(follow_head(n, follow.option)),
                 )
@@ -5847,7 +5847,7 @@ impl Footplate {
                 item = item.child(
                     div()
                         .debug_selector(|| format!("follow weight {bead} {ask} {n} {w}"))
-                        .text_xs()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.text_accent)
                         .child(select::text(
                             select::key((card_key, "follow weight", ix, w, &line)),

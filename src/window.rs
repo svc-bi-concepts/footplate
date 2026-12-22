@@ -5574,6 +5574,7 @@ mod tests {
         assert!(drawn(cx, "tick bead-sev 11 1"));
         assert!(drawn(cx, "tick bead-sev 11 2"));
         assert!(drawn(cx, "default line bead-sev 11"));
+        reads_as_body(cx, "default line bead-sev 11");
 
         // Picture tiles and context picture.
         assert!(drawn(cx, "ask files bead-pic 12"));
@@ -12762,6 +12763,19 @@ yardr.dev
             .unwrap_or_else(|| panic!("nothing is drawn for {selector}"))
     }
 
+    /// Asserts that `selector`, drawn in the frame last drawn, stands on whole
+    /// lines of the body's size at the usual text size: what the person agrees
+    /// to, is warned of or was refused is never set as small as a caption.
+    fn reads_as_body(cx: &mut VisualTestContext, selector: &str) {
+        let high = f32::from(bounds_now(cx, selector).size.height);
+        let line = select::line_of(crate::theme::TYPE_BODY).0 * 16.;
+        let lines = (high / line).round().max(1.);
+        assert!(
+            (high - lines * line).abs() <= 0.5 * lines,
+            "{selector} is {high} high: no {lines} lines of {line}"
+        );
+    }
+
     /// Opens one dealt with: "Decided" unfolded, its row selected, with the
     /// window holding focus as `Footplate::select` leaves it.
     fn open_decided(view: &Entity<Footplate>, cx: &mut VisualTestContext, bead: &str, ask: u64) {
@@ -19090,6 +19104,8 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "teammates invite does 0"));
         assert!(drawn(cx, "teammates invite does 1"));
+        reads_as_body(cx, "teammates invite does 0");
+        reads_as_body(cx, "teammates invite does 1");
         // The address typed whole asks once, not once a letter.
         assert_eq!(yard.asked("InviteTeammate").len(), 1);
         assert_eq!(
@@ -22287,6 +22303,7 @@ yardr.dev
             Some(Review)
         );
         assert!(drawn(cx, "context prompt editor review weight"));
+        reads_as_body(cx, "context prompt editor review weight");
         unlock_as(&view, cx, true, true);
         click_on(cx, "context prompt editor confirm");
         wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
@@ -27556,6 +27573,7 @@ yardr.dev
         click_on(cx, "agents edit model pick sonnet");
         assert!(drawn_untick(cx, "agents edit change Model"));
         assert!(drawn_untick(cx, "agents edit weight"));
+        reads_as_body(cx, "agents edit weight");
         assert_eq!(bar_words(&view, cx), vec!["esc cancel", "enter save"]);
         cx.simulate_keystrokes("escape");
         assert_eq!(

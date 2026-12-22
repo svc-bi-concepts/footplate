@@ -454,7 +454,7 @@ impl Footplate {
         if let Err(why) = result {
             block = block.child(
                 div()
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(why),
             );

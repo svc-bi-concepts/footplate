@@ -25,7 +25,7 @@ use super::keys::{MAC, spell};
 use super::ui::{input as kit_input, key_tip, set_input_value};
 use crate::api::Invite;
 use crate::model::{self, Effect, Selected, Width};
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
 
 /// How long the form stands still before its preview is asked.
 pub(crate) const PREVIEW_PAUSE: Duration = Duration::from_millis(250);
@@ -447,7 +447,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(rems(TYPE_META));
+            .text_size(rems(TYPE_BODY));
         if let Some(refused) = &draft.preview_refused {
             said = said.child(
                 div()
@@ -496,7 +496,7 @@ impl Footplate {
             .children(draft.not_filed.clone().map(|words| {
                 div()
                     .debug_selector(|| "teammates invite not filed".to_string())
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(words)
             }))

@@ -31,7 +31,7 @@ use super::yard::YardEntry;
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::model::Model;
 use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
 
 /// What the Delete route… popover asks.
 pub(crate) const DELETE_QUESTION: &str =
@@ -1016,7 +1016,7 @@ impl Footplate {
         Some(
             div()
                 .debug_selector(|| "agents route failed".to_string())
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.warn)
                 .child(format!("{heading}: {words}")),
         )
