@@ -552,13 +552,15 @@ impl Footplate {
         // nothing is drawn to take them: the window has them, and `i` or a
         // click types in the field. Never the field at once: what was being
         // typed for a conversation must not go on as a secret.
-        // Nor does a run ask's, but for the words of a decline.
+        // Nor does a run ask's, but for the words of a decline, or an
+        // answered one's before another pick stands.
         let no_line = ask.as_ref().is_some_and(|open| {
             let (bead, ask) = open;
             let model = self.model.as_ref();
             model.is_some_and(|m| {
                 m.secret(bead, *ask).is_some()
                     || m.taken_back(bead, *ask)
+                    || self.words_want_pick(bead, *ask, cx)
                     || (m.run(bead, *ask).is_some() && self.declining.as_ref() != Some(open))
             })
         });
@@ -662,6 +664,15 @@ impl Footplate {
             .as_ref()
             .and_then(|m| m.current_ask())
             .is_some_and(|(bead, _)| model::foreign_bead(&bead))
+    }
+
+    /// Whether the card of an answered ask draws no line for words: no
+    /// changed pick stands for them to go with. What is typed or attached
+    /// keeps the field it is taken out of.
+    pub(crate) fn words_want_pick(&self, bead: &str, ask: u64, cx: &gpui::App) -> bool {
+        (self.model.as_ref()).is_some_and(|m| m.unchanged(bead, ask))
+            && self.line.read(cx).value().is_empty()
+            && self.card_files(bead, ask).is_empty()
     }
 
     /// Whether the open card's current ask recommends an answer, which is
@@ -3297,8 +3308,9 @@ impl Footplate {
             window.focus(&self.typeback.focus_handle(cx), cx);
             return;
         }
-        // A run ask's card has a line only for the words of a decline.
-        if self.run_card() && self.declining.is_none() {
+        // A run ask's card has a line only for the words of a decline, and
+        // an answered one's once another pick stands.
+        if self.declining.is_none() && (self.run_card() || self.words_want_pick(&bead, ask, cx)) {
             return;
         }
         // A card that approves nowhere draws no field to type in: its
@@ -6980,13 +6992,15 @@ impl Footplate {
                     body = body.child(self.dealt_measured(number));
                 }
             }
-            // A line for words with the later pick, or the field of a
-            // secret to give it again: a declined one takes none, one
-            // taken back has neither, and no line for words stands where
+            // A line for words with the later pick, once it stands, or the
+            // field of a secret to give it again: a declined one takes none,
+            // one taken back has neither, and no line for words stands where
             // a value could be typed in sight. A card that sends nowhere
             // draws no field.
             let secret_field = detail.secret.is_some() && sends;
-            let words = detail.secret.is_none() && detail.run.is_none();
+            let words = detail.secret.is_none()
+                && detail.run.is_none()
+                && !self.words_want_pick(bead, ask, cx);
             let declining = self.declining.as_ref() == Some(&(bead.to_string(), ask));
             let fielded = !taken_back
                 && !held_taken

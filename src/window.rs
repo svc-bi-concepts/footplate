@@ -1350,7 +1350,18 @@ impl Footplate {
                     secondary: false,
                     shift: false,
                 } => this.send(window, cx),
-                InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                InputEvent::Change => {
+                    // An answered card draws the field while something is
+                    // typed in it: emptied it goes, and the keys go to the
+                    // window with it.
+                    let gone = (this.card())
+                        .is_some_and(|(bead, ask)| this.words_want_pick(&bead, ask, cx));
+                    if gone {
+                        this.keys_from_line(cx);
+                    }
+                    cx.notify()
+                }
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
                 _ => {}
             },
         )
@@ -49359,16 +49370,17 @@ yardr.dev
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
         assert_eq!(yard.asked("AddNote"), Vec::<Value>::new());
 
-        // A declined one and an answered one are drawn as before: every
-        // option to click, and the line for words.
+        // A declined one and an answered one have every option to click,
+        // and the line for words with the one that is clicked.
         for ask in [14, 11] {
             open_decided(&view, cx, "bead-d", ask);
             for n in 1..=4 {
                 assert!(drawn(cx, &format!("pick bead-d {ask} {n}")));
             }
+            assert!(!drawn(cx, &format!("words bead-d {ask}")));
+            click_on(cx, &format!("pick bead-d {ask} 2"));
             assert!(drawn(cx, &format!("words bead-d {ask}")));
         }
-        click_on(cx, "pick bead-d 11 2");
         assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
         click_on(cx, "send bead-d 11");
         wait(cx, "the changed pick", |_| {

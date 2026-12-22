@@ -305,7 +305,7 @@ impl Footplate {
             }),
             Id::CardChangeLast => self.decides() && model.is_some_and(Model::last_answer_held),
             Id::CardExpand => self.card_in_view().is_some(),
-            Id::CardNote => self.card_takes_words(),
+            Id::CardNote => self.card_takes_words(cx),
             Id::CardCopyId => self.bead_in_view().is_some(),
             // What the application hears stands above.
             _ => false,
@@ -699,8 +699,9 @@ impl Footplate {
 
     /// Whether the card in view has a line for words that `i` goes to: a
     /// parked bead's where it has a move to note, and an ask's but a run's,
-    /// one taken back and one approved in a terminal.
-    fn card_takes_words(&self) -> bool {
+    /// one taken back, one approved in a terminal and an answered one before
+    /// another pick stands on it.
+    fn card_takes_words(&self, cx: &App) -> bool {
         if self.layer_over().is_some() {
             return false;
         }
@@ -717,7 +718,7 @@ impl Footplate {
             || match self.card_approval(&bead, ask) {
                 Approval::TypeBack => true,
                 Approval::Nowhere => false,
-                _ => !self.run_card(),
+                _ => !self.run_card() && !self.words_want_pick(&bead, ask, cx),
             }
     }
 

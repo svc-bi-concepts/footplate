@@ -1676,3 +1676,76 @@ fn one_more_pick_is_added_to_an_answer_of_several(cx: &mut TestAppContext) {
             == [json!({"bead": "bead-s", "ask": 68, "picks": [1, 3, 4], "actor": "jo"})]
     });
 }
+
+/// An answered card has a line for words once another pick stands, which they
+/// go with: before that Return sends nothing, so there is none to type in,
+/// neither by `i` nor by the Card menu. Words typed stay in view though Esc
+/// leaves the pick, and go once Esc has taken them away too.
+#[gpui::test]
+fn an_answered_card_takes_words_once_another_pick_stands(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &asks_decided(1, "Switch to attention"));
+    yard.answer("Bead", &bead_decided());
+    yard.answer("AnswerAsk", "{}");
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_decisions(&view, cx);
+    wait(cx, "the history", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(|m| m.decided_count() == 6)
+        })
+    });
+    open_decided(&view, cx, "bead-d", 11);
+    wait(cx, "the options", |cx| drawn(cx, "pick bead-d 11 2"));
+    let takes = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).can(Id::CardNote, window, cx))
+    };
+    let there = "words bead-d 11";
+    assert!(!drawn(cx, there) && !takes(&view, cx));
+    cx.simulate_keystrokes("i");
+    assert!(!line_focused(&view, cx));
+
+    cx.simulate_keystrokes("2");
+    assert!(drawn(cx, there) && takes(&view, cx));
+    cx.simulate_keystrokes("i");
+    assert!(line_focused(&view, cx));
+    cx.simulate_input("after all");
+    // Out of the line, then out of the pick: the words are still seen.
+    cx.simulate_keystrokes("escape escape");
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 0);
+    assert!(drawn(cx, there));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(typed(&view, cx), "");
+    assert!(!drawn(cx, there));
+
+    // Emptied by hand the field goes too, and the keys with it: a digit picks.
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("a");
+    cx.simulate_keystrokes("escape escape i");
+    assert!(drawn(cx, there) && line_focused(&view, cx));
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "");
+    assert!(!drawn(cx, there) && !line_focused(&view, cx));
+
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("it held");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the changed answer", |_| {
+        yard.asked("AnswerAsk")
+            == [json!({"bead": "bead-d", "ask": 11, "option": 2,
+                "words": "it held", "actor": "jo"})]
+    });
+    // The field goes with the answer, and the keys are the window's.
+    wait(cx, "the field gone", |cx| !drawn(cx, there));
+    assert!(!line_focused(&view, cx));
+
+    // One with no options is changed by its words, and one put aside answers
+    // as an open one does: each has its line at once.
+    for ask in [16, 13] {
+        open_decided(&view, cx, "bead-d", ask);
+        assert!(drawn(cx, &format!("words bead-d {ask}")), "{ask}");
+        assert!(takes(&view, cx), "{ask}");
+    }
+}

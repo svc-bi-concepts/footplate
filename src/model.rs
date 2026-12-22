@@ -7601,6 +7601,15 @@ impl Model {
         self.decided.iter().any(|a| a.bead == bead && a.ask == ask) && !self.aside_open(bead, ask)
     }
 
+    /// Whether the ask is dealt with and no other pick stands on it: words
+    /// go with that pick alone, and until then nothing is sent. One with no
+    /// options is changed by its words, which need none.
+    pub fn unchanged(&self, bead: &str, ask: u64) -> bool {
+        self.dealt(bead, ask)
+            && !self.choice_made(bead, ask)
+            && (self.bead_ask(bead, ask)).is_none_or(|full| !full.options.is_empty())
+    }
+
     /// When the yard took the ask by default, where the answer that stands
     /// is the yard's: the history's row says so, or the bead's read, which
     /// is read again with every write. A person's later pick takes it away,
