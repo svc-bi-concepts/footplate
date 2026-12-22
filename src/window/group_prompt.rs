@@ -174,6 +174,13 @@ impl Footplate {
             && self.yard_entry() == YardEntry::Groups
     }
 
+    /// Whether `at` is the prompt whose editor has opened in the Yard view,
+    /// whatever page is open now.
+    pub(crate) fn group_prompt_opened(&self, at: &EditAt) -> bool {
+        (self.agents_prompt.as_ref())
+            .is_some_and(|open| open.opened && editor_is(at, open.depot(), &open.owner()))
+    }
+
     /// The editor is gone, with what was typed in it: the line is Build's
     /// or the drawer's again, the list has its column back, and the Edit
     /// panel it was opened from stands as it was left.

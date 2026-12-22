@@ -45,6 +45,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::layer::Layer;
 use super::line::sendable;
 use super::metrics::RADIUS_CONTROL;
 use super::ui::{self, input as kit_input, set_input_value, textarea as kit_textarea};
@@ -597,6 +598,18 @@ fn saved_line(copied: bool, warning: &str) -> String {
     }
 }
 
+/// What a toast says of a save over `at`, whose `answer` is in the words that
+/// the editor or the line under it has.
+fn answered_words(at: &EditAt, answer: &Result<String, String>) -> String {
+    let of = capital(&at.words());
+    match answer {
+        Err(said) if said.starts_with("not saved: ") || said.starts_with("not filed: ") => {
+            format!("{of} was {said}")
+        }
+        Ok(said) | Err(said) => format!("{of}: {said}"),
+    }
+}
+
 /// What the line under a prompt says of a save the yard took: that it went,
 /// where the text it replaced is kept (`prior_path`, as the yard names it:
 /// the file stays on disk), that one more Edit with that text is the way
@@ -732,25 +745,40 @@ impl Footplate {
         let Some(edit) = self.edit_of(editor) else {
             return;
         };
-        let of = capital(&edit.at.words());
+        let told = answered_words(&edit.at, &answer);
         match answer {
-            Ok(saved) => {
+            Ok(_) => {
                 self.stage_edit
                     .take_if(|edit| edit.field.entity_id() == editor);
                 (self.kept_edits).retain(|_, edit| edit.field.entity_id() != editor);
-                self.done_in(session, format!("{of}: {saved}"), cx);
+                self.done_in(session, told, cx);
             }
             Err(said) => {
                 edit.sending = false;
-                let reads_on = said.starts_with("not saved: ") || said.starts_with("not filed: ");
-                let told = match reads_on {
-                    true => format!("{of} was {said}"),
-                    false => format!("{of}: {said}"),
-                };
                 edit.said = Some(said);
                 self.notice_in(session, told, cx);
             }
         }
+    }
+
+    /// What the toast says of the open editor's save, answered in the open
+    /// yard with `answer`, where the person does not see what became of it:
+    /// they were at another yard or place meanwhile, and the editor and the
+    /// line under it are not in view. None where they are. A prompt that was
+    /// saved from the Yard view is said by that view, whatever page is open
+    /// (`sync_group_prompt`); why one was not stands in its editor alone.
+    fn save_unseen(&self, answer: &Result<String, String>) -> Option<model::Notice> {
+        let at = &self.stage_edit.as_ref()?.at;
+        let from_yard =
+            self.group_prompt_opened(at) && (answer.is_ok() || self.group_prompt_shown());
+        if from_yard || self.stands(&[Layer::BuildEditor]) || self.drawer_stands_on(at) {
+            return None;
+        }
+        let told = answered_words(at, answer);
+        Some(match answer {
+            Ok(_) => model::Notice::done(told),
+            Err(_) => model::Notice::fault(told),
+        })
     }
 
     /// Whether the focus is in a field of the stage file's editor or of the
@@ -1181,7 +1209,14 @@ impl Footplate {
     /// prompt's is the stage drawer's, where it names the group, or the
     /// crew drawer's on the member.
     fn show_stage_review(&self, at: &EditAt) {
-        let stands = self.context.as_ref().is_some_and(|open| match at {
+        if self.drawer_stands_on(at) {
+            self.context_scroll.scroll_to_bottom();
+        }
+    }
+
+    /// Whether the context drawer stands on what is edited.
+    fn drawer_stands_on(&self, at: &EditAt) -> bool {
+        self.context.as_ref().is_some_and(|open| match at {
             EditAt::StageFile(at) => open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage),
             EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
                 match (&open.subject, owner) {
@@ -1195,10 +1230,7 @@ impl Footplate {
                     _ => false,
                 }
             }
-        });
-        if stands {
-            self.context_scroll.scroll_to_bottom();
-        }
+        })
     }
 
     /// Puts the focus where the step is typed: in the field while the text
@@ -1450,6 +1482,10 @@ impl Footplate {
                         .is_some_and(|edit| edit.field.entity_id() == editor)
                 };
                 let stopped = |this: &mut Self, said: String, cx: &mut Context<Self>| {
+                    let answer = Err(said.clone());
+                    if let Some(notice) = this.save_unseen(&answer) {
+                        this.say_in(session, notice, cx);
+                    }
                     if mine(this)
                         && let Some(edit) = this.stage_edit.as_mut()
                     {
@@ -1505,14 +1541,17 @@ impl Footplate {
                 client.put_stage_file(&flow, &stage, &proposed, &over_digest, me, true)
             },
             move |this, saved, cx| {
+                let answer = match &saved {
+                    Ok(file) => Ok(saved_words(copied, &file.warning)),
+                    Err(err) if copied => Err(save_after_copy_failed_words(err)),
+                    Err(err) => Err(failed_words("saved", err)),
+                };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let answer = match saved {
-                        Ok(file) => Ok(saved_words(copied, &file.warning)),
-                        Err(err) if copied => Err(save_after_copy_failed_words(&err)),
-                        Err(err) => Err(failed_words("saved", &err)),
-                    };
                     return this.save_answered_away(session, editor, answer, cx);
+                }
+                if let Some(notice) = this.save_unseen(&answer) {
+                    this.say_in(session, notice, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1541,15 +1580,12 @@ impl Footplate {
                         // digest, the text it replaced and its warning.
                         this.change_in(session, cx, |m| m.reread_line(&at.depot));
                     }
-                    Err(err) => {
+                    Err(_) => {
                         if mine(this)
                             && let Some(edit) = this.stage_edit.as_mut()
                         {
                             edit.sending = false;
-                            edit.said = Some(match copied {
-                                true => save_after_copy_failed_words(&err),
-                                false => failed_words("saved", &err),
-                            });
+                            edit.said = answer.err();
                             edit.refresh_after_copy = copied;
                         }
                         if copied {
@@ -1598,13 +1634,16 @@ impl Footplate {
                 client.put_prompt(&call_depot, group, crew, &proposed, &over_digest, me, true)
             },
             move |this, saved, cx| {
+                let answer = match &saved {
+                    Ok(prompt) => Ok(saved_prompt_words(&prompt.prior_path)),
+                    Err(err) => Err(prompt_failed_words(err)),
+                };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let answer = match saved {
-                        Ok(prompt) => Ok(saved_prompt_words(&prompt.prior_path)),
-                        Err(err) => Err(prompt_failed_words(&err)),
-                    };
                     return this.save_answered_away(session, editor, answer, cx);
+                }
+                if let Some(notice) = this.save_unseen(&answer) {
+                    this.say_in(session, notice, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1636,12 +1675,12 @@ impl Footplate {
                         // digest and the file it is read from.
                         this.change_in(session, cx, |m| m.reread_line(&depot));
                     }
-                    Err(err) => {
+                    Err(_) => {
                         if mine(this)
                             && let Some(edit) = this.stage_edit.as_mut()
                         {
                             edit.sending = false;
-                            edit.said = Some(prompt_failed_words(&err));
+                            edit.said = answer.err();
                         }
                         cx.notify();
                     }
@@ -1681,13 +1720,16 @@ impl Footplate {
             cx,
             move |client, me| client.file_bead(&title, &body, &project, me),
             move |this, filed, cx| {
+                let answer = match &filed {
+                    Ok(bead) => Ok(filed_words(&bead.id, &depot)),
+                    Err(err) => Err(failed_words("filed", err)),
+                };
                 // A yard that is not open any more is told of it in its toast.
                 if this.session != session {
-                    let answer = match filed {
-                        Ok(bead) => Ok(filed_words(&bead.id, &depot)),
-                        Err(err) => Err(failed_words("filed", &err)),
-                    };
                     return this.save_answered_away(session, editor, answer, cx);
+                }
+                if let Some(notice) = this.save_unseen(&answer) {
+                    this.say_in(session, notice, cx);
                 }
                 let mine = |this: &Self| {
                     this.stage_edit
@@ -1718,12 +1760,12 @@ impl Footplate {
                             bead: Some(bead.id),
                         });
                     }
-                    Err(err) => {
+                    Err(_) => {
                         if mine(this)
                             && let Some(edit) = this.stage_edit.as_mut()
                         {
                             edit.sending = false;
-                            edit.said = Some(failed_words("filed", &err));
+                            edit.said = answer.err();
                         }
                     }
                 }

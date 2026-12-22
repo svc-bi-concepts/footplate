@@ -1414,6 +1414,163 @@ fn a_stage_file_saved_as_its_yard_is_left_does_not_come_back(cx: &mut TestAppCon
     assert!(second.asked("PutStageFile").is_empty());
 }
 
+/// What became of a save is said where the person looks: in the editor or
+/// under it where that is in view, and in the toast where it is not, since
+/// they were at another yard or place before the answer came.
+#[gpui::test]
+fn a_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    near.answer("Flows", &stage_file_flows());
+    let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+    near.answer_for("Line", "depot", "yardr", &line);
+    near.answer("Providers", &providers_answer(""));
+    near.answer("Groups", &groups_answer());
+    near.answer("Routes", &routes_answer());
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    unlock_as(&view, cx, true, true);
+    let toast = |cx: &mut VisualTestContext| {
+        let model = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.clone());
+        (model.fault, model.text)
+    };
+    // Types in the builders' prompt, saves it and goes as `leaves` does, back
+    // or not, before the yard answers.
+    let save = |text: &str,
+                leaves: &dyn Fn(&mut Footplate, &mut Window, &mut Context<Footplate>),
+                cx: &mut VisualTestContext| {
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        if !view.read_with(cx, |v, _| v.agents_shown()) {
+            click_on(cx, "agents tile");
+        }
+        // One that was left on its page is there again as that is.
+        if view.read_with(cx, |v, _| v.agents_prompt.is_none()) {
+            click_on(cx, "agents entry groups");
+            view.update(cx, |v, cx| v.edit_group_prompt("builders", cx));
+        }
+        wait(cx, "the editor", |cx| {
+            view.read_with(cx, |v, _| {
+                (v.agents_prompt.as_ref()).is_some_and(|open| open.opened)
+            })
+        });
+        stage_type(&view, cx, text);
+        view.update_in(cx, |v, window, cx| {
+            v.review_stage_edit(window, cx);
+            v.confirm_stage_edit(cx);
+            assert!(v.stage_edit.as_ref().unwrap().sending);
+            leaves(v, window, cx);
+        });
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| !v.stage_edit.as_ref().is_some_and(|e| e.sending))
+        });
+        cx.run_until_parked();
+    };
+    let there_and_back = |v: &mut Footplate, _: &mut Window, cx: &mut Context<Footplate>| {
+        v.show("second home", true, cx);
+        v.show(settings::HERE, true, cx);
+        assert!(v.stage_edit.as_ref().unwrap().sending && v.agents_prompt.is_none());
+    };
+    save("Build it well.\n", &there_and_back, cx);
+    let told = toast(cx);
+    assert!(
+        !told.0 && told.1.starts_with("The prompt of group builders: Saved."),
+        "{told:?}"
+    );
+    assert_eq!(stage_typed(&view, cx), None);
+    // On its page the page says it, once and in its own words.
+    save("Build it better.\n", &|_, _, _| {}, cx);
+    let told = toast(cx);
+    assert!(
+        !told.0 && told.1.starts_with("builders: Saved."),
+        "{told:?}"
+    );
+
+    near.answer(
+        "PutPrompt",
+        r#"{"error": {"code": "error", "message": "the store is locked"}}"#,
+    );
+    let refused = "The prompt of group builders was not saved: the store is locked";
+    save("Build it best.\n", &there_and_back, cx);
+    assert_eq!(toast(cx), (true, refused.to_string()));
+    assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it best.\n"));
+    // The page left alone hides the editor as well.
+    save(
+        "Build it so.\n",
+        &|v, window, cx| v.toggle_agents(window, cx),
+        cx,
+    );
+    assert_eq!(toast(cx), (true, refused.to_string()));
+    // In view the editor says it, and no toast does.
+    save(
+        "Build it thus.\n",
+        &|v, _, cx| v.notice(String::new(), cx),
+        cx,
+    );
+    assert_eq!(toast(cx).1, "");
+    let said = view.read_with(cx, |v, _| v.stage_edit.as_ref().unwrap().said.clone());
+    assert!(said.unwrap().contains("the store is locked"));
+
+    // A depot's own role file, whose save files a bead.
+    let role = role_prompt_line("Build the thing.\n", "Mind the yard.\n", ROLE_COMMIT);
+    near.answer_for("Line", "depot", "yardr", &role);
+    near.answer("FileBead", &role_bead_filed());
+    view.update_in(cx, |v, window, cx| {
+        v.cancel_stage_edit(window, cx);
+        v.show("second home", true, cx);
+        v.show(settings::HERE, true, cx);
+    });
+    save("Build it well.\n", &there_and_back, cx);
+    let filed =
+        "The prompt of group builders: Filed yd-role in yardr: the new text applies once it lands.";
+    assert_eq!(toast(cx), (false, filed.to_string()));
+}
+
+/// So is a stage file's, and the copy before it that was refused, where the
+/// Yard view was opened over Build before the answer.
+#[gpui::test]
+fn a_stage_file_s_save_answered_out_of_view_is_said_by_the_toast(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12)).to_string();
+    yard.answer_for("Line", "depot", "yardr", &line);
+    let refused = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
+    yard.answer("CopyRepoFlows", refused);
+    let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
+    unlock_as(&view, cx, true, true);
+    let mut save = |flow: &str, stage: &str| {
+        let flow = Selected::Flow("yardr".into(), flow.into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        click_on(cx, &format!("build stage {stage}"));
+        wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+        stage_type(&view, cx, "Check it well.\n");
+        click_on(cx, &format!("build stagefile {stage} editor save"));
+        view.update_in(cx, |v, window, cx| {
+            v.confirm_stage_edit(cx);
+            v.toggle_agents(window, cx);
+        });
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| !v.stage_edit.as_ref().is_some_and(|e| e.sending))
+        });
+        cx.run_until_parked();
+        let told = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.clone());
+        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+        (told.fault, told.text)
+    };
+    let saved = "The stage file of review: Saved.".to_string();
+    assert_eq!(save("default", "review"), (false, saved));
+    let (fault, said) = save("repo", "new");
+    assert!(fault && said.starts_with("The stage file of new"), "{said}");
+    assert!(said.contains("the store is locked"), "{said}");
+    assert_eq!(yard.asked("PutStageFile").len(), 1);
+}
+
 /// `answer`'s flows, those of its first depot or of its line, given to `change`.
 fn with_flows(mut answer: Value, change: impl FnOnce(&mut Vec<Value>)) -> String {
     let result = &mut answer["result"];
@@ -1623,6 +1780,9 @@ fn nothing_on_its_way_goes_twice_as_its_yard_is_back(cx: &mut TestAppContext) {
     wait(cx, "the save", |cx| stage_typed(&view, cx).is_none());
     cx.run_until_parked();
     assert_eq!(near.asked("PutStageFile").len(), 1);
+    // Build is in view again, and says it under the file.
+    assert!(drawn(cx, "build stagefile review saved"));
+    assert_eq!(notice(&view, cx), "");
 
     cx.simulate_keystrokes("secondary-shift-p");
     wait(cx, "the page", |cx| drawn(cx, "page version 2"));
