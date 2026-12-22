@@ -49,6 +49,12 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
         all("secondary-i", super::ToggleContext),
         at("secondary-f", super::Find, NO_LINE_CONTEXT),
         at("secondary-f", super::Find, DECIDE_HISTORY_CONTEXT),
+        at("tab", super::FocusNext, FORM_CONTEXT),
+        at("shift-tab", super::FocusPrevious, FORM_CONTEXT),
+        // The control of a form that has the keys takes these itself, as a
+        // press of it: they are not the page's.
+        at("enter", gpui::NoAction, FORM_CONTEXT),
+        at("space", gpui::NoAction, FORM_CONTEXT),
     ];
     let places = [
         "alt-secondary-1",
@@ -195,7 +201,6 @@ pub(crate) const SWITCH_CONTEXT: &str = "FootplateSwitch";
 /// Where a form stands (a panel's fields and its buttons): Tab goes to the
 /// next field and Shift+Tab to the one before, and the letters are the
 /// text's.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const FORM_CONTEXT: &str = "FootplateForm";
 
 /// Whether this is a Mac, which is all a key's spelling asks of the system.
@@ -718,7 +723,12 @@ mod tests {
         assert_eq!(own(&mac, &other).len(), 5 + 6 * 2);
         assert_eq!(own(&other, &mac), ["f11", "ctrl-shift-z"]);
         for (keys, action, context) in mac.iter().chain(&other) {
-            assert!(keys.contains('-') || *keys == "f11", "{keys} is no letter");
+            // In a form alone Tab, Return and space are its controls'.
+            let form = *context == Some(FORM_CONTEXT);
+            assert!(
+                keys.contains('-') || *keys == "f11" || form,
+                "{keys} is no letter"
+            );
             let field = ["z", "c", "x", "v", "a"].map(|key| format!("secondary-{key}"));
             assert!(
                 context.is_some() || !field.iter().any(|field| field == keys),

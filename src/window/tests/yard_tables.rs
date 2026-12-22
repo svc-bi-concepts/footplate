@@ -1,1 +1,390 @@
 //! Window tests of the Yard view's column, Agent Groups and Routing.
+
+use super::colours::fills;
+use super::menus_at::{a_yard_of_bands, on_the_page};
+use super::*;
+use crate::model::{NoticeAct, Undo};
+
+/// A place on the row of the group `name` where no control of it stands.
+fn on_row(cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
+    let row = bounds_of(cx, &format!("agents group {name}"));
+    gpui::point(row.left() + px(120.), row.center().y)
+}
+
+/// Presses at `at` as the `count`th press of a run of them.
+fn press_at(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers,
+        click_count: count,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers,
+        click_count: count,
+    });
+    cx.run_until_parked();
+}
+
+/// `key` held and let go, as a control that has the keys is pressed by it:
+/// its press is the letting go, which `simulate_keystrokes` leaves out.
+fn press_key(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+fn band_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |v, _| v.agents_band.clone())
+}
+
+fn editing(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |v, _| {
+        v.agents_editing.as_ref().map(|draft| draft.group.clone())
+    })
+}
+
+/// The column's entries stand under the heads of their groups, in the order
+/// Tab steps them; and of Routing and the stage chosen under it the stage
+/// alone is filled.
+#[gpui::test]
+fn the_column_groups_its_entries_and_fills_one_row(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let entries = view.read_with(cx, |v, _| v.yard_entries());
+    let mut last = px(0.);
+    for (group, entries) in crate::window::yard::grouped(&entries) {
+        let head = bounds_of(cx, &format!("section {}", group.key()));
+        assert!(last <= head.top(), "{group:?}: {head:?} under {last:?}");
+        last = head.bottom();
+        for entry in entries {
+            let row = bounds_of(cx, &format!("agents entry {}", entry.key()));
+            assert!(last <= row.top(), "{entry:?}: {row:?} under {last:?}");
+            assert_eq!(row.size.height, px(48.), "{entry:?}");
+            last = row.bottom();
+        }
+    }
+    let open = [palette(cx).open.into()];
+    assert_eq!(fills(cx, "agents entry groups"), open);
+    click_on(cx, "agents entry routing");
+    wait(cx, "the stages", |cx| drawn(cx, "agents stage new"));
+    hover_on(cx, "agents head");
+    assert_eq!(fills(cx, "agents entry routing"), []);
+    assert_eq!(fills(cx, "agents stage new"), open);
+}
+
+/// A press on a group's row has the keys act on it, a second at once opens
+/// its editor, and a press on one of its controls is that control's alone.
+#[gpui::test]
+fn a_press_chooses_a_group_and_two_open_its_editor(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let (row, walked) = (
+        "agents group sonnet-reviewers",
+        "agents group sonnet-reviewers walked",
+    );
+    click_on(cx, "agents group sonnet-reviewers menu");
+    assert_eq!(band_of(&view, cx), None);
+    assert!(!drawn(cx, walked) && drawn(cx, "agents group sonnet-reviewers menu list"));
+    assert_eq!(fills(cx, row), [palette(cx).open.into()]);
+    cx.simulate_keystrokes("escape");
+
+    let at = on_row(cx, "sonnet-reviewers");
+    press_at(cx, at, 1);
+    assert_eq!(band_of(&view, cx).as_deref(), Some("sonnet-reviewers"));
+    assert_eq!(editing(&view, cx), None);
+    let (bar, face) = (bounds_of(cx, walked), bounds_of(cx, row));
+    assert_eq!(bar.size, gpui::size(px(2.), face.size.height));
+    assert_eq!(bar.left(), face.left());
+    // Return edits the row that was pressed.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(editing(&view, cx).as_deref(), Some("sonnet-reviewers"));
+    cx.simulate_keystrokes("escape");
+
+    let at = on_row(cx, "workers");
+    press_at(cx, at, 1);
+    press_at(cx, at, 2);
+    assert_eq!(editing(&view, cx).as_deref(), Some("workers"));
+    assert!(drawn(cx, "agents group workers edit"));
+    assert!(yard.asked("PutGroupSettings").is_empty());
+}
+
+/// Tab goes round an Edit panel's own controls and never to one of the page
+/// under it, and Return and space press the one it is on; with none of them
+/// reached yet Return saves, as before.
+#[gpui::test]
+fn tab_goes_round_the_editor_s_own_controls(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(editing(&view, cx).as_deref(), Some("builders"));
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let form = |at: &gpui::KeyContext| at.contains(keys::FORM_CONTEXT);
+            assert!(window.context_stack().iter().any(form), "out of the form");
+            window.focused(cx)
+        })
+    };
+    cx.simulate_keystrokes("tab");
+    let first = at(cx);
+    let mut round = 0;
+    loop {
+        cx.simulate_keystrokes("tab");
+        round += 1;
+        if at(cx) == first {
+            break;
+        }
+        assert!(round < 20, "Tab does not come round");
+    }
+    assert!(round >= 6, "{round} controls");
+    // The one before the first is the last.
+    cx.simulate_keystrokes("shift-tab");
+    assert_ne!(at(cx), first);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(at(cx), first);
+    assert_eq!(band_of(&view, cx).as_deref(), Some("builders"));
+    assert_eq!(editing(&view, cx).as_deref(), Some("builders"));
+
+    // Space on the stepper's buttons is a press of them, and pulls nothing.
+    let limit = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.agents_editing.as_ref().unwrap().now.limit)
+    };
+    let was = limit(cx);
+    for _ in 0..round {
+        press_key(cx, "space");
+        if limit(cx) != was {
+            break;
+        }
+        // A list it opened shuts first.
+        if view.read_with(cx, |v, cx| v.group_list_open(cx).is_some()) {
+            cx.simulate_keystrokes("escape");
+        }
+        assert!(editing(&view, cx).is_some());
+        cx.simulate_keystrokes("tab");
+    }
+    assert_eq!((limit(cx) - was).abs(), 1);
+    assert!(yard.asked("PutGroupSettings").is_empty());
+}
+
+/// "Edit Prompt…" in the Edit panel shuts it and opens the prompt's editor,
+/// as the menu's does; a group with no prompt has no such button.
+#[gpui::test]
+fn the_editor_leads_to_the_prompt_s(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    click_on(cx, "agents group gpt-reviewers menu");
+    click_on(cx, "agents group gpt-reviewers menu edit");
+    assert!(drawn(cx, "agents edit prompt"));
+    assert!(!drawn(cx, "agents edit prompt text"));
+    cx.simulate_keystrokes("escape");
+
+    click_on(cx, "agents group builders menu");
+    click_on(cx, "agents group builders menu edit");
+    let (panel, button) = (
+        bounds_of(cx, "agents group builders edit"),
+        bounds_of(cx, "agents edit prompt text"),
+    );
+    assert!(button.right() <= panel.right() && button.size.height <= px(24.));
+    click_on(cx, "agents edit prompt text");
+    assert_eq!(editing(&view, cx), None);
+    assert!(view.read_with(cx, |v, _| {
+        v.group_prompt_shown() || !v.model.as_ref().unwrap().notice.text.is_empty()
+    }));
+    assert!(yard.asked("PutGroupSettings").is_empty());
+}
+
+/// A save says so in a toast that offers to take it back. The button, or the
+/// key, does, once, and neither leaves an offer that does nothing.
+#[gpui::test]
+fn a_saved_group_is_taken_back_from_its_toast(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let act = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.act.clone())
+    };
+    let save = |cx: &mut VisualTestContext| {
+        groups_quiet(&view, cx);
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit limit more");
+        click_on(cx, "agents edit save");
+        wait(cx, "the toast", |cx| drawn(cx, "toast undo group"));
+    };
+    save(cx);
+    assert_eq!(act(cx), Some(NoticeAct::Undo(Undo::Group)));
+    assert_eq!(editing(&view, cx), None);
+    click_on(cx, "toast undo group");
+    wait(cx, "the group put back", |_| {
+        yard.asked("PutGroupSettings").len() == 2
+    });
+    assert_eq!(yard.asked("PutGroupSettings")[1]["limit"], json!(3));
+    wait(cx, "said", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().notice.text == "builders is as it was"
+        })
+    });
+    assert_eq!(act(cx), None);
+
+    save(cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("secondary-z");
+    wait(cx, "put back by the key", |_| {
+        yard.asked("PutGroupSettings").len() == 4
+    });
+    assert!(!drawn(cx, "toast undo group"));
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(yard.asked("PutGroupSettings").len(), 4, "taken back once");
+}
+
+/// A group the yard would not change says under its name where it stands,
+/// with the yard's words in the popover at its switch, until the next act.
+#[gpui::test]
+fn a_refused_switch_says_where_the_group_stands(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let short = |cx: &mut VisualTestContext, name: &'static str, on: bool| {
+        view.read_with(cx, |v, _| v.refused_short(name, on))
+    };
+    assert!(!drawn(cx, "agents group builders under"));
+    let height = bounds_of(cx, "agents group builders").size.height;
+    yard.answer_once_status(
+        "PutGroupSettings",
+        200,
+        &json!({"error": {"code": "error", "message": "no"}}).to_string(),
+    );
+    click_on(cx, "agents group builders switch");
+    wait(cx, "the refusal", |cx| {
+        drawn(cx, "agents group builders why words")
+    });
+    assert!(drawn(cx, "agents group builders under"));
+    assert!(drawn(cx, "agents group builders switch on"));
+    assert_eq!(short(cx, "builders", true), "Still running");
+    assert_eq!(short(cx, "workers", false), "Still paused");
+    // The row is as high as it was: nothing under it moves.
+    assert_eq!(bounds_of(cx, "agents group builders").size.height, height);
+    view.update(cx, |v, _| {
+        let failed = v.agents_failed.as_mut().unwrap();
+        failed.2 = true;
+    });
+    assert_eq!(short(cx, "builders", true), "May not have changed");
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "agents group builders under"));
+    view.update(cx, |v, _| {
+        v.agents_undo_failed = Some(("builders".into(), "no".into()));
+    });
+    assert_eq!(short(cx, "builders", true), "Not put back");
+}
+
+/// Where the pane has no room for one line a group's row has two or three, the
+/// name with its controls and what it runs under it, whole inside the row down to
+/// the window's floor.
+#[gpui::test]
+fn a_group_s_row_has_more_lines_in_a_narrow_pane(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (_, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    let part = |name: &str| format!("agents group builders {name}");
+    assert_eq!(
+        bounds_of(cx, &part("harness")).center().y,
+        bounds_of(cx, &part("name")).center().y
+    );
+    for wide in [960., 624.] {
+        cx.simulate_resize(gpui::size(px(wide), px(640.)));
+        cx.run_until_parked();
+        let row = bounds_of(cx, "agents group builders");
+        let (name, menu, switch) = (
+            bounds_of(cx, &part("name")),
+            bounds_of(cx, &part("menu")),
+            bounds_of(cx, &part("switch")),
+        );
+        assert!(name.right() <= menu.left() && menu.right() <= switch.left());
+        assert!(switch.right() <= row.right() && row.right() <= px(wide));
+        let text = bounds_of(cx, &part("name text")).left();
+        assert_eq!(bounds_of(cx, &part("harness")).left(), text);
+        for cell in ["harness", "model", "prompt"] {
+            let at = bounds_of(cx, &part(cell));
+            assert!(at.top() >= name.bottom(), "{cell} at {wide}: {at:?}");
+            assert!(at.right() <= row.right() && at.bottom() <= row.bottom());
+        }
+        // The next group's row is as high, whatever its words' lengths: at
+        // the floor the model has a line of its own.
+        let (harness, model) = (
+            bounds_of(cx, &part("harness")),
+            bounds_of(cx, &part("model")),
+        );
+        assert_eq!(model.top() >= harness.bottom(), wide < 700., "at {wide}");
+        assert_eq!(
+            bounds_of(cx, "agents group sonnet-reviewers").size.height,
+            row.size.height
+        );
+    }
+}
+
+/// The group the keys walk to comes in view, at both ends of a page that
+/// scrolls, and the page stays where it is while the next is in view.
+#[gpui::test]
+fn a_walk_brings_the_group_in_view(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let groups: Vec<Value> = (0..30)
+        .map(|n| json!({"name": format!("g{n}"), "runner": "herdr", "limit": 1, "config": {}}))
+        .collect();
+    yard.answer("Groups", &json!({ "result": groups }).to_string());
+    let (view, cx) = on_the_page(&yard, "groups", "agents group g0", cx);
+    let within = |cx: &mut VisualTestContext, name: &str| {
+        cx.run_until_parked();
+        let (pane, row) = (
+            bounds_of(cx, "agents pane"),
+            bounds_of(cx, &format!("agents group {name}")),
+        );
+        pane.top() <= row.top() && row.bottom() <= pane.bottom()
+    };
+    let offset =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.agents_groups_scroll.offset().y);
+    assert!(!within(cx, "g29"));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(
+        (band_of(&view, cx).as_deref(), offset(cx)),
+        (Some("g0"), px(0.))
+    );
+    for n in 1..30 {
+        cx.simulate_keystrokes("tab");
+        let name = format!("g{n}");
+        assert_eq!(band_of(&view, cx), Some(name.clone()));
+        assert!(within(cx, &name), "{name} is out of view");
+    }
+    assert!(offset(cx) < px(0.));
+    for n in (0..29).rev() {
+        cx.simulate_keystrokes("shift-tab");
+        let name = format!("g{n}");
+        assert!(within(cx, &name), "{name} is out of view");
+    }
+}
+
+/// A yard with no agent group and no crew says so in the middle of the page;
+/// one whose crew is listed says it in a line over them.
+#[gpui::test]
+fn a_yard_with_no_group_says_so(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    yard.answer("Groups", r#"{"result": []}"#);
+    let (_, cx) = on_the_page(&yard, "groups", "agents groups none", cx);
+    assert!(drawn(cx, "agents crew"));
+    assert!(!drawn(cx, "agents groups") && !drawn(cx, "agents quiet"));
+    let (line, crew) = (
+        bounds_of(cx, "agents groups none"),
+        bounds_of(cx, "agents crew"),
+    );
+    assert!(line.bottom() <= crew.top());
+    assert!(!drawn(cx, "agents entry groups count"));
+}

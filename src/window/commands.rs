@@ -423,7 +423,12 @@ pub(crate) static MANUAL: &str = "";
 #[cfg(test)]
 pub(crate) const UNLISTED: &[(&str, &str)] = &[
     ("AwayDetails", "the away screen's own sheet lists Enter"),
-    ("NoAction", "leaves a painted page the keys it had"),
+    ("FocusNext", "Tab in a form, as in every form"),
+    ("FocusPrevious", "Shift+Tab in a form, as in every form"),
+    (
+        "NoAction",
+        "leaves a painted page, and a form's control, the keys it had",
+    ),
 ];
 
 /// What the menus are drawn from. It holds what a person's own act changes,

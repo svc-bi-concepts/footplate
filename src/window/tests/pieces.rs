@@ -222,7 +222,8 @@ fn a_pane(cx: &mut TestAppContext, width: f32) -> &mut VisualTestContext {
 fn a_pane_s_head_keeps_what_trails_in_the_narrowest_pane(cx: &mut TestAppContext) {
     let cx = a_pane(cx, 290.);
     let head = bounds_of(cx, "bead head");
-    assert_eq!(head.size.height, px(45.), "{head:?}");
+    // Its line is one with the line under the list's head beside it.
+    assert_eq!(head.size.height, px(44.), "{head:?}");
     let (one, two) = (bounds_of(cx, "one"), bounds_of(cx, "two"));
     for at in [one, two] {
         assert_eq!(at.size, gpui::size(px(28.), px(28.)));
@@ -259,8 +260,8 @@ fn a_lead_stands_in_the_title_s_place_and_a_second_row_under_it(cx: &mut TestApp
     assert_eq!((crumbs.left(), views.right()), (px(24.), px(266.)));
     assert_eq!(views.size.width, px(90.));
     let filters = bounds_of(cx, "filters");
-    assert!(filters.top() >= px(44.) && filters.left() == px(24.));
-    assert_eq!(bounds_of(cx, "flow head").size.height, px(81.));
+    assert!(filters.top() >= px(43.) && filters.left() == px(24.));
+    assert_eq!(bounds_of(cx, "flow head").size.height, px(80.));
 }
 
 /// The rows of a group keep their least heights, and a line stands over each
@@ -442,7 +443,7 @@ fn an_entry_s_count_line_is_whole(cx: &mut TestAppContext) {
     assert!(high < 2. * 11. * select::LEADING - 1., "{high}");
     assert_eq!(
         ui::key_tip_given("agents entry routing").as_deref(),
-        Some("the yard default \u{b7} 12 routes")
+        Some("12 routes")
     );
     assert_eq!(ui::key_tip_given("agents entry connection"), None);
 }

@@ -91,16 +91,16 @@ impl YardEntry {
         YardEntry::StartAtLogin,
     ];
 
-    /// The entry's name, as its row and its pane's head say it.
-    pub fn name(self) -> &'static str {
+    /// The entry's title, as its row and its pane's head say it.
+    pub fn title(self) -> &'static str {
         match self {
             YardEntry::Providers => "Providers",
-            YardEntry::Groups => "Agent groups",
+            YardEntry::Groups => "Agent Groups",
             YardEntry::Routing => "Routing",
-            YardEntry::AgentsYou => "Agents & you",
+            YardEntry::AgentsYou => "Agents & You",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
-            YardEntry::StartAtLogin => "Start at login",
+            YardEntry::StartAtLogin => "Start at Login",
         }
     }
 
@@ -116,6 +116,63 @@ impl YardEntry {
             YardEntry::StartAtLogin => "start-at-login",
         }
     }
+}
+
+/// The groups the list's entries stand in, by what they are about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    /// What runs the work, and how it works with the person.
+    Agents,
+    /// The yard itself, and how this machine reaches it.
+    ThisYard,
+}
+
+impl Group {
+    pub(crate) const ALL: [Group; 2] = [Group::Agents, Group::ThisYard];
+
+    /// The group's head in the list.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Group::Agents => "Agents",
+            Group::ThisYard => "This Yard",
+        }
+    }
+
+    /// The word the head's debug selector stands under.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Group::Agents => "yard-agents",
+            Group::ThisYard => "yard-this",
+        }
+    }
+
+    fn of(entry: YardEntry) -> Group {
+        match entry {
+            YardEntry::Providers
+            | YardEntry::Groups
+            | YardEntry::Routing
+            | YardEntry::AgentsYou => Group::Agents,
+            YardEntry::Connection | YardEntry::Telemetry | YardEntry::StartAtLogin => {
+                Group::ThisYard
+            }
+        }
+    }
+}
+
+/// The entries of `listed` by their groups, each in the order it was in. A
+/// group with none of them is left out.
+pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
+    let of = |group| {
+        let entries = listed.iter().copied();
+        entries
+            .filter(|entry| Group::of(*entry) == group)
+            .collect::<Vec<_>>()
+    };
+    Group::ALL
+        .into_iter()
+        .map(|group| (group, of(group)))
+        .filter(|(_, entries)| !entries.is_empty())
+        .collect()
 }
 
 /// What the entries' rows are drawn by: whether the yard answers now,
@@ -1349,18 +1406,60 @@ mod tests {
     use super::*;
     use crate::settings;
 
+    /// Each entry stands in one group of the list and in the list's order,
+    /// whatever the window lists, and no group stands with nothing in it.
+    #[test]
+    fn every_entry_is_in_one_group() {
+        let all = grouped(&YardEntry::ALL);
+        assert_eq!(
+            all,
+            [
+                (
+                    Group::Agents,
+                    vec![
+                        YardEntry::Providers,
+                        YardEntry::Groups,
+                        YardEntry::Routing,
+                        YardEntry::AgentsYou,
+                    ]
+                ),
+                (
+                    Group::ThisYard,
+                    vec![
+                        YardEntry::Connection,
+                        YardEntry::Telemetry,
+                        YardEntry::StartAtLogin,
+                    ]
+                ),
+            ]
+        );
+        let flat = |groups: Vec<(Group, Vec<YardEntry>)>| -> Vec<YardEntry> {
+            groups
+                .into_iter()
+                .flat_map(|(_, entries)| entries)
+                .collect()
+        };
+        assert_eq!(flat(all), YardEntry::ALL, "a step goes down the list");
+        assert_eq!(
+            grouped(&[YardEntry::Connection]),
+            [(Group::ThisYard, vec![YardEntry::Connection])]
+        );
+        assert_eq!(grouped(&[]), []);
+        assert_ne!(Group::Agents.key(), Group::ThisYard.key());
+    }
+
     #[test]
     fn the_view_has_seven_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
-            YardEntry::ALL.map(YardEntry::name),
+            YardEntry::ALL.map(YardEntry::title),
             [
                 "Providers",
-                "Agent groups",
+                "Agent Groups",
                 "Routing",
-                "Agents & you",
+                "Agents & You",
                 "Connection",
                 "Telemetry",
-                "Start at login"
+                "Start at Login"
             ]
         );
         assert_eq!(YardEntry::default(), YardEntry::Providers);

@@ -770,7 +770,8 @@ pub(crate) struct PaneHead {
 }
 
 /// A pane's head titled `title`. `code` names it for a test, and stays where
-/// the title's words change: `{code} head`, `{code} title`, `{code} back`.
+/// the title's words change: `{code} head`, `{code} title`, `{code} quiet`,
+/// `{code} back`.
 /// An empty title is none, for a head whose `lead` stands in its place.
 pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Palette) -> PaneHead {
     PaneHead {
@@ -846,9 +847,11 @@ impl RenderOnce for PaneHead {
             format!("{} quiet", self.code),
         );
         let titled = !self.title.is_empty();
+        // With the hairline under it it is a pane's head high, so that the
+        // line is one with that under the list's head beside it.
         let row = div()
             .w_full()
-            .min_h(px(PANE_HEAD))
+            .min_h(px(PANE_HEAD - 1.))
             .px(px(PANE_SIDE))
             .flex()
             .items_center()
@@ -999,7 +1002,6 @@ pub(crate) const GROUP_SIDE: f32 = 16.;
 
 /// The heads of a group's columns, said once over its first row: each cell's
 /// words and the width its column has in the rows.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn group_heads(cells: Vec<(SharedString, Length)>, palette: Palette) -> Div {
     div()
         .w_full()
@@ -1235,7 +1237,6 @@ pub(crate) fn code_block(
 
 /// The ring round what the keys reached: 3 pixels of the accent at half
 /// strength, outside the edge, and none for what the pointer pressed.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn focus_ring<E: Styled + InteractiveElement>(el: E, palette: Palette) -> E {
     let ring = Rgba {
         a: 0.5,

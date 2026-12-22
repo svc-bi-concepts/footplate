@@ -1483,7 +1483,6 @@ pub enum Undo {
     /// Build: who works a stage.
     Worker(Box<WorkerRestore>),
     /// The Yard view: the last save of a group's settings.
-    #[cfg_attr(not(test), allow(dead_code))]
     Group,
     /// The Yard view: the last change of a route.
     #[cfg_attr(not(test), allow(dead_code))]

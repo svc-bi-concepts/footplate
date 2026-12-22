@@ -2,6 +2,7 @@
 //! Yard view's group, route and provider bands, and what the window's one
 //! layer for such a menu does for every row that is to have one.
 
+use super::colours::fills;
 use super::*;
 
 /// The menu of `builders`' band, which most of these tests open: its frame
@@ -166,10 +167,11 @@ fn a_right_press_on_a_group_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAp
     assert_eq!(entries, ENTRIES);
     let dots = "agents group builders menu";
     holds_what_its_dots_hold(&view, cx, band, (dots, UNDER_DOTS), AT_POINTER, &entries);
-    let palette = palette(cx);
-    assert!(edged(cx, band, palette.strong), "the band is not marked");
+    // The row stands filled while its menu does, wherever that hangs.
+    let marked = |cx: &mut VisualTestContext| fills(cx, band) == [palette(cx).open.into()];
+    assert!(marked(cx), "the row is not marked");
 
-    // Copy command, from the pointer and then from the ⋯.
+    // Copy Command, from the pointer and then from the ⋯.
     let copied = |cx: &mut VisualTestContext| {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("nothing".into()));
@@ -177,7 +179,7 @@ fn a_right_press_on_a_group_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAp
     };
     click_on(cx, ENTRIES[2]);
     assert_eq!(open_of(&view, cx), (None, None));
-    assert!(!drawn(cx, AT_POINTER) && !edged(cx, band, palette.strong));
+    assert!(!drawn(cx, AT_POINTER) && !marked(cx));
     let from_pointer = copied(cx);
     assert_eq!(from_pointer.as_deref(), Some("yardr group show builders"));
     click_on(cx, dots);

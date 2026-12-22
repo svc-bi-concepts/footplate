@@ -213,6 +213,9 @@ actions!(
         ViewZoomOut,
         ViewFit,
         ReloadPage,
+        // Tab in a form, whose fields it goes round.
+        FocusNext,
+        FocusPrevious,
         StartYard,
         StopYard,
         OpenProviders,
@@ -2061,17 +2064,14 @@ impl Render for Footplate {
             (None, None) => vec![self.rail(palette, top, cx).into_any_element()],
         };
         let shown = root.children(place);
-        if let Some(name) = self.agents_group_scroll_to.as_deref() {
-            if self.agents_shown() && self.yard_entry() == YardEntry::Groups {
-                if let Some(model) = self.model.as_ref() {
-                    if let Some(index) = agents::group_scroll_item(model, name) {
-                        self.agents_group_scroll_to = None;
-                        self.agents_groups_scroll.scroll_to_top_of_item(index);
-                    } else if model.groups().is_some() {
-                        self.agents_group_scroll_to = None;
-                    }
-                }
-            } else {
+        // The row it names brings itself in view as it is drawn; one that is
+        // on no page is asked for no longer.
+        let groups = self.model.as_ref().and_then(Model::groups).is_some();
+        if !self.agent_groups_shown() {
+            self.agents_group_scroll_to = None;
+        } else if groups && let Some(name) = self.agents_group_scroll_to.as_ref() {
+            let names = self.agent_group_names();
+            if !names.contains(name) {
                 self.agents_group_scroll_to = None;
             }
         }
@@ -26128,7 +26128,7 @@ yardr.dev
         // adding up to the bands: Anthropic's is green, OpenAI's an accent
         // ring since Codex lists no models.
         let (title, green, red, hollow) = (
-            bounds_of(cx, "agents head"),
+            bounds_of(cx, "agents title"),
             bounds_of(cx, "providers pill on 1"),
             bounds_of(cx, "providers pill red 0"),
             bounds_of(cx, "providers pill off 1"),
@@ -26836,22 +26836,24 @@ yardr.dev
         // The head counts what runs and what is paused, and the foot names
         // the page's keys. No band has a # Agents field: the limit is the
         // switch's tooltip.
-        assert!(drawn(cx, "agents pill on") && drawn(cx, "agents pill paused"));
+        assert!(drawn(cx, "agents quiet"));
         assert!(drawn(cx, "agents key tab") && drawn(cx, "agents key space"));
         assert!(drawn(cx, "agents key enter"));
         assert!(!drawn(cx, "agents group builders at once"));
-        // Each band is look.md's 48 high, with 6 between.
+        // Each row is 48 high on its one line, and the next is under it with
+        // a line between.
         let (first, second) = (
             bounds_of(cx, "agents group builders"),
             bounds_of(cx, "agents group gpt-reviewers"),
         );
         assert_eq!(first.size.height, px(48.));
-        assert_eq!(second.top() - first.bottom(), px(6.));
-        // The switch and the ⋯ stand at the band's right end.
+        assert_eq!(second.top(), first.bottom());
+        assert!(drawn(cx, "agents group gpt-reviewers line"));
+        // The switch and the ⋯ stand at the row's right end.
         let switch = bounds_of(cx, "agents group builders switch");
         assert_eq!((switch.size.width, switch.size.height), (px(28.), px(16.)));
         assert!(
-            first.right() - switch.right() <= px(14.),
+            first.right() - switch.right() <= px(16.),
             "{switch:?} in {first:?}"
         );
 
@@ -28006,7 +28008,7 @@ yardr.dev
         // and none of the other entry's bands is drawn yet.
         assert!(drawn(cx, "agents entry groups count"));
         assert!(!drawn(cx, "agents group builders"));
-        assert!(!drawn(cx, "agents pill on"));
+        assert!(!drawn(cx, "agents quiet"));
 
         // A press on the second entry chooses it and shows its bands.
         click_on(cx, "agents entry groups");
@@ -28055,17 +28057,15 @@ yardr.dev
         assert!(!drawn(cx, "agents group sonnet-reviewers under"));
         // The head counts the four agent groups working and the one paused,
         // and the entry the five.
-        assert!(drawn(cx, "agents pill on"));
-        assert!(drawn(cx, "agents pill paused"));
+        assert!(drawn(cx, "agents quiet"));
         let counted = view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             agents::agent_counts(m.groups().unwrap(), m.provider_status())
         });
         assert_eq!(counted, (5, 1));
-        // Each band is as wide as the pane's body, one under another in the
-        // store's order, as high as look.md's (48, 54 a step), and a
-        // name is never cut: the longest is drawn whole, in its column, and
-        // its band is as high as a short one's.
+        // Each row is in the pane's body, one under another in the store's
+        // order and 48 high, and a name is never cut: the longest is drawn
+        // whole, in its column, and its row is as high as a short one's.
         let pane = bounds_of(cx, "agents pane");
         let mut last = bounds_of(cx, "agents head").bottom();
         for name in names {
@@ -28089,8 +28089,8 @@ yardr.dev
         let next = bounds_of(cx, "agents group gpt-reviewers");
         assert_eq!(
             next.top() - builders.top(),
-            px(54.),
-            "the bands are not look.md's step apart: {builders:?} {next:?}"
+            px(48.),
+            "the rows are not one under another: {builders:?} {next:?}"
         );
         assert_eq!(
             bounds_of(cx, &format!("agents group {long}")).size.height,
@@ -28446,7 +28446,7 @@ yardr.dev
         assert!(drawn(cx, "agents head stage"));
         assert!(drawn(cx, "agents plain a plain task: waits"));
         let (title, stage, plain, count) = (
-            bounds_of(cx, "agents head"),
+            bounds_of(cx, "agents title"),
             bounds_of(cx, "agents head stage"),
             bounds_of(cx, "agents plain"),
             bounds_of(cx, "agents routes count"),

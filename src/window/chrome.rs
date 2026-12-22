@@ -5486,6 +5486,10 @@ impl Footplate {
         // the view is not stepped.
         // On the Agent groups entry a step walks its bands first, whose
         // switches space pulls (look.md's key hint bar: `tab switch`).
+        // In an Edit panel it goes to the panel's own controls.
+        if self.agents_shown() && self.agents_editing.is_some() {
+            return super::agents::step_form(by > 0, window, cx);
+        }
         if self.agents_shown() {
             return self.step_agents(by, cx);
         }
