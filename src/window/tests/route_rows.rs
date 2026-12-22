@@ -1,1 +1,336 @@
 //! Window tests of the Yard view's Routing page.
+
+use super::colours::fills;
+use super::menus_at::{a_yard_of_bands, on_the_page};
+use super::yard_tables::press_at;
+use super::*;
+use crate::model::{NoticeAct, Undo};
+use crate::window::route_edit::RouteFault;
+
+/// A yard whose stage `new` has ten routes, which says what each link of
+/// theirs would do now.
+fn a_yard_of_routes() -> Yard {
+    let yard = a_yard_of_bands();
+    yard.answer("Groups", &frame_groups_answer());
+    yard.answer("Routes", &frame_routes_answer(json!([])));
+    yard
+}
+
+fn on_routing<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    on_the_page(yard, "routing", "agents route r-10", cx)
+}
+
+fn band_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |v, _| v.agents_band.clone())
+}
+
+/// The route whose Edit Links… stands open, `new` for New Route…'s.
+fn editing(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |v, _| {
+        (v.agents_route_editing.as_ref()).map(|d| d.id().unwrap_or("new").to_string())
+    })
+}
+
+fn act(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<NoticeAct> {
+    view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.act.clone())
+}
+
+fn said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
+}
+
+/// A press on a route's row has the keys act on it, a second at once opens
+/// its links, and a press on its ⋯ is the ⋯'s alone.
+#[gpui::test]
+fn a_press_chooses_a_route_and_two_open_its_links(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents route r-3 menu");
+    assert_eq!(band_of(&view, cx), None);
+    assert!(drawn(cx, "agents route r-3 menu list"));
+    cx.simulate_keystrokes("escape");
+
+    let at = bounds_of(cx, "agents route r-3 takes value").center();
+    press_at(cx, at, 1);
+    assert_eq!(band_of(&view, cx).as_deref(), Some("r-3"));
+    assert_eq!(editing(&view, cx), None);
+    assert!(drawn(cx, "agents route r-3 walked"));
+    let at = bounds_of(cx, "agents route r-5 takes value").center();
+    press_at(cx, at, 1);
+    press_at(cx, at, 2);
+    assert_eq!(editing(&view, cx).as_deref(), Some("r-5"));
+    assert!(drawn(cx, "agents route r-5 edit"));
+    // Its row is the chosen one while the panel stands.
+    assert_eq!(fills(cx, "agents route r-5"), [palette(cx).open.into()]);
+    assert!(yard.asked("PutRoute").is_empty());
+}
+
+/// The rows stand in one table under heads said once, what each takes and
+/// its first link in one place in every row; where the pane has no room for
+/// that, a route's links are under what it takes, whole inside its row down
+/// to the window's floor.
+#[gpui::test]
+fn a_route_s_links_go_under_what_it_takes_in_a_narrow_pane(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (_, cx) = on_routing(&yard, cx);
+    let first = |cx: &mut VisualTestContext, n: usize| {
+        (
+            bounds_of(cx, &format!("agents route r-{n} takes value")),
+            bounds_of(cx, &format!("agents route r-{n} link 0")),
+        )
+    };
+    let (takes, link) = first(cx, 1);
+    assert!(takes.right() <= link.left());
+    for n in 2..=10 {
+        let (its, its_link) = first(cx, n);
+        assert_eq!((its.left(), its_link.left()), (takes.left(), link.left()));
+        assert!(its.right() <= its_link.left(), "r-{n}");
+    }
+    for wide in [960., 624.] {
+        cx.simulate_resize(gpui::size(px(wide), px(640.)));
+        cx.run_until_parked();
+        for n in 1..=10 {
+            let row = bounds_of(cx, &format!("agents route r-{n}"));
+            let (its, its_link) = first(cx, n);
+            assert!(its.bottom() <= its_link.top(), "r-{n} at {wide}");
+            assert!(its_link.right() <= row.right() && its_link.bottom() <= row.bottom());
+            assert!(row.right() <= px(wide));
+        }
+    }
+}
+
+/// Tab goes round New Route…'s own controls, the condition's field too, and
+/// types nothing into it.
+#[gpui::test]
+fn tab_goes_round_the_route_s_panel(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents new route");
+    assert_eq!(editing(&view, cx).as_deref(), Some("new"));
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let form = |at: &gpui::KeyContext| at.contains(keys::FORM_CONTEXT);
+            assert!(window.context_stack().iter().any(form), "out of the form");
+            window.focused(cx)
+        })
+    };
+    let when = view.read_with(cx, |v, cx| {
+        let draft = v.agents_route_editing.as_ref().unwrap();
+        draft.links[0].when.focus_handle(cx)
+    });
+    cx.simulate_keystrokes("tab");
+    let first = at(cx);
+    let (mut round, mut conditions) = (0, 0);
+    loop {
+        conditions += usize::from(at(cx).as_ref() == Some(&when));
+        cx.simulate_keystrokes("tab");
+        round += 1;
+        if at(cx) == first {
+            break;
+        }
+        assert!(round < 24, "Tab does not come round");
+    }
+    // Three filters, a link's two, the ends, Add Link, and the foot's.
+    assert!(round >= 7, "{round} controls");
+    assert_eq!(conditions, 1, "the condition is passed once");
+    view.read_with(cx, |v, cx| {
+        let draft = v.agents_route_editing.as_ref().unwrap();
+        assert_eq!(draft.links[0].when.read(cx).value().as_ref(), "");
+    });
+    assert_eq!(band_of(&view, cx), None);
+    assert!(yard.asked("PutRoute").is_empty());
+}
+
+/// A chain keeps one link: the mark that removes one stands only while there
+/// are two.
+#[gpui::test]
+fn a_chain_of_one_has_no_link_to_remove(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (_, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents new route");
+    assert!(!drawn(cx, "agents edit link 0 remove"));
+    let field = bounds_of(cx, "agents edit link 0 when");
+    // The new link's list stands open, for its group to be picked.
+    click_on(cx, "agents edit else");
+    cx.simulate_keystrokes("escape");
+    assert!(drawn(cx, "agents edit link 0 remove"));
+    assert_eq!(bounds_of(cx, "agents edit link 0 when").size, field.size);
+    click_on(cx, "agents edit link 1 remove");
+    assert!(!drawn(cx, "agents edit link 1") && !drawn(cx, "agents edit link 0 remove"));
+}
+
+/// A save, an add and a delete each say so in a toast that offers to take it
+/// back; the button does, once, and says what it did.
+#[gpui::test]
+fn each_change_of_a_route_is_taken_back_from_its_toast(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    let undo = |cx: &mut VisualTestContext, done: &str, undone: &str| {
+        wait(cx, "the toast", |cx| drawn(cx, "toast undo route"));
+        assert_eq!(said(&view, cx), done);
+        assert_eq!(act(&view, cx), Some(NoticeAct::Undo(Undo::Route)));
+        let asked = yard.asked("PutRoute").len();
+        click_on(cx, "toast undo route");
+        wait(cx, "said", |cx| said(&view, cx) == undone);
+        assert_eq!(yard.asked("PutRoute").len(), asked + 1);
+        assert_eq!(act(&view, cx), None);
+        assert!(!drawn(cx, "toast undo route"));
+    };
+    click_on(cx, "agents route r-2 menu");
+    click_on(cx, "agents route r-2 menu edit");
+    click_on(cx, "agents edit end nothing");
+    click_on(cx, "agents edit save");
+    undo(cx, "Route changed", "The route is as it was");
+
+    click_on(cx, "agents new route");
+    click_on(cx, "agents edit label");
+    cx.simulate_input("eyes");
+    click_on(cx, "agents edit link 0");
+    click_on(cx, "agents edit link 0 pick builders");
+    click_on(cx, "agents edit save");
+    undo(cx, "Route added", "The new route is taken out again");
+
+    click_on(cx, "agents route r-3 menu");
+    click_on(cx, "agents route r-3 menu delete");
+    click_on(cx, "agents route r-3 confirm delete");
+    undo(cx, "Route deleted", "The route is put back");
+}
+
+/// An offer to take a change back goes with what it would put back: a read
+/// that differs from what the change left takes it off the toast, and one
+/// that was left standing goes rather than do nothing.
+#[gpui::test]
+fn an_undo_that_can_do_nothing_is_not_offered(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents route r-2 menu");
+    click_on(cx, "agents route r-2 menu edit");
+    click_on(cx, "agents edit end nothing");
+    click_on(cx, "agents edit save");
+    wait(cx, "the toast", |cx| drawn(cx, "toast undo route"));
+    // Someone else gives the route another group.
+    let mut routes: Value = serde_json::from_str(&frame_routes_answer(json!([]))).unwrap();
+    routes["result"][1]["group"] = json!("muse-wonder");
+    yard.answer("Routes", &routes.to_string());
+    yard.emit(r#"{"seq": 31, "kind": "route_set", "actor": "yard", "data": {}}"#);
+    wait(cx, "the offer gone", |cx| !drawn(cx, "toast undo route"));
+    assert_eq!(act(&view, cx), None);
+    assert_eq!(said(&view, cx), "Route changed");
+    assert!(view.read_with(cx, |v, _| v.agents_route_saved.is_none()));
+
+    view.update(cx, |v, cx| {
+        let done = crate::model::Notice::done("Route changed".into());
+        v.say_in(v.session, done.with(NoticeAct::Undo(Undo::Route)), cx);
+    });
+    wait(cx, "the toast", |cx| drawn(cx, "toast undo route"));
+    click_on(cx, "toast undo route");
+    assert!(!drawn(cx, "toast undo route"));
+    assert_eq!(yard.asked("PutRoute").len(), 1);
+}
+
+/// An undo the yard refuses is said wherever its toast was pressed, with the
+/// yard's words.
+#[gpui::test]
+fn a_refused_undo_is_said_where_it_was_pressed(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    click_on(cx, "agents route r-2 menu");
+    click_on(cx, "agents route r-2 menu edit");
+    click_on(cx, "agents edit end nothing");
+    click_on(cx, "agents edit save");
+    wait(cx, "the toast", |cx| drawn(cx, "toast undo route"));
+    click_on(cx, "agents entry groups");
+    yard.answer_once_status(
+        "PutRoute",
+        200,
+        &json!({"error": {"code": "error", "message": "it changed since"}}).to_string(),
+    );
+    click_on(cx, "toast undo route");
+    wait(cx, "the refusal", |cx| {
+        said(&view, cx) == "The route was not put back: it changed since"
+    });
+    assert_eq!(act(&view, cx), None);
+}
+
+/// A route the yard would not delete says so under what it takes, with the
+/// yard's words at its ⋯, and its row is no higher for it; one with no row to
+/// say it at says it over the page, as sent.
+#[gpui::test]
+fn a_refused_delete_says_so_on_its_row(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    let height = bounds_of(cx, "agents route r-3").size.height;
+    yard.answer_once_status(
+        "PutRoute",
+        200,
+        &json!({"error": {"code": "error", "message": "it changed since"}}).to_string(),
+    );
+    click_on(cx, "agents route r-3 menu");
+    click_on(cx, "agents route r-3 menu delete");
+    click_on(cx, "agents route r-3 confirm delete");
+    wait(cx, "the refusal", |cx| drawn(cx, "agents route r-3 under"));
+    let kept = view.read_with(cx, |v, _| v.agents_route_failed.clone());
+    let words = "it changed since".to_string();
+    assert_eq!(
+        kept,
+        Some(("r-3".into(), RouteFault::NotDeleted, words.clone()))
+    );
+    assert!(drawn(cx, "agents route r-3 why words"));
+    assert_eq!(bounds_of(cx, "agents route r-3").size.height, height);
+    assert!(!drawn(cx, "agents route failed"));
+    assert_eq!(act(&view, cx), None);
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "agents route r-3 under"));
+
+    view.update(cx, |v, cx| {
+        v.agents_route_failed = Some(("r-gone".into(), RouteFault::NotPutBack, words));
+        cx.notify();
+    });
+    let line = bounds_of(cx, "agents route failed");
+    assert!(line.bottom() <= bounds_of(cx, "agents route r-1").top());
+}
+
+/// The route the keys walk to comes in view, at both ends of a page that
+/// scrolls.
+#[gpui::test]
+fn a_walk_brings_the_route_in_view(cx: &mut TestAppContext) {
+    let yard = a_yard_of_routes();
+    let (view, cx) = on_routing(&yard, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(480.)));
+    let within = |cx: &mut VisualTestContext, name: &str| {
+        cx.run_until_parked();
+        let (pane, row) = (
+            bounds_of(cx, "agents pane"),
+            bounds_of(cx, &format!("agents route {name}")),
+        );
+        pane.top() <= row.top() && row.bottom() <= pane.bottom()
+    };
+    assert!(!within(cx, "r-10"));
+    for n in 1..=10 {
+        cx.simulate_keystrokes("down");
+        let name = format!("r-{n}");
+        assert_eq!(band_of(&view, cx), Some(name.clone()));
+        assert!(within(cx, &name), "{name} is out of view");
+    }
+    for n in (1..10).rev() {
+        cx.simulate_keystrokes("shift-tab");
+        let name = format!("r-{n}");
+        assert!(within(cx, &name), "{name} is out of view");
+    }
+}
+
+/// A yard with no default route says so in the middle of the page, under the
+/// page's own title.
+#[gpui::test]
+fn a_yard_with_no_route_says_so(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    yard.answer("Routes", r#"{"result": []}"#);
+    let (_, cx) = on_the_page(&yard, "routing", "agents routes none", cx);
+    assert!(!drawn(cx, "agents routes") && !drawn(cx, "agents quiet"));
+    assert!(!drawn(cx, "agents head stage") && drawn(cx, "agents title"));
+}

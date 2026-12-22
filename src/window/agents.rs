@@ -16,7 +16,7 @@
 //! "Crew" section from `Providers`. "Routing" has the yard defaults of
 //! `Routes` (the routes with no depot) that name an agent group, by stage in
 //! the order `Flows` serves its stages: the stages are rows under the entry
-//! in the list column, and the page is the one picked, each route a band
+//! in the list column, and the page is the one picked, each route a row
 //! whose links are read left to right, each saying what the yard says it
 //! would do with a bead now (`Routes`' `now`), and the head says who takes a
 //! plain task. The rules are plain functions of the reads, tested with no
@@ -32,7 +32,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, ElementId,
     Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
     ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, canvas, deferred,
-    div, font, prelude::*, px, rems,
+    div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
@@ -43,14 +43,12 @@ use gpui_kit::component::{
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
     switch::Switch,
-    tag::Tag,
 };
 
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::metrics::{
-    HEAD_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, SUB_ROW_INDENT, TABLE_MAX,
-    ledger_fits,
+    HEAD_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, TABLE_MAX, ledger_fits,
 };
 use super::motion;
 use super::providers::{
@@ -71,7 +69,7 @@ use crate::model::{self, Model, Need, Notice, NoticeAct, StepCard, Undo};
 use crate::select::{self, Tooltip};
 use crate::settings::Section;
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, mix, veiled,
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
 };
 
 /// What a group's prompt says where it names none.
@@ -84,7 +82,7 @@ const PAUSED: &str = "Paused";
 const NO_GROUPS: &str = "This yard has no agent groups yet.";
 
 /// What the Routing entry says of a yard with no default route.
-const NO_ROUTES: &str = "This yard has no default routes yet";
+const NO_ROUTES: &str = "This yard has no default routes yet.";
 
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
@@ -93,15 +91,6 @@ const CREW: &str = "Crew";
 /// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
-
-/// A field's caption over its value, in rems: the design's 11 pixels, a
-/// step under the meta size, so that it is read as the value's label. The
-/// lines of a band's text are the design's too, in rems (14 for a caption,
-/// 17 for a value): gpui's own is taller, and a band of two
-/// lines would stand higher than the design's.
-pub(crate) const CAPTION: f32 = 11. / 16.;
-pub(crate) const CAPTION_LINE: f32 = 14. / 16.;
-pub(crate) const VALUE_LINE: f32 = 17. / 16.;
 
 /// The room at a band's right end, in rems: an agent group's ⋯ and its
 /// switch with the gap between them (28, 10 and the kit's small switch, 28).
@@ -116,11 +105,7 @@ pub(crate) const END_GAP: f32 = 10.;
 /// A band's switch width, in pixels: the kit's small `Switch` (28 by 16).
 const SWITCH_WIDE: f32 = 28.;
 
-/// The least height of a band of the pages that still stand on cards of
-/// their own, in pixels: a row's.
-pub(crate) const GROUP_FACE: f32 = ROW_TWO;
-
-/// The gap between two bands of such a page. The rows of one container have
+/// The gap between two bands of a page whose bands stand apart. The rows of one container have
 /// none: a line parts them.
 const CARDS_GAP: f32 = 6.;
 
@@ -990,25 +975,26 @@ impl LinkState {
     /// judge.
     pub fn words(&self) -> Option<String> {
         match self {
-            LinkState::Takes => Some("takes now".to_string()),
-            LinkState::Held(words) if words.is_empty() => Some("held".to_string()),
-            LinkState::Held(words) => Some(format!("held \u{b7} {words}")),
-            LinkState::Paused => Some("paused".to_string()),
-            LinkState::UsedUp(until) if until.is_empty() => Some("used up".to_string()),
-            LinkState::UsedUp(until) => Some(format!("used up until {until}")),
-            LinkState::Unknown => Some("not known now".to_string()),
+            LinkState::Takes => Some("Takes now".to_string()),
+            LinkState::Held(words) if words.is_empty() => Some("Held".to_string()),
+            LinkState::Held(words) => Some(format!("Held \u{b7} {words}")),
+            LinkState::Paused => Some(PAUSED.to_string()),
+            LinkState::UsedUp(until) if until.is_empty() => Some("Used up".to_string()),
+            LinkState::UsedUp(until) => Some(format!("Used up until {until}")),
+            LinkState::Unknown => Some("Not known now".to_string()),
             LinkState::Quiet | LinkState::Unread => None,
         }
     }
 
-    /// The link's lamp (the frame's T1: a lamp is state, and the only
-    /// colour a link carries): green where it takes, red where it is held
-    /// or used up, hollow where it is paused or not known, none where the
-    /// yard does not judge it.
+    /// The link's mark: a dot where it takes, the fault's where its
+    /// provider's limit is used up, and a ring where it is held, paused or
+    /// not known, since a route that holds as it was written to is no fault;
+    /// none where the yard does not judge it.
     pub fn lamp(&self) -> Option<Lamp> {
         match self {
             LinkState::Takes => Some(Lamp::Ok),
-            LinkState::Held(_) | LinkState::UsedUp(_) => Some(Lamp::Failed),
+            LinkState::UsedUp(_) => Some(Lamp::Failed),
+            LinkState::Held(_) => Some(Lamp::Next),
             LinkState::Paused => Some(Lamp::Paused),
             LinkState::Unknown => Some(Lamp::Off),
             LinkState::Quiet | LinkState::Unread => None,
@@ -1094,23 +1080,24 @@ pub(crate) enum PlainTask {
 }
 
 impl PlainTask {
-    /// The head's pill.
+    /// The words of the page's head, and of the stage's row under the
+    /// pointer.
     pub fn words(&self) -> String {
         match self {
-            PlainTask::Takes(group) => format!("a plain task: \u{2192} {group}"),
-            PlainTask::NotKnown => "a plain task: not known".to_string(),
-            PlainTask::Waits => "a plain task: waits".to_string(),
-            PlainTask::NoRoute => "a plain task: no route".to_string(),
+            PlainTask::Takes(group) => format!("a plain task goes to {group}"),
+            PlainTask::NotKnown => "who takes a plain task is not known".to_string(),
+            PlainTask::Waits => "a plain task waits".to_string(),
+            PlainTask::NoRoute => "no route takes a plain task".to_string(),
         }
     }
 
-    /// The pill's lamp and the stage row's: green where a group takes it,
-    /// red where it waits, hollow where that is not known or no route
-    /// takes it.
+    /// The mark of the stage's row: a dot where a group takes it, else a
+    /// ring. A task that waits does so as its route was written, which is no
+    /// fault of the yard's.
     pub fn lamp(&self) -> Lamp {
         match self {
             PlainTask::Takes(_) => Lamp::Ok,
-            PlainTask::Waits => Lamp::Failed,
+            PlainTask::Waits => Lamp::Next,
             PlainTask::NotKnown | PlainTask::NoRoute => Lamp::Off,
         }
     }
@@ -1119,7 +1106,7 @@ impl PlainTask {
 /// Who takes a plain task among a stage's `routes`, in the order the yard
 /// tries them: the first route that sets no filter, as the yard picks it,
 /// and what its `now` ends at. None where the yard says nothing of now (one
-/// from before `now`), so that the head draws no pill.
+/// from before `now`), so that the head says nothing of it.
 pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
     if routes.iter().all(|route| route.now.is_empty()) {
         return None;
@@ -1137,7 +1124,17 @@ pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
     }
 }
 
-/// The group a route's Show its group opens Agent groups at: the first of
+/// The quiet words of the Routing page's head: how many routes the stage
+/// has, and who takes a plain task in it now where the yard says.
+pub(crate) fn stage_words(routes: &[&Route]) -> String {
+    let count = counted(routes.len(), "route", "routes");
+    match plain_task(routes) {
+        Some(answer) => format!("{count}, {}", answer.words()),
+        None => count,
+    }
+}
+
+/// The group a route's Show Group opens Agent groups at: the first of
 /// its links that is one of `agents`, the bands Agent groups draws, else
 /// its first group.
 pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
@@ -1148,7 +1145,7 @@ pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
         .unwrap_or(&route.group)
 }
 
-/// The command a route's Copy command puts on the clipboard: the stage's
+/// The command a route's Copy Command puts on the clipboard: the stage's
 /// routes as the yard lists them.
 pub(crate) fn route_command(stage: &str) -> String {
     format!("yardr route list --stage {}", shell_word(stage))
@@ -1161,39 +1158,21 @@ pub(crate) fn route_menu_key(route: &str) -> String {
 }
 
 /// The route menu's items, each with its key and whether a separator
-/// stands over it: Show its group and Copy command, then Edit links…,
-/// which Enter opens on the route walked to, and over a separator Delete
-/// route…, in red, whose popover asks first.
+/// stands over it: Show Group and Copy Command, then Edit Links…, which
+/// Enter opens on the route walked to, and over a separator Delete Route…,
+/// in red, whose popover asks first.
 pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String, bool); 4] {
     [
-        ("group", "Show its group", spell("g", MAC), false),
-        ("copy", "Copy command", spell("secondary-c", MAC), false),
-        ("edit", "Edit links\u{2026}", spell(EDIT_KEY, MAC), false),
+        ("group", "Show Group", spell("g", MAC), false),
+        ("copy", "Copy Command", spell("secondary-c", MAC), false),
+        ("edit", "Edit Links\u{2026}", spell(EDIT_KEY, MAC), false),
         (
             "delete",
-            "Delete route\u{2026}",
+            "Delete Route\u{2026}",
             spell(super::route_edit::DELETE_KEY, MAC),
             true,
         ),
     ]
-}
-
-/// A band's shell: full width, on the raised ground with its edge. The
-/// face goes inside it, and under the face whatever the piece holds besides
-/// (a route's ladder, the menu of a provider's row).
-pub(crate) fn band_shell(selector: String, palette: Palette) -> Div {
-    div()
-        .debug_selector(move || selector.clone())
-        .relative()
-        .flex_none()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_CARD))
-        .border_1()
-        .overflow_hidden()
-        .bg(palette.raised)
-        .border_color(palette.line)
 }
 
 /// How a row of a page stands among the others.
@@ -1726,6 +1705,8 @@ impl Footplate {
         if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
             self.agents_band = Some(band.to_string());
         }
+        // Its row comes in view as it is walked to.
+        self.agents_group_scroll_to = self.agents_band.clone();
         cx.notify();
     }
 
@@ -1746,7 +1727,7 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Copy command on a route: `yardr route list --stage <stage>` on the
+    /// Copy Command on a route: `yardr route list --stage <stage>` on the
     /// clipboard.
     pub(crate) fn copy_route_command(&mut self, stage: &str, cx: &mut Context<Self>) {
         self.next_act();
@@ -1772,7 +1753,7 @@ impl Footplate {
     /// coming back.
     pub(crate) fn step_agents(&mut self, by: isize, cx: &mut Context<Self>) {
         // Tab stays in an open Edit panel (`step`): the walk would shut it.
-        if self.agents_editing.is_some() {
+        if self.agents_editing.is_some() || self.agents_route_editing.is_some() {
             return;
         }
         self.next_act();
@@ -1900,7 +1881,7 @@ impl Footplate {
     }
 
     /// ⌘⌫ (Ctrl+Backspace) on Providers: the walked band's Remove sign-in…,
-    /// where it offers one; on Routing the walked route's Delete route…;
+    /// where it offers one; on Routing the walked route's Delete Route…;
     /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
         if self.yard_entry() == YardEntry::Routing {
@@ -2637,11 +2618,10 @@ impl Footplate {
                 );
                 if entry == YardEntry::Routing && staged {
                     let shown = shown_stage(&stages, self.agents_stage.as_deref());
-                    let mono = select::mono(cx);
                     for (stage, routes) in &stages {
                         let shown = Some(*stage) == shown;
                         rows.push(
-                            self.stage_row(stage, routes, shown, &mono, palette, cx)
+                            self.stage_row(stage, routes, shown, palette, cx)
                                 .into_any_element(),
                         );
                     }
@@ -2660,76 +2640,55 @@ impl Footplate {
         )
     }
 
-    /// A stage's row under "Routing": its name as the flows have it, in the
-    /// code face after the lamp of who takes a plain task there now (none
-    /// from a yard before `now`), and its count of routes at the right;
-    /// filled where it is the stage shown, and a press shows it.
+    /// A stage's row under "Routing", set in under its entry: the mark of
+    /// who takes a plain task there now (none from a yard before `now`),
+    /// which the row says in words under the pointer, the stage's name as the
+    /// flows have it, and how many routes it has; filled where it is the
+    /// stage shown, and a press shows it.
     fn stage_row(
         &self,
         stage: &str,
         routes: &[&Route],
         shown: bool,
-        mono: &Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = format!("agents stage {stage}");
         let count_selector = format!("{id} count");
         let lamp_selector = format!("{id} lamp");
-        let state = plain_task(routes).map(|answer| answer.lamp());
+        let answer = plain_task(routes);
         let picked = stage.to_string();
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .mx_2()
-            .mb(px(1.))
-            .pl(px(SUB_ROW_INDENT))
-            .pr_2p5()
-            .py_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .cursor_pointer()
-            .text_size(rems(TYPE_CODE))
-            .when_some(mono.clone(), |el, mono| el.font_family(mono))
-            .text_color(match shown {
-                true => palette.text,
-                false => palette.faint,
-            })
-            .when(shown, |el| el.bg(palette.open))
-            .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
+        let row = row_shell(id.clone(), shown, palette);
+        let row = match &answer {
+            Some(answer) => tipped_row(row, &id, tip_words(capital(answer.words()))),
+            None => row,
+        };
+        row.pl(px(STAGE_INDENT))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
-                // A menu or the walk stands on a band of the stage left.
+                // A menu or the walk stands on a row of the stage left.
                 this.next_provider_act();
                 this.agents_band = None;
                 cx.notify();
+            }))
+            .children(answer.map(|answer| {
+                let state = answer.lamp();
+                let selector = format!("{lamp_selector} {state:?}");
+                lamp(state, palette).debug_selector(move || selector.clone())
             }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(state.map(|state| {
-                        let selector = format!("{lamp_selector} {state:?}");
-                        lamp(state, palette).debug_selector(move || selector.clone())
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .overflow_hidden()
-                            .child(stage.to_string()),
-                    ),
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .child(stage.to_string()),
             )
             .child(
                 div()
                     .debug_selector(move || count_selector.clone())
                     .flex_none()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(routes.len().to_string()),
             )
@@ -2802,44 +2761,16 @@ impl Footplate {
                 n => head.quiet(format!("{n} need you")),
             };
         }
-        // Beside the title, on Routing: the stage shown in the code face and
-        // who takes a plain task in it now (the frame's H4); at the right,
-        // how many routes it has.
+        // On Routing the head stands at the stage shown, whose way there is
+        // its crumb, with how many routes it has and who takes a plain task
+        // in it now.
         if entry == YardEntry::Routing {
             let stages = routed(model);
             let shown = shown_stage(&stages, self.agents_stage.as_deref());
             if let Some((stage, routes)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) {
-                head = ui::pane_head("agents", "", palette).lead(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .debug_selector(|| "agents title".to_string())
-                                .flex_none()
-                                .text_size(rems(TYPE_TITLE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(entry.title()),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "agents head stage".to_string())
-                                .flex_none()
-                                .text_size(rems(TYPE_TITLE))
-                                .text_color(palette.faint)
-                                .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-                                .child(stage.to_string()),
-                        )
-                        .children(plain_task(routes).map(|answer| answer_pill(&answer, palette))),
-                );
-                head = head.trail(
-                    div()
-                        .debug_selector(|| "agents routes count".to_string())
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(counted(routes.len(), "route", "routes")),
-                );
+                head = ui::pane_head("agents", "", palette)
+                    .lead(stage_crumbs(entry.title(), stage, palette))
+                    .quiet(stage_words(routes));
                 if model.is_operator() {
                     head = head.trail(self.new_route_button(palette, cx));
                 }
@@ -2916,7 +2847,7 @@ impl Footplate {
                 let layout = group_layout(pane, rem, !narrow, names.max().unwrap_or(0));
                 self.groups_page(body, model, layout, palette, cx)
             }
-            YardEntry::Routing => self.routing_page(body, model, palette, cx),
+            YardEntry::Routing => self.routing_page(body, model, !narrow, palette, cx),
             YardEntry::AgentsYou
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -2986,20 +2917,20 @@ impl Footplate {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
-            .when(entry == YardEntry::Groups, |el| {
-                el.track_scroll(&self.agents_groups_scroll)
-            })
-            .when(entry == YardEntry::Providers, |el| {
-                el.track_scroll(&self.agents_providers_scroll)
+            .map(|el| match entry {
+                YardEntry::Groups => el.track_scroll(&self.agents_groups_scroll),
+                YardEntry::Providers => el.track_scroll(&self.agents_providers_scroll),
+                YardEntry::Routing => el.track_scroll(&self.agents_routes_scroll),
+                _ => el,
             })
             .px(px(PANE_SIDE))
             .py_5()
             .flex()
             .flex_col()
-            // The rows of the groups and of the providers stand in one
-            // container, and each other page's bands apart.
+            // The rows of the groups, of the providers and of a stage's routes
+            // stand in one container, and each other page's bands apart.
             .map(|el| match entry {
-                YardEntry::Groups | YardEntry::Providers => el,
+                YardEntry::Groups | YardEntry::Providers | YardEntry::Routing => el,
                 _ => el.gap(px(CARDS_GAP)),
             })
     }
@@ -3158,7 +3089,7 @@ impl Question {
 /// where it does not. Cancel and a press outside it call `cancel`, asking
 /// nothing; the act calls `confirm`. Its selectors stand under the
 /// question's (`<selector> cancel`, `<selector> <word>`). Remove sign-in…,
-/// Delete route… and Shell cards' Turn on… are this one popover.
+/// Delete Route… and Shell cards' Turn on… are this one popover.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn confirm_popover(
     ask: Question,
@@ -3358,7 +3289,7 @@ impl Footplate {
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     match event.click_count() {
                         2 => this.edit_group(&name, cx),
-                        _ => this.press_group(&name, cx),
+                        _ => this.press_row(&name, cx),
                     }
                 }));
                 menu_on_right_press(row, key, cx).into_any_element()
@@ -3405,16 +3336,16 @@ impl Footplate {
         body
     }
 
-    /// A press on a group's row: the keys act on it from here on.
-    fn press_group(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// A press on a row: the keys act on it from here on.
+    fn press_row(&mut self, name: &str, cx: &mut Context<Self>) {
         self.next_act();
         self.agents_band = Some(name.to_string());
         cx.notify();
     }
 
-    /// What stands in the row of the group asked for (`show_group`, a walk)
-    /// for the frame it is first drawn in: it moves the page's scroll by as
-    /// little as brings the row in view, and is then done.
+    /// What stands in the row asked for (`show_group`, a walk) for the frame
+    /// it is first drawn in: it moves its page's `scroll` by as little as
+    /// brings the row in view, and is then done.
     fn brought_in_view(
         &self,
         scroll: &ScrollHandle,
@@ -3579,7 +3510,11 @@ pub(crate) const EDIT_LABEL: f32 = 64.;
 
 /// One line of the Edit panel: its label in the meta role, `faint`, in a
 /// column of its own, and the control or value beside it in the label role.
-pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+pub(crate) fn edit_line(
+    label: impl IntoElement,
+    control: impl IntoElement,
+    palette: Palette,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -3599,6 +3534,16 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
                 .text_color(palette.text)
                 .child(control),
         )
+}
+
+/// How high the kit's fields stand at one line.
+const FIELD_LINE: gpui::Rems = rems(2.);
+
+/// [`edit_line`] of a control that can be more lines high than one: its label
+/// stands at the first of them.
+pub(crate) fn edit_lines(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+    let first = div().h(FIELD_LINE).flex().items_center().child(label);
+    edit_line(first, control, palette).items_start()
 }
 
 /// What an Edit panel is made of besides its lines (a group's and a
@@ -4807,78 +4752,90 @@ pub(crate) fn why_panel(
     popped(el, id, hang, palette, cx)
 }
 
-/// What a route band's number stands in, and its "Takes" column at the
-/// least and at the most, in pixels (the frame's 26 and 150): the column is
-/// as wide as the stage's longest words need between the two, so that the
-/// links stand in one place in every band of the page.
-const ROUTE_NUM: f32 = 26.;
-const TAKES_LEAST: f32 = 150.;
-const TAKES_MOST: f32 = 260.;
+/// Where a stage's row under "Routing" starts its mark, in pixels inside the
+/// row: its name stands clear of the entry's it is under.
+const STAGE_INDENT: f32 = 24.;
 
-/// The gap between a route's links, either side of the `›` (the frame's
-/// 10), and between a link's lamp and its group (9).
+/// What a route's number stands in, and its "Takes" column at the least and
+/// at the most, in rems: the column is as wide as the stage's longest words
+/// need between the two, so that the links stand in one place in every row of
+/// the page.
+const ROUTE_NUM: f32 = 1.25;
+const TAKES_LEAST: f32 = 9.;
+const TAKES_MOST: f32 = 16.;
+
+/// The gap between two links of a route, either side of the `›`, and between
+/// a link's mark and its group, in pixels.
 const LINKS_GAP: f32 = 10.;
-const LINK_LAMP_GAP: f32 = 9.;
+const LINK_MARK_GAP: f32 = 8.;
 
-/// A route band's right end, in pixels: its ⋯ in the frame's 40.
-const ROUTE_END: f32 = 40.;
-
-/// The advance of one char of the code face at a rem, as a share of it; a
-/// face that cannot say has the common share of a mono face.
-fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
-    let system = cx.text_system();
-    let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
-    let rem = px(16.);
-    system
-        .em_advance(system.resolve_font(&face), rem)
-        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem))
+/// The "Takes" column of a stage whose longest words are `longest` chars, in
+/// rems, between the least and the most.
+pub(crate) fn takes_column(longest: usize) -> f32 {
+    (longest as f32 * NAME_CHAR * TYPE_LABEL).clamp(TAKES_LEAST, TAKES_MOST)
 }
 
-/// The "Takes" column of a stage whose longest words are `longest` chars,
-/// each `share` of a rem at the code size: its width in pixels, between the
-/// least and the most.
-pub(crate) fn takes_column(longest: usize, share: f32) -> f32 {
-    let char_width = share * TYPE_CODE * 16.;
-    (longest as f32 * char_width + 12.).clamp(TAKES_LEAST, TAKES_MOST)
+/// The head of the Routing page at a stage: `Routing › new`.
+fn stage_crumbs(page: &'static str, stage: &str, palette: Palette) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_TITLE))
+        .child(
+            div()
+                .debug_selector(|| "agents title".to_string())
+                .flex_none()
+                .text_color(palette.faint)
+                .child(page),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child("\u{203a}"),
+        )
+        .child(
+            div()
+                .debug_selector(|| "agents head stage".to_string())
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(stage.to_string()),
+        )
 }
 
-/// One link of a route's band: its lamp, its group in the code face and
-/// the line of what the yard says it would do now under it, in red where
-/// it is held or used up; a link past the last one the yard judges stands
-/// quiet with neither lamp nor line. Under the pointer, its condition and
-/// the yard's why.
-fn route_link(
-    selector: String,
-    rung: &Rung<'_>,
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Stateful<Div> {
-    let why_ink = mix(palette.warn, 0.75, palette.text);
+/// One link of a route's row: its mark, its group and the line of what the
+/// yard says it would do now under it; a link past the last one the yard
+/// judges stands quiet with neither. Under the pointer, its condition and the
+/// yard's why.
+fn route_link(selector: String, rung: &Rung<'_>, palette: Palette) -> Stateful<Div> {
     let state_selector = format!("{selector} state");
     let tip = link_tip(rung.when, rung.why);
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
-        .flex_none()
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(px(LINK_LAMP_GAP))
+        .gap(px(LINK_MARK_GAP))
         .children(rung.state.lamp().map(|state| lamp(state, palette)))
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(
                     div()
-                        .whitespace_nowrap()
+                        .truncate()
                         .text_size(rems(TYPE_LABEL))
-                        .line_height(rems(VALUE_LINE))
-                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(rems(1.25))
                         .text_color(match rung.state {
                             LinkState::Quiet => palette.faint,
                             _ => palette.text,
                         })
-                        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
                         .child(rung.group.to_string()),
                 )
                 .children(rung.state.words().map(|words| {
@@ -4886,11 +4843,10 @@ fn route_link(
                     div()
                         .debug_selector(move || state_selector.clone())
                         .child(div().debug_selector(move || says.clone()).child(words))
-                        .whitespace_nowrap()
-                        .text_size(rems(CAPTION))
-                        .line_height(rems(CAPTION_LINE))
+                        .text_size(rems(TYPE_META))
+                        .line_height(rems(1.))
                         .text_color(match rung.state {
-                            LinkState::Held(_) | LinkState::UsedUp(_) => why_ink,
+                            LinkState::UsedUp(_) => palette.warn,
                             _ => palette.faint,
                         })
                 })),
@@ -4925,132 +4881,77 @@ fn route_link(
         })
 }
 
-/// The pill of the Routing page's head (the frame's H4): who takes a plain
-/// task in the stage now, its lamp first, in a small outline `Tag`.
-fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
-    let tag = Tag::custom(
-        palette.raised.into(),
-        palette.text.into(),
-        palette.strong.into(),
-    )
-    .outline()
-    .rounded_full()
-    .small()
-    .gap_1p5()
-    .whitespace_nowrap()
-    .child(lamp(answer.lamp(), palette))
-    .child(
-        div()
-            .debug_selector({
-                let words = format!("agents plain {}", answer.words());
-                move || words.clone()
-            })
-            .child(answer.words()),
-    );
-    div()
-        .debug_selector(|| "agents plain".to_string())
-        .flex_none()
-        .child(tag)
+/// How the rows of the Routing page stand in a pane.
+#[derive(Clone, Copy)]
+enum RouteLayout {
+    /// One line: what the route takes in this width, in rems, then its links,
+    /// under heads said once.
+    Line(f32),
+    /// Two: what it takes, then its links under it.
+    Two,
 }
 
 impl Footplate {
-    /// A route as its band (the frame's H3): its number in the order the
-    /// yard tries it, "Takes" over what it takes, its links left to right
-    /// with a `›` between, and its ⋯ at the right end with its menu
-    /// floating under it while it stands open. The keys' edge is the
-    /// accent's.
+    /// A route as a row: its number in the order the yard tries it, what it
+    /// takes, its links left to right with a `›` between, and its ⋯. A press
+    /// has the keys act on it and a second at once opens Edit Links…; its
+    /// menu, its panel and its popover float from the ⋯, and nothing of the
+    /// page moves for them.
     fn route_band(
         &self,
-        place: usize,
+        (place, count): (usize, usize),
         route: &Route,
-        takes: f32,
-        mono: Option<&SharedString>,
+        layout: RouteLayout,
         palette: Palette,
         cx: &mut Context<Footplate>,
-    ) -> Div {
+    ) -> AnyElement {
         let id = route.id.clone();
         let selector = format!("agents route {id}");
         let key = route_menu_key(&id);
-        let open = self.providers_menu.as_deref() == Some(key.as_str());
-        let focused = self.agents_band.as_deref() == Some(id.as_str());
-        let at = chrono::Local::now();
-        let rungs = ladder(route, &at);
-        let mut links = div()
+        let rungs = ladder(route, &chrono::Local::now());
+        let links = div()
             .debug_selector({
                 let selector = format!("{selector} links");
                 move || selector.clone()
             })
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_y_1();
-        for (at, rung) in rungs.iter().enumerate() {
-            if at > 0 {
-                links = links.child(
-                    div()
-                        .flex_none()
-                        .mx(px(LINKS_GAP))
-                        .text_size(rems(TYPE_LABEL))
-                        .text_color(palette.faint)
-                        .child("\u{203a}"),
-                );
-            }
-            links = links.child(route_link(
-                format!("{selector} link {at}"),
-                rung,
-                mono,
-                palette,
-            ));
-        }
-        let words = takes_words(route);
-        let whole = words.clone();
-        let takes_cell = div()
-            .id(SharedString::from(format!("{selector} takes")))
-            .debug_selector({
-                let selector = format!("{selector} takes");
-                move || selector.clone()
-            })
-            .flex_none()
-            .w(px(takes))
-            .pr_3()
-            .flex()
-            .flex_col()
-            .child(
+            .gap_y_1()
+            .children(rungs.iter().enumerate().map(|(at, rung)| {
+                // The `›` goes with the link it leads to, so that a line
+                // never ends in one.
                 div()
-                    .text_size(rems(CAPTION))
-                    .line_height(rems(CAPTION_LINE))
-                    .text_color(palette.faint)
-                    .child("Takes"),
-            )
-            .child(
-                div()
-                    .debug_selector({
-                        let selector = format!("{selector} takes value");
-                        move || selector.clone()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .when(at > 0, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .mx(px(LINKS_GAP))
+                                .text_size(rems(TYPE_LABEL))
+                                .text_color(palette.faint)
+                                .child("\u{203a}"),
+                        )
                     })
-                    .min_w_0()
-                    .truncate()
-                    .overflow_hidden()
-                    .text_size(rems(TYPE_CODE))
-                    .line_height(rems(VALUE_LINE))
-                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                    .child(words),
-            )
-            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-        // The ⋯ stands selected while its menu, its band's panel or its
+                    .child(route_link(format!("{selector} link {at}"), rung, palette))
+            }));
+        // The ⋯ stands selected while its menu, its row's panel or its
         // popover does under it.
         let panel = self.route_band_panel(&id, palette, cx);
         let float = self.route_band_float(&id, palette, cx);
-        let menu = open
+        let menu = self
+            .menu_at_dots(&key)
             .then(|| self.open_menu_for(&key))
             .flatten()
             .map(|popup| menu_frame(format!("{selector} menu list"), popup, cx));
-        let filled = self.menu_at_dots(&key) || panel.is_some() || float.is_some();
+        let floats = panel.is_some() || float.is_some();
+        let open = self.providers_menu.as_deref() == Some(key.as_str()) || floats;
         let dots = dots_control(
             format!("{selector} menu"),
-            filled,
+            self.menu_at_dots(&key) || floats,
             cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.toggle_route_menu(&id, cx)
@@ -5058,56 +4959,136 @@ impl Footplate {
         );
         let end = div()
             .flex_none()
-            .w(px(ROUTE_END))
-            .flex()
-            .justify_end()
+            // A press on a control is not the row's.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(kit_hang(
                 dots,
                 format!("agents route {id} edit"),
                 &self.panel_spots,
                 panel.or(float).or(menu),
             ));
-        band_shell(selector.clone(), palette)
-            .when(open, |el| el.bg(palette.open).border_color(palette.strong))
-            .when(focused, |el| el.border_color(palette.accent))
-            .child(
+        let number = div()
+            .flex_none()
+            .w(rems(ROUTE_NUM))
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child((place + 1).to_string());
+        let words = takes_words(route);
+        let one = matches!(layout, RouteLayout::Line(_));
+        let value = div()
+            .debug_selector({
+                let selector = format!("{selector} takes value");
+                move || selector.clone()
+            })
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(rems(TYPE_LABEL))
+            .line_height(rems(1.25))
+            .child(match one {
+                true => capital(words.clone()),
+                false => words.clone(),
+            });
+        // The last act on it that did not go, which the popover at its ⋯
+        // says whole.
+        let failed = self.route_fault(&id).map(|words| {
+            let selector = format!("{selector} under");
+            div()
+                .debug_selector(move || selector)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(LINK_MARK_GAP))
+                .text_size(rems(TYPE_META))
+                .line_height(rems(1.))
+                .text_color(palette.warn)
+                .child(lamp(Lamp::Failed, palette))
+                .child(words)
+        });
+        let takes = div()
+            .id(SharedString::from(format!("{selector} takes")))
+            .debug_selector({
+                let selector = format!("{selector} takes");
+                move || selector.clone()
+            })
+            .min_w_0()
+            .flex()
+            .map(|el| match layout {
+                RouteLayout::Line(width) => el.flex_none().w(rems(width)).flex_col(),
+                // The column has no head to say it, so the row does.
+                RouteLayout::Two => el.flex_1().items_center().gap_1().child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_LABEL))
+                        .line_height(rems(1.25))
+                        .text_color(palette.faint)
+                        .child("Takes"),
+                ),
+            })
+            .child(value)
+            .children(failed)
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx));
+        let walked = self.agents_band.as_deref() == Some(id.as_str());
+        let row = page_row(
+            selector,
+            (place == 0 && !one, place + 1 == count),
+            RowState::of(walked, open),
+            true,
+            palette,
+        );
+        let row = match one {
+            true => row
+                .child(number)
+                .child(takes)
+                .child(links.flex_1())
+                .child(end),
+            false => row.items_start().child(number.pt(px(5.))).child(
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .min_h(px(GROUP_FACE))
-                    .py_1()
-                    .px_3()
+                    .flex_col()
+                    .gap_0p5()
                     .child(
                         div()
-                            .flex_none()
-                            .w(px(ROUTE_NUM))
-                            .text_size(rems(CAPTION))
-                            .text_color(palette.faint)
-                            .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                            .child((place + 1).to_string()),
+                            .flex()
+                            .items_center()
+                            .gap(rems(CELL_GAP))
+                            .child(takes)
+                            .child(end),
                     )
-                    .child(takes_cell)
-                    .child(links)
-                    .child(end),
+                    .child(links),
+            ),
+        };
+        let row = row
+            .when(
+                self.agents_group_scroll_to.as_deref() == Some(id.as_str()),
+                |row| row.child(self.brought_in_view(&self.agents_routes_scroll, cx)),
             )
-            .map(|band| menu_on_right_press(band, key, cx))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                match event.click_count() {
+                    2 => this.edit_route(&id, window, cx),
+                    _ => this.press_row(&id, cx),
+                }
+            }));
+        menu_on_right_press(row, key, cx).into_any_element()
     }
 
     /// The "Routing" entry: one stage's routes, the stage picked under the
-    /// entry in the list column (`picked`, else the first), each a band, in
-    /// the order the yard tries them. The routes are the yard's own that
-    /// name an agent group, by stage in the order the flows serve their
-    /// stages. Where the yard has none, a line says so. The stage and who
-    /// takes a plain task in it stand in the pane's head.
+    /// entry in the list column (`picked`, else the first), each a row of one
+    /// table, in the order the yard tries them, on one `line` where the pane
+    /// has the room. The routes are the yard's own that name an agent group,
+    /// by stage in the order the flows serve their stages. Where the yard has
+    /// none, the page says so. The stage and who takes a plain task in it
+    /// stand in the pane's head.
     fn routing_page(
         &self,
         body: Stateful<Div>,
         model: &Model,
+        line: bool,
         palette: Palette,
         cx: &mut Context<Footplate>,
     ) -> Stateful<Div> {
-        let mono = select::mono(cx);
         let mut body = read_lines(
             body,
             "agents asking",
@@ -5119,30 +5100,57 @@ impl Footplate {
                 unserved: model.routes_unserved(),
             },
             palette,
-            0.,
+            10.,
         );
         let stages = routed(model);
-        if model.routes().is_some() && stages.is_empty() {
-            body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
-        }
         let shown = shown_stage(&stages, self.agents_stage.as_deref());
-        let Some((_, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
-            return body;
-        };
-        let longest = rows
-            .iter()
+        let rows = (stages.iter())
+            .find(|(stage, _)| Some(*stage) == shown)
+            .map(|(_, rows)| rows.as_slice())
+            .unwrap_or_default();
+        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
+        body = body.children(self.route_failed_line(&ids, palette));
+        if rows.is_empty() {
+            return match model.routes().is_some() {
+                true => body.child(ui::empty_state(
+                    "agents routes none",
+                    ui::track_glyph_at(32., palette.faint).into_any_element(),
+                    "No Routes",
+                    NO_ROUTES,
+                    None,
+                    palette,
+                )),
+                false => body,
+            };
+        }
+        let longest = (rows.iter())
             .map(|route| takes_words(route).chars().count())
             .max()
             .unwrap_or(0);
-        let takes = takes_column(longest, mono_share(mono.as_ref(), cx));
-        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
-        body = body.children(self.route_failed_line(&ids, palette));
-        let bands: Vec<Div> = rows
-            .iter()
-            .enumerate()
-            .map(|(place, route)| self.route_band(place, route, takes, mono.as_ref(), palette, cx))
+        let layout = match line {
+            true => RouteLayout::Line(takes_column(longest)),
+            false => RouteLayout::Two,
+        };
+        let heads = match layout {
+            RouteLayout::Line(takes) => Some(ui::group_heads(
+                vec![
+                    (SharedString::default(), rems(ROUTE_NUM).into()),
+                    ("Takes".into(), rems(takes).into()),
+                    ("Goes To".into(), rems(TAKES_LEAST).into()),
+                ],
+                palette,
+            )),
+            RouteLayout::Two => None,
+        };
+        let count = rows.len();
+        let bands: Vec<AnyElement> = (rows.iter().enumerate())
+            .map(|(place, route)| self.route_band((place, count), route, layout, palette, cx))
             .collect();
-        body.children(bands)
+        body.child(
+            page_group("agents routes", palette)
+                .children(heads)
+                .children(bands),
+        )
     }
 }
 
@@ -5638,9 +5646,9 @@ mod tests {
                 .map(|rung| rung.state.words())
                 .collect::<Vec<_>>(),
             [
-                Some("paused".to_string()),
-                Some("held \u{b7} Weekly over pace".to_string()),
-                Some("paused".to_string()),
+                Some("Paused".to_string()),
+                Some("Held \u{b7} Weekly over pace".to_string()),
+                Some("Paused".to_string()),
             ]
         );
         assert_eq!(drawn[1].why, weekly);
@@ -5667,7 +5675,7 @@ mod tests {
                 ("opus-builders", "5h<90", LinkState::Quiet),
             ]
         );
-        assert_eq!(drawn[0].2.words().as_deref(), Some("not known now"));
+        assert_eq!(drawn[0].2.words().as_deref(), Some("Not known now"));
         assert_eq!(drawn[0].2.lamp(), Some(Lamp::Off));
         assert_eq!((drawn[1].2.words(), drawn[1].2.lamp()), (None, None));
         assert_eq!(ladder(&waits, &at)[0].why, unknown);
@@ -5868,8 +5876,8 @@ mod tests {
     }
 
     /// Each state the yard says reads in the drawing's words with its lamp:
-    /// green where it takes, red where it is held or used up (with the
-    /// reset in local time), hollow where it is paused or not known; a state
+    /// a dot where it takes, a fault's where it is used up (with the reset in
+    /// local time), a ring where it is held, paused or not known; a state
     /// this window does not know reads as not known.
     #[test]
     fn a_link_says_what_the_yard_says_it_would_do_now_with_its_lamp() {
@@ -5889,7 +5897,7 @@ mod tests {
         let takes = state("takes", "", "");
         assert_eq!(
             (takes.words().as_deref(), takes.lamp()),
-            (Some("takes now"), Some(Lamp::Ok))
+            (Some("Takes now"), Some(Lamp::Ok))
         );
         let held = state(
             "held",
@@ -5898,13 +5906,13 @@ mod tests {
         );
         assert_eq!(
             (held.words().as_deref(), held.lamp()),
-            (Some("held \u{b7} Weekly over pace"), Some(Lamp::Failed))
+            (Some("Held \u{b7} Weekly over pace"), Some(Lamp::Next))
         );
-        assert_eq!(state("held", "", "").words().as_deref(), Some("held"));
+        assert_eq!(state("held", "", "").words().as_deref(), Some("Held"));
         let paused = state("paused", "", "");
         assert_eq!(
             (paused.words().as_deref(), paused.lamp()),
-            (Some("paused"), Some(Lamp::Paused))
+            (Some("Paused"), Some(Lamp::Paused))
         );
         let until = when(&resets, &at);
         assert!(!until.is_empty());
@@ -5912,13 +5920,13 @@ mod tests {
         assert_eq!(used, LinkState::UsedUp(until.clone()));
         assert_eq!(
             (used.words(), used.lamp()),
-            (Some(format!("used up until {until}")), Some(Lamp::Failed))
+            (Some(format!("Used up until {until}")), Some(Lamp::Failed))
         );
-        assert_eq!(state("used_up", "", "").words().as_deref(), Some("used up"));
+        assert_eq!(state("used_up", "", "").words().as_deref(), Some("Used up"));
         let unknown = state("unknown", "the limits of builders were not known", "");
         assert_eq!(
             (unknown.words().as_deref(), unknown.lamp()),
-            (Some("not known now"), Some(Lamp::Off))
+            (Some("Not known now"), Some(Lamp::Off))
         );
         assert_eq!(state("rerouted", "", ""), LinkState::Unknown);
     }
@@ -6022,15 +6030,15 @@ mod tests {
             now(WAIT, "waits", ""),
         ]);
         assert_eq!(plain_task(&[&urgent, &waits]), Some(PlainTask::Waits));
-        assert_eq!(PlainTask::Waits.words(), "a plain task: waits");
-        assert_eq!(PlainTask::Waits.lamp(), Lamp::Failed);
+        assert_eq!(PlainTask::Waits.words(), "a plain task waits");
+        assert_eq!(PlainTask::Waits.lamp(), Lamp::Next);
         // A chain that runs out with none taking waits too.
         let ran_out = plain(vec![held.clone(), now("muse-builders", "paused", "")]);
         assert_eq!(plain_task(&[&ran_out]), Some(PlainTask::Waits));
         let takes = plain(vec![now("builders", "takes", "")]);
         let answer = plain_task(&[&urgent, &takes]).unwrap();
         assert_eq!(answer, PlainTask::Takes("builders".into()));
-        assert_eq!(answer.words(), "a plain task: \u{2192} builders");
+        assert_eq!(answer.words(), "a plain task goes to builders");
         assert_eq!(answer.lamp(), Lamp::Ok);
         let unknown = plain(vec![now(
             "builders",
@@ -6040,7 +6048,7 @@ mod tests {
         let answer = plain_task(&[&unknown]).unwrap();
         assert_eq!(
             (answer.words().as_str(), answer.lamp()),
-            ("a plain task: not known", Lamp::Off)
+            ("who takes a plain task is not known", Lamp::Off)
         );
         // The first plain route is the one the yard picks.
         assert_eq!(
@@ -6050,7 +6058,7 @@ mod tests {
         let answer = plain_task(&[&urgent]).unwrap();
         assert_eq!(
             (answer.words().as_str(), answer.lamp()),
-            ("a plain task: no route", Lamp::Off)
+            ("no route takes a plain task", Lamp::Off)
         );
         // A yard from before `now`: no answer at all.
         let old = route("r-old", "new", "builders");
@@ -6106,20 +6114,20 @@ mod tests {
         assert_eq!(
             route_menu_items().map(|(word, label, _, separated)| (word, label, separated)),
             [
-                ("group", "Show its group", false),
-                ("copy", "Copy command", false),
-                ("edit", "Edit links\u{2026}", false),
-                ("delete", "Delete route\u{2026}", true)
+                ("group", "Show Group", false),
+                ("copy", "Copy Command", false),
+                ("edit", "Edit Links\u{2026}", false),
+                ("delete", "Delete Route\u{2026}", true)
             ]
         );
         assert_eq!(route_menu_items()[0].2, "G");
-        // The Takes column holds the frame's 150 at the least, the stage's
-        // longest words where they need more, and no more than its most.
-        let width = takes_column(10, 0.6);
+        // The Takes column holds the stage's longest words where they need
+        // more than its least, and no more than its most.
+        let width = takes_column(10);
         assert_eq!(width, TAKES_LEAST);
-        let width = takes_column(30, 0.6);
+        let width = takes_column(30);
         assert!(width > TAKES_LEAST && width < TAKES_MOST, "{width}");
-        assert_eq!(takes_column(80, 0.6), TAKES_MOST);
+        assert_eq!(takes_column(80), TAKES_MOST);
     }
 
     /// With no key hint bar the foot still says that a group's last save

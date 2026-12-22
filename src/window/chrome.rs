@@ -2395,6 +2395,7 @@ impl Footplate {
                         Ok(
                             "agents-routing-edit"
                             | "agents-routing-edit-pick"
+                            | "agents-routing-add"
                             | "agents-routing-delete",
                         ) => {
                             self.agents_open = true;
@@ -5504,7 +5505,9 @@ impl Footplate {
         // On the Agent groups entry a step walks its bands first, whose
         // switches space pulls (look.md's key hint bar: `tab switch`).
         // In an Edit panel it goes to the panel's own controls.
-        if self.agents_shown() && self.agents_editing.is_some() {
+        if self.agents_shown()
+            && (self.agents_editing.is_some() || self.agents_route_editing.is_some())
+        {
             return super::agents::step_form(by > 0, window, cx);
         }
         if self.agents_shown() {

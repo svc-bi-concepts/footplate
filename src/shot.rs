@@ -406,6 +406,7 @@ pub const STATES: &[&str] = &[
     "agents-routing-new",
     "agents-routing-edit",
     "agents-routing-edit-pick",
+    "agents-routing-add",
     "agents-routing-delete",
     "agents-windows",
     "agents-models-unknown",
@@ -1440,8 +1441,8 @@ const WEEKLY_AT_PACE: &str =
 /// the frame's third band.
 pub(crate) const FRAME_ROUTE_MENU: &str = "jhbs7nzq0fwrx0tbfmwz";
 
-/// The id of the route whose Edit links… panel stands open in
-/// `agents-routing-edit`, and whose Delete route… popover in
+/// The id of the route whose Edit Links… panel stands open in
+/// `agents-routing-edit`, and whose Delete Route… popover in
 /// `agents-routing-delete`: the frame's seventh band, its longest chain.
 pub(crate) const FRAME_ROUTE_EDIT: &str = "5qkytjh1rn5s5wp4ya0g";
 
@@ -1679,6 +1680,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-routing-new"
             | "agents-routing-edit"
             | "agents-routing-edit-pick"
+            | "agents-routing-add"
             | "agents-routing-delete"
             | "agents-windows"
             | "agents-models-unknown"
@@ -3150,6 +3152,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-routing-new"
         | "agents-routing-edit"
         | "agents-routing-edit-pick"
+        | "agents-routing-add"
         | "agents-routing-delete"
         | "agents-windows"
         | "agents-models-unknown"
@@ -3273,6 +3276,7 @@ fn populate(yard: &Yard, state: &str) {
                     "agents-routing-new"
                         | "agents-routing-edit"
                         | "agents-routing-edit-pick"
+                        | "agents-routing-add"
                         | "agents-routing-delete"
                 )
             {
@@ -3327,6 +3331,7 @@ fn populate(yard: &Yard, state: &str) {
                 "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
+                | "agents-routing-add"
                 | "agents-routing-delete" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &frame_routes_shot());
@@ -7880,6 +7885,7 @@ mod tests {
                 | "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"
+                | "agents-routing-add"
                 | "agents-routing-delete"
                 | "agents-windows"
                 | "agents-models-unknown"

@@ -280,7 +280,8 @@ fn a_route_with_its_menu_open_stands_as_the_chosen_row(cx: &mut TestAppContext) 
     click_on(cx, "agents entry routing");
     wait(cx, "the routes", |cx| drawn(cx, "agents route r-2"));
     let palette = palette(cx);
-    assert_eq!(fills(cx, "agents route r-2"), [palette.raised.into()]);
+    // At rest a row has the page's ground and no fill of its own.
+    assert_eq!(fills(cx, "agents route r-2"), []);
     click_on(cx, "agents route r-2 menu");
     assert_eq!(fills(cx, "agents route r-2"), [palette.open.into()]);
 }

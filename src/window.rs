@@ -406,7 +406,7 @@ pub fn bind_keys(cx: &mut App) {
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
         key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
-        // New route… on Routing.
+        // New Route… on Routing.
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
     ]);
     // The Pages sheet's own, where the note box does not take the letters.
@@ -995,17 +995,17 @@ pub struct Footplate {
     agents_fields: Option<agents::GroupFields>,
     /// Where each control an Edit panel floats from stood when last drawn.
     panel_spots: agents::PanelSpots,
-    /// A route's panel while it stands open, Edit links… under its band or
-    /// New route… under the head's button: shut by Cancel, esc, a press
+    /// A route's panel while it stands open, Edit Links… under its band or
+    /// New Route… under the head's button: shut by Cancel, esc, a press
     /// outside, a save the yard took, any other act on the page and the
     /// view shut.
     agents_route_editing: Option<route_edit::RouteDraft>,
     /// The route panel's group pickers (the kit's Selects), made per link
     /// when the panel draws or its link count changes.
     agents_route_fields: Option<route_edit::RouteFields>,
-    /// New route…'s filters: a bead type, a label and a priority.
+    /// New Route…'s filters: a bead type, a label and a priority.
     agents_route_filters: route_edit::RouteFilters,
-    /// The route whose Delete route… popover stands at its ⋯, asking.
+    /// The route whose Delete Route… popover stands at its ⋯, asking.
     agents_route_confirm: Option<String>,
     /// Routing's one step of undo, beside Agent groups' `agents_saved`: the
     /// op of the last save, add or delete and the yard's answer to it,
@@ -1015,7 +1015,7 @@ pub struct Footplate {
     /// A delete or an undo on Routing that the yard refused or did not
     /// answer: the band it is said at (by route id), what did not happen,
     /// and the yard's words, until the next act on the page.
-    agents_route_failed: Option<(String, String, String)>,
+    agents_route_failed: Option<(String, route_edit::RouteFault, String)>,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
@@ -1029,6 +1029,8 @@ pub struct Footplate {
     agents_groups_scroll: ScrollHandle,
     /// The Providers page's, which brings the row the keys walk to in view.
     agents_providers_scroll: ScrollHandle,
+    /// The same of the Routing page's rows.
+    agents_routes_scroll: ScrollHandle,
     /// The Providers twin of `agents_pulled`: the harness kind whose band's
     /// switch was pulled, and the way, while the yard has not answered.
     providers_pulled: Option<(String, bool)>,
@@ -1751,6 +1753,7 @@ impl Footplate {
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
             agents_providers_scroll: ScrollHandle::new(),
+            agents_routes_scroll: ScrollHandle::new(),
             providers_pulled: None,
             providers_failed: None,
             providers_confirm: None,
@@ -2124,16 +2127,16 @@ impl Render for Footplate {
         let shown = root.children(place);
         // The row it names brings itself in view as it is drawn; one that is
         // on no page is asked for no longer.
-        let groups = self.model.as_ref().and_then(Model::groups).is_some();
-        if self.providers_shown() {
-            let acts = self.provider_band_acts();
-            self.agents_group_scroll_to
-                .take_if(|key| !acts.iter().any(|band| band.key == *key));
-        } else if !self.agent_groups_shown() {
-            self.agents_group_scroll_to = None;
-        } else if groups && let Some(name) = self.agents_group_scroll_to.as_ref() {
-            let names = self.agent_group_names();
-            if !names.contains(name) {
+        if let Some(name) = self.agents_group_scroll_to.as_ref() {
+            let model = self.model.as_ref();
+            let held = if self.providers_shown() {
+                (self.provider_band_acts().iter()).any(|band| band.key == *name)
+            } else if self.agent_groups_shown() {
+                model.and_then(Model::groups).is_none() || self.agent_group_names().contains(name)
+            } else {
+                self.routes_walked() && self.route_ids().contains(name)
+            };
+            if !held {
                 self.agents_group_scroll_to = None;
             }
         }
@@ -28287,7 +28290,9 @@ yardr.dev
         click_on(cx, "agents entry routing");
         assert_eq!(agents_entry(&view, cx), YardEntry::Routing);
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-1"));
-        assert!(drawn(cx, "agents routes count"));
+        // The head counts the routes, and says no more on a yard that tells
+        // nothing of now.
+        assert!(drawn(cx, "agents quiet: 3 routes"));
         assert!(drawn(cx, "agents entry routing count"));
         // The stages under the entry, in the flows' order, `new` then
         // `review`, then the one no flow has, each with its count: `review`
@@ -28371,11 +28376,10 @@ yardr.dev
         assert!(!drawn(cx, "agents route r-2 link 3"));
         assert!(!drawn(cx, "agents routes lines"));
         // No route of this yard says what it would do now: no lamp in the
-        // column, no state under a link, and no answer in the head.
-        assert!(!drawn(cx, "agents plain"));
+        // column and no state under a link.
         assert!(!drawn(cx, "agents route r-2 link 0 state"));
         assert!(!drawn(cx, "agents stage new lamp Ok"));
-        assert!(!drawn(cx, "agents stage new lamp Failed"));
+        assert!(!drawn(cx, "agents stage new lamp Next"));
         // Nor a route's note: r-3 has one.
         assert!(!drawn(cx, "agents route r-3 under"));
 
@@ -28512,26 +28516,26 @@ yardr.dev
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
-        // The head: the stage, the answer for a plain task, ten routes.
+        // The head: the stage, ten routes, the answer for a plain task.
         assert!(drawn(cx, "agents head stage"));
-        assert!(drawn(cx, "agents plain a plain task: waits"));
-        let (title, stage, plain, count) = (
+        assert!(drawn(cx, "agents quiet: 10 routes, a plain task waits"));
+        let (title, stage, quiet, new) = (
             bounds_of(cx, "agents title"),
             bounds_of(cx, "agents head stage"),
-            bounds_of(cx, "agents plain"),
-            bounds_of(cx, "agents routes count"),
+            bounds_of(cx, "agents quiet"),
+            bounds_of(cx, "agents new route"),
         );
         assert!(
             title.right() <= stage.left()
-                && stage.right() <= plain.left()
-                && plain.right() < count.left(),
-            "the head is out of order: {title:?} {stage:?} {plain:?} {count:?}"
+                && stage.right() <= quiet.left()
+                && quiet.right() <= new.left(),
+            "the head is out of order: {title:?} {stage:?} {quiet:?} {new:?}"
         );
         // The column's rows: a plain task waits at new, is taken at review.
-        assert!(drawn(cx, "agents stage new lamp Failed"));
+        assert!(drawn(cx, "agents stage new lamp Next"));
         assert!(drawn(cx, "agents stage review lamp Ok"));
         // Every band is numbered in the order the yard tries it.
-        let mut last = plain.bottom();
+        let mut last = quiet.bottom();
         for at in 1..=10 {
             let band = bounds_of(cx, &format!("agents route r-{at}"));
             assert!(
@@ -28541,23 +28545,23 @@ yardr.dev
             last = band.bottom();
         }
         // P0 beads are taken now; a label route is held on the load.
-        assert!(drawn(cx, "agents route r-1 link 0 state: takes now"));
+        assert!(drawn(cx, "agents route r-1 link 0 state: Takes now"));
         assert!(drawn(
             cx,
-            "agents route r-2 link 0 state: held \u{b7} machine load 82%"
+            "agents route r-2 link 0 state: Held \u{b7} machine load 82%"
         ));
         // Band 7: paused, held on its Weekly window, paused; no link for its
         // wait.
-        assert!(drawn(cx, "agents route r-7 link 0 state: paused"));
+        assert!(drawn(cx, "agents route r-7 link 0 state: Paused"));
         assert!(drawn(
             cx,
-            "agents route r-7 link 1 state: held \u{b7} Weekly over pace"
+            "agents route r-7 link 1 state: Held \u{b7} Weekly over pace"
         ));
-        assert!(drawn(cx, "agents route r-7 link 2 state: paused"));
+        assert!(drawn(cx, "agents route r-7 link 2 state: Paused"));
         assert!(!drawn(cx, "agents route r-7 link 3"));
         assert!(drawn(
             cx,
-            "agents route r-10 link 0 state: held \u{b7} Weekly over pace"
+            "agents route r-10 link 0 state: Held \u{b7} Weekly over pace"
         ));
         // No route note, no track: the band holds its number, what it takes,
         // its links and its ⋯ alone.
@@ -28602,7 +28606,7 @@ yardr.dev
         assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("builders"));
 
-        // The menu's Show its group resolves the route again when picked;
+        // The menu's Show Group resolves the route again when picked;
         // a Routes refresh while it is open may have changed its first link.
         click_on(cx, "agents entry routing");
         click_on(cx, "agents route r-2 menu");
@@ -28638,7 +28642,7 @@ yardr.dev
         click_on(cx, "agents tile");
         click_on(cx, "agents tile");
         wait(cx, "builders takes", |cx| {
-            drawn(cx, "agents plain a plain task: \u{2192} builders")
+            drawn(cx, "agents quiet: 10 routes, a plain task goes to builders")
         });
         assert!(drawn(cx, "agents stage new lamp Ok"));
     }
@@ -28653,12 +28657,12 @@ yardr.dev
         })
     }
 
-    /// A route's Edit links… (its menu's item, or Enter on the route walked
+    /// A route's Edit Links… (its menu's item, or Enter on the route walked
     /// to) floats the Edit panel under its band with nothing under it moved,
     /// and Save writes the new chain at once by `PutRoute`'s `set`, held to
-    /// the chain read and weighed, with no card and no gate; New route…
+    /// the chain read and weighed, with no card and no gate; New Route…
     /// adds one for the stage shown with the filters typed, whose band
-    /// stands where the yard's next read puts it; Delete route… asks in a
+    /// stands where the yard's next read puts it; Delete Route… asks in a
     /// popover and sends nothing until Delete, then an `rm` held to the
     /// chain read, and Cancel and esc send nothing. After each, ⌘Z makes
     /// the one call that puts it back, once, and its hint goes. A refused
@@ -28711,7 +28715,7 @@ yardr.dev
         });
         assert_eq!(agents_entry(&view, cx), YardEntry::Routing);
 
-        // The menu gains Edit links… and, over a separator, Delete route… in
+        // The menu gains Edit Links… and, over a separator, Delete Route… in
         // red, each with its key.
         click_on(cx, "agents route r-2 menu");
         assert!(drawn(cx, "agents route r-2 menu edit"));
@@ -28727,7 +28731,7 @@ yardr.dev
         assert_eq!(keys[2], ("edit", edit.to_string(), false));
         assert_eq!(keys[3], ("delete", delete.to_string(), true));
 
-        // Edit links… floats the panel under the band; the bands under it
+        // Edit Links… floats the panel under the band; the bands under it
         // stand where they stood, its ⋯ stands filled, and the bar holds
         // the panel's keys alone: esc, and no save while nothing changed.
         let under = bounds_of(cx, "agents route r-3");
@@ -28749,7 +28753,7 @@ yardr.dev
         assert!(agents_open(&view, cx));
         assert!(asked().is_empty());
 
-        // muse-builders after builders: `+ else`, its group picked, Save.
+        // muse-builders after builders: Add Link, its group picked, Save.
         // The new chain goes as a `set`, held to the chain read, weighed;
         // the panel shuts and the band shows the new link.
         cx.simulate_keystrokes("enter");
@@ -28795,7 +28799,7 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(asked().len(), 2);
 
-        // New route… for the stage shown: the filters typed over the links,
+        // New Route… for the stage shown: the filters typed over the links,
         // an `add`; its band stands where the yard's read puts it, after
         // the stage's last route.
         click_on(cx, "agents new route");
@@ -28874,7 +28878,7 @@ yardr.dev
         wait(cx, "gone", |cx| route(cx, "r-put-12").is_none());
         assert!(!route_bar_words(&view, cx).contains(&undo));
 
-        // Delete route… asks first: nothing is sent while the popover
+        // Delete Route… asks first: nothing is sent while the popover
         // stands, nor on Cancel or esc.
         click_on(cx, "agents route r-3 menu");
         click_on(cx, "agents route r-3 menu delete");
@@ -29062,8 +29066,11 @@ yardr.dev
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
-        assert!(drawn(cx, "agents plain a plain task: not known"));
-        assert!(drawn(cx, "agents route r-10 link 0 state: not known now"));
+        assert!(drawn(
+            cx,
+            "agents quiet: 10 routes, who takes a plain task is not known"
+        ));
+        assert!(drawn(cx, "agents route r-10 link 0 state: Not known now"));
         assert!(drawn(cx, "agents route r-10 link 1"));
         assert!(!drawn(cx, "agents route r-10 link 1 state"));
         let until = agents::link_state(
@@ -29073,7 +29080,7 @@ yardr.dev
             &chrono::Local::now(),
         );
         let words = until.words().unwrap();
-        assert!(words.starts_with("used up until "), "{words}");
+        assert!(words.starts_with("Used up until "), "{words}");
         assert!(drawn(
             cx,
             &format!("agents route r-2 link 0 state: {words}")

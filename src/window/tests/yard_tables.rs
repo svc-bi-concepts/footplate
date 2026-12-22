@@ -12,7 +12,7 @@ fn on_row(cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
 }
 
 /// Presses at `at` as the `count`th press of a run of them.
-fn press_at(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+pub(super) fn press_at(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
     let modifiers = gpui::Modifiers::default();
     cx.simulate_mouse_move(at, None, modifiers);
     cx.simulate_event(gpui::MouseDownEvent {

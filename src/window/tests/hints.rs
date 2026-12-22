@@ -919,7 +919,7 @@ fn a_route_s_change_keeps_its_undo_in_view_at_the_foot_with_hints_off(cx: &mut T
     );
     assert_eq!(bounds_now(cx, "agents pane").bottom(), bar.top());
 
-    // While Delete route… asks, the keys are the popover's: no line. Cancel
+    // While Delete Route… asks, the keys are the popover's: no line. Cancel
     // sends nothing, and the line is back.
     click_on(cx, "agents route r-3 menu");
     click_on(cx, "agents route r-3 menu delete");

@@ -856,8 +856,12 @@ impl RenderOnce for PaneHead {
                         )
                     })
                     .children(self.quiet.map(|words| {
+                        // Where a test reads what the head says.
+                        let says = format!("{quiet}: {words}");
                         div()
+                            .relative()
                             .debug_selector(move || quiet)
+                            .child(div().absolute().size_0().debug_selector(move || says))
                             .min_w_0()
                             .flex_shrink(QUIET_SHRINK)
                             .truncate()

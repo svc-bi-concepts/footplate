@@ -173,11 +173,11 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 /// pulls the band walked to, `.` opens its menu, Copy copies a group's command),
 /// Enter and ⌘Z an agent group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
-/// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
+/// undo of the last change), `n` Routing's New Route…, and `g`, ⌘R and ⌘⌫ a
 /// Providers band's (its groups, its limits asked again, its sign-in's
-/// Remove…; ⌘⌫ on Routing a route's Delete route…), with the keys every
+/// Remove…; ⌘⌫ on Routing a route's Delete Route…), with the keys every
 /// sheet has besides. The Edit panel's fields (a group's Effort, a route's
-/// conditions and New route…'s filters) take text: with the focus in one
+/// conditions and New Route…'s filters) take text: with the focus in one
 /// the keys are the window's usual. Connection uses `CONTEXT` because its
 /// address fields take text.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";

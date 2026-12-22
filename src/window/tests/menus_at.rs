@@ -193,8 +193,8 @@ fn a_right_press_on_a_group_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAp
 }
 
 /// Routing's bands, the same: a right press on a route opens its menu at
-/// the pointer, where Show its group opens the group its ⋯ opens, and
-/// Delete route… asks before it sends anything, as it does from the ⋯.
+/// the pointer, where Show Group opens the group its ⋯ opens, and
+/// Delete Route… asks before it sends anything, as it does from the ⋯.
 #[gpui::test]
 fn a_right_press_on_a_route_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();
@@ -208,7 +208,7 @@ fn a_right_press_on_a_route_s_band_opens_its_menu_at_the_pointer(cx: &mut TestAp
     let under = ("agents route r-2 menu", "agents route r-2 menu list");
     holds_what_its_dots_hold(&view, cx, band, under, frame, &entries);
 
-    // Delete route… stands its question at the ⋯ and sends nothing.
+    // Delete Route… stands its question at the ⋯ and sends nothing.
     click_on(cx, "agents route r-2 menu delete");
     assert_eq!(open_of(&view, cx), (None, None));
     assert!(drawn(cx, "agents route r-2 confirm") && !drawn(cx, frame));

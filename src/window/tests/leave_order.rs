@@ -552,7 +552,11 @@ fn each_thing_is_read_from_the_window_and_goes_alone(cx: &mut TestAppContext) {
                 step: LeaveStep::BandPopover,
                 read: |s| s.band_popover = true,
                 stand: |v, _, _| {
-                    v.agents_route_failed = Some(("r-1".into(), "not deleted".into(), "no".into()))
+                    v.agents_route_failed = Some((
+                        "r-1".into(),
+                        crate::window::route_edit::RouteFault::NotDeleted,
+                        "no".into(),
+                    ))
                 },
             },
             Thing {
