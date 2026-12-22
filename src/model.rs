@@ -3362,6 +3362,7 @@ impl Model {
         // The stage groups of a flow's list the person folded stay folded: a
         // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
+        m.carry_picks(self);
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
         m.reads.restarted();
@@ -3463,6 +3464,66 @@ impl Model {
             bead: bead.to_string(),
         }));
         (m, effects)
+    }
+
+    /// What the person had chosen on the cards before the yard was lost
+    /// stands chosen: Enter sends what they picked, and never the
+    /// recommendation in its place.
+    fn carry_picks(&mut self, before: &Model) {
+        self.chosen = (before.chosen.iter())
+            .filter(|(key, _)| self.pick_stands(before, key))
+            .map(|(key, pick)| (key.clone(), *pick))
+            .collect();
+        self.ticked = (before.ticked.iter())
+            .filter(|(key, _)| self.pick_stands(before, key))
+            .map(|(key, ticks)| (key.clone(), ticks.clone()))
+            .collect();
+        self.changing = (before.changing.iter())
+            .filter(|key| self.pick_stands(before, key))
+            .cloned()
+            .collect();
+        // A long list of moves shows its pick, and makes it, only while it
+        // stands unfolded.
+        self.moves_expanded = (before.moves_expanded.iter())
+            .filter(|bead| self.is_parked(bead))
+            .cloned()
+            .collect();
+        // Which of a bead's asks the keys act on, and with it where Decide
+        // stands among the cards.
+        self.current = (before.current.iter())
+            .filter(|(bead, ask)| self.asks_still(bead, **ask))
+            .map(|(bead, ask)| (bead.clone(), *ask))
+            .collect();
+        self.note_decide_place();
+    }
+
+    /// Whether the card a pick was made on in `before` is the one that
+    /// stands now. An ask answered or taken back meanwhile is not, so that
+    /// Enter changes no answer the person was never shown; nor is a parked
+    /// bead in another stage or with other moves, since its pick is a number
+    /// among them.
+    fn pick_stands(&self, before: &Model, (bead, ask): &(String, u64)) -> bool {
+        if *ask == 0 {
+            let moves = |model: &Model| {
+                (model.parked.iter())
+                    .find(|row| row.bead == *bead)
+                    .map(|row| (row.stage.clone(), row.actions.clone()))
+            };
+            let now = moves(self);
+            return now.is_some() && now == moves(before);
+        }
+        let dealt = |model: &Model| {
+            (model.decided.iter())
+                .find(|a| a.bead == *bead && a.ask == *ask)
+                .cloned()
+        };
+        let now = dealt(self);
+        self.asks_still(bead, *ask) || (now.is_some() && now == dealt(before))
+    }
+
+    /// Whether the ask is one of the open ones.
+    fn asks_still(&self, bead: &str, ask: u64) -> bool {
+        self.open.iter().any(|a| a.bead == bead && a.ask == ask)
     }
 
     /// The stamps of the reads made of the yard.
@@ -31970,6 +32031,174 @@ mod tests {
         newer.asks.decided = Some(history()[..1].to_vec());
         let (back, _) = m.resumed(newer, Mode::Decisions);
         assert_eq!((back.decided_count(), back.seed()), (1, vec![]));
+    }
+
+    /// The yard goes away and is found again under a card: what was picked on
+    /// it stands picked, and Enter sends that and not the recommendation. So
+    /// do the boxes ticked, the ask of the bead the keys act on, and the pick
+    /// on a card that was put aside.
+    #[test]
+    fn a_pick_stands_through_a_yard_lost_and_found() {
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let second = OpenAsk {
+            bead: "yardr-n8ta".into(),
+            ask: 7,
+            ..evening().remove(0)
+        };
+        state.asks.open.push(second);
+        let mut bead = links_bead();
+        bead.asks.push(full_ask(7, links_options(), 1));
+        let (mut m, _) = Model::new(
+            state.clone(),
+            Mode::Decisions,
+            Some(Selected::Decision("yardr-n8ta".into())),
+        );
+        m.bead_loaded(bead.clone());
+        m.select_ask("yardr-n8ta", 7);
+        m.choose("yardr-n8ta", 7, 2);
+        let option = |option| {
+            Some(AnswerAction::Answer {
+                option,
+                words: String::new(),
+            })
+        };
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
+        let (mut m, _) = m.resumed(state.clone(), Mode::Decisions);
+        assert_eq!(m.current_ask(), Some(("yardr-n8ta".to_string(), 7)));
+        // Until the bead is read again Enter sends nothing at all.
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), None);
+        m.bead_loaded(bead.clone());
+        assert_eq!(m.answer_action("yardr-n8ta", 7, ""), option(2));
+        // The ask beside it, on which nothing was picked, stands as it did.
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), option(1));
+
+        // The boxes of an ask that takes several.
+        let mut state = yard(&[]);
+        state.asks.open = evening();
+        let mut m = evening_with_links();
+        m.bead_loaded(several_bead());
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 4);
+        let (mut m, _) = m.resumed(state, Mode::Decisions);
+        m.bead_loaded(several_bead());
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: String::new()
+            })
+        );
+
+        // A card put aside answers early, with what was picked on it.
+        let mut state = yard(&[]);
+        state.asks.decided = Some(vec![decided_ask(
+            "yardr-n8ta",
+            3,
+            "Move the links?",
+            "put aside",
+            "",
+            "",
+            "2026-10-12T09:30:00Z",
+        )]);
+        let mut aside = links_bead();
+        aside.asks[0].state = "put aside".into();
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.bead_loaded(aside.clone());
+        m.choose("yardr-n8ta", 3, 2);
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Decisions);
+        m.bead_loaded(aside);
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), option(2));
+    }
+
+    /// An ask answered elsewhere while the yard was away keeps nothing that
+    /// was picked on it here: its card stands among the answered ones, where
+    /// a pick would change an answer nobody was shown.
+    #[test]
+    fn an_ask_answered_while_the_yard_was_away_keeps_no_pick() {
+        let mut m = evening_with_links();
+        m.choose("yardr-n8ta", 3, 2);
+        // The state read again lists it no more, and its history says why.
+        let mut state = yard(&[]);
+        state.asks.open = evening()[1..].to_vec();
+        let answered = decided_ask(
+            "yardr-n8ta",
+            3,
+            "Move the links?",
+            "answered",
+            "Yes",
+            "",
+            "",
+        );
+        state.asks.decided = Some(vec![answered.clone()]);
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        let mut bead = links_bead();
+        bead.asks[0].state = "answered".into();
+        found.bead_loaded(bead.clone());
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), None);
+        // Nor where the state says nothing of the history, which is read
+        // after it.
+        state.asks.decided = None;
+        let (mut found, _) = m.resumed(state.clone(), Mode::Decisions);
+        found.bead_loaded(bead.clone());
+        found.decided_asks(vec![answered.clone()]);
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), None);
+        // A pick that would change an answer the person sees stands, as long
+        // as it is that answer.
+        found.choose("yardr-n8ta", 3, 2);
+        let change = Some(AnswerAction::Answer {
+            option: 2,
+            words: String::new(),
+        });
+        assert_eq!(found.answer_action("yardr-n8ta", 3, ""), change);
+        let (mut again, _) = found.resumed(state.clone(), Mode::Decisions);
+        again.bead_loaded(bead.clone());
+        assert_eq!(again.answer_action("yardr-n8ta", 3, ""), change);
+        state.asks.decided = Some(vec![DecidedAsk {
+            option_label: "No".into(),
+            option: 2,
+            ..answered
+        }]);
+        let (mut again, _) = found.resumed(state, Mode::Decisions);
+        again.bead_loaded(bead);
+        assert_eq!(again.answer_action("yardr-n8ta", 3, ""), None);
+    }
+
+    /// The move picked on a parked bead's card stands picked through a yard
+    /// lost and found, in a long list too, which stays unfolded with it; on a
+    /// bead that moved on meanwhile, or is offered other moves, a number
+    /// picked before names nothing.
+    #[test]
+    fn a_picked_move_stands_through_a_yard_lost_and_found() {
+        let row = |stage: &str, moves: usize| Parked {
+            stage: stage.into(),
+            actions: (1..=moves)
+                .map(|n| api::Move {
+                    kind: "advance".into(),
+                    label: format!("Move to stage-{n}"),
+                    to: format!("stage-{n}"),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-many", "Many moves", "2026-11-05T09:00:00Z")
+        };
+        let state = |stage: &str, moves: usize| State {
+            parked: vec![row(stage, moves)],
+            ..yard(&[])
+        };
+        let (mut m, _) = Model::new(state("ready", 8), Mode::Decisions, None);
+        m.expand_moves("yd-many");
+        m.choose_move("yd-many", 3);
+        assert_eq!(m.picked_move("yd-many"), Some(3));
+        let (found, _) = m.resumed(state("ready", 8), Mode::Decisions);
+        assert!(!found.moves_folded("yd-many"));
+        assert_eq!(found.picked_move("yd-many"), Some(3));
+        let (found, _) = m.resumed(state("review", 8), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+        let (found, _) = m.resumed(state("ready", 9), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+        let (found, _) = m.resumed(yard(&[]), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
     }
 
     #[test]

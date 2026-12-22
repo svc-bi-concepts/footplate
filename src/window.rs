@@ -2296,6 +2296,7 @@ mod tests {
     mod rail_usage;
     mod reaching;
     mod route_rows;
+    mod seams;
     mod settings_pane;
     mod window_behind;
     mod yard_tables;
