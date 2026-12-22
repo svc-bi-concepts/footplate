@@ -143,6 +143,25 @@ fn the_setting_decides_and_the_stand_in_s_default_is_on(cx: &mut TestAppContext)
     assert!(!view.read_with(cx, |v, _| v.hints()));
 }
 
+/// The bar names the key that approves a command while it approves: a
+/// decline that waits for its words has Return in its place.
+#[cfg(unix)]
+#[gpui::test]
+fn the_bar_offers_no_approval_while_a_decline_waits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    let approve = format!("decide key {SECONDARY}+enter");
+    assert!(drawn(cx, &approve) && !drawn(cx, "decide key enter"));
+    cx.simulate_keystrokes("d");
+    assert!(!drawn(cx, &approve) && drawn(cx, "decide key enter"));
+    cx.simulate_keystrokes("escape");
+    assert!(drawn(cx, &approve) && !drawn(cx, "decide key enter"));
+}
+
 /// Decide with hints off: no bar at the pane's foot and no "all keys" link.
 /// A card's button is its words alone with hints on and off, and says its
 /// key under the pointer either way. The card has the bar's height, `?` still opens the

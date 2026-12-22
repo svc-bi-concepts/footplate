@@ -815,7 +815,16 @@ impl Footplate {
                         .waiting_detail(&card.bead, &now)
                         .map_or(0, |d| d.moves.len()),
                 };
-                bar_keys(card.kind, options, card.ask.is_some(), MAC)
+                let mut keys = bar_keys(card.kind, options, card.ask.is_some(), MAC);
+                // While a decline waits for its words Return sends it: it
+                // answers nothing, and no key approves.
+                if (card.ask).is_some_and(|ask| self.declines(&card.bead, ask)) {
+                    let sends = [APPROVE_KEY, "enter"].map(|key| row(key, "", MAC).code);
+                    for key in keys.iter_mut().filter(|key| sends.contains(&key.code)) {
+                        *key = row("enter", "send decline", MAC);
+                    }
+                }
+                keys
             }
             None => vec![row("\u{2191}\u{2193}", "card", MAC)],
         };
