@@ -320,6 +320,11 @@ impl Footplate {
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
         let list = self.list(model, palette, top, window, cx);
+        // The picture of the shared pieces stands them where the pane is.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("pieces") {
+            return vec![list, super::ui::gallery(palette).into_any_element()];
+        }
         let talk = self.talk(model, palette, window, cx).into_any_element();
         let bead = self
             .talk_drawer(model, palette, cx)

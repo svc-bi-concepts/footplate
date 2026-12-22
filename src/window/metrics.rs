@@ -681,9 +681,7 @@ pub(crate) const GROUP_GAP: f32 = 20.;
 
 /// A control's height, in pixels at the usual text size, for a view to draw
 /// in rems: one that stands in a pane's head or a form, and one inside a row.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const CONTROL_H: f32 = 28.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const CONTROL_ROW_H: f32 = 24.;
 
 /// How far above and below its view the conversation's list measures the

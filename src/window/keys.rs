@@ -112,6 +112,12 @@ pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";
 /// card's.
 pub(crate) const SWITCH_CONTEXT: &str = "FootplateSwitch";
 
+/// Where a form stands (a panel's fields and its buttons): Tab goes to the
+/// next field and Shift+Tab to the one before, and the letters are the
+/// text's.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const FORM_CONTEXT: &str = "FootplateForm";
+
 /// Whether this is a Mac, which is all a key's spelling asks of the system.
 /// The functions below take it as an argument, so that a test holds them to
 /// both.

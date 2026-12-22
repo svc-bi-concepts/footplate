@@ -4,22 +4,24 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
+    AnyElement, AnyView, AnyWindowHandle, App, BoxShadow, Context, DismissEvent, Div, Entity,
+    FocusHandle, Focusable, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*,
+    px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, IndexPath, Sizable,
-    button::Button,
+    ActiveTheme, Disableable as _, Icon, IconName, IndexPath, Sizable,
+    button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     link::Link,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
 use super::Footplate;
+use super::metrics::{CONTROL_H, CONTROL_ROW_H, RADIUS_CARD, RADIUS_FLOAT};
 use crate::model::Outcome;
 use crate::select::Tooltip;
-use crate::theme::{Palette, TYPE_META};
+use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
 
 /// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
@@ -437,6 +439,244 @@ pub(crate) fn key_tip_given(id: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn key_tips_forget() {
     KEY_TIPS.with(|tips| tips.borrow_mut().clear());
+}
+
+/// What a control says under the pointer: the act's title, its key where it
+/// has one, and one sentence more where it takes one. A consent, a cost, what
+/// an approval runs, a refusal's words and a failure never stand here alone:
+/// they are in view.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tip {
+    title: SharedString,
+    key: Option<String>,
+    help: Option<SharedString>,
+}
+
+/// The tip of a command: its `title` as its menu says it, and its `key` as
+/// `keys::spell` spells it, quiet at the line's end.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tip_of(title: impl Into<SharedString>, key: Option<String>) -> Tip {
+    Tip {
+        title: title.into(),
+        key,
+        help: None,
+    }
+}
+
+/// The tip of what is no command: a sentence, and no key.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tip_words(words: impl Into<SharedString>) -> Tip {
+    tip_of(words, None)
+}
+
+/// A tip's three parts as it says them: the title, the key and the sentence.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tip_text(tip: &Tip) -> (String, Option<String>, Option<String>) {
+    (
+        tip.title.to_string(),
+        tip.key.clone(),
+        tip.help.as_ref().map(|help| help.to_string()),
+    )
+}
+
+/// A tip as one line, which a screen reader is told and a test reads back
+/// (`key_tip_given`): the title, the key in brackets, then the sentence.
+#[cfg_attr(not(test), allow(dead_code))]
+fn tip_said(tip: &Tip) -> String {
+    let (title, key, help) = tip_text(tip);
+    let title = match key {
+        Some(key) => key_tip(&title, &key),
+        None => title,
+    };
+    match help {
+        Some(help) => format!("{title} \u{b7} {help}"),
+        None => title,
+    }
+}
+
+impl Tip {
+    /// One sentence under the title, wrapped.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn help(mut self, sentence: impl Into<SharedString>) -> Self {
+        self.help = Some(sentence.into());
+        self
+    }
+
+    /// The view gpui shows under the pointer, for `.tooltip(..)`: the small
+    /// text of a tooltip, at most as wide as a line of it reads well.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn build(self) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        move |window, cx| {
+            let tip = self.clone();
+            Tooltip::element(move |_, cx| {
+                let quiet = cx.theme().muted_foreground;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .max_w(rems(TIP_WIDTH))
+                    .text_size(rems(TYPE_META))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_3()
+                            .child(div().min_w_0().child(tip.title.clone()))
+                            .children(
+                                tip.key
+                                    .clone()
+                                    .map(|key| div().flex_none().text_color(quiet).child(key)),
+                            ),
+                    )
+                    .children(
+                        tip.help
+                            .clone()
+                            .map(|help| div().text_color(quiet).child(help)),
+                    )
+            })
+            .py_1()
+            .build(window, cx)
+        }
+    }
+}
+
+/// The most a tip is wide, in rems: some 45 characters of its text.
+#[cfg_attr(not(test), allow(dead_code))]
+const TIP_WIDTH: f32 = 17.5;
+
+/// `button` with `tip` under the pointer. `id` is the button's selector: a
+/// test reads what the button was given by it (`key_tip_given`), since a
+/// tooltip has no selector and the test platform reads no text back. The
+/// kit's own `Button::tooltip` takes words alone, so the tip goes past it,
+/// and a screen reader has the button's name and not the sentence.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tipped(mut button: Button, id: &str, tip: Tip) -> Button {
+    let said = tip_said(&tip);
+    key_tip_kept(id, &said);
+    button.interactivity().tooltip(tip.build());
+    button
+}
+
+/// [`tipped`] for what is no kit button: a row, a tile, a chip.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tipped_row(row: Stateful<Div>, id: &str, tip: Tip) -> Stateful<Div> {
+    let said = tip_said(&tip);
+    key_tip_kept(id, &said);
+    row.aria_description(said).tooltip(tip.build())
+}
+
+/// The five buttons of the window, each over the kit's own, at the height of
+/// a control in a head or a form ([`CONTROL_H`]); [`in_row`] makes any of
+/// them a row's. A view has at most one filled button, and it is what Return
+/// does there. The words of each are at the label's size, which the kit has
+/// no size for, so they are its child, and its name for a screen reader.
+/// The id is its selector too.
+fn button_of(id: SharedString, label: SharedString, color: Option<Rgba>) -> Button {
+    let selector = id.to_string();
+    Button::new(id)
+        .debug_selector(move || selector)
+        .h(rems(CONTROL_H / 16.))
+        .px_3()
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(rems(TYPE_LABEL))
+                .when_some(color, |el, color| el.text_color(color))
+                .child(label),
+        )
+}
+
+/// The one act of a view, filled.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn button_filled(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None).primary()
+}
+
+/// Any other act: a raised ground with the strong edge.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn button_bezel(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None)
+}
+
+/// An act beside the others that asks for no notice: words alone.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn button_plain(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    button_of(id.into(), label.into(), None).ghost()
+}
+
+/// An act that takes something away: a bezel with its words in the error
+/// red, which they keep under the pointer.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn button_danger(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Button {
+    button_of(id.into(), label.into(), Some(palette.warn))
+}
+
+/// A glyph alone in a square of a control's height, with `tip` under the
+/// pointer, which is its name for a screen reader too.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn button_symbol(
+    id: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    tip: Tip,
+) -> Button {
+    let id = id.into();
+    let selector = id.to_string();
+    let name = tip.title.clone();
+    let button = Button::new(id)
+        .ghost()
+        .size(rems(CONTROL_H / 16.))
+        .icon(icon.into())
+        .accessibility_label(name);
+    let button = tipped(button, &selector, tip);
+    button.debug_selector(move || selector)
+}
+
+/// One of the five at the height of a control inside a row
+/// ([`CONTROL_ROW_H`]), a symbol's square with it. The kit's own `.small()`
+/// does nothing to them, since the height they set stands over its.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn in_row(mut button: Button) -> Button {
+    let low = rems(CONTROL_ROW_H / 16.);
+    // A symbol alone is given a width.
+    match button.style().size.width.is_some() {
+        true => button.size(low),
+        false => button.h(low).px_2(),
+    }
+}
+
+/// How high a thing stands over the window's content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum Level {
+    /// What hangs from a control and leaves the rest in use: a popover, a
+    /// menu, a toast.
+    Pop,
+    /// What the window waits behind, on the scrim: a sheet, a dialog.
+    Sheet,
+}
+
+/// `el` as what floats at `level`: the floating ground, a radius, and the
+/// lift, whose edge is a shadow of one pixel's spread, so that no bounds
+/// move by it. An element that had an edge of its own gives it up.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
+    let (radius, drop, blur) = match level {
+        Level::Pop => (RADIUS_CARD, 8., 24.),
+        Level::Sheet => (RADIUS_FLOAT, 16., 40.),
+    };
+    el.bg(palette.float).rounded(px(radius)).shadow(vec![
+        BoxShadow::new(px(0.), px(drop), palette.shadow.into()).blur_radius(px(blur)),
+        BoxShadow::new(px(0.), px(0.), palette.ring.into()).spread_radius(px(1.)),
+    ])
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:
@@ -1115,9 +1355,101 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
     })
 }
 
+/// Every shared piece in each of its states, over the pane's ground, for the
+/// picture `pieces` (`src/shot.rs`): what a view of the window is made of,
+/// seen at once. A debug build's alone, and no view of the window.
+#[cfg(debug_assertions)]
+pub(crate) fn gallery(palette: Palette) -> impl IntoElement {
+    let row = || div().flex().flex_row().flex_wrap().items_center().gap_3();
+    let buttons = |small: bool| {
+        let at = |name: &str| match small {
+            true => format!("piece {name} row"),
+            false => format!("piece {name}"),
+        };
+        let sized = move |button: Button| match small {
+            true => in_row(button),
+            false => button,
+        };
+        row()
+            .child(sized(tipped(
+                button_filled(at("filled"), "Approve in Home"),
+                &at("filled"),
+                tip_of("Approve", Some("\u{2318}\u{21a9}".into()))
+                    .help("Runs the command on the card, once, on the yard\u{2019}s own machine and as its operator."),
+            )))
+            .child(sized(button_bezel(at("bezel"), "Copy Path")))
+            .child(sized(button_plain(at("plain"), "Put Aside")))
+            .child(sized(button_danger(at("danger"), "Delete Route\u{2026}", palette)))
+            .child(sized(button_symbol(
+                at("symbol"),
+                IconName::Plus,
+                tip_of("New Group", Some("N".into())),
+            )))
+            .child(sized(button_bezel(at("off"), "Save").disabled(true)))
+            .child(sized(button_filled(at("filled off"), "Send").disabled(true)))
+    };
+    let float = |level: Level, name: &'static str| {
+        floating(div(), level, palette)
+            .debug_selector(move || format!("piece {name}"))
+            .w(px(240.))
+            .p_4()
+            .text_size(rems(TYPE_LABEL))
+            .child(name)
+    };
+    div()
+        .id("gallery")
+        .debug_selector(|| "gallery".to_string())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .bg(palette.ground)
+        .child(
+            div()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(buttons(false))
+                .child(buttons(true))
+                .child(
+                    row()
+                        .gap_8()
+                        .child(float(Level::Pop, "popover"))
+                        .child(float(Level::Sheet, "sheet")),
+                ),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tip_says_its_title_its_key_and_its_sentence() {
+        let tip = tip_of("Undo", Some("\u{2318}Z".into()));
+        assert_eq!(
+            tip_text(&tip),
+            ("Undo".into(), Some("\u{2318}Z".into()), None)
+        );
+        assert_eq!(tip_said(&tip), "Undo (\u{2318}Z)");
+        let tip = tip.help("Writes back the group as it was.");
+        assert_eq!(
+            tip_text(&tip).2.as_deref(),
+            Some("Writes back the group as it was.")
+        );
+        assert_eq!(
+            tip_said(&tip),
+            "Undo (\u{2318}Z) \u{b7} Writes back the group as it was."
+        );
+        // What is no command names no key.
+        let tip = tip_words("Read from the yard a minute ago");
+        assert_eq!(
+            tip_text(&tip),
+            ("Read from the yard a minute ago".into(), None, None)
+        );
+        assert_eq!(tip_said(&tip), "Read from the yard a minute ago");
+    }
 
     #[test]
     fn a_key_tip_is_the_acts_words_then_its_key_as_the_cap_spelled_it() {

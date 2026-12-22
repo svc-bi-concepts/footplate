@@ -478,6 +478,15 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
         true => (rgb(0x3a3c40), rgb(0x393a3c)),
         false => (rgb(0xd4d4d0), rgb(0xdedede)),
     };
+    // The kit's plain button is the window's bezel: raised in the light look,
+    // a step up from every ground in the dark one, with the veil over it
+    // under the pointer, which on a Mac is nothing.
+    let bezel = match palette.dark {
+        true => palette.open,
+        false => palette.raised,
+    };
+    colours.button = hex(bezel);
+    colours.button_hover = hex(veiled(palette.hover, bezel));
     colours.button_active = hex(pressed);
     colours.secondary_active = hex(held);
     colours.switch = hex(palette.strong);
@@ -1471,6 +1480,34 @@ mod tests {
                 (kit(pressed), kit(down), kit(rgb(0xffffff))),
                 "{look:?}: pressed, held down, a switch's thumb"
             );
+            // A bezel's ground, and the veil over it under the pointer, which
+            // on a Mac is that ground again.
+            let bezel = match look {
+                Look::Dark => palette.open,
+                _ => palette.raised,
+            };
+            // The kit reads a colour in whole bytes.
+            let whole = |colour: Rgba| {
+                let near = |part: f32| (part * 255.).round() / 255.;
+                kit(Rgba {
+                    r: near(colour.r),
+                    g: near(colour.g),
+                    b: near(colour.b),
+                    a: 1.,
+                })
+            };
+            assert_eq!(
+                (theme.button, theme.button_hover, theme.button_foreground),
+                (
+                    kit(bezel),
+                    whole(veiled(palette.hover, bezel)),
+                    kit(palette.text)
+                ),
+                "{look:?}: a bezel"
+            );
+            let mut bezel_on_a_mac = KitTheme::default();
+            bezel_on_a_mac.apply_config(&Rc::new(kit_theme(palette.on(true), px(18.), None)));
+            assert_eq!(bezel_on_a_mac.button_hover, kit(bezel), "{look:?}");
             // The kit draws a list's row under the pointer on a Mac too,
             // where the palette's own veil is clear.
             let mut on_a_mac = KitTheme::default();
@@ -1500,6 +1537,17 @@ mod tests {
                 ..theme.danger
             };
             for (name, words, ground) in [
+                ("a button", theme.button_foreground, theme.button.into()),
+                (
+                    "a button under the pointer",
+                    theme.button_foreground,
+                    theme.button_hover.into(),
+                ),
+                (
+                    "a button that takes something away",
+                    palette.warn.into(),
+                    theme.button.into(),
+                ),
                 (
                     "a button, pressed",
                     theme.button_foreground,

@@ -205,6 +205,7 @@ pub const STATES: &[&str] = &[
     "decide-menu",
     "decide-ask",
     "key-hints",
+    "pieces",
     "toast-done",
     "toast-fault",
     "decide-unfolded",
@@ -2602,6 +2603,8 @@ fn populate(yard: &Yard, state: &str) {
         }
         // The decide-ask yard, drawn with the window's key hints on.
         "key-hints" => "decide-ask",
+        // The shared pieces, drawn beside a list that is full.
+        "pieces" => "crew",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -8534,7 +8537,7 @@ mod tests {
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                 }
-                "crew" => {
+                "crew" | "pieces" => {
                     // The sidebar's groups full: three crew with their
                     // states, three of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads
