@@ -2631,6 +2631,7 @@ impl Footplate {
             true => super::decide::DecideSection::Aside,
             false => super::decide::DecideSection::Answered,
         };
+        self.row_to.set(true);
         self.change(cx, |m| {
             let mut effects = Vec::new();
             if !m.decided_expanded() {
@@ -2639,7 +2640,6 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead, ask)));
             effects
         });
-        self.row_to.set(true);
     }
 
     /// Whether the history holds the ask.

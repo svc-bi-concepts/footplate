@@ -14,7 +14,7 @@ use super::{
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
-use crate::select::line_of;
+use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 use gpui::{
     Context, Div, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div, prelude::*, px, rems,
@@ -887,7 +887,7 @@ impl Footplate {
                     el.text_color(palette.text).child(
                         div()
                             .flex_none()
-                            .h(line_of(TYPE_BODY))
+                            .h(select::line_of(TYPE_BODY))
                             .flex()
                             .items_center()
                             .child(status_mark(MarkShape::Triangle, palette.warn, palette)),

@@ -15,9 +15,7 @@ use gpui::{
 use super::Expanded;
 use super::Footplate;
 use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
-use super::ask::{
-    Approval, PINNED_OPTIONS, answer_move_button, card_plain, links_options, pins_options,
-};
+use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_options};
 use super::chrome::{fault_line, row_shell};
 use super::commands::{self, Id};
 use super::keys::{APPROVE_KEY, MAC, Row, row};
@@ -912,7 +910,7 @@ impl Footplate {
         let (high, wide) = (f32::from(pane.size.height), f32::from(pane.size.width));
         let under = self.decide_options_top.get()? - f32::from(pane.top());
         let rest = foot_rest(rem, wide, high >= NEXT_LEAST, gated);
-        links_options(options, under, rest, high).then_some(options)
+        super::ask::links_options(options, under, rest, high).then_some(options)
     }
 
     /// Brings the open card's foot into view, once the line for a move's note
