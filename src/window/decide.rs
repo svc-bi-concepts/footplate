@@ -16,6 +16,7 @@ use super::Expanded;
 use super::Footplate;
 use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
 use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, card_plain, pins_options};
+use super::bead::{crew_note_leads, crew_note_line};
 use super::chrome::{fault_line, row_shell};
 use super::commands::{self, Id};
 use super::keys::{APPROVE_KEY, MAC, Row, row};
@@ -1730,18 +1731,21 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2();
+        let (lead, more) = body_lead(&detail.body);
+        let shown = match whole {
+            true => detail.body.clone(),
+            false => lead,
+        };
         // Whether one of the crew is on it, first: what a person opens the
-        // card to ask of the bead before reading it.
-        if let Some(note) = model.crew_note(&card.bead) {
-            out = out.child(super::bead::crew_note_line(&card.bead, &note, palette));
+        // card to ask of the bead before reading it. Not where the feed says
+        // it a few lines down.
+        let crew = (model.crew_note(&card.bead))
+            .filter(|note| crew_note_leads(&shown, &detail.notes, note));
+        if let Some(note) = crew {
+            out = out.child(crew_note_line(&card.bead, &note, palette));
         }
         // About: what the work is.
         if !detail.body.is_empty() || extra {
-            let (lead, more) = body_lead(&detail.body);
-            let shown = match whole {
-                true => detail.body.clone(),
-                false => lead,
-            };
             let mut about = div()
                 .debug_selector(|| "decide about".to_string())
                 .flex()

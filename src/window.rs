@@ -8705,7 +8705,26 @@ yardr.dev
             "the newest note is not above the first: {newest:?} {first:?}"
         );
         assert!(drawn(cx, "thread bead-a"));
-        // The yardmaster's newest note stands in one line over the About.
+        // The yardmaster's note is the newest and opens the thread under so
+        // short an About, so no line over it says it twice.
+        assert!(!drawn(cx, "crew note bead-a"));
+        // Behind a newer note of a person's it stands in one line over the
+        // About.
+        let mut newer: serde_json::Value =
+            serde_json::from_str(&bead_note_pictures(&held, &gone)).unwrap();
+        newer["result"]["notes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "seq": 4, "kind": "note", "author": "jo",
+                "text": "Thank you.", "at": "2026-10-10T09:40:00Z"
+            }));
+        let bead = serde_json::from_value::<crate::api::Bead>(newer["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.model.as_mut().unwrap().bead_loaded(bead);
+            cx.notify();
+        });
+        cx.run_until_parked();
         let crew = bounds_of(cx, "crew note bead-a");
         assert!(
             crew.bottom() <= bounds_of(cx, "decide about").top(),

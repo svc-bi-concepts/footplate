@@ -689,12 +689,12 @@ fn the_crew_s_note_leads_where_it_is_not_met_at_once(cx: &mut TestAppContext) {
         note("assembly", "2026-10-10T10:30:00Z"),
         note(&crew.author, &crew.at),
     ];
-    assert!(!crew_note_leads(&detail, &crew));
+    assert!(!crew_note_leads(&detail.body, &detail.notes, &crew));
     detail.body = "a line\n".repeat(60);
-    assert!(crew_note_leads(&detail, &crew));
+    assert!(crew_note_leads(&detail.body, &detail.notes, &crew));
     detail.body = "One line.".into();
     detail.notes.push(note("jo", "2026-10-10T12:30:00Z"));
-    assert!(crew_note_leads(&detail, &crew));
+    assert!(crew_note_leads(&detail.body, &detail.notes, &crew));
 }
 
 /// The Return that answers a card in a conversation, made twice or held, does

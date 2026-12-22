@@ -61,8 +61,8 @@ use super::{JumpNewest, JumpOldest};
 use crate::api::{self, Address, BlobRef, Event, Reach};
 use crate::draft::{self, Attachment, Found};
 use crate::model::{
-    self, ArrivalDetail, AskPreview, Entry, EntryContext, Kind, MailPart, MailRows, Model, News,
-    Outcome, Selected, Target, Top,
+    self, ArrivalDetail, AskPreview, CardNote, Entry, EntryContext, Kind, MailPart, MailRows,
+    Model, News, Outcome, Selected, Target, Top,
 };
 use crate::save;
 use crate::select::{self, Tooltip};
@@ -3750,7 +3750,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut out = div().flex().flex_col().children(
-            crew.filter(|note| crew_note_leads(detail, note))
+            crew.filter(|note| crew_note_leads(&detail.body, &detail.notes, note))
                 .map(|note| {
                     div()
                         .pb_3()
@@ -3900,14 +3900,14 @@ fn read_text() -> Div {
         .line_height(rems(TYPE_READ * LINE_READ))
 }
 
-/// Whether the crew's newest note stands over a bead's body as one line: not
-/// where it is the newest of its notes and the body is short, since the same
+/// Whether the crew's newest note stands as one line over a bead's `body` as
+/// it is shown, with its `notes` under it, on its page and on its Decide card:
+/// not where it is the newest of them and the body is short, since the same
 /// words then stand right under it.
-pub(super) fn crew_note_leads(detail: &ArrivalDetail, note: &model::CrewNote) -> bool {
+pub(super) fn crew_note_leads(body: &str, notes: &[CardNote], note: &model::CrewNote) -> bool {
     let newest =
-        (detail.notes.last()).is_some_and(|last| last.author == note.author && last.at == note.at);
-    let long = detail.body.lines().count() > CREW_NOTE_LINES
-        || detail.body.chars().count() > CREW_NOTE_CHARS;
+        (notes.last()).is_some_and(|last| last.author == note.author && last.at == note.at);
+    let long = body.lines().count() > CREW_NOTE_LINES || body.chars().count() > CREW_NOTE_CHARS;
     !newest || long
 }
 
