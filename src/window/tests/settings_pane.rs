@@ -217,7 +217,16 @@ fn a_view_s_removal_is_not_asked_under_what_is_opened_over_it(cx: &mut TestAppCo
     // What stands over the settings, and Esc at it.
     type Open = fn(&mut Footplate, &mut Window, &mut Context<Footplate>);
     type Stands = fn(&Footplate) -> bool;
-    let over: [(&str, Open, Stands); 6] = [
+    let over: [(&str, Open, Stands); 7] = [
+        // What Linux and Windows have in place of a Mac's menu bar.
+        (
+            "the window's menu",
+            |v, window, cx| {
+                v.means.apple = false;
+                v.toggle_app_menu(window, cx);
+            },
+            |v| v.app_menu.is_open(),
+        ),
         (
             "Go to…",
             |v, window, cx| v.toggle_go_to(window, cx),
