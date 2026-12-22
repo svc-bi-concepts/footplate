@@ -400,6 +400,8 @@ pub(super) fn named(row: &keys::Row, cx: &App) -> Vec<String> {
 #[gpui::test]
 fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppContext) {
     on_each_system(cx, |mac, cx| {
+        // The window that runs has Quit's from `main.rs`.
+        cx.bind_keys([key("secondary-q", Quit, None, cx)]);
         let keymap = cx.key_bindings();
         let bound: Vec<Bound> = (keymap.borrow().bindings())
             .map(|binding| said(binding, cx))
@@ -420,10 +422,27 @@ fn the_cheatsheets_name_the_keys_that_are_bound_and_no_other(cx: &mut TestAppCon
         ];
         for (view, contexts) in SHEETS {
             for drawer in [false, true] {
-                let rows = keys::rows(view, drawer, mac);
+                let shown = shortcuts::Shown {
+                    view,
+                    drawer,
+                    inline: false,
+                    plugin: false,
+                };
+                let rows = shortcuts::columns(shown, mac).0;
                 sheets.push((format!("{view:?}"), rows, contexts.to_vec()));
             }
         }
+        // The other column of every sheet: what answers everywhere. The
+        // fields' keys, which are the kit's, and the ones that differ are
+        // bound for the system the test runs on, and are asked after there.
+        let mut all = commands::everywhere(mac);
+        if mac != keys::MAC {
+            let field = |at: &Option<String>| at.as_deref().is_none_or(|at| at == "Input");
+            let stands =
+                |keys: &String| (bound.iter()).any(|(other, _, at)| other == keys && field(at));
+            all.retain(|row| named(row, cx).iter().all(stands));
+        }
+        sheets.push(("everywhere".to_string(), all, Vec::new()));
         // `+` and `=` are one key, which a sheet names once.
         let one = |keys: &str| keys.replace('+', "=");
         let mut listed = std::collections::HashSet::new();

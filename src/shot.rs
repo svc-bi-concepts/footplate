@@ -184,7 +184,8 @@ use crate::yard::Env;
 /// draws the same on every shot. Every state stands the window's key hints
 /// as a Mac's default has them (`settings::key_hints_default`, in
 /// `Footplate::watching`), whatever system draws it; the key-hints state
-/// is the decide-ask one with them on.
+/// is the decide-ask one with them on. The other-menu state is that one too,
+/// as a system with no menu bar has it, with the window's own menu open.
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
@@ -208,6 +209,7 @@ pub const STATES: &[&str] = &[
     "decide-menu",
     "decide-ask",
     "key-hints",
+    "other-menu",
     "pieces",
     "toast-done",
     "toast-fault",
@@ -1754,7 +1756,13 @@ fn read_switches() {
         &asked("FOOTPLATE_SHOT_OTHER"),
         &asked("FOOTPLATE_SHOT_HINTS"),
     ) {
-        Ok(switches) => SWITCHES.set(switches).expect("one shot per run"),
+        Ok(switches) => SWITCHES
+            .set(Switches {
+                // Only another system has the window's own menu.
+                other: switches.other || asked("FOOTPLATE_SHOT") == "other-menu",
+                ..switches
+            })
+            .expect("one shot per run"),
         Err(why) => {
             eprintln!("footplate: {why}");
             std::process::exit(2);
@@ -2662,6 +2670,8 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-view-refused" => "lines-flow",
         // The decide-ask yard, drawn with the window's key hints on.
         "key-hints" => "decide-ask",
+        // That yard, with the window's own menu open over the card.
+        "other-menu" => "decide-ask",
         // The decide-run yard, in a window behind another one.
         "behind" => "decide-run",
         // The shared pieces, drawn beside a list that is full.
@@ -8805,9 +8815,10 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "toast-done"
-                | "toast-fault" | "toast-answered" | "toast-undo" | "decide-unfolded"
-                | "decide-run" | "behind" | "decide-many" | "decide-ask-long" | "decide-none" => {
+                "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "other-menu"
+                | "toast-done" | "toast-fault" | "toast-answered" | "toast-undo"
+                | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
+                | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.

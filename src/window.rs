@@ -30,6 +30,7 @@ use crate::yard::Env;
 
 mod acts;
 mod agents;
+mod app_menu;
 mod arrivals;
 mod ask;
 mod asks;
@@ -61,6 +62,7 @@ mod renderer;
 mod route_edit;
 mod screen;
 mod shellcards;
+mod shortcuts;
 mod stagefile;
 mod state;
 mod ui;
@@ -190,6 +192,7 @@ actions!(
         HideOthers,
         ShowAll,
         ToggleFullScreen,
+        ToggleSidebar,
         ToggleContext,
         ShowScreen,
         ToggleKeyHints,
@@ -245,7 +248,8 @@ actions!(
         CardNote,
         CardCopyId,
         OpenManual,
-        SendFeedback
+        SendFeedback,
+        OpenAppMenu
     ]
 );
 
@@ -774,6 +778,8 @@ pub struct Footplate {
     switching: Option<usize>,
     /// The cheatsheet of the open view's keys stands over the window.
     show_keys: bool,
+    /// The window's own menu, open under its button (`app_menu.rs`).
+    app_menu: app_menu::AppMenu,
     /// The About card stands over the window, with what the yardr on this
     /// machine says of itself.
     about: Option<About>,
@@ -1659,6 +1665,7 @@ impl Footplate {
             filed_from: None,
             switching: None,
             show_keys: false,
+            app_menu: app_menu::AppMenu::default(),
             about: None,
             feedback: None,
             panel: Default::default(),
@@ -1950,6 +1957,8 @@ impl Render for Footplate {
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
         self.sync_app_menus(window, cx);
+        #[cfg(debug_assertions)]
+        self.shot_app_menu(window, cx);
         let context = self.key_context(window, cx);
         let root = div()
             .key_context(context)
@@ -5223,13 +5232,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(does(KeysView::Conversation, false), Vec::<String>::new());
-        assert_eq!(
-            does(KeysView::Conversation, true),
-            ["shuts the bead drawer"]
-        );
-        assert_eq!(does(KeysView::Yard, true), ["shuts the bead drawer"]);
-        assert_eq!(does(KeysView::Timetable, true), ["shuts the bead drawer"]);
-        assert_eq!(does(KeysView::Build, true), ["shuts the bead drawer"]);
+        assert_eq!(does(KeysView::Conversation, true), ["shut the bead drawer"]);
+        assert_eq!(does(KeysView::Yard, true), ["shut the bead drawer"]);
+        assert_eq!(does(KeysView::Timetable, true), ["shut the bead drawer"]);
+        assert_eq!(does(KeysView::Build, true), ["shut the bead drawer"]);
         // Build draws no list: its cheatsheet names no row to step.
         let keys = |view: KeysView| {
             keys_for(view, false)
@@ -5239,24 +5245,24 @@ mod tests {
         };
         assert!(keys(KeysView::Timetable).contains(&"tab · shift+tab".to_string()));
         assert!(!keys(KeysView::Build).contains(&"tab · shift+tab".to_string()));
-        assert_eq!(does(KeysView::Grants, true), ["shuts the bead drawer"]);
+        assert_eq!(does(KeysView::Grants, true), ["shut the bead drawer"]);
         assert_eq!(
             does(KeysView::Card, true),
             [
-                "leaves the decline and shuts the bead drawer, then the words, the pick, then the words"
+                "leave the decline and shut the bead drawer, then the words, the pick, then the words"
             ]
         );
         assert_eq!(
             does(KeysView::Waiting, true),
-            ["shuts the bead drawer, then leaves the line, the pick, then the note"]
+            ["shut the bead drawer, then leave the line, the pick, then the note"]
         );
         assert_eq!(
             does(KeysView::Waiting, false),
-            ["leaves the line, the pick, then the note"]
+            ["leave the line, the pick, then the note"]
         );
         assert_eq!(
             does(KeysView::Moves, false),
-            ["leaves the line, the pick, then the note"]
+            ["leave the line, the pick, then the note"]
         );
         // A bead open full width shuts the drawer, so its details name none.
         for view in [
@@ -24375,8 +24381,8 @@ yardr.dev
         assert_eq!(bead_back_name(&Selected::NoLine, false), "no flow");
     }
 
-    /// The cheatsheet names every key of the open view: the view's own
-    /// keys first, then the window's, which answer everywhere. `?`
+    /// The cheatsheet names every key of the open view: the view's own in
+    /// one column, and the window's, which answer everywhere, in another. `?`
     /// itself is named where it is bound, and nowhere a line takes it
     /// as text.
     #[test]
@@ -24388,17 +24394,18 @@ yardr.dev
                 .collect::<Vec<_>>()
         };
         let window = [
-            format!("{SECONDARY}+[ · {SECONDARY}+]"),
+            format!("{SECONDARY}+["),
+            format!("{SECONDARY}+]"),
             format!("{SECONDARY}+y"),
             format!("{SECONDARY}+1–9"),
             format!("{SECONDARY}+,"),
             format!("{SECONDARY}+shift+y"),
             format!("{SECONDARY}+shift+p"),
-            format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),
+            format!("{SECONDARY}++"),
+            format!("{SECONDARY}+-"),
+            format!("{SECONDARY}+0"),
             format!("{SECONDARY}+shift+l"),
         ];
-        // The Yard view's sheet is named as Yard, as its tile says.
-        assert_eq!(KeysView::Agents.name(), "Yard");
         for view in [
             KeysView::Switcher,
             KeysView::Settings,
@@ -24417,7 +24424,21 @@ yardr.dev
             KeysView::Away,
         ] {
             let shown = rows(view);
-            assert_eq!(&shown[shown.len() - window.len()..], &window, "{view:?}");
+            // The second column of the same sheet has the window's keys, and
+            // the view's rows are its own alone.
+            let sheet = shortcuts::Shown {
+                view,
+                drawer: false,
+                inline: false,
+                plugin: false,
+            };
+            let (own, all) = shortcuts::columns(sheet, keys::MAC);
+            for key in &window {
+                assert!(all.iter().any(|row| row.code == *key), "{view:?} {key}");
+                assert!(!shown.contains(key), "{view:?} {key}");
+            }
+            let own: Vec<_> = own.into_iter().map(|row| row.code).collect();
+            assert_eq!(own[..shown.len()], shown, "{view:?}");
         }
         assert!(rows(KeysView::Card).contains(&"d".to_string()));
         assert!(rows(KeysView::Card).contains(&"?".to_string()));
@@ -24731,10 +24752,16 @@ yardr.dev
         })
     }
 
-    /// The Feedback button stands in the rail's foot only where there is a
-    /// project to send to, and opens the form over the window, the keys in
-    /// its message: the form says plainly what it sends, takes a message and
-    /// an email, and Enter sends the one request, with exactly what is
+    /// Help's Send Feedback…, where it is offered: the menu bar's on a Mac,
+    /// and the window's own menu's on the other systems.
+    fn ask_feedback(cx: &mut VisualTestContext) {
+        cx.dispatch_action(SendFeedback);
+        cx.run_until_parked();
+    }
+
+    /// Send Feedback… opens the form only where there is a project to send
+    /// to, over the window, the keys in its message. The form says plainly
+    /// what it sends, takes a message and an email, and Enter sends the one request, with exactly what is
     /// typed. It says thanks in place of its fields, and nothing of it is
     /// kept: esc shuts it, and the next one stands empty, and sends under an
     /// id of its own.
@@ -24746,12 +24773,11 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
 
         // A test offers none unless it stands one in, as no build does
-        // while the survey's id is none: no button, and no form.
-        assert!(!drawn(cx, "feedback tile"));
+        // while the survey's id is none: no row in Help, and no form.
+        ask_feedback(cx);
+        assert_eq!(form_of(&view, cx), None);
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        assert!(drawn(cx, "feedback tile"));
-
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         for drawn_now in [
             "feedback card",
             "feedback message",
@@ -24850,7 +24876,7 @@ yardr.dev
 
         // The next form stands empty, and its message goes under an id of
         // its own, with no email property where none was given.
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         assert_eq!(
             form_of(&view, cx),
             Some((String::new(), String::new(), None))
@@ -24878,11 +24904,11 @@ yardr.dev
         // Cancel and a click outside shut a form with its words, which are
         // kept nowhere; a send goes once, however many times Enter is
         // pressed before its answer.
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         cx.simulate_input("Not this.");
         click_on(cx, "feedback cancel");
         assert_eq!(form_of(&view, cx), None);
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         assert_eq!(
             form_of(&view, cx),
             Some((String::new(), String::new(), None))
@@ -24895,7 +24921,7 @@ yardr.dev
             gpui::Modifiers::default(),
         );
         assert_eq!(form_of(&view, cx), None);
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         cx.simulate_input("Once.");
         view.update(cx, |v, cx| {
             v.send_feedback(cx);
@@ -24917,7 +24943,7 @@ yardr.dev
         a_yard_of_jo(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         cx.simulate_input("Wrap the depot names.");
         cx.simulate_keystrokes("tab");
         cx.simulate_input("ada@example.com");
@@ -25017,7 +25043,7 @@ yardr.dev
         let (ask, chosen) = (current_ask_of(&view, cx), chosen_of(&view, cx, "bead-a", 3));
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
 
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         assert_eq!(form_focus(&view, cx), "message");
         cx.simulate_input("2d x? ia/e 1");
         cx.simulate_keystrokes("up down up");
@@ -25921,12 +25947,11 @@ yardr.dev
     }
 
     /// The rail's tiles are all alike, a glyph over its label, as wide as
-    /// the rail: the views and Pages from the top, and at the foot Feedback,
-    /// where it is offered, over the Yard, which stands right above the
-    /// gear. All of them are inside the narrowest window the application
+    /// the rail: the views and Pages from the top, and at the foot the
+    /// Yard, which stands right above the gear. All of them are inside the narrowest window the application
     /// opens, under its top line, with none to scroll to.
     #[gpui::test]
-    fn the_rail_s_foot_holds_feedback_over_the_yard_right_above_the_gear_and_fits_the_narrowest_window(
+    fn the_rail_s_foot_holds_the_yard_right_above_the_gear_and_fits_the_narrowest_window(
         cx: &mut TestAppContext,
     ) {
         let posthog = Posthog::start();
@@ -25941,14 +25966,10 @@ yardr.dev
         view.update(cx, |v, _| v.means.titlebar = Some(strip));
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
-        // With no feedback offered the foot is the Yard above the gear.
-        assert!(!drawn(cx, "feedback tile"));
-        let yard_alone = bounds_of(cx, "agents tile");
-        let gear_alone = bounds_of(cx, "settings");
-        // With it, Feedback stands over the two and moves neither.
+        // Feedback is a command of the menus, and no tile of the rail's.
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        assert_eq!(bounds_of(cx, "agents tile"), yard_alone);
-        assert_eq!(bounds_of(cx, "settings"), gear_alone);
+        let yard_tile = bounds_of(cx, "agents tile");
+        let gear = bounds_of(cx, "settings");
 
         let rail = bounds_of(cx, "rail");
         let order = [
@@ -25956,7 +25977,6 @@ yardr.dev
             "rail decisions",
             "rail timetable",
             "pages tile",
-            "feedback tile",
             "agents tile",
             "settings",
         ];
@@ -25985,7 +26005,7 @@ yardr.dev
         }
         // Nothing stands between the Yard and the gear, and the last is
         // inside the window.
-        assert_eq!(yard_alone.bottom(), gear_alone.top());
+        assert_eq!(yard_tile.bottom(), gear.top());
         assert!(under <= px(WINDOW_MIN_H), "the gear ends at {under:?}");
     }
 
@@ -43876,7 +43896,7 @@ yardr.dev
         // nothing behind it.
         let posthog = Posthog::start();
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        click_on(cx, "feedback tile");
+        ask_feedback(cx);
         cx.simulate_keystrokes("enter");
         assert!(!view.read_with(cx, |v, _| v.away_details));
         assert!(posthog.sent().is_empty());

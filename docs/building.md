@@ -551,7 +551,9 @@ naming the stage alone), `decide` (that card with the bead's flow
 served), `decide-triage` (36 parked triage issues, no asks, the first issue
 open),
 `decide-menu` (that pane with yardr-kmvb's ⋯ menu open), `decide-ask`
-(33 parked issues and three asks, the core question open), `decide-unfolded`
+(33 parked issues and three asks, the core question open), `other-menu` (that
+card in the window of a system with no menu bar, its own menu open on Card),
+`decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-run` (the security review's run open, its real one-line
 command, and a line the clerk signed onto it under the clerk's name), `behind`

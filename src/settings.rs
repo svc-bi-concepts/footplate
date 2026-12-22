@@ -39,12 +39,11 @@ pub const VOICE_IDLE_MIN: u8 = 1;
 pub const VOICE_IDLE_MAX: u8 = 60;
 
 /// Whether the window draws its key hints where the person has not chosen
-/// (`Settings::key_hints` is none): off on a Mac (`mac`), where an
-/// application's keys stand in its menus and under the pointer, and on
-/// elsewhere until the window has a menu of its own there. One line, so
-/// that the design chooses otherwise in one place.
-pub fn key_hints_default(mac: bool) -> bool {
-    !mac
+/// (`Settings::key_hints` is none): on no system, a Mac (`mac`) or another.
+/// Each has every key in its menus, in the Keyboard Shortcuts and under the
+/// pointer. One line, so that the design chooses otherwise in one place.
+pub fn key_hints_default(_mac: bool) -> bool {
+    false
 }
 
 /// What the one yard is called that a file names none for: this machine's,
@@ -1530,11 +1529,11 @@ mod tests {
     }
 
     #[test]
-    fn key_hints_are_off_on_a_mac_and_on_elsewhere_until_chosen() {
-        // A Mac's keys stand in its menus and under the pointer; the other
-        // systems have no menu of the window's yet, so the hints stay.
+    fn hints_default_by_system() {
+        // Off on both: a Mac has its menu bar, and the other systems the
+        // window's own menu, with every key in it.
         assert!(!key_hints_default(true));
-        assert!(key_hints_default(false));
+        assert!(!key_hints_default(false));
     }
 
     #[test]

@@ -203,10 +203,7 @@ impl Footplate {
         // The cheatsheet stands over the window (About and Feedback stand in
         // the kit's Dialog layer, synced at the start of the frame).
         if self.show_keys {
-            layers.push(
-                self.keys_layer(self.keys_view(), palette, cx)
-                    .into_any_element(),
-            );
+            layers.push(self.keys_layer(palette, window, cx));
         }
         layers
     }
@@ -311,7 +308,7 @@ impl Footplate {
                     // stands where a list's head has it.
                     .w(px(RAIL + HEAD_INSET - 8.))
                     .flex_none()
-                    .child(div().w(px(RAIL)).child(self.rail_top_part(palette, cx))),
+                    .child(div().w(px(RAIL)).child(self.rail_top_part(cx))),
             )
             .children(several.then(|| {
                 self.yard_button(palette, cx)

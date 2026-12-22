@@ -236,30 +236,6 @@ pub(crate) fn yard_glyph(color: Rgba) -> impl IntoElement {
     })
 }
 
-/// A speech bubble: Feedback's glyph on the rail.
-pub(crate) fn bubble_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
-        let outline = [
-            (6., 4.),
-            (18., 4.),
-            (21., 7.),
-            (21., 13.),
-            (18., 16.),
-            (10., 16.),
-            (6., 20.),
-            (6., 16.),
-            (3., 13.),
-            (3., 7.),
-        ];
-        glyph_poly(&mut path, o, s, &outline);
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    })
-}
-
 /// The settings' gear: a hub with a dashed ring for teeth, in the mock's
 /// stroke.
 pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {

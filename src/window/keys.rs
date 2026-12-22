@@ -79,6 +79,7 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
             all("cmd-h", super::HideApp),
             all("alt-cmd-h", super::HideOthers),
             all("ctrl-cmd-f", super::ToggleFullScreen),
+            all("ctrl-cmd-s", super::ToggleSidebar),
         ]);
         // The two ends of a scroll have these keys on a Mac; End and Home
         // stay bound beside them.
@@ -96,6 +97,11 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
     } else {
         extra.extend([
             all("f11", super::ToggleFullScreen),
+            // The menu these systems have in place of a bar.
+            all("f10", super::OpenAppMenu),
+            all("ctrl-b", super::ToggleSidebar),
+            // A painted page keeps this one too.
+            at("ctrl-b", gpui::NoAction, PAGE_WEB_CONTEXT),
             // A field's Redo has Ctrl+Y alone from the kit.
             at("ctrl-shift-z", gpui_kit::base::input::Redo, "Input"),
         ]);
@@ -141,10 +147,10 @@ pub(super) fn inline_keys(mac: bool) -> [Row; 6] {
 pub(super) fn line_view_keys(mac: bool) -> [Row; 5] {
     [
         ("← →", "the wagon before, after"),
-        ("enter", "opens the bead of the wagon they are on"),
-        ("= · -", "zooms in, out"),
-        ("0", "fits the line, or draws a view that failed again"),
-        ("shift-← ↑ ↓ →", "pans"),
+        ("enter", "open the bead of the wagon they are on"),
+        ("= · -", "zoom in, out"),
+        ("0", "fit the line, or draw a view that failed again"),
+        ("shift-← ↑ ↓ →", "pan"),
     ]
     .map(|(keys, what)| row(keys, what, mac))
 }
@@ -359,74 +365,48 @@ pub(crate) enum KeysView {
     Away,
 }
 
-impl KeysView {
-    /// The view in the cheatsheet's title.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            KeysView::Switcher => "the switcher",
-            KeysView::Settings => "the settings",
-            KeysView::Agents => "Yard",
-            KeysView::Pages => "Pages",
-            KeysView::PagesHosted => "Pages",
-            KeysView::PagesFallback => "Pages",
-            KeysView::Conversation => "this conversation",
-            KeysView::Card => "this card",
-            KeysView::Waiting => "this bead to move",
-            KeysView::Moves => "this bead's moves",
-            KeysView::DecideHistory => "Decide history",
-            KeysView::Grants => "Grants",
-            KeysView::Teammates => "Teammates",
-            KeysView::Pairing => "Pair a phone",
-            KeysView::Yard => "the yard row",
-            KeysView::Timetable => "Lines",
-            KeysView::Build => "Build",
-            KeysView::Away => "this screen",
-        }
-    }
-}
-
 /// What the cheatsheet says the key that takes an answer back does, on a
 /// card and on a parked bead's: Decide's key hint bar names it on both.
-const LAST_ANSWER_AGAIN: &str = "the last ask answered here again, where it can be picked again";
+const LAST_ANSWER_AGAIN: &str = "change the last answer, where it can be picked again";
 
-/// Every key the open `view` answers to, each with what it does: the
-/// view's own keys first, then the window's, which answer everywhere.
-/// Each is written as its binding writes it, and drawn as `mac` spells it.
+/// Every key the open `view` answers to as its own, each with what it does;
+/// the ones that answer everywhere are the command table's
+/// (`commands::everywhere`). Each is written as its binding writes it, and drawn as `mac` spells it.
 /// With the bead drawer open, the views it stands beside name esc shutting
 /// it.
 pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
     let mut rows: Vec<(&str, &str)> = match view {
         KeysView::Switcher => vec![
             ("↑↓", "move in the list"),
-            ("enter", "opens the yard they are on"),
-            ("escape", "leaves the list"),
-            ("+", "adds a yard"),
-            ("?", "this list"),
+            ("enter", "open the yard they are on"),
+            ("escape", "leave the list"),
+            ("+", "add a yard"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Settings => vec![("escape", "back to what was open")],
         KeysView::Agents => vec![
             ("tab · shift-tab", "the next, the previous band, then entry"),
             ("↑↓", "the route before, after, on Routing"),
-            ("space", "pulls the band's switch"),
+            ("space", "pull the band's switch"),
             (
                 "enter",
-                "edits an agent group or a route's links, or saves the edit",
+                "edit an agent group or a route's links, or save the edit",
             ),
             (
                 "secondary-z",
-                "puts back what the last edit, add or delete did",
+                "put back what the last edit, add or delete did",
             ),
             ("n", "a new route, on Routing"),
-            (".", "opens the band's menu"),
+            (".", "open the band's menu"),
             ("g", "a provider's groups, a route's group"),
-            ("secondary-r", "asks the providers' limits again"),
+            ("secondary-r", "ask the providers' limits again"),
             (
                 "secondary-backspace",
-                "removes a provider's sign-in, or deletes a route, after asking",
+                "remove a provider's sign-in, or delete a route, after asking",
             ),
             (
                 "secondary-c",
-                "copies the band's command, on Agent groups and Routing",
+                "copy the band's command, on Agent groups and Routing",
             ),
             ("escape", "back to what was open"),
         ],
@@ -435,18 +415,18 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
                 ("↑↓", "the page before, after"),
                 ("alt-up · alt-down", "the newer, older version"),
                 ("[ · ]", "the version before, after"),
-                ("c", "opens or shuts the comments"),
-                ("f", "opens or shuts the version's words and files"),
+                ("c", "open or shut the comments"),
+                ("f", "open or shut the version's words and files"),
                 (
                     "o",
-                    "opens what the page asked to, in the browser, a second after it asked",
+                    "open what the page asked to, in the browser, a second after it asked",
                 ),
-                ("x", "dismisses what the page asked to open"),
-                ("r", "draws a page that stopped again"),
+                ("x", "dismiss what the page asked to open"),
+                ("r", "draw a page that stopped again"),
                 ("escape", "back to what was open"),
             ];
             if view == KeysView::PagesHosted {
-                pages.push(("secondary-o", "opens this page at its host in the browser"));
+                pages.push(("secondary-o", "open this page at its host in the browser"));
             }
             pages
         }
@@ -456,15 +436,12 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("escape", "back to what was open"),
         ],
         KeysView::Conversation => vec![
-            ("enter", "sends the draft as one mail"),
-            ("shift-enter", "breaks the line"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("enter", "send the draft as one mail"),
+            ("shift-enter", "break the line"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            (
-                "secondary-home · secondary-end",
-                "the oldest loaded, the newest",
-            ),
-            ("secondary-c", "copies what is selected"),
+            ("secondary-home · secondary-end", "oldest loaded, newest"),
+            ("secondary-c", "copy what is selected"),
         ],
         KeysView::Card => vec![
             ("1–9", "choose an option"),
@@ -473,33 +450,30 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             // from the history alone, which stands by itself.
             (
                 "↑↓",
-                "the card before, after; on a card from the history, choose; even while words are typed",
+                "the card before, after, even while words are typed; on a card from the history, choose",
             ),
-            ("enter", "sends the pick with the line's words"),
-            ("shift-enter", "breaks the line"),
-            ("i", "types the words in"),
-            ("x", "puts the ask aside"),
-            ("d", "declines with words"),
-            ("a", "asks about this"),
-            ("e", "expands to the bead whole, or folds it"),
-            ("/", "in decisions, the history with its filter typed in"),
-            (".", "in decisions, opens the card's menu"),
+            ("enter", "send the pick with the line's words"),
+            ("shift-enter", "break the line"),
+            ("i", "type the words in"),
+            ("x", "put the ask aside"),
+            ("d", "decline with words"),
+            ("a", "ask about this"),
+            ("e", "expand to the bead whole, or fold it"),
+            ("/", "in Decide, find in the history"),
+            (".", "in Decide, open the card's menu"),
             ("secondary-z", LAST_ANSWER_AGAIN),
             (
                 "secondary-enter",
-                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered",
+                "approve a run ask; a weighty one after the unlock, or its number typed where no unlock is offered",
             ),
             (
                 "escape",
-                "leaves the decline, the words, the pick, then the words",
+                "leave the decline, the words, the pick, then the words",
             ),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            (
-                "secondary-home · secondary-end",
-                "the oldest loaded, the newest",
-            ),
-            ("?", "this list"),
+            ("secondary-home · secondary-end", "oldest loaded, newest"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Waiting => vec![
             ("1–9", "pick a move"),
@@ -507,87 +481,81 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             // the card before and the card after; under a bead's details
             // in Lines (`KeysView::Moves`) they pick a move.
             ("↑↓", "the card before, after, even while a note is typed"),
-            ("enter", "makes the move picked, with the note typed"),
-            ("shift-enter", "breaks the line"),
-            ("i", "types the note in"),
-            ("/", "in decisions, the history with its filter typed in"),
-            (".", "in decisions, opens the card's menu"),
+            ("enter", "make the move picked, with the note typed"),
+            ("shift-enter", "break the line"),
+            ("i", "type the note in"),
+            ("/", "in Decide, find in the history"),
+            (".", "in Decide, open the card's menu"),
             ("secondary-z", LAST_ANSWER_AGAIN),
-            ("escape", "leaves the line, the pick, then the note"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("escape", "leave the line, the pick, then the note"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            (
-                "secondary-home · secondary-end",
-                "the oldest loaded, the newest",
-            ),
-            ("?", "this list"),
+            ("secondary-home · secondary-end", "oldest loaded, newest"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Moves => vec![
             ("1–9", "pick a move"),
             ("↑↓", "pick, even while a note is typed"),
-            ("enter", "makes the move picked, with the note typed"),
-            ("shift-enter", "breaks the line"),
-            ("i", "types the note in"),
-            ("escape", "leaves the line, the pick, then the note"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("enter", "make the move picked, with the note typed"),
+            ("shift-enter", "break the line"),
+            ("i", "type the note in"),
+            ("escape", "leave the line, the pick, then the note"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::DecideHistory => vec![
             ("pageup · pagedown", "scroll by a page"),
             ("escape", "back to waiting cards"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Grants => vec![
-            ("tab · shift-tab", "the next, the previous row"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Teammates => vec![
-            ("n", "invites a teammate"),
+            ("n", "invite a teammate"),
             ("enter", "in the invite's fields, files it for review"),
-            ("escape", "shuts the invite, filing nothing"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("escape", "shut the invite, filing nothing"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Pairing => vec![
-            ("enter", "in the name, opens the pairing"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("enter", "in the name, open the pairing"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Yard => vec![
-            ("x", "marks one notice read"),
-            ("shift-x", "marks every notice read"),
-            ("tab · shift-tab", "the next, the previous row"),
+            ("x", "mark one notice read"),
+            ("shift-x", "mark every notice read"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            (
-                "secondary-home · secondary-end",
-                "the first notice, the newest",
-            ),
-            ("?", "this list"),
+            ("secondary-home · secondary-end", "first notice, newest"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Timetable => vec![
-            ("tab · shift-tab", "the next, the previous row"),
+            ("tab · shift-tab", "next, previous row"),
             ("pageup · pagedown", "scroll by a page"),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Build => vec![
             (
                 "enter",
-                "in the yardmaster's line, sends the draft as one mail",
+                "in the yardmaster's line, send the draft as one mail",
             ),
-            ("shift-enter", "breaks the line"),
+            ("shift-enter", "break the line"),
             (
                 "pageup · pagedown",
                 "scroll by a page, the yardmaster's conversation with its line focused",
             ),
-            ("?", "this list"),
+            ("?", "show these shortcuts"),
         ],
         KeysView::Away => vec![
-            ("enter", "opens the details, where no fields stand open"),
-            ("escape", "leaves the way's fields"),
+            ("enter", "open the details, where no fields stand open"),
+            ("escape", "leave the way's fields"),
         ],
     };
     // With the bead drawer open, esc shuts it: the views whose reading
@@ -604,16 +572,16 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             | KeysView::Yard
             | KeysView::Timetable
             | KeysView::Build => {
-                rows.insert(0, ("escape", "shuts the bead drawer"));
+                rows.insert(0, ("escape", "shut the bead drawer"));
             }
             KeysView::Card => {
                 if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
-                    esc.1 = "leaves the decline and shuts the bead drawer, then the words, the pick, then the words";
+                    esc.1 = "leave the decline and shut the bead drawer, then the words, the pick, then the words";
                 }
             }
             KeysView::Waiting => {
                 if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
-                    esc.1 = "shuts the bead drawer, then leaves the line, the pick, then the note";
+                    esc.1 = "shut the bead drawer, then leave the line, the pick, then the note";
                 }
             }
             // A bead open full width shuts the drawer, so none stands
@@ -629,20 +597,6 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             | KeysView::DecideHistory => {}
         }
     }
-    // The window's keys, which answer in every view.
-    rows.extend([
-        ("secondary-[ · secondary-]", "the modes back, forth"),
-        ("secondary-y", "lists the yards"),
-        ("secondary-1–9", "opens the yard at that place"),
-        ("secondary-,", "the settings, and what was open again"),
-        ("secondary-shift-y", "the yard, and what was open again"),
-        ("secondary-shift-p", "the pages, and what was open again"),
-        (
-            "secondary-= · secondary-- · secondary-0",
-            "the text larger, smaller, the usual size",
-        ),
-        ("secondary-shift-l", "the next of auto, light, dark"),
-    ]);
     rows.into_iter()
         .map(|(keys, what)| row(keys, what, mac))
         .collect()
@@ -717,16 +671,31 @@ mod tests {
             keys
         };
         assert_eq!(
-            own(&mac, &other)[..5],
-            ["cmd-w", "cmd-m", "cmd-h", "alt-cmd-h", "ctrl-cmd-f"]
+            own(&mac, &other)[..6],
+            [
+                "cmd-w",
+                "cmd-m",
+                "cmd-h",
+                "alt-cmd-h",
+                "ctrl-cmd-f",
+                "ctrl-cmd-s"
+            ]
         );
-        assert_eq!(own(&mac, &other).len(), 5 + 6 * 2);
-        assert_eq!(own(&other, &mac), ["f11", "ctrl-shift-z"]);
+        assert_eq!(own(&mac, &other).len(), 6 + 6 * 2);
+        assert_eq!(own(&other, &mac), ["f11", "f10", "ctrl-b", "ctrl-shift-z"]);
+        // A painted page has Ctrl+B for itself, bound after the window's.
+        let sides = (other.iter()).filter(|row| row.0 == "ctrl-b");
+        let sides: Vec<_> = sides.map(|row| (row.0, row.2)).collect();
+        assert_eq!(
+            sides,
+            [("ctrl-b", None), ("ctrl-b", Some(PAGE_WEB_CONTEXT))]
+        );
         for (keys, action, context) in mac.iter().chain(&other) {
             // In a form alone Tab, Return and space are its controls'.
             let form = *context == Some(FORM_CONTEXT);
+            let function = ["f10", "f11"].contains(keys);
             assert!(
-                keys.contains('-') || *keys == "f11" || form,
+                keys.contains('-') || function || form,
                 "{keys} is no letter"
             );
             let field = ["z", "c", "x", "v", "a"].map(|key| format!("secondary-{key}"));

@@ -59,7 +59,7 @@ ids! {
     OpenAbout, OpenSettings, HideApp, HideOthers, ShowAll, Quit,
     NewYard, AttachFiles, ToggleVoice, SavePicture, PageOpenHost, RevealSettings, CloseWindow,
     Find,
-    ShowFlowList, ShowFlowBoard, ShowFlowBuild, ToggleContext, ShowScreen, ToggleKeyHints,
+    ShowFlowList, ShowFlowBoard, ShowFlowBuild, ToggleSidebar, ToggleContext, ShowScreen, ToggleKeyHints,
     LookAuto, LookLight, LookDark, NextLook, Larger, Smaller, UsualSize,
     ViewZoomIn, ViewZoomOut, ViewFit, ReloadPage, ToggleFullScreen,
     OpenPages, OpenYard, PreviousMode, NextMode, JumpNewest, JumpOldest, SwitchYards,
@@ -71,6 +71,7 @@ ids! {
     CardExpand, CardNote, CardCopyId,
     Minimize, Zoom, BringAllToFront,
     Shortcuts, OpenManual, SendFeedback,
+    OpenAppMenu,
 }
 
 /// How many yards, and how many of the rail's places, have a number key.
@@ -126,13 +127,16 @@ pub(crate) enum Shown {
     Everywhere,
     /// The Mac's alone: what its application menu and its windows have.
     Mac,
+    /// The other systems' alone: what opens the menu they have for a bar.
+    Others,
 }
 
 impl Shown {
-    fn on(self, mac: bool) -> bool {
+    pub(crate) fn on(self, mac: bool) -> bool {
         match self {
             Shown::Everywhere => true,
             Shown::Mac => mac,
+            Shown::Others => !mac,
         }
     }
 }
@@ -143,7 +147,6 @@ pub(crate) enum Listed {
     /// With the keys that answer in every view.
     Everywhere,
     /// With the keys of these views.
-    #[cfg_attr(not(test), allow(dead_code))]
     Views(&'static [KeysView]),
     /// Nowhere of its own: it has no key, or `keys::rows` lists the key.
     No,
@@ -212,8 +215,7 @@ pub(crate) struct Command {
     /// AppKit would take the letter from whatever is typed in.
     pub in_bar: bool,
     pub shown: Shown,
-    /// Read by the shortcuts' second column.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Which column of the shortcuts lists its key.
     pub listed: Listed,
     /// The root's key contexts its key answers in ([`super::Footplate::key_context`]),
     /// none for one that answers in all: the menu's item stands in no other,
@@ -264,6 +266,11 @@ impl Command {
 
     const fn mac(mut self) -> Command {
         self.shown = Shown::Mac;
+        self
+    }
+
+    const fn others(mut self) -> Command {
+        self.shown = Shown::Others;
         self
     }
 }
@@ -320,6 +327,7 @@ pub(crate) const TABLE: &[Command] = {
         row(HideOthers, "Hide Others").on(App, 2).key("alt-cmd-h").mac(),
         row(ShowAll, "Show All").on(App, 2).mac(),
         row(Quit, "Quit footplate").on(App, 3).key("secondary-q"),
+        row(OpenAppMenu, "Menu").on(App, 3).key("f10").others(),
 
         row(NewYard, "Add Yard…").on(File, 0),
         row(AttachFiles, "Attach Files…").on(File, 1).key("secondary-shift-a"),
@@ -341,6 +349,7 @@ pub(crate) const TABLE: &[Command] = {
         row(ShowFlowList, "List").on(View, 0),
         row(ShowFlowBoard, "Board").on(View, 0),
         row(ShowFlowBuild, "Build").on(View, 0),
+        row(ToggleSidebar, "Hide Sidebar").on(View, 1).keys("ctrl-cmd-s", "ctrl-b"),
         row(ToggleContext, "Show Context").on(View, 1).key("secondary-i"),
         row(ShowScreen, "Show Screen").on(View, 1),
         row(ToggleKeyHints, "Show Key Hints").on(View, 1),
@@ -443,6 +452,8 @@ pub(crate) struct Bar {
     pub places: Vec<String>,
     pub look: Look,
     pub key_hints: bool,
+    /// The person hid the list column.
+    pub sidebar_hidden: bool,
     pub context_shown: bool,
     pub fullscreen: bool,
     /// A voice session stands.
@@ -467,6 +478,7 @@ impl Bar {
             places: Vec::new(),
             look: Look::default(),
             key_hints: false,
+            sidebar_hidden: false,
             context_shown: false,
             fullscreen: false,
             voice: false,
@@ -488,6 +500,7 @@ pub(crate) fn title(id: Id, bar: &Bar) -> SharedString {
         },
         Id::ToggleVoice => bar.voice.then_some("End Voice"),
         Id::RevealSettings => (!bar.mac).then_some("Show Settings File in Folder"),
+        Id::ToggleSidebar => bar.sidebar_hidden.then_some("Show Sidebar"),
         Id::ToggleContext => bar.context_shown.then_some("Hide Context"),
         Id::ToggleFullScreen => bar.fullscreen.then_some("Exit Full Screen"),
         Id::BandShowGroups => bar.routing.then_some("Show Group"),
@@ -552,6 +565,8 @@ fn spec(menu: MenuName, bar: &Bar) -> MenuSpec {
             && match command.id {
                 Id::OpenManual => !MANUAL.is_empty(),
                 Id::SendFeedback => bar.feedback,
+                // It opens the menu, and is no row of it.
+                Id::OpenAppMenu => false,
                 _ => true,
             }
     });
@@ -645,7 +660,6 @@ pub(crate) fn tip(id: Id) -> ui::Tip {
 }
 
 /// The keys that answer in every view, as the shortcuts list them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn everywhere(mac: bool) -> Vec<keys::Row> {
     (TABLE.iter())
         .filter(|command| command.listed == Listed::Everywhere && command.shown.on(mac))
@@ -705,7 +719,8 @@ mod tests {
     /// held with a modifier stands in the bar, and the rest are twins.
     #[test]
     fn the_bar_shows_a_key_only_with_a_modifier() {
-        for command in TABLE.iter().filter(|command| command.in_bar) {
+        let in_bar = |command: &&Command| command.in_bar && command.shown.on(true);
+        for command in TABLE.iter().filter(in_bar) {
             let Some(key) = command.key else { continue };
             let held = ["secondary-", "cmd-", "ctrl-"];
             assert!(
@@ -776,7 +791,9 @@ mod tests {
                 Id::Places => items.contains(&Item::Place(2)),
                 id => items.contains(&Item::Row(id)),
             };
-            let shown = command.shown == Shown::Everywhere && command.id != Id::OpenManual;
+            // The manual has no address yet, and the menu does not open itself.
+            let shown =
+                command.shown.on(false) && !matches!(command.id, Id::OpenManual | Id::OpenAppMenu);
             assert_eq!(there, shown, "{:?}", command.id);
         }
     }
@@ -810,6 +827,7 @@ mod tests {
         let (off, mut on) = (bar(true), bar(true));
         on.voice = true;
         on.context_shown = true;
+        on.sidebar_hidden = true;
         on.fullscreen = true;
         on.routing = true;
         on.card_whole = true;
@@ -817,6 +835,7 @@ mod tests {
         for (id, before, after) in [
             (Id::EditUndo, "Undo", "Undo Route Change"),
             (Id::ToggleVoice, "Start Voice", "End Voice"),
+            (Id::ToggleSidebar, "Hide Sidebar", "Show Sidebar"),
             (Id::ToggleContext, "Show Context", "Hide Context"),
             (
                 Id::ToggleFullScreen,
@@ -876,6 +895,10 @@ mod tests {
         assert!(has(true, "Settings…", "⌘,") && has(false, "Settings…", "Ctrl+,"));
         assert!(has(true, "Each Yard", "⌘1–9") && has(false, "Each Yard", "Ctrl+1–9"));
         assert!(has(true, "Enter Full Screen", "⌃⌘F") && has(false, "Enter Full Screen", "F11"));
+        assert!(has(true, "Hide Sidebar", "⌃⌘S") && has(false, "Hide Sidebar", "Ctrl+B"));
+        // The menu opens by a key where there is no bar.
+        assert!(has(false, "Menu", "F10"));
+        assert!(!keys(true).iter().any(|(what, _)| what == "Menu"));
         assert!(has(true, "Close Window", "⌘W"));
         assert!(!keys(false).iter().any(|(what, _)| what == "Close Window"));
         // A view's own key is its view's to list.

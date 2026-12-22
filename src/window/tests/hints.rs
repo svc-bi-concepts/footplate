@@ -27,7 +27,7 @@ fn refused(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
 /// What the button `id` says under the pointer, as the frame drawn now gave
 /// it: the kit's tooltip has no selector and the test platform reads no
 /// text back, so the window keeps what it handed the button.
-fn tip_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+pub(super) fn tip_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     ui::key_tips_forget();
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
@@ -1164,10 +1164,9 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
 }
 
 /// A cheatsheet with more keys than the window has room for, as a card's
-/// is, scrolls its rows between its title and "esc closes", which stay in
-/// view; where there is room the sheet is as high as they are.
+/// is, scrolls its rows between its title and its foot, which stay in view; where there is room the sheet is as high as they are.
 #[gpui::test]
-fn a_cheatsheet_longer_than_the_window_keeps_esc_closes_in_view(cx: &mut TestAppContext) {
+fn a_cheatsheet_longer_than_the_window_keeps_its_close_in_view(cx: &mut TestAppContext) {
     let yard = Yard::start();
     let (view, cx) = opened_on_the_links(&yard, cx);
     cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
@@ -1178,14 +1177,15 @@ fn a_cheatsheet_longer_than_the_window_keeps_esc_closes_in_view(cx: &mut TestApp
     let (card, list, esc) = (
         bounds_of(cx, "keys card"),
         bounds_now(cx, "keys list"),
-        bounds_now(cx, "keys esc"),
+        bounds_now(cx, "keys close"),
     );
-    assert!(card.size.height < px(1600. * 0.9), "{card:?}");
+    assert!(card.size.height < px(1600. - 32.), "{card:?}");
 
     cx.simulate_resize(gpui::size(px(1280.), px(480.)));
     let small = bounds_of(cx, "keys card");
-    assert_eq!(small.size.height, px(480. * 0.9));
-    let (rows, last) = (bounds_now(cx, "keys list"), bounds_now(cx, "keys esc"));
+    // It keeps clear of the window's edges.
+    assert_eq!(small.size.height, px(480. - 32.));
+    let (rows, last) = (bounds_now(cx, "keys list"), bounds_now(cx, "keys close"));
     // The rows give up all the height the window lacks.
     assert_eq!(last.size, esc.size);
     assert_eq!(small.bottom() - last.bottom(), card.bottom() - esc.bottom());

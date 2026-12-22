@@ -39,6 +39,7 @@ fn arms() -> Vec<Arm> {
     let bead = || "bead-a".to_string();
     vec![
         // What floats, over a sheet or in one.
+        arm(LeaveStep::AppMenu, |s| s.app_menu = true),
         arm(LeaveStep::Keys, |s| s.keys = true),
         arm(LeaveStep::About, |s| s.about = true),
         arm(LeaveStep::PluginRemoval, |s| {
@@ -153,7 +154,9 @@ fn arms() -> Vec<Arm> {
 /// is added does not build until it has a place here, nor pass until it has
 /// its arm in [`arms`].
 fn place(step: &LeaveStep) -> usize {
-    match step {
+    let after = match step {
+        // The window's own menu goes first, and the rest are counted from it.
+        LeaveStep::AppMenu => return 0,
         LeaveStep::Keys => 0,
         LeaveStep::About => 1,
         LeaveStep::PluginRemoval => 2,
@@ -196,7 +199,8 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::Pick { .. } => 39,
         LeaveStep::Words { .. } => 40,
         LeaveStep::Nothing => 41,
-    }
+    };
+    after + 1
 }
 
 /// Each arm is taken where its thing stands alone, and before any arm that

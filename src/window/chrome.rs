@@ -18,7 +18,7 @@ use std::time::Duration;
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
-    Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
+    Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, rems, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -52,7 +52,7 @@ use super::ask::group_head;
 use super::asks::{yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun, SystemAct};
-use super::keys::{self, KeysView, MAC, spell};
+use super::keys::{KeysView, MAC, spell};
 use super::metrics::{
     AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, ContextRoom, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP,
     LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
@@ -5538,10 +5538,11 @@ impl Footplate {
 
     /// A press on the tile of `view`: it shows, and the list column comes
     /// back where the person hid it and the tile is the lit one, so that a
-    /// pointer finds the way back too.
+    /// pointer finds the way back too. In Build, which draws no list, the
+    /// press shows the view as any other tile's does.
     fn press_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         let lit = !self.sheet_open() && self.rail_view() == view;
-        if lit && self.settings.sidebar_hidden {
+        if lit && self.settings.sidebar_hidden && self.sidebar_toggles() {
             return self.toggle_sidebar(cx);
         }
         self.show_view(view, window, cx);
@@ -5666,6 +5667,8 @@ impl Footplate {
 /// the Feedback form there is no parked bead and no open card.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct LeaveState {
+    /// The window's own menu, where the system has no bar.
+    pub app_menu: bool,
     /// The cheatsheet.
     pub keys: bool,
     /// The About card.
@@ -5773,6 +5776,7 @@ const STOP_NAMES: f32 = 12.4;
 /// the name of what it leaves, which [`Footplate::perform_leave`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LeaveStep {
+    AppMenu,
     Keys,
     About,
     PluginRemoval,
@@ -5839,6 +5843,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
     // Build is not in view under a sheet, and neither are its forms.
     let sheet = state.settings || state.yard || state.pages;
     match state {
+        _ if state.app_menu => LeaveStep::AppMenu,
         _ if state.keys => LeaveStep::Keys,
         _ if state.about => LeaveStep::About,
         _ if state.plugin_removal && state.settings => LeaveStep::PluginRemoval,
@@ -5965,6 +5970,7 @@ impl Footplate {
         let card = self.card().filter(|_| !hidden);
         let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
         LeaveState {
+            app_menu: self.app_menu.is_open(),
             keys: self.show_keys,
             about: self.about.is_some(),
             plugin_removal: self.plugins.removing.is_some(),
@@ -6046,6 +6052,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         match step {
+            LeaveStep::AppMenu => self.shut_app_menu(window, cx),
             LeaveStep::Keys => {
                 self.show_keys = false;
                 cx.notify();
@@ -8075,113 +8082,6 @@ impl Footplate {
         question_box(ask, buttons, palette, cx, Self::stop_left)
     }
 
-    /// The cheatsheet of the open view's keys, over the window: every
-    /// key the view answers to, each with what it does. A click
-    /// outside it shuts it, as esc and `?` again do.
-    pub(crate) fn keys_layer(
-        &self,
-        view: KeysView,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        // A list longer than the window scrolls under its title, and "Esc
-        // closes" stays in view below it.
-        let mut list = div()
-            .id("keys list")
-            .debug_selector(|| "keys list".to_string())
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1();
-        let mut rows = keys::rows(view, self.drawer.is_some(), MAC);
-        if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
-        {
-            rows.splice(0..0, keys::inline_keys(MAC));
-        }
-        // A plugin's view in the pane has keys of its own, which its key
-        // hint bar names where the window draws one: they answer while no
-        // bead drawer stands beside it (`line_view::CONTEXT`).
-        if view == KeysView::Timetable
-            && matches!(self.rail_view(), View::Plugin(_))
-            && self.drawer.is_none()
-        {
-            rows.splice(0..0, keys::line_view_keys(MAC));
-        }
-        for row in rows {
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_3()
-                    .debug_selector(move || format!("keys row {}", row.code))
-                    .child(
-                        div()
-                            .w(rems(13.))
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(row.keys),
-                    )
-                    .child(div().flex_1().min_w_0().child(row.what)),
-            );
-        }
-        div()
-            .id("keys overlay")
-            .debug_selector(|| "keys".to_string())
-            // A click outside the card shuts it and is no click on what
-            // stands under it.
-            .block_mouse_except_scroll()
-            .absolute()
-            .top(px(0.))
-            .left(px(0.))
-            .right(px(0.))
-            .bottom(px(0.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)))
-            .child(
-                div()
-                    .id("keys card")
-                    .debug_selector(|| "keys card".to_string())
-                    .max_w(rems(38.))
-                    .max_h(relative(0.9))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.side)
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("keys · {}", view.name())),
-                    )
-                    .child(list)
-                    .child(
-                        div()
-                            .debug_selector(|| "keys esc".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(format!("{} closes", keys::name("escape", MAC))),
-                    ),
-            )
-            .child(
-                Button::new("keys close")
-                    .ghost()
-                    .small()
-                    .label("×")
-                    .debug_selector(|| "keys close".to_string())
-                    .absolute()
-                    .top(rems(0.75))
-                    .right(rems(1.))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx))),
-            )
-    }
-
     /// The About card as the kit's Dialog: the icon over which footplate this
     /// is, and which yardr is on this machine, with its version and path. A
     /// click outside it shuts it, as esc and its button do.
@@ -8335,8 +8235,7 @@ impl Footplate {
     /// The rail on the window's far left: the room of the window's top line
     /// ([`Footplate::rail_top_part`]), then a tile for each view and one for
     /// the Pages, which scroll where the window is short, and at its foot
-    /// Feedback, where it is offered, the Yard, where one is open, how far
-    /// the providers are used ([`Footplate::rail_usage`]) and the settings,
+    /// the Yard, where one is open, how far the providers are used ([`Footplate::rail_usage`]) and the settings,
     /// which stay in view. The tile of what shows is filled. A
     /// tile carries a dot where something in it waits, and its tooltip says
     /// what in words. While the yard is away the views and the Pages stand
@@ -8437,10 +8336,8 @@ impl Footplate {
                     model.providers_needing(&chrono::Utc::now()).len()
                 })
         });
-        let feedback = self.means.feedback.is_some();
         // The Pages and the settings stand in every rail.
-        let count =
-            self.plugin_rail().len() + 2 + usize::from(feedback) + usize::from(providers.is_some());
+        let count = self.plugin_rail().len() + 2 + usize::from(providers.is_some());
         div()
             .debug_selector(|| "rail".to_string())
             .w(px(RAIL))
@@ -8455,10 +8352,9 @@ impl Footplate {
             .child(
                 band(top, palette)
                     .debug_selector(|| "rail band".to_string())
-                    .child(self.rail_top_part(palette, cx)),
+                    .child(self.rail_top_part(cx)),
             )
             .child(tiles)
-            .children(feedback.then(|| self.feedback_tile(palette, cx)))
             .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
             .children(self.rail_usage(count, !away, palette, cx))
             .child(
@@ -8474,16 +8370,6 @@ impl Footplate {
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
             )
-    }
-
-    /// What stands at the rail's top, on the window's top line: nothing on
-    /// a Mac, whose traffic lights the system draws there. The first run,
-    /// whose rail holds no tile, calls it too.
-    pub(crate) fn rail_top_part(&self, _palette: Palette, _cx: &mut Context<Self>) -> AnyElement {
-        match rail_top(MAC) {
-            // The window's own menu has no button yet: its room is kept.
-            RailTop::Lights | RailTop::Menu => div().into_any_element(),
-        }
     }
 
     /// The left column: the open yard's head and what there is to say of it
@@ -9387,8 +9273,8 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Waiting("footplate-s5b9".into()));
         }
         Ok(
-            "decide-ask" | "key-hints" | "toast-done" | "toast-fault" | "toast-answered"
-            | "toast-undo",
+            "decide-ask" | "key-hints" | "other-menu" | "toast-done" | "toast-fault"
+            | "toast-answered" | "toast-undo",
         )
         | Ok("decide-unfolded")
         | Ok("decide-ask-long") => {

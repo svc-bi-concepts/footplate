@@ -14,7 +14,7 @@ fn bound_rows(mac: bool) -> impl Iterator<Item = (&'static Command, &'static str
     let numbered = |id| matches!(id, Id::Yards | Id::Places);
     (TABLE.iter())
         .filter(move |command| command.in_bar && !numbered(command.id))
-        .filter(move |command| mac || command.shown != commands::Shown::Mac)
+        .filter(move |command| command.shown.on(mac))
         .filter_map(move |command| Some((command, command.key?.on(mac))))
 }
 

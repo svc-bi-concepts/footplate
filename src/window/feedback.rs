@@ -16,10 +16,10 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::SEND_WORDS;
-use super::chrome::{fault_line, rail_tile};
+use super::chrome::fault_line;
 use super::ui::{
-    bubble_glyph, button_bezel, button_filled, input as kit_input, set_input_value,
-    set_textarea_value, textarea as kit_textarea, tip_words,
+    button_bezel, button_filled, input as kit_input, set_input_value, set_textarea_value,
+    textarea as kit_textarea,
 };
 use crate::feedback;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
@@ -193,31 +193,6 @@ impl Footplate {
             .ok();
         })
         .detach();
-    }
-
-    /// The rail's Feedback, above the settings' gear, where feedback is
-    /// offered: its word alone, in the size of the labels under the other
-    /// tiles. The rail's glyphs are the railway's (the lamp, the arm, the
-    /// track), and none of them says a word to yardr's makers, so this has
-    /// none, and takes the height of its label and no more: a tile with a
-    /// glyph would not leave the foot room at the narrowest window, under a
-    /// Mac's title bar, where the foot has a few pixels to spare with this.
-    pub(crate) fn feedback_tile(
-        &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        rail_tile(
-            "feedback tile",
-            bubble_glyph(palette.text).into_any_element(),
-            "Feedback",
-            self.feedback.is_some(),
-            true,
-            None,
-            tip_words("Send feedback to yardr"),
-            palette,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
     }
 
     /// The form over the window as the kit's Dialog: the message, the email,

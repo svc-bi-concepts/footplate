@@ -1199,6 +1199,7 @@ impl Footplate {
             || self.providers_menu.is_some()
             || self.open_menu.is_some()
             || self.usage_shown()
+            || self.app_menu.is_open()
     }
 
     /// Keeps the web view in step with the pane, at the start of each

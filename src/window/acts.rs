@@ -53,6 +53,7 @@ const EVERYWHERE: &[Id] = {
         Shortcuts,
         OpenManual,
         SendFeedback,
+        OpenAppMenu,
     ]
 };
 
@@ -111,6 +112,7 @@ impl Footplate {
             Shortcuts,
             OpenManual,
             SendFeedback,
+            OpenAppMenu,
         );
         macro_rules! yards {
             ($($yard:ident $n:literal),*) => {
@@ -163,7 +165,7 @@ impl Footplate {
 
     /// The yard at place `n` of the list. From the Dock's menu the window may
     /// be hidden or behind another: it comes forward with the yard.
-    fn open_nth(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_nth(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.settings.yards.get(n) {
             Some(yard) if !self.front => {
                 let name = yard.name.clone();
@@ -174,7 +176,7 @@ impl Footplate {
     }
 
     /// The rail's tile at place `n`, as a press on it opens it.
-    fn open_place(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_place(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.plugin_rail().get(n).cloned() {
             self.show_view(view, window, cx);
         }
@@ -225,6 +227,7 @@ impl Footplate {
             Id::ShowFlowList | Id::ShowFlowBoard | Id::ShowFlowBuild => {
                 self.flow_in_view().is_some()
             }
+            Id::ToggleSidebar => self.sidebar_toggles(),
             Id::ToggleContext => {
                 !self.covered()
                     && (self.context.is_some()
@@ -335,6 +338,7 @@ impl Footplate {
             Id::ShowFlowList => self.set_flow_view(FlowView::List, cx),
             Id::ShowFlowBoard => self.set_flow_view(FlowView::Board, cx),
             Id::ShowFlowBuild => self.set_flow_view(FlowView::Build, cx),
+            Id::ToggleSidebar => self.toggle_sidebar(cx),
             Id::ToggleContext => match (self.context.is_some(), self.talk_in_view()) {
                 (true, _) => self.shut_context(cx),
                 (false, Some(with)) => self.open_crew_context(with, cx),
@@ -426,6 +430,7 @@ impl Footplate {
                 }
             }
             Id::SendFeedback => self.show_feedback(window, cx),
+            Id::OpenAppMenu => self.toggle_app_menu(window, cx),
         }
     }
 
@@ -458,6 +463,16 @@ impl Footplate {
             || self.feedback.is_some()
             || self.first_run.is_some()
             || (self.down.is_some() && !self.reconnecting())
+    }
+
+    /// Whether hiding the list column, or showing it again, would be seen: a
+    /// yard's list stands or could. The sheets' columns are their way about,
+    /// Build has another in its place, and with nothing open the list stands
+    /// whatever was chosen.
+    pub(crate) fn sidebar_toggles(&self) -> bool {
+        self.decides()
+            && !self.sheet_open()
+            && (self.model.as_ref()).is_some_and(|m| !m.building() && m.selected().is_some())
     }
 
     /// Whether Decide can be shown from here: a yard's rows are there, and
@@ -754,6 +769,7 @@ impl Footplate {
                 .collect(),
             look: self.settings.look,
             key_hints: self.hints(),
+            sidebar_hidden: self.settings.sidebar_hidden,
             context_shown: self.context.is_some(),
             fullscreen: window.is_fullscreen(),
             voice: self.voice.is_some(),
