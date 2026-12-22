@@ -142,6 +142,12 @@ and the frame stay in pixels.
   name starts at one place, and a row under another starts at 28
   (`SUB_ROW_INDENT`). A decided row's mark is 12 (`ROW_MARK`) in the same
   room.
+- A yard's own mark is a square of the same 8 with a 2-pixel corner, in the
+  yard's colour (`ui::yard_mark`), wherever its name stands: at the head of
+  every list, in the switcher, on its row in the settings, in Go to… and,
+  where there are several yards, at the end of a decided card's quiet line. It
+  is never round, since a yard's colour can be the accent's own and a round
+  mark in the accent is what waits on the person.
 - A row of one line is 32 high (`ROW_ONE`), one of two lines 48 (`ROW_TWO`), a
   setting 44 (`SETTING_ROW`), the status row under a list's head 28
   (`STATUS_ROW`), with a quiet line under it where the window is not the
@@ -352,7 +358,8 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **A card that opens by itself waits half a second** before it takes an
   answer, and longer while a sentence is still being typed (`card_held`): what
   comes then was meant for the card before it. One the person opens takes it
-  at once.
+  at once, but from the list of Put Aside or Answered Today, whose place it
+  takes: there the second press of a double click would answer it.
 
 ## Rows
 
