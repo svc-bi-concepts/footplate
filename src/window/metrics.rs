@@ -514,11 +514,32 @@ pub(crate) const BUILD_COLUMN_LEAST: f32 = 240.;
 pub(crate) const BUILD_COLUMN_GAP: f32 = 24.;
 pub(crate) const BUILD_MEMBERS_WIDE: f32 = 200.;
 
-/// The panel's head: the stage's name 160 across, the three tiles in a row
-/// of 304 and who works the stage, which has 120 at the least.
+/// The panel's head at the usual text size: the stage's name 160 across, the
+/// three tiles in a row of 304 and who works the stage, which has 120 at the
+/// least. The name and the tiles grow with the text ([`build_grow`]).
 pub(crate) const BUILD_NAME_WIDE: f32 = 160.;
-pub(crate) const BUILD_TILES_WIDE: f32 = 3. * BUILD_TILE_WIDE + 2. * 8.;
 pub(crate) const BUILD_WHO_LEAST: f32 = 120.;
+
+/// How much wider the name and the tiles of the panel's head stand at a rem
+/// of `rem` pixels than at the usual text size, and never narrower:
+/// [`grown`]'s rule, for widths that the head adds up.
+pub(crate) fn build_grow(rem: f32) -> f32 {
+    (rem / 16.).max(1.)
+}
+
+/// Whether a stage's name of `chars` characters may be cut in the panel's
+/// Name column, by a typical advance of a title's letter: the whole of it is
+/// under the pointer then.
+pub(crate) fn build_name_cut(chars: usize) -> bool {
+    const ADVANCE: f32 = 8.5;
+    chars as f32 * ADVANCE > BUILD_NAME_WIDE
+}
+
+/// How wide the three tiles stand in a row, 8 apart, at a rem of `rem`
+/// pixels.
+pub(crate) fn build_tiles_wide(rem: f32) -> f32 {
+    3. * BUILD_TILE_WIDE * build_grow(rem) + 2. * 8.
+}
 
 /// How far in from the pane's sides the panel and the sheet stand: 40 where
 /// the pane is 600 wide or more, else the pane's 16.
@@ -561,10 +582,11 @@ pub(crate) fn build_widths(inner: f32, first: Option<f32>) -> Option<(f32, f32)>
     Some((first, inner - BUILD_COLUMN_GAP - first))
 }
 
-/// How the panel's head is set in `inner` across: the name, the tiles and
-/// who works the stage in one row where the last has its least beside the
-/// other two; the name and the tiles in a row and who works it under them
-/// where they fit; and each under the last where they do not.
+/// How the panel's head is set in `inner` across, at a rem of `rem` pixels:
+/// the name, the tiles and who works the stage in one row where the last has
+/// its least beside the other two; the name and the tiles in a row and who
+/// works it under them where they fit; and each under the last where they do
+/// not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BuildHead {
     Row,
@@ -572,8 +594,8 @@ pub(crate) enum BuildHead {
     Stack,
 }
 
-pub(crate) fn build_head(inner: f32) -> BuildHead {
-    let pair = BUILD_NAME_WIDE + BUILD_COLUMN_GAP + BUILD_TILES_WIDE;
+pub(crate) fn build_head(inner: f32, rem: f32) -> BuildHead {
+    let pair = BUILD_NAME_WIDE * build_grow(rem) + BUILD_COLUMN_GAP + build_tiles_wide(rem);
     match inner {
         inner if inner >= pair + BUILD_COLUMN_GAP + BUILD_WHO_LEAST => BuildHead::Row,
         inner if inner >= pair => BuildHead::Pair,
@@ -1287,12 +1309,22 @@ mod tests {
         // The head: one row where who works the stage has its 120 beside the
         // name and the tiles (632), the pair of them above who works it
         // where they fit (488), else each on its own.
-        assert_eq!(build_head(670.), BuildHead::Row);
-        assert_eq!(build_head(632.), BuildHead::Row);
-        assert_eq!(build_head(631.), BuildHead::Pair);
-        assert_eq!(build_head(488.), BuildHead::Pair);
-        assert_eq!(build_head(487.), BuildHead::Stack);
-        assert_eq!(build_head(258.), BuildHead::Stack);
+        assert_eq!(build_head(670., 16.), BuildHead::Row);
+        assert_eq!(build_head(632., 16.), BuildHead::Row);
+        assert_eq!(build_head(631., 16.), BuildHead::Pair);
+        assert_eq!(build_head(488., 16.), BuildHead::Pair);
+        assert_eq!(build_head(487., 16.), BuildHead::Stack);
+        assert_eq!(build_head(258., 16.), BuildHead::Stack);
+        // A larger text has the name and the tiles wider, 200 and 376 of
+        // 744 and 600, and a smaller one no narrower.
+        assert_eq!(build_head(744., 20.), BuildHead::Row);
+        assert_eq!(build_head(743., 20.), BuildHead::Pair);
+        assert_eq!(build_head(600., 20.), BuildHead::Pair);
+        assert_eq!(build_head(599., 20.), BuildHead::Stack);
+        assert_eq!(build_head(632., 13.), BuildHead::Row);
+        assert_eq!(build_head(487., 13.), BuildHead::Stack);
+        assert!(!build_name_cut("approved".len()));
+        assert!(build_name_cut("production-approval".len()));
     }
 
     /// The curves under the track stack in levels so that none runs over

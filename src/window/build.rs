@@ -36,10 +36,10 @@ use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
     BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
-    BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE,
-    BuildHead, CONTROL_H, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_head,
-    build_levels, build_margin, build_notch, build_panel_inner, build_room, build_sheet_wide,
-    build_track, build_widths,
+    BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BuildHead, CONTROL_H,
+    PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, build_floor, build_grow, build_head, build_levels,
+    build_margin, build_name_cut, build_notch, build_panel_inner, build_room, build_sheet_wide,
+    build_tiles_wide, build_track, build_widths,
 };
 use super::motion;
 use super::stagefile::{RESTORE, StageAt, change_box};
@@ -1064,7 +1064,7 @@ impl Footplate {
                 let body = body.relative().overflow_hidden();
                 let body = match place {
                     Some(place) => {
-                        body.child(self.build_page(depot, flow, place, pane, palette, cx))
+                        body.child(self.build_page(depot, flow, place, pane, rem, palette, cx))
                     }
                     None => body,
                 };
@@ -1106,6 +1106,7 @@ impl Footplate {
                     place,
                     Some(notch),
                     pane,
+                    rem,
                     palette,
                     cx,
                 ));
@@ -1125,7 +1126,7 @@ impl Footplate {
         if let (true, Some(place)) = (floor, picked) {
             return body
                 .children(unread)
-                .child(self.build_page(depot, flow, place, pane, palette, cx))
+                .child(self.build_page(depot, flow, place, pane, rem, palette, cx))
                 .into_any_element();
         }
         let mut body = body.children(unread).children(filed).children(moved);
@@ -1154,7 +1155,16 @@ impl Footplate {
                 f32::from(self.build_scroll.offset().x),
                 pane,
             );
-            body = body.child(self.build_panel(depot, flow, place, Some(notch), pane, palette, cx));
+            body = body.child(self.build_panel(
+                depot,
+                flow,
+                place,
+                Some(notch),
+                pane,
+                rem,
+                palette,
+                cx,
+            ));
         }
         body.into_any_element()
     }
@@ -1765,6 +1775,7 @@ impl Footplate {
         place: usize,
         notch: Option<f32>,
         pane: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1781,7 +1792,11 @@ impl Footplate {
                 .child(words)
         };
 
-        let name = self.build_name_column(depot, flow, stage, palette, cx);
+        // The name and the tiles have their words in rems, and grow with them.
+        let grow = build_grow(rem);
+        let name = self
+            .build_name_column(depot, flow, stage, palette, cx)
+            .w(px(BUILD_NAME_WIDE * grow));
         let pick = BuildPick {
             depot: depot.to_string(),
             flow: flow.name.clone(),
@@ -1820,9 +1835,9 @@ impl Footplate {
                     runner_words = runner_words.font_family(mono.clone());
                 }
                 let at = format!("build type {runner} {}", if on { "on" } else { "off" });
-                // 96 across where the panel has the room, and as much as it has
-                // down to 64 where it has not: three stand in a row of the
-                // floor's 258.
+                // 96 across at the usual text size where the panel has the
+                // room, and as much as it has down to 64 where it has not:
+                // three stand in a row of the floor's 258.
                 let press = worker_here.then(|| {
                     let runner: &'static str = runner;
                     cx.listener(move |this, _, window, cx| {
@@ -1832,9 +1847,10 @@ impl Footplate {
                 div()
                     .id(SharedString::from(at.clone()))
                     .debug_selector(move || at.clone())
-                    .w(px(BUILD_TILE_WIDE))
+                    .w(px(BUILD_TILE_WIDE * grow))
                     .min_w(px(BUILD_TILE_LEAST))
                     .min_h(px(BUILD_TILE_HIGH))
+                    .py_1()
                     .rounded(px(RADIUS_CONTROL))
                     .border_1()
                     .flex()
@@ -1880,13 +1896,13 @@ impl Footplate {
         // the tiles over who works it, else each on its own. Every part has
         // the width it stands in, which the text in it wraps to.
         let inner = build_panel_inner(pane, notch.is_none());
-        let set = build_head(inner);
+        let set = build_head(inner, rem);
         let tiles_wide = match set {
-            BuildHead::Stack => inner.min(BUILD_TILES_WIDE),
-            _ => BUILD_TILES_WIDE,
+            BuildHead::Stack => inner.min(build_tiles_wide(rem)),
+            _ => build_tiles_wide(rem),
         };
         let who_wide = match set {
-            BuildHead::Row => inner - BUILD_NAME_WIDE - tiles_wide - 2. * BUILD_COLUMN_GAP,
+            BuildHead::Row => inner - BUILD_NAME_WIDE * grow - tiles_wide - 2. * BUILD_COLUMN_GAP,
             _ => inner,
         };
         let types = div()
@@ -2052,12 +2068,14 @@ impl Footplate {
 
     /// At the floor a picked stage's panel is a page under the head, in
     /// the place of the track, with a way back to the line.
+    #[allow(clippy::too_many_arguments)]
     fn build_page(
         &self,
         depot: &str,
         flow: &LineFlow,
         place: usize,
         pane: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2094,7 +2112,7 @@ impl Footplate {
             .flex_col()
             // At its own width, on the panel's left edge.
             .child(div().flex().px(px(PANE_SIDE - 16.)).pt_2().child(back))
-            .child(self.build_panel(depot, flow, place, None, pane, palette, cx))
+            .child(self.build_panel(depot, flow, place, None, pane, rem, palette, cx))
             .into_any_element()
     }
 

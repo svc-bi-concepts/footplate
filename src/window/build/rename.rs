@@ -339,8 +339,9 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The Name column of the picked stage's panel: its name, with Rename
-    /// beside it where the flow can be renamed here; while renaming,
+    /// The Name column of the picked stage's panel, as wide as the panel sets
+    /// it: its name, with Rename beside it where the flow can be renamed
+    /// here, or under it where the name needs the width; while renaming,
     /// the field over the name, what holds it under the field, and Cancel
     /// and Rename.
     pub(super) fn build_name_column(
@@ -363,12 +364,7 @@ impl Footplate {
             .text_color(palette.faint)
             .child("Name");
         let editing = self.build_rename.as_ref().filter(|open| open.pick == pick);
-        let column = div()
-            .w(px(BUILD_NAME_WIDE))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(6.));
+        let column = div().flex_none().flex().flex_col().gap(px(6.));
         let Some(open) = editing else {
             let rename = self.renamable(&pick).is_some().then(|| {
                 ui::in_row(ui::button_plain("build rename", "Rename"))
@@ -377,23 +373,30 @@ impl Footplate {
                         this.build_start_rename(pick.clone(), window, cx)
                     }))
             });
+            let name = div()
+                .id("build panel name")
+                .debug_selector(|| "build panel name".to_string())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
+                .text_size(rems(TYPE_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text_measured("build panel name", stage.stage.clone()));
+            let name = match build_name_cut(stage.stage.chars().count()) {
+                true => {
+                    ui::tipped_row(name, "build panel name", ui::tip_words(stage.stage.clone()))
+                }
+                false => name,
+            };
             return column.child(label).child(
                 div()
                     .min_h(rems(CONTROL_H / 16.))
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .debug_selector(|| "build panel name".to_string())
-                            .min_w_0()
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(stage.stage.clone()),
-                    )
+                    .child(name)
                     .children(rename.map(|rename| rename.flex_none())),
             );
         };
@@ -424,6 +427,7 @@ impl Footplate {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .justify_end()
                     .gap_2()
                     .child(

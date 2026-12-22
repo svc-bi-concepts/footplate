@@ -545,6 +545,83 @@ fn a_refused_rename_keeps_what_was_typed(cx: &mut TestAppContext) {
     );
 }
 
+/// The Name column of a stage's panel holds its words at every text size: the
+/// name whole, with Rename beside it or under it, and Cancel inside the panel
+/// while it is renamed. A name longer than the column is whole under the
+/// pointer.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_stage_s_name_is_whole_at_a_larger_text_size(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    use crate::window::ui::{key_tip_given, key_tips_forget, measured_text};
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let within = |cx: &mut VisualTestContext, part: &str| {
+        let (part, panel) = (bounds_of(cx, part), bounds_of(cx, "build panel"));
+        assert!(
+            part.left() > panel.left() && part.right() < panel.right(),
+            "{part:?} in {panel:?}"
+        );
+    };
+    let wide = |cx: &mut VisualTestContext| bounds_of(cx, "build type herdr on").size.width;
+    let usual = wide(cx);
+    for text in [settings::TEXT_MIN, 20] {
+        view.update(cx, |v, cx| {
+            v.settings.text = text;
+            cx.notify();
+        });
+        for (width, height) in [(1200., 800.), (WINDOW_MIN, WINDOW_MIN_H)] {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.run_until_parked();
+            assert_eq!(measured_text("build panel name").0, "review", "at {text}");
+            within(cx, "build rename");
+            for tile in ["herdr on", "exec off", "manual off"] {
+                within(cx, &format!("build type {tile}"));
+            }
+            click_on(cx, "build rename");
+            wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+            for part in ["field", "cancel", "save"] {
+                within(cx, &format!("build rename {part}"));
+            }
+            let (field, tile) = (
+                bounds_of(cx, "build rename field"),
+                bounds_of(cx, "build type herdr on"),
+            );
+            assert!(field.right() < tile.left() || field.bottom() < tile.top());
+            click_on(cx, "build rename cancel");
+        }
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        match text == 20 {
+            true => assert!(wide(cx) > usual),
+            false => assert_eq!(wide(cx), usual),
+        }
+    }
+
+    key_tips_forget();
+    cx.run_until_parked();
+    assert_eq!(key_tip_given("build panel name"), None);
+    let long = "production-approval-of-the-release";
+    yard.answer_for("Line", "depot", "yardr", &review_named(long).to_string());
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    let stage = format!("build stage {long}");
+    wait(cx, "the long name", |cx| drawn(cx, &stage));
+    click_on(cx, &stage);
+    assert_eq!(key_tip_given("build panel name").as_deref(), Some(long));
+    within(cx, "build panel name");
+    within(cx, "build rename");
+    let (name, rename) = (
+        bounds_of(cx, "build panel name"),
+        bounds_of(cx, "build rename"),
+    );
+    assert!(rename.top() >= name.bottom(), "Rename under a long name");
+    let tile = bounds_of(cx, "build type herdr on");
+    assert!(name.right() < tile.left(), "{name:?} before {tile:?}");
+}
+
 /// An Undo of a rename that puts the flow back and not its route says that it
 /// failed and how far it went, and Build shows the stage by its old name, with
 /// its panel.
