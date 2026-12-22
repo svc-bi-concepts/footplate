@@ -6975,7 +6975,7 @@ const READS: &[&str] = &[
 ];
 
 /// Whether the call `method` only reads.
-fn reads(method: &str) -> bool {
+pub(crate) fn reads(method: &str) -> bool {
     READS.contains(&method)
 }
 

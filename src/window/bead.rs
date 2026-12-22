@@ -36,6 +36,7 @@ use super::commands::{self, Id};
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::keys::{self, MAC, spell};
+use super::layer::Layer;
 use super::metrics::{
     ATTACHMENT, BUILD_COLUMN, CONTROL_H, CONTROL_ROW_H, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_WIDTH,
     LETTER_ACTIONS, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_FLOAT,
@@ -2565,12 +2566,14 @@ impl Footplate {
     /// Its row of actions shows then.
     pub(crate) fn hovering(&self, seq: u64) -> bool {
         self.react_hover.is_some_and(|(at, _)| at == seq)
-            && self.switching.is_none()
-            && self.going.is_none()
-            && self.image_open.is_none()
-            && self.screen_open.is_none()
-            && self.about.is_none()
-            && !self.show_keys
+            && !self.stands(&[
+                Layer::Switcher,
+                Layer::GoTo,
+                Layer::Image,
+                Layer::Screen,
+                Layer::About,
+                Layer::Keys,
+            ])
     }
 
     /// The letter's head where more than one other writes in the row: the

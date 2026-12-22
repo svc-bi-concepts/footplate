@@ -17,6 +17,7 @@ use super::agents::kit_hang_aligned;
 use super::chrome::{RailTop, rail_top};
 use super::commands::{self, Bar, Id, Item, MenuSpec};
 use super::keys;
+use super::layer::Layer;
 use super::metrics::PANE_HEAD;
 use super::ui::{button_symbol, tip_of};
 
@@ -212,7 +213,7 @@ impl Footplate {
         if self.app_menu.is_open() {
             return self.shut_app_menu(window, cx);
         }
-        let waits = self.show_keys || self.about.is_some() || self.form_over();
+        let waits = self.stands(&[Layer::Keys, Layer::About, Layer::Feedback, Layer::Adding]);
         if waits || self.means.apple {
             return;
         }

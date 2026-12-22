@@ -5816,10 +5816,6 @@ impl Footplate {
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
     pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
-        // With a Decide card's ⋯ menu open, x is its Put aside.
-        if let Some(card) = self.decide_menu_card() {
-            return self.decide_menu_act(&card, "aside", cx);
-        }
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
@@ -6752,8 +6748,9 @@ impl Footplate {
     }
 
     /// Shows the cheatsheet of the open view's keys, or shuts it again.
-    /// The window keeps the focus it had: the keys still answer under
-    /// the sheet, and esc shuts it first.
+    /// The window keeps the focus it had for when it is shut, and until
+    /// then neither a key nor a letter reaches what is under the sheet
+    /// (`field_rests`).
     pub(crate) fn toggle_keys(&mut self, cx: &mut Context<Self>) {
         self.show_keys = !self.show_keys;
         cx.notify();

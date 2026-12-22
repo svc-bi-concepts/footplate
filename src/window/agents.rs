@@ -48,6 +48,7 @@ use gpui_kit::component::{
 use super::add_yard::in_dialog;
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
+use super::layer::Layer;
 use super::metrics::{
     AGENTS_LIST, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO,
     TABLE_MAX, ledger_fits, pane_width_at,
@@ -2009,6 +2010,11 @@ impl Footplate {
     /// walked band's command, as its menu's item; false where no band is
     /// walked to, and the window's own copy goes on.
     pub(crate) fn copy_walked(&mut self, cx: &mut Context<Self>) -> bool {
+        // A panel or a question over the bands is no band's to be copied
+        // from, and what is written in it stays.
+        if !matches!(self.layer_over(), Some(Layer::Yard | Layer::Menu)) {
+            return false;
+        }
         if self.agents_shown()
             && let Some((_, stage)) = self.acted_route()
         {

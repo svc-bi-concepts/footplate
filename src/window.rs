@@ -48,6 +48,7 @@ mod go_to;
 mod group_prompt;
 mod invite;
 mod keys;
+mod layer;
 mod layout;
 mod line;
 mod line_view;
@@ -441,6 +442,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("+", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("=", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(SWITCH_CONTEXT)),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new("escape", Leave, Some(keys::KEYS_CONTEXT)),
+        KeyBinding::new("?", ShowKeys, Some(keys::KEYS_CONTEXT)),
     ]);
     // Go to…'s field has the letters; Tab walks the rows as it does a list's.
     let going = Some(go_to::CONTEXT);
@@ -1552,6 +1557,7 @@ impl Footplate {
         // The settings and the rest of what answers in every state are the
         // application's to hear, as quit is.
         Self::hear_everywhere(window, cx);
+        Self::hold_fields(window, cx);
         // Enter for the away screen's details likewise answers from
         // wherever the focus is, but unlike those it never stops the key:
         // the fields and the line take Enter beside it, after it.
@@ -2075,7 +2081,8 @@ impl Render for Footplate {
         #[cfg(debug_assertions)]
         self.shot_app_menu(window, cx);
         let context = self.key_context(window, cx);
-        let root = div()
+        // Whatever stands over the panes has the keys, and their acts rest.
+        let root = Self::acts_rest(div(), cx)
             .key_context(context)
             .track_focus(&self.focus)
             // A press anywhere gpui draws takes the keys back from a page's
@@ -2122,13 +2129,7 @@ impl Render for Footplate {
                     None if this.card().is_none() && this.waits_focus.is_focused(window) => {
                         this.set_mode(Mode::Decisions, window, cx)
                     }
-                    // With a card's ⋯ menu open, Enter is its Show the bead.
-                    // A match in the arm and no `if let` guard on it, which a
-                    // stable Rust older than the gate's may refuse (E0658).
-                    None => match this.decide_menu_card() {
-                        Some(card) => this.decide_menu_act(&card, "show", cx),
-                        None => this.decide(window, cx),
-                    },
+                    None => this.decide(window, cx),
                 }),
             )
             .on_action(cx.listener(|this, _: &AddYard, window, cx| this.open_add_yard(window, cx)))
@@ -2353,6 +2354,10 @@ mod tests {
     mod first_run;
     mod going_to;
     mod hints;
+    // Unix alone: Build's forms and the first run are of this machine's yardr,
+    // which is a stand-in script here.
+    #[cfg(unix)]
+    mod keys_rest;
     mod labels;
     mod leading;
     mod leave_order;

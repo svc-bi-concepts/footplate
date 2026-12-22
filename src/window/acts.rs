@@ -8,11 +8,11 @@
 use gpui::{Action, App, ClipboardItem, Context, Div, Focusable, InteractiveElement, Window};
 use gpui_kit::base::input;
 
-use super::add_yard::in_dialog;
 use super::ask::Approval;
 use super::commands::{self, Bar, Id};
 use super::firstrun::SystemAct;
 use super::keys::{AGENTS_CONTEXT, NO_LINE_CONTEXT};
+use super::layer::Layer;
 use super::state::SwitchFor;
 use super::yard::YardEntry;
 use super::{AskAbout, Expand, FocusFilter, FocusWords, Footplate, JumpNewest, JumpOldest};
@@ -243,10 +243,8 @@ impl Footplate {
             Id::GoTo => {
                 model.is_some()
                     && !self.over_panes()
-                    && self.about.is_none()
                     && self.picture_menu.is_none()
-                    && !(self.settings_open
-                        && (self.plugins.removing.is_some() || self.yard_removing.is_some()))
+                    && !self.stands(&[Layer::About, Layer::PluginRemoval, Layer::YardRemoval])
             }
             Id::Places | Id::PreviousMode | Id::NextMode => model.is_some(),
             Id::JumpNewest | Id::JumpOldest => {
@@ -282,14 +280,16 @@ impl Footplate {
             Id::BandToggle => self.band_switches(),
             Id::BandEdit => self.band_edits(),
             Id::BandShowGroups => match self.yard_entry() {
-                YardEntry::Providers => self.agents_shown() && self.acted_band().is_some(),
-                YardEntry::Routing => self.agents_shown() && self.acted_route().is_some(),
+                YardEntry::Providers => self.bands_have_keys() && self.acted_band().is_some(),
+                YardEntry::Routing => self.bands_have_keys() && self.acted_route().is_some(),
                 _ => false,
             },
-            Id::AskLimits => self.agents_shown() && self.yard_entry() == YardEntry::Providers,
-            Id::RemoveSignIn => self.agents_shown() && self.band_removes(),
+            Id::AskLimits => self.bands_have_keys() && self.yard_entry() == YardEntry::Providers,
+            Id::RemoveSignIn => self.bands_have_keys() && self.band_removes(),
             Id::NoticeRead | Id::NoticeReadAll => {
-                model.is_some_and(|m| m.selected() == Some(&Selected::Yard) && m.notice_unread())
+                self.layer_over().is_none()
+                    && model
+                        .is_some_and(|m| m.selected() == Some(&Selected::Yard) && m.notice_unread())
             }
             Id::CardAnswer => self.enter_answers(cx),
             Id::CardApprove => self.card_approves(),
@@ -464,25 +464,28 @@ impl Footplate {
         self.system(act, window, cx);
     }
 
-    /// Whether something stands over the panes that has the keys, Go to… with
-    /// the rest: what is under it takes no command.
+    /// Whether something stands over the panes that asks for an answer or has
+    /// a field of its own, Go to… with the rest: no command opens anything
+    /// under it.
     pub(super) fn covered(&self) -> bool {
-        self.going.is_some() || self.over_panes()
+        self.stands(&[Layer::GoTo]) || self.over_panes()
     }
 
-    /// Whether something but Go to… does, which it does not open over: a picture
-    /// at full size, a session's screen, the switcher or the question before
-    /// a yard is stopped; or the panes are not there, before a yard is made
-    /// or while it is away.
+    /// Whether something does that Go to… does not open over: a picture at
+    /// full size, a session's screen, the switcher or the question before a
+    /// yard is stopped; or the panes are not there, before a yard is made or
+    /// while it is away.
     fn over_panes(&self) -> bool {
-        self.image_open.is_some()
-            || self.screen_open.is_some()
-            || self.switching.is_some()
-            || self.switch_question.is_some()
-            || self.feedback.is_some()
-            || in_dialog(self.adding.as_ref())
-            || self.first_run.is_some()
-            || (self.down.is_some() && !self.reconnecting())
+        self.stands(&[
+            Layer::Image,
+            Layer::Screen,
+            Layer::Switcher,
+            Layer::StopQuestion,
+            Layer::Feedback,
+            Layer::Adding,
+            Layer::FirstRun,
+            Layer::Away,
+        ])
     }
 
     /// Whether hiding the list column, or showing it again, would be seen: a
@@ -511,13 +514,11 @@ impl Footplate {
         self.open().map(|(with, _)| with)
     }
 
-    /// The card in view, with nothing over it. A history list of Decide's has
-    /// none, though the last waiting card is still the one picked under it.
+    /// The card in view, with nothing over it (`layer.rs`). A history list of
+    /// Decide's has none, though the last waiting card is still the one picked
+    /// under it.
     fn card_in_view(&self) -> Option<(String, u64)> {
-        if self.covered() || self.decide_history_list() {
-            return None;
-        }
-        self.card()
+        self.card().filter(|_| self.layer_over().is_none())
     }
 
     /// The card in view where its ask is open.
@@ -531,9 +532,7 @@ impl Footplate {
         if let Some((bead, _)) = self.card_in_view() {
             return Some(bead);
         }
-        (!self.covered() && !self.decide_history_list())
-            .then(|| self.waiting_card())
-            .flatten()
+        self.waiting_card().filter(|_| self.layer_over().is_none())
     }
 
     /// Whether a file chosen now has somewhere to go: the note of the card in
@@ -615,10 +614,16 @@ impl Footplate {
         cx.notify();
     }
 
+    /// Whether the Yard view's bands have the keys: it shows, and neither a
+    /// panel nor a question of a band's stands over them.
+    fn bands_have_keys(&self) -> bool {
+        self.layer_over() == Some(Layer::Yard)
+    }
+
     /// Whether space would pull a switch: an agent group's, or that of a
     /// provider whose band has one.
     fn band_switches(&self) -> bool {
-        let Some(name) = self.acted_band().filter(|_| self.agents_shown()) else {
+        let Some(name) = self.acted_band().filter(|_| self.bands_have_keys()) else {
             return false;
         };
         match self.yard_entry() {
@@ -632,12 +637,7 @@ impl Footplate {
     /// Whether there is a band to edit and none is being edited: with a panel
     /// open Enter saves, which an item that says Edit must not do.
     fn band_edits(&self) -> bool {
-        let editing = self.group_panel_shown()
-            || self.route_panel_shown()
-            || self.agents_route_confirm.is_some()
-            || self.group_prompt_shown();
-        self.agents_shown()
-            && !editing
+        self.bands_have_keys()
             && match self.yard_entry() {
                 YardEntry::Groups => self.acted_band().is_some(),
                 YardEntry::Routing => self.acted_route().is_some(),
@@ -698,7 +698,7 @@ impl Footplate {
     /// parked bead's where it has a move to note, and an ask's but a run's,
     /// one taken back and one approved in a terminal.
     fn card_takes_words(&self) -> bool {
-        if self.covered() || self.decide_history_list() {
+        if self.layer_over().is_some() {
             return false;
         }
         if self.waiting_card().is_some() {
@@ -741,11 +741,12 @@ impl Footplate {
     }
 
     /// Whether ⌘Z reaches [`Footplate::answer_back`]: no field has the keys
-    /// and no sheet stands, but for People & Access.
+    /// and nothing stands over the panes, but for People & Access.
     pub(crate) fn takes_back(&self, window: &Window, cx: &App) -> bool {
+        let context = self.key_context(window, cx);
         match self.people_shown() {
-            Some(_) => self.key_context(window, cx) == AGENTS_CONTEXT,
-            None => !self.sheet_open() && self.key_context(window, cx) == NO_LINE_CONTEXT,
+            Some(_) => self.bands_have_keys() && context == AGENTS_CONTEXT,
+            None => self.layer_over().is_none() && context == NO_LINE_CONTEXT,
         }
     }
 
@@ -774,7 +775,7 @@ impl Footplate {
                 _ => self.build_undoes().map(Undo::name),
             };
         }
-        if !self.agents_shown() || self.key_context(window, cx) != AGENTS_CONTEXT {
+        if !self.bands_have_keys() || self.key_context(window, cx) != AGENTS_CONTEXT {
             return None;
         }
         match self.routes_walked() {

@@ -22,6 +22,7 @@ use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
 use super::commands;
 use super::keys::{self, MAC, spell};
+use super::layer::Layer;
 use super::metrics::{
     ALONE_WIDTH, HEAD_INSET, HEAD_TRAIL, LIST, PANE_HEAD, PANE_SIDE, RADIUS_CONTROL, RAIL,
     ROW_LAMP, ROW_ONE, STATUS_ROW,
@@ -145,12 +146,8 @@ impl Footplate {
         // The listener is the frame's, drawn while the list stood: a press
         // that comes before the next frame finds the list shut, and must
         // not open it again.
-        if self.switching.is_none()
-            || self.show_keys
-            || self.about.is_some()
-            || self.image_open.is_some()
-            || self.screen_open.is_some()
-        {
+        let over = [Layer::Keys, Layer::About, Layer::Image, Layer::Screen];
+        if !self.stands(&[Layer::Switcher]) || self.stands(&over) {
             return;
         }
         cx.stop_propagation();
@@ -2343,14 +2340,8 @@ impl Footplate {
     /// key is a field's, the line's or the switcher's, and this takes
     /// nothing: it answers beside those, and never stops the key.
     pub(crate) fn away_details_key(&mut self, cx: &mut Context<Self>) {
-        if self.down.is_none()
-            || self.adding.is_some()
-            || self.settings_open
-            || self.feedback.is_some()
-            || self.first_run.is_some()
-            || self.switching.is_some()
-            || !self.sets_up_here()
-        {
+        let shows = self.layer_over() == Some(Layer::Away);
+        if !shows || self.adding.is_some() || !self.sets_up_here() {
             return;
         }
         self.toggle_away_details(cx);

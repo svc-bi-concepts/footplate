@@ -116,6 +116,10 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
+/// The context while the cheatsheet stands over the window: its own key and
+/// esc shut it, and no other is one of what it covers.
+pub(crate) const KEYS_CONTEXT: &str = "FootplateKeys";
+
 /// F6 walks the thread from its composer or a card. Only a focused
 /// card itself takes the pick and approval keys.
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";

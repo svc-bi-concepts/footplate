@@ -15,6 +15,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::LeaveStep;
+use super::layer::Layer;
 use super::state::Adding;
 use super::ui::{
     MarkShape, button_bezel, button_filled, button_plain, input as kit_input, segmented,
@@ -164,7 +165,7 @@ impl Footplate {
     /// Whether the dialog stands, or the Feedback form: a sheet that takes
     /// the keys, so that none of them is for what stands under it.
     pub(crate) fn form_over(&self) -> bool {
-        self.feedback.is_some() || in_dialog(self.adding.as_ref())
+        self.stands(&[Layer::Feedback, Layer::Adding])
     }
 
     /// What a pairing, a sign-in or a yard's going came to: said at the

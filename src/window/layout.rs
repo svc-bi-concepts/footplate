@@ -12,45 +12,30 @@
 
 use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rems};
 
-use super::add_yard::in_dialog;
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
-use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
+use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, spell};
 use super::metrics::{CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
 use super::ui::{button_plain, tip_of, tipped};
 use super::yard::YardEntry;
-use super::{Footplate, go_to, line_view, pages};
+use super::{Footplate, line_view, pages};
 use crate::model::{Model, Selected};
 use crate::theme::Palette;
 
 impl Footplate {
     /// The context the window's keys answer in: what is open and where the
-    /// focus is say it. Each package that brings a place adds its arm here.
+    /// focus is say it. A layer says its own (`layer.rs`), and the arms here
+    /// tell apart the places whose keys go by the focus.
     pub(crate) fn key_context(&self, window: &Window, cx: &App) -> &'static str {
+        // What stands over the panes has the keys, and says where they answer.
+        if let Some(context) = self.layer_context() {
+            return context;
+        }
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
-            // Go to…'s field has the letters, and its rows the arrows.
-            _ if self.going.is_some() => go_to::CONTEXT,
-            // A menu has the keys while it is open, the window's own or a
-            // row's: a letter typed at it is no card's under it.
-            _ if self.app_menu.is_open() || self.open_menu.is_some() => CONTEXT,
-            // The switcher's list has the keys while it is open.
-            _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // What is asked for a yard stands over whatever has keys of its
-            // own, and its fields take any letter.
-            _ if in_dialog(self.adding.as_ref()) => CONTEXT,
-            // The question before stopping hangs over the Yard view, whose
-            // keys act on nothing under it: it is answered with a click, or
-            // left with esc.
-            _ if self.switch_question.is_some() && (self.down.is_none() || self.agents_shown()) => {
-                CONTEXT
-            }
             // Before the view's own keys: with the focus in Pair a Phone's field
             // its keys are text, a space, a `g` or a dot among them.
             _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
-            // So with the Invite form open: its fields take a name and an
-            // address, whatever letters they hold.
-            _ if self.invite.is_some() => CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -64,10 +49,7 @@ impl Footplate {
                     }))
                     || self.group_list_open(cx).is_some()
                     || self.route_list_open(cx).is_some()
-                    || self.route_field_focused(window, cx)
-                    // A group's prompt editor and the yardmaster's line
-                    // beside it take every letter.
-                    || self.group_prompt_shown()) =>
+                    || self.route_field_focused(window, cx)) =>
             {
                 CONTEXT
             }
@@ -103,18 +85,10 @@ impl Footplate {
             {
                 PAGES_CONTEXT
             }
-            // The settings stand there too, with fields of their own.
-            _ if self.sheet_open() => CONTEXT,
-            // Nor are they for the window with an image over it: the
-            // window holds the keys until it shuts.
-            _ if self.image_open.is_some() => CONTEXT,
-            // Nor with a session's screen over it, as above.
-            _ if self.screen_open.is_some() => CONTEXT,
-            // Nor with the Feedback form over it, whose fields take any
-            // letter a card's keys are.
-            _ if self.feedback.is_some() => CONTEXT,
-            // Nor with Build's list of depots or flows open, whose search
-            // input takes letters when there are many.
+            _ if self.pages_shown() => CONTEXT,
+            // The keys that pick are not for the window with Build's list of
+            // depots or flows open, whose search input takes letters when
+            // there are many.
             _ if self.build_depot_open(cx) || self.build_flow_open(cx) => CONTEXT,
             // Nor with the focus in the editor's field, a stage file's or a
             // prompt's, or the name it takes back, which take any letter a
@@ -123,13 +97,6 @@ impl Footplate {
             _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
                 CONTEXT
             }
-            // Nor are they for the first run, whose fields take names.
-            _ if self.first_run.is_some() => CONTEXT,
-            // A yard that is away has no card in view either, and what is
-            // typed there is a yard's name or a code: `e` and `d` are
-            // letters of it, and Enter is the field's. One that is
-            // reconnecting keeps its card, and its keys.
-            _ if self.down.is_some() && !self.reconnecting() => CONTEXT,
             // Put aside and Answered show read-only lists while the last
             // waiting card may still be selected underneath them.
             _ if self.decide_history_list() => DECIDE_HISTORY_CONTEXT,
