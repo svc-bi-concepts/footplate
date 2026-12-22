@@ -1027,6 +1027,66 @@ fn a_stop_that_is_left_before_its_question_leaves_the_person_where_they_are(
     );
 }
 
+/// Stop asked for from the menu over a route's panel in the Yard view, or over
+/// the shortcuts: the person is at Stop and went nowhere, so the question
+/// comes. The panel waits under it, and the sheet, which would hide it, goes.
+/// Who goes on typing in the panel is left at it.
+#[cfg(unix)]
+#[gpui::test]
+fn a_stop_asks_over_what_was_open_when_it_was_asked_for(cx: &mut TestAppContext) {
+    use super::menus_at::{a_yard_of_bands, on_the_page};
+
+    let dir = tempfile::tempdir().unwrap();
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "routing", "agents new route", cx);
+    stop_asks(&view, dir.path(), cx);
+    click_on(cx, "agents new route");
+    let condition = view.read_with(cx, |v, cx| {
+        let draft = v.agents_route_editing.as_ref().unwrap();
+        draft.links[0].when.focus_handle(cx)
+    });
+    view.update_in(cx, |_, window, cx| window.focus(&condition, cx));
+    cx.simulate_input("Weekly");
+    let stop = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.perform(commands::Id::StopYard, window, cx)
+        });
+    };
+    let asked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        wait(cx, "the question", |cx| {
+            settled(view, cx) && drawn(cx, "stop question")
+        });
+        assert!(window_has_keys(view, cx) && !drawn(cx, "stop let go"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "stop question"));
+    };
+    stop(&view, cx);
+    asked(&view, cx);
+    assert!(drawn(cx, "agents edit save"));
+
+    stop(&view, cx);
+    view.update_in(cx, |_, window, cx| window.focus(&condition, cx));
+    wait(cx, "yardr's answer", |cx| settled(&view, cx));
+    assert!(!drawn(cx, "stop question") && drawn(cx, "stop let go"));
+    cx.simulate_input("<target");
+    view.read_with(cx, |v, cx| {
+        let draft = v.agents_route_editing.as_ref().unwrap();
+        assert!(draft.links[0].when.read(cx).value().contains("<target"));
+    });
+    assert!(cx.update(|window, _| condition.is_focused(window)));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "agents edit save"));
+    view.update(cx, |v, cx| v.toggle_keys(cx));
+    stop(&view, cx);
+    asked(&view, cx);
+    assert!(view.read_with(cx, |v, _| !v.show_keys && v.agents_shown()));
+    view.update_in(cx, |v, window, cx| v.show_about(window, cx));
+    stop(&view, cx);
+    asked(&view, cx);
+    assert!(view.read_with(cx, |v, _| v.about.is_none() && v.agents_shown()));
+}
+
 /// Another yard opened while yardr is asked about Stop: that yard is asked
 /// nothing and told nothing, and the one that was to be stopped says it was
 /// not when it shows again.

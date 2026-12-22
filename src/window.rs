@@ -1201,6 +1201,9 @@ pub struct Footplate {
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
+    /// What stood over the Yard view or was open in it when Stop was asked
+    /// for: a person who has left it so has gone nowhere.
+    stop_from: Option<chrome::LeaveStep>,
     /// A stop whose question nobody was there to be asked, until the Yard
     /// view has said that nothing was stopped.
     stop_let_go: Option<state::StopLetGo>,
@@ -1920,6 +1923,7 @@ impl Footplate {
             switch_note: None,
             login_said: None,
             switch_question: None,
+            stop_from: None,
             stop_let_go: None,
             yard_removing: None,
             operator_style: 0,

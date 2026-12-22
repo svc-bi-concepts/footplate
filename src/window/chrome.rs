@@ -7151,14 +7151,19 @@ impl Footplate {
     }
 
     /// Opens the Yard view, where it does not show, with the keys in the
-    /// window: the question before stopping stands at the view's Stop.
+    /// window: the question before stopping stands at the view's Stop. A
+    /// sheet to read that stands over it goes, as it would hide the
+    /// question; what else is open stays as it is.
     fn go_to_stop(&mut self, cx: &mut Context<Self>) {
         self.later(cx, |this, window, cx| {
             if !this.agents_shown() || this.settings_open {
                 this.agents_open = false;
                 this.toggle_agents(window, cx);
             }
+            this.show_keys = false;
+            this.shut_about(cx);
             window.focus(&this.focus, cx);
+            this.stop_from = Some(this.next_to_leave(window, cx));
         });
     }
 
@@ -7172,6 +7177,7 @@ impl Footplate {
             match this.stays_at_stop(window, cx) {
                 true => {
                     window.focus(&this.focus, cx);
+                    this.stop_let_go = None;
                     this.switch_question = Some(down);
                 }
                 false => this.stop_let_go = Some(StopLetGo::of(this.yard.clone())),
@@ -7179,19 +7185,29 @@ impl Footplate {
         });
     }
 
-    /// Whether the person is at the Yard view's Stop: the next Esc would
-    /// leave the view, so that nothing stands over it or is open in it, no
-    /// field of it is typed in, and the yard still answers.
+    /// Whether the person is at the Yard view's Stop, where the yard still
+    /// answers. Either nothing stands over the view or is open in it, and no
+    /// field of it is typed in; or it is as it was when Stop was pressed (a
+    /// panel of the view open under the menu bar, say), with the keys where
+    /// that press left them: who has gone nowhere is asked.
     fn stays_at_stop(&self, window: &Window, cx: &App) -> bool {
-        // What a toast tells took nobody anywhere.
-        let state = LeaveState {
+        let at = self.next_to_leave(window, cx);
+        let typing =
+            self.in_yard_field(window, cx) || self.device_name.focus_handle(cx).is_focused(window);
+        let left_alone = self.stop_from.as_ref() == Some(&at)
+            && self.agents_shown()
+            && !self.settings_open
+            && self.focus.is_focused(window);
+        self.yard_answers() && (left_alone || (at == LeaveStep::Yard && !typing))
+    }
+
+    /// What the next Esc would leave, but for a toast: what one tells took
+    /// nobody anywhere.
+    fn next_to_leave(&self, window: &Window, cx: &App) -> LeaveStep {
+        leave_step(&LeaveState {
             fault: false,
             ..self.leave_state(window, cx)
-        };
-        self.yard_answers()
-            && leave_step(&state) == LeaveStep::Yard
-            && !self.in_yard_field(window, cx)
-            && !self.device_name.focus_handle(cx).is_focused(window)
+        })
     }
 
     /// Does `then` with the window, once the key or click that asked is no
