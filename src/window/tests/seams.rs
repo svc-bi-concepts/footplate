@@ -471,8 +471,9 @@ fn esc_shuts_the_settings_before_the_delete_question_under_them(cx: &mut TestApp
     assert!(view.read_with(cx, |v, _| v.build_delete.is_some()));
 }
 
-/// Another yard's key over a session's screen: the screen is the yard's that
-/// is left, and goes with it. The yard shown has its line, with the keys.
+/// Another yard's key over a session's screen or a picture: each is the
+/// yard's that is left, and goes with it. The yard shown has its line, with
+/// the keys.
 #[gpui::test]
 fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -499,6 +500,24 @@ fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
         texts(&view, cx) == ["Shall I land it?"]
     });
     assert!(!drawn(cx, "screen overlay"));
+    // Nor does a picture stay open over the next yard, or the menu on it.
+    view.update(cx, |v, cx| {
+        v.image_open = Some(ImageOpen {
+            hash: "aa11".into(),
+            bytes: 7,
+            name: "shed.png".into(),
+            said: String::new(),
+            back: None,
+        });
+        let at = gpui::point(px(400.), px(300.));
+        v.open_picture_menu("aa11".into(), "shed.png".into(), at, cx);
+    });
+    cx.run_until_parked();
+    to_second(&view, cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.image_open.is_none() && v.picture_menu.is_none());
+    });
+    assert!(line_focused(&view, cx));
 }
 
 /// Words half written to the yardmaster beside Build are there again when
