@@ -5818,6 +5818,22 @@ mod tests {
             default_mark.left() > mark.right(),
             "{default_mark:?} {mark:?}"
         );
+        // A row's marks stand beside its name while that keeps a readable
+        // measure, and in the smallest window under it, over its line.
+        let row = |cx: &mut VisualTestContext, wide: f32| {
+            cx.simulate_resize(gpui::size(px(wide), px(2400.)));
+            cx.run_until_parked();
+            (
+                bounds_of(cx, "pick words bead-sev 11 1"),
+                bounds_of(cx, "pick leads bead-sev 11 1"),
+                bounds_of(cx, "recommended bead-sev 11 1"),
+            )
+        };
+        let (name, leads, mark) = row(cx, 624.);
+        assert_eq!(name.size.width, leads.size.width, "{name:?} {leads:?}");
+        assert!(mark.top() >= name.bottom() && mark.bottom() <= leads.top());
+        let (name, _, mark) = row(cx, 1200.);
+        assert!(mark.top() == name.top() && mark.left() >= name.right());
 
         // Texts side by side.
         assert!(drawn(cx, "options texts bead-txt 13"));

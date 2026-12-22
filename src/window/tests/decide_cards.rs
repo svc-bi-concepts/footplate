@@ -266,6 +266,32 @@ fn a_note_s_words_keep_their_measure_beside_its_picture(cx: &mut TestAppContext)
     assert!(head.contains(&day.origin), "{day:?} {head:?}");
 }
 
+/// An option's name keeps a readable measure: its mark stands at the row's
+/// end beside it, and under it in a pane that has no room for both.
+#[gpui::test]
+fn an_option_s_mark_goes_under_its_name_in_a_narrow_pane(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (_, cx) = on_a_card(&yard, cx);
+    let laid = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        (
+            bounds_of(cx, "pick words bead-a 3 1"),
+            bounds_of(cx, "pick leads bead-a 3 1"),
+            bounds_of(cx, "recommended bead-a 3 1"),
+        )
+    };
+    let (name, leads, mark) = laid(cx);
+    assert!(mark.left() >= name.right() && mark.right() == leads.right());
+    assert_eq!(mark.top(), name.top());
+
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    let (name, leads, mark) = laid(cx);
+    assert_eq!(name.size.width, leads.size.width, "{name:?} {leads:?}");
+    assert!(mark.top() >= name.bottom(), "{mark:?} {name:?}");
+    assert_eq!(mark.left(), name.left());
+    assert!(mark.bottom() <= leads.top(), "{mark:?} {leads:?}");
+}
+
 /// An answer the yard refuses says so and offers nothing of the kind.
 #[gpui::test]
 fn a_refused_answer_offers_no_other_pick(cx: &mut TestAppContext) {

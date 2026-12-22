@@ -4437,14 +4437,19 @@ impl Footplate {
                     .flex_col()
                     .gap_0p5()
                     .child(
+                        // The marks stand at the row's end where the name
+                        // keeps a readable measure beside them, else under it.
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_start()
-                            .gap_3()
+                            .gap_x_3()
+                            .gap_y_0p5()
                             .child(
                                 div()
                                     .debug_selector(move || words_id)
                                     .flex_1()
+                                    .flex_basis(rems(10.))
                                     .min_w_0()
                                     .text_size(rems(TYPE_LABEL))
                                     .line_height(px(PLATE))
