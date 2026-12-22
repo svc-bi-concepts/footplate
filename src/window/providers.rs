@@ -1358,10 +1358,13 @@ where
             .children(plan.map(|plan| {
                 let selector = named("plan");
                 div()
-                    .debug_selector(move || selector.clone())
+                    .debug_selector({
+                        let selector = selector.clone();
+                        move || selector.clone()
+                    })
                     .min_w_0()
                     .truncate()
-                    .child(plan.to_string())
+                    .child(text_measured(&selector, super::usage::account_tag(plan)))
             }))
             .when(plan.is_some() && over, |el| el.child("\u{b7}"))
             .when(over, |el| {

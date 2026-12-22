@@ -26661,7 +26661,7 @@ yardr.dev
                 json!([
                     claude,
                     {"source": "aiquokka", "provider": "codex", "login": "ambient",
-                     "at": in_minutes(-2), "plan": "pro/default_codex_pro_seat_monthly",
+                     "at": in_minutes(-2), "plan": "seat/default_codex_monthly_unlimited",
                      "windows": [], "unknown": ""}]),
                 status_kinds(),
                 json!([]),
@@ -26674,6 +26674,11 @@ yardr.dev
         });
         click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers cause OpenAI"));
+        // A plan reads as the kind of account it is, as in the usage panel,
+        // and one whose tier is not known as it came.
+        let said = |head: &str| measured_text(&format!("providers plan {head}")).0;
+        assert_eq!(said("Anthropic"), "Max 20x");
+        assert_eq!(said("OpenAI"), "seat/default_codex_monthly_unlimited");
         // At the usual size the name's cell is its frame's width, and at
         // the floor it takes what the line leaves.
         for (width, height) in [(960., 640.), (WINDOW_MIN, 800.)] {
