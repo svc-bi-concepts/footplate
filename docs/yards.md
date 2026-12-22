@@ -982,7 +982,11 @@ yard?": the agents in the middle of something by name, the idle ones as a
 count, and that what they have not committed stays in their worktrees while
 the turn they are in is lost. **Stop Them** runs `down` again with the flag;
 **Leave Running**, or `esc`, stops nothing. With no agent, Stop… stops at once
-and asks nothing.
+and asks nothing. The question comes only while you are still at Stop when
+yardr has answered. Where you went elsewhere meanwhile, opened something over
+the view or are typing in one of its fields, nothing is stopped and you are
+left where you are. A quiet line under that yard's Stop says so, `Not stopped:
+Stop… asks first`, until you have seen it and left the view.
 
 **Start at Login**, in the Yard view where the open yard is one of this
 machine, has the yard start when you log in. Switching it on installs the

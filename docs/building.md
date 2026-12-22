@@ -619,7 +619,9 @@ switch), `yard-start-at-login` (the Yard view on Start at Login, off, its
 yardr's services not installed) and `yard-start-at-login-on` (that entry on,
 the shot's yardr saying both services are installed), `yard-stop` (the
 question over the Yard view before a yard is stopped: two agents in the middle
-of something, by name, two idle, Leave Running and Stop Them), `pages` (the
+of something, by name, two idle, Leave Running and Stop Them),
+`yard-stop-let-go` (that view after a stop whose question found nobody at
+Stop: the quiet line under it), `pages` (the
 Pages list, newest first, and its newest page beside it: two versions, the
 current one's page with Open in Browser, its image and its file, and a comment
 under them, the view taken as acting as the window's user), `pages-unread`
