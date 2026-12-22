@@ -361,6 +361,14 @@ impl Footplate {
         if how.note_required && words.is_empty() {
             return self.notice(NOTE_WANTED.to_string(), cx);
         }
+        let title = model
+            .waiting_detail(&bead, &chrono::Utc::now())
+            .map_or_else(|| bead.clone(), |detail| detail.title);
+        let made = [model::plain(&how.label), title]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         self.moving.insert((session, bead.clone()));
         self.refused.remove(&(bead.clone(), 0));
         self.notice(String::new(), cx);
@@ -374,10 +382,20 @@ impl Footplate {
                 match moved {
                     // The bead is not ours to move any more: its row goes
                     // at once, and its note with it. The yard's `advanced`
-                    // event reads the board and the flows.
+                    // event reads the board and the flows. The next bead
+                    // stands in its place with the same moves, so which one
+                    // moved is said, with a way to it but on its own page.
                     Ok(_) => {
                         this.change_in(session, cx, |m| m.moved(&bead));
                         this.forget_note(session, &bead, cx);
+                        let said = model::Notice::done(made);
+                        let on_it = (this.model.as_ref())
+                            .is_some_and(|m| m.selected() == Some(&Selected::Bead(bead.clone())));
+                        let said = match on_it && session == this.session {
+                            true => said,
+                            false => said.with(model::NoticeAct::Show(model::Show::Bead(bead))),
+                        };
+                        this.say_in(session, said, cx);
                     }
                     // Whatever the yard said, the bead may stand as it did
                     // not when the row was read: the parked beads and the

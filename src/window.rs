@@ -8497,7 +8497,7 @@ yardr.dev
     /// putting the ask aside while the call is out, ends as put aside where
     /// the queue says so, and says the yard still lists it open where it
     /// does; the words typed on the card, which Later takes none of, are
-    /// back in the line meanwhile and go where the yard took it.
+    /// back in the line meanwhile and stay with the ask once it is put aside.
     #[gpui::test]
     fn later_whose_answer_was_lost_ends_as_the_queue_says_and_is_never_sent_again(
         cx: &mut TestAppContext,
@@ -8533,6 +8533,10 @@ yardr.dev
         assert_eq!(notice(&view, cx), "");
         assert_eq!(refused_of(&view, cx, "bead-a", 4), "");
         assert_eq!(yard.asked("DeferAsk").len(), 1);
+        // They stay with the ask they were typed on, for when it is back.
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-a".to_string(), 4)], "not yet")
+        });
 
         // The yard did not put the next one aside: said so, the words kept.
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 5, cx));
@@ -51963,7 +51967,11 @@ yardr.dev
                 ["bead-q"]
             );
         });
-        assert_eq!(notice(&view, cx), "");
+        // Which bead moved, and how, is said.
+        assert_eq!(
+            notice(&view, cx),
+            "done: move to build · Release the autumn timetable"
+        );
         wait(cx, "the section read again", |_| {
             yard.asked("Waiting").len() >= 2
         });

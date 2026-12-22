@@ -1675,6 +1675,11 @@ impl Footplate {
         }
         if !taken.words.is_empty() {
             self.words_gone(session, &at, &taken.words, cx);
+            // The yard has no words of an ask it put aside: they are out of
+            // the line, which is another card's by now, and stay with theirs.
+            if taken.write == Write::Later {
+                self.words_kept(session, &at, taken.words, cx);
+            }
         }
         match taken.write {
             Write::Note { files } => self.files_gone(session, &at, &files),
@@ -1686,6 +1691,39 @@ impl Footplate {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// What was typed on the ask `at` of the following `session` stays with
+    /// it now that it is put aside, where nothing newer is kept: in the line
+    /// where its card is open again, and else for when it is.
+    fn words_kept(
+        &mut self,
+        session: u64,
+        at: &(String, u64),
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        if words.is_empty() {
+            return;
+        }
+        if session == self.session && self.open_ask().as_ref() == Some(at) {
+            if self.line.read(cx).value().is_empty() {
+                self.set_line(words, cx);
+            }
+            return;
+        }
+        let yard = (self.held.iter())
+            .find(|(_, held)| held.session == session)
+            .map(|(yard, _)| yard.clone());
+        let kept = match yard {
+            _ if session == self.session => &mut self.ask_words,
+            Some(yard) => self.kept_words.entry(yard).or_default(),
+            None => return,
+        };
+        let kept = kept.entry(at.clone()).or_default();
+        if kept.is_empty() {
+            *kept = words;
+        }
     }
 
     /// The words for the ask `at` of the following `session`, which came
@@ -2522,9 +2560,9 @@ impl Footplate {
     /// yard says. While the call is out the card says so; one that ended
     /// with no answer waits while the queue is read, and the card ends as
     /// put aside or says the yard still lists it open
-    /// ([`Footplate::write_lost_in`]). The words typed on the card, which
-    /// Later takes none of, come back as any failure's do, and go again
-    /// where the yard took it.
+    /// ([`Footplate::write_lost_in`]). The words typed on the card do not go
+    /// with it: they stay with the ask, for the day it comes back, and are
+    /// back in the line where it was not put aside.
     pub(crate) fn send_later(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         // Held with the card's answers: the words stay where they are.
         if self.reconnecting() {
@@ -2549,6 +2587,7 @@ impl Footplate {
             move |this, deferred, cx| match deferred {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.deferred(&bead, ask));
+                    this.words_kept(session, &at, words, cx);
                     this.schedule_return_in(session, cx);
                     let said = model::Notice::done("Put aside".to_string());
                     this.answered_in(session, from, (bead, ask), said, cx);
@@ -2635,7 +2674,8 @@ impl Footplate {
     }
 
     /// Puts the open card's current ask aside: the `x` key and the Later
-    /// button. Later takes no words: only an open ask, never one dealt with.
+    /// button. What is typed stays with the ask and is not sent: only an open
+    /// ask, never one dealt with.
     pub(crate) fn later_now(&mut self, cx: &mut Context<Self>) {
         let current = self.model.as_ref().and_then(|m| m.current_ask());
         if let Some((bead, ask)) = current

@@ -1512,6 +1512,7 @@ pub enum Undo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Show {
     Answer { bead: String, ask: u64 },
+    Bead(String),
     Providers,
     Teammates,
 }

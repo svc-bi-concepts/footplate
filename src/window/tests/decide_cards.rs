@@ -785,3 +785,67 @@ fn a_window_that_starts_on_a_question_picks_with_the_first_digit(cx: &mut TestAp
     assert_eq!(typed(&view, cx), "");
     assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
 }
+
+/// Put Aside sends no words, so it keeps the ones that were typed: with the
+/// ask they were typed on, on its card under Put Aside, and never on the next
+/// question's.
+#[gpui::test]
+fn put_aside_keeps_the_words_typed_on_the_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let ask = current_ask_of(&view, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("half an answer");
+    assert_eq!(typed(&view, cx), "half an answer");
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    let open = queue["result"]["open"].as_array_mut().unwrap();
+    let at = open.iter().position(|held| held["ask"] == ask).unwrap();
+    let mut aside = open.remove(at);
+    aside["state"] = json!("put aside");
+    aside["return_at"] = json!("2099-10-10T18:00:00Z");
+    queue["result"]["decided"] = json!([aside]);
+    yard.answer("UserAsks", &queue.to_string());
+    yard.answer("DeferAsk", "{}");
+    view.update(cx, |v, cx| v.later_now(cx));
+    wait(cx, "the next card", |cx| current_ask_of(&view, cx) != ask);
+    assert_eq!(typed(&view, cx), "");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ask_words[&("bead-a".to_string(), ask)], "half an answer")
+    });
+    // Its card, by the toast's Show or its row, has them in its field again.
+    click_on(cx, "toast show");
+    wait(cx, "the ask put aside", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-a".into(), ask))
+    });
+    assert_eq!(typed(&view, cx), "half an answer");
+}
+
+/// A parked bead's move goes on one press, and the next bead stands in its
+/// place with the same buttons: a toast says which bead moved and how, with
+/// the way to it.
+#[gpui::test]
+fn a_move_says_which_bead_it_moved(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_decisions(&view, cx);
+    wait(cx, "the parked bead", |cx| drawn(cx, "decide row bead-p"));
+    click_on(cx, "decide row bead-p");
+    wait(cx, "its moves", |cx| drawn(cx, "decide move bead-p 2"));
+    let label = view.read_with(cx, |v, _| {
+        let detail = v.model.as_ref().unwrap();
+        let detail = detail.waiting_detail("bead-p", &chrono::Utc::now());
+        detail.unwrap().moves[0].label.clone()
+    });
+    click_on(cx, "decide move bead-p 1");
+    let said = format!("{label} · Release the autumn timetable");
+    wait(cx, "the toast", |cx| notice(&view, cx) == said);
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Waiting("bead-q".into()))
+    );
+    click_on(cx, "toast show");
+    wait(cx, "the bead", |cx| {
+        open_row(&view, cx) == Some(Selected::Bead("bead-p".into()))
+    });
+}

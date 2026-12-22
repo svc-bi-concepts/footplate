@@ -4334,6 +4334,7 @@ impl Footplate {
             NoticeAct::Change { bead, ask } => self.open_answer(bead, ask, window, cx),
             NoticeAct::Show(show) => match show {
                 model::Show::Answer { bead, ask } => self.open_answer(bead, ask, window, cx),
+                model::Show::Bead(bead) => self.select(Selected::Bead(bead), window, cx),
                 model::Show::Providers => {
                     if !self.agents_shown() {
                         self.toggle_agents(window, cx);
