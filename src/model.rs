@@ -3393,13 +3393,15 @@ impl Model {
         // The stage groups of a flow's list the person folded stay folded: a
         // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
-        // So with what they unfolded, and with the history's chip.
+        // So with what they unfolded, and with the history's chip and the
+        // overview's.
         m.empty_open = self.empty_open.clone();
         m.expanded = self.expanded.clone();
         m.texts = self.texts.clone();
         m.unfolded = self.unfolded.clone();
         m.decided_folds = self.decided_folds.clone();
         m.decided_chip = self.decided_chip;
+        m.overview_filter = self.overview_filter;
         m.carry_picks(self);
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -18391,6 +18393,7 @@ mod tests {
         found.show_texts(&card);
         found.show_folds(&card);
         found.set_decided_chip(Some(Outcome::Words));
+        found.set_overview_filter(Some(OverviewFilter::YourTurn));
         found.toggle_fold("plan");
         let (found, effects) = found.resumed(state(), Mode::Timetable);
         assert_eq!(found.flow_view(), FlowView::Board);
@@ -18400,6 +18403,7 @@ mod tests {
         assert_eq!((found.expanded(), found.texts()), (&card, &card));
         assert_eq!(found.decided_folds(), &card);
         assert_eq!(found.decided_chip(), Some(Outcome::Words));
+        assert_eq!(found.overview_filter(), Some(OverviewFilter::YourTurn));
         assert!(found.unfolded("plan"));
     }
 
