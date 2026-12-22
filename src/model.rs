@@ -8946,6 +8946,9 @@ impl Model {
         }
         // A letter takes precedence over the card's own time. Collect
         // mentions once per layout, never by walking back from a visible row.
+        // While older letters are still to be read, a card that no letter
+        // names and that is older than the oldest one shown waits for the
+        // page that reaches its time.
         let mut named = HashMap::new();
         let mut cards = Vec::new();
         if matches!(sel, Selected::Conversation(_))
@@ -8958,6 +8961,12 @@ impl Model {
                     named.entry((bead, ask)).or_insert((k, place));
                 }
             }
+            // The time cards are shown from; none where it cannot be read.
+            let from = mails
+                .first()
+                .filter(|_| names.iter().any(|name| self.older.contains(name)))
+                .map(|m| moment(&self.convo[&names[m.source]][m.index].at))
+                .filter(|at| *at != i64::MAX);
             let mut seen = HashSet::new();
             let mut put: Vec<_> = self
                 .open
@@ -8974,6 +8983,7 @@ impl Model {
                     (!named.contains_key(&key) && seen.insert(key.clone()))
                         .then(|| (moment(since), key))
                 })
+                .filter(|(when, _)| from.is_none_or(|from| *when >= from))
                 .collect();
             put.sort_by_key(|(when, _)| *when);
             let mut put = put.into_iter().peekable();
@@ -18867,6 +18877,80 @@ mod tests {
             .collect();
         m.conversation("yardmaster", letters);
         m
+    }
+
+    #[test]
+    fn a_card_older_than_the_letters_shown_waits_for_its_page() {
+        let put = |ask: u64, since: &str| {
+            let mut put = refs_open("yardr-n8ta", ask);
+            put.since = since.into();
+            put
+        };
+        let settled = |ask: u64, since: &str| {
+            let mut put = decided_ask("yardr-old", ask, "Then?", "answered", "Yes", "", "");
+            put.since = since.into();
+            put
+        };
+        let mut m = refs_model(
+            &[],
+            vec![
+                put(1, "2026-10-08T08:15:00Z"),
+                put(3, "2026-10-08T09:00:00Z"),
+                put(4, "2026-10-08T09:05:00Z"),
+                put(5, "no time"),
+                put(6, "2026-10-08T07:00:00Z"),
+            ],
+            vec![
+                settled(2, "2026-10-08T08:00:00Z"),
+                settled(7, "2026-10-08T09:06:00Z"),
+            ],
+        );
+        // The asks in the order their rows stand, each with the letter's
+        // row it stands over (its seq) or 0 at the foot.
+        let cards = |m: &Model| {
+            let rows = m.mail_rows().unwrap();
+            rows.cards
+                .iter()
+                .map(|(row, _, ask)| {
+                    let below = (row + 1..rows.rows())
+                        .map(|row| rows.at(row).unwrap())
+                        .find(|(_, part)| *part != MailPart::Ask)
+                        .map_or(0, |(k, _)| rows.letter(m, k).seq);
+                    (*ask, below)
+                })
+                .collect::<Vec<_>>()
+        };
+        let at = |seq, at: &str, text| letter_at(seq, "yardmaster", "jo", at, text);
+        m.page(
+            "yardmaster",
+            0,
+            vec![
+                at(20, "2026-10-08T09:00:00Z", "Morning."),
+                at(21, "2026-10-08T09:10:00Z", "See ask 6."),
+            ],
+            true,
+        );
+        // Asks 1 and 2 are older than letter 20, so they wait. Ask 6 is too,
+        // and stands under the letter that names it.
+        assert_eq!(cards(&m), [(3, 21), (4, 21), (7, 21), (5, 0)]);
+        let named = |m: &Model| m.entries().last().unwrap().asks[0].ask;
+        assert_eq!(named(&m), 6);
+        // The page that reaches their time brings them: ask 2 is older than
+        // every letter, ask 1 stands between two.
+        m.page(
+            "yardmaster",
+            20,
+            vec![
+                at(10, "2026-10-08T08:10:00Z", "Early."),
+                at(11, "2026-10-08T08:20:00Z", "Still early."),
+            ],
+            false,
+        );
+        assert_eq!(
+            cards(&m),
+            [(2, 10), (1, 11), (3, 21), (4, 21), (7, 21), (5, 0)]
+        );
+        assert_eq!(named(&m), 6);
     }
 
     /// When the asks below were asked: seven minutes ago, so their

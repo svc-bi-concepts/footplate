@@ -63,6 +63,10 @@ base, git failure or empty diff runs in full).
 The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
 only the view flow or its scripts changed. It uses git, jq and Python 3
 with stand-ins for the yard, cargo, Docker, minisign and the Mac tools.
+In the same way it runs `sh scripts/test-shots.sh` on a full run and when only
+the shot scripts or their tests changed: every `scripts/test-shot-*.sh`, side by
+side, with stand-ins that need no build and no display. One that cannot run on
+this system exits 77 and is said to be skipped.
 
 For a full run, `.yardr/test` asks `yardr compute` for one ticket before
 touching the cache. It shares a ticket the caller already holds. A landing

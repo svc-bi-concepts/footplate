@@ -3421,6 +3421,7 @@ fn populate(yard: &Yard, state: &str) {
                 ], "decided": []}})
                 .to_string(),
             );
+            yard.answer("Bead", &bead_move());
             yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"title": "Paint the barn", "stage": "new", "type": "task", "originator": "jo"}}"#);
         }
         "plain" | "plain-select" | "lines" | "keys" => {
@@ -3441,34 +3442,7 @@ fn populate(yard: &Yard, state: &str) {
                 ], "decided": []}})
                 .to_string(),
             );
-            yard.answer(
-                "Bead",
-                &json!({"result": {
-                    "id": "bead-a", "title": "Move the links",
-                    "body": "The body of bead-a.",
-                    "stage": "new", "labels": ["topic:linear-out"],
-                    "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
-                               "text": "the test passed", "at": "2026-10-10T09:30:00Z"}],
-                    "asks": [{
-                        "ask": 3, "to": "jo", "asker": "yardmaster",
-                        "since": "2026-10-10T10:00:00Z",
-                        "question": "Move them now?",
-                        "context": ["The links file declares the new source.",
-                                    "The move was tested."],
-                        "options": [
-                            {"label": "Move them now",
-                             "consequence": "all 64 links point tonight"},
-                            {"label": "After Friday",
-                             "consequence": "keep the old source"},
-                            {"label": "You decide",
-                             "consequence": "leave it to yardmaster"}
-                        ],
-                        "recommend": 1, "why": "the test passed",
-                        "state": "open"
-                    }]
-                }})
-                .to_string(),
-            );
+            yard.answer("Bead", &bead_move());
             // The lines badge's bead: one of jo's added past the head,
             // so the rail's Lines carries its badge beside the others.
             if state == "lines" {
@@ -3859,6 +3833,21 @@ fn populate(yard: &Yard, state: &str) {
                          _ => "",
                      }},
                 ], "decided": []}})
+                .to_string(),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-e9f0",
+                &json!({"result": {
+                    "id": "yardr-e9f0", "title": "Docs grant", "stage": "decide",
+                    "asks": [{
+                        "ask": 6926, "to": "jo", "asker": "yardmaster",
+                        "since": "2026-10-14T07:55:00Z",
+                        "question": "Grant yardmaster \"replace\" on google-docs?",
+                        "run": run_of(), "state": "open"
+                    }]
+                }})
                 .to_string(),
             );
         }
@@ -5773,6 +5762,42 @@ fn populate(yard: &Yard, state: &str) {
             ], "decided": []}})
             .to_string(),
         );
+        // Each one's bead, which the window reads for its card.
+        for (bead, title, stage, remark, ask, question, since) in [
+            (
+                "footplate-p512",
+                "The sign-in's password label",
+                "new",
+                "held by jo",
+                1,
+                "Hold it for the release?",
+                "2026-10-10T10:00:00Z",
+            ),
+            (
+                "yd-zulu",
+                "Zulu's late turn",
+                "review",
+                "late by 40m",
+                2,
+                "Land it past the late mark?",
+                "2026-10-10T10:05:00Z",
+            ),
+        ] {
+            yard.answer_for(
+                "Bead",
+                "bead",
+                bead,
+                &json!({"result": {
+                    "id": bead, "title": title, "stage": stage,
+                    "depot": "yardr", "body": remark,
+                    "asks": [{
+                        "ask": ask, "to": "jo", "asker": "yardmaster",
+                        "since": since, "question": question, "state": "open"
+                    }]
+                }})
+                .to_string(),
+            );
+        }
         let midnight = shot_midnight();
         yard.answer(
             "Waiting",
@@ -6932,6 +6957,35 @@ fn run_with_files() -> serde_json::Value {
     run
 }
 
+/// The bead of the ask "Move them now?", whole, as the Bead call answers it.
+fn bead_move() -> String {
+    json!({"result": {
+        "id": "bead-a", "title": "Move the links",
+        "body": "The body of bead-a.",
+        "stage": "new", "labels": ["topic:linear-out"],
+        "notes": [{"seq": 2, "kind": "note", "author": "yardmaster",
+                   "text": "the test passed", "at": "2026-10-10T09:30:00Z"}],
+        "asks": [{
+            "ask": 3, "to": "jo", "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z",
+            "question": "Move them now?",
+            "context": ["The links file declares the new source.",
+                        "The move was tested."],
+            "options": [
+                {"label": "Move them now",
+                 "consequence": "all 64 links point tonight"},
+                {"label": "After Friday",
+                 "consequence": "keep the old source"},
+                {"label": "You decide",
+                 "consequence": "leave it to yardmaster"}
+            ],
+            "recommend": 1, "why": "the test passed",
+            "state": "open"
+        }]
+    }})
+    .to_string()
+}
+
 /// The arrival yd-zulu whole, as the Bead call answers it.
 fn bead_zulu(body: &str) -> String {
     json!({"result": {
@@ -7426,6 +7480,23 @@ mod tests {
             let yard = Yard::start();
             populate(&yard, state);
             let loaded = session::load(&yard.client(), "shot").unwrap();
+            // The window reads the bead of each open ask it draws a card
+            // of: one the state does not serve is an error over the picture.
+            for ask in &loaded.asks.open {
+                let bead = yard
+                    .client()
+                    .bead(&ask.bead)
+                    .unwrap_or_else(|e| panic!("{state}: no answer for bead {}: {e}", ask.bead));
+                assert_eq!(bead.id, ask.bead, "{state}");
+                assert!(
+                    bead.asks
+                        .iter()
+                        .any(|a| a.ask == ask.ask && a.question == ask.question),
+                    "{state}: bead {} does not hold ask {}",
+                    ask.bead,
+                    ask.ask
+                );
+            }
             assert_eq!(loaded.me, "jo", "{state}");
             if *state == "yard-agents-you-member" {
                 assert_ne!(loaded.me, loaded.operator, "{state}");

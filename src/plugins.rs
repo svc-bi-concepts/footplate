@@ -343,12 +343,24 @@ pub(crate) fn expand(dir: &Path, zip: &[u8], view: &Manifest, os: &str) -> Resul
     Ok(())
 }
 
+/// A file held locked until this is dropped. Closing the file is not enough
+/// to let go: a child that another thread is starting holds a copy of it
+/// until it execs, and the lock stays with that copy. Unlocking frees it for
+/// every copy at once.
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 // On forced exit the worker cannot run TempDir's destructor. Reclaim
 // abandoned staging directories on the next change or launch. Only our
 // marked directories qualify. Other Footplate windows hold their own leases.
 pub struct Stage {
     _dir: TempDir,
-    _lease: File,
+    _lease: Locked,
 }
 
 fn reclaim(root: &Path) -> Result<()> {
@@ -372,6 +384,7 @@ fn unpack(root: &Path, zip: &[u8], view: &Manifest, os: &str) -> Result<Stage> {
         .tempdir_in(root)?;
     let lease = File::create_new(dir.path().join(".lease"))?;
     lease.try_lock()?;
+    let lease = Locked(lease);
     drop(guard);
     expand(dir.path(), zip, view, os)?;
     Ok(Stage {
@@ -497,7 +510,7 @@ pub fn installed() -> Vec<Arc<Plugin>> {
         .unwrap_or_default()
 }
 
-fn lock(dir: &Path) -> Result<File> {
+fn lock(dir: &Path) -> Result<Locked> {
     fs::create_dir_all(dir)?;
     let file = File::options()
         .create(true)
@@ -506,7 +519,7 @@ fn lock(dir: &Path) -> Result<File> {
         .open(dir.join(".lock"))?;
     file.try_lock()
         .map_err(|_| "Another window is changing views. Try again.")?;
-    Ok(file)
+    Ok(Locked(file))
 }
 
 pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
@@ -1128,6 +1141,24 @@ pub(crate) mod tests {
         let stage = unpack(root.path(), zip, &e.view, "linux").unwrap();
         reclaim(root.path()).unwrap();
         assert!(stage._dir.path().join("render").exists());
+        let path = stage._dir.keep();
+        drop(stage._lease);
+        reclaim(root.path()).unwrap();
+        assert!(!path.exists());
+    }
+    // The clone stands for the copy a child holds while it is started.
+    #[test]
+    fn a_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let guard = lock(root.path()).unwrap();
+        let _copy = guard.0.try_clone().unwrap();
+        assert!(lock(root.path()).is_err());
+        drop(guard);
+        drop(lock(root.path()).unwrap());
+
+        let (e, zip) = checked(NEW, TEST, "linux", "x86_64").unwrap();
+        let stage = unpack(root.path(), zip, &e.view, "linux").unwrap();
+        let _copy = stage._lease.0.try_clone().unwrap();
         let path = stage._dir.keep();
         drop(stage._lease);
         reclaim(root.path()).unwrap();

@@ -259,8 +259,10 @@ at once.
 A card from a crew member stands in their conversation at the time they
 asked, even when there is no mail. If a mail names the card (`ask 48` or
 `ask 48 on footplate-q2rd`), the card stands under the first such mail
-instead. Later mentions still open it in Decide. A card that was answered,
-put aside, declined or taken back shows its state without live picks.
+instead. Later mentions still open it in Decide. A card that no mail names
+and that is older than the oldest mail shown comes with the page of mail that
+reaches its time. A card that was answered, put aside, declined or taken back
+shows its state without live picks.
 
 Pick an option, answer in the card's own words field, or approve a run
 there. The mail draft stays in its own line. Depot pushes, commands and
