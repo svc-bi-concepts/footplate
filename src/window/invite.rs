@@ -1,9 +1,9 @@
 //! The Teammates pane's Invite form: a name, an address, a role and, for a
 //! member, whether they may write to the crew, floating from the pane's
-//! Invite button (look.md's float, by `agents::kit_hang`). The form words
+//! Invite… button (look.md's float, by `agents::kit_hang`). The form words
 //! nothing itself: under its fields stand the invite card's own sentences,
 //! which `InviteTeammate` answers with `preview` on every change, the newest
-//! answer kept by a count of the asks. Review files the card
+//! answer kept by a count of the asks. Review… files the card
 //! (`InviteTeammate` without `preview`) and opens it in Decide once the queue
 //! holds it, where its approval is the card's own.
 
@@ -11,21 +11,20 @@ use std::time::Duration;
 
 use gpui::{
     Context, Div, Entity, Focusable, FontWeight, InteractiveElement, MouseDownEvent, ParentElement,
-    SharedString, Styled, Window, div, prelude::*, px, rems,
+    Styled, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    Disableable as _,
     input::{InputEvent, InputState},
 };
 
 use super::Footplate;
-use super::agents::{EDIT_LABEL, EDIT_TALL, kit_hang, popped, switch_control};
+use super::agents::{EDIT_LABEL, EDIT_TALL, form, kit_hang, popped, switch_control};
 use super::keys::{MAC, spell};
-use super::ui::{self, input as kit_input, key_tip, set_input_value};
+use super::ui::{self, input as kit_input, set_input_value, tip_of, tipped};
 use crate::api::Invite;
 use crate::model::{self, Effect, Selected, Width};
-use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_SECTION};
 
 /// How long the form stands still before its preview is asked.
 pub(crate) const PREVIEW_PAUSE: Duration = Duration::from_millis(250);
@@ -34,8 +33,11 @@ pub(crate) const PREVIEW_PAUSE: Duration = Duration::from_millis(250);
 const INVITE_WIDE: f32 = 420.;
 
 /// What the form's two roles are called, as the card's `--role` names them,
-/// with the words on their segments.
-const ROLES: [(&str, &str); 2] = [("member", "Member"), ("operator", "Operator")];
+/// with the selectors and the words of their segments.
+const ROLES: [(&str, &str, &str); 2] = [
+    ("member", "teammates invite member", "Member"),
+    ("operator", "teammates invite operator", "Operator"),
+];
 
 /// The selector the form, and the Invite button it floats from, stand under.
 pub(crate) const INVITE_SPOT: &str = "teammates invite";
@@ -128,9 +130,8 @@ impl Footplate {
     /// Opens the Invite form, empty, with the focus in its name: on the
     /// Teammates pane alone, of the operator's window.
     pub(crate) fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.model.as_ref().is_some_and(|m| {
-            m.is_operator() && !m.teammates_too_old() && m.selected() == Some(&Selected::Teammates)
-        });
+        let shown = self.people_shown() == Some(Selected::Teammates)
+            && (self.model.as_ref()).is_some_and(|m| m.is_operator() && !m.teammates_too_old());
         if !shown || self.invite.is_some() {
             return;
         }
@@ -308,10 +309,11 @@ impl Footplate {
         if session != self.session {
             return;
         }
+        let shown = self.people_shown() == Some(Selected::Teammates);
         let Some(model) = self.model.as_mut() else {
             return;
         };
-        if model.selected() != Some(&Selected::Teammates) {
+        if !shown {
             model.drop_invite_card();
             return;
         }
@@ -345,14 +347,13 @@ impl Footplate {
     /// The Invite button of the Teammates pane's head, with the form
     /// floating from it while it stands open.
     pub(crate) fn invite_control(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let button = Button::new(INVITE_SPOT)
-            .debug_selector(|| INVITE_SPOT.to_string())
-            .outline()
-            .small()
-            .label("Invite")
-            .tooltip(key_tip("Invite a teammate", &spell("n", MAC)))
-            .tab_stop(false)
-            .on_click(cx.listener(|this, _, window, cx| this.open_invite(window, cx)));
+        let button = tipped(
+            ui::button_bezel(INVITE_SPOT, "Invite\u{2026}"),
+            INVITE_SPOT,
+            tip_of("Invite Teammate", Some(spell("n", MAC))),
+        )
+        .tab_stop(false)
+        .on_click(cx.listener(|this, _, window, cx| this.open_invite(window, cx)));
         let panel = self
             .invite
             .as_ref()
@@ -382,8 +383,7 @@ impl Footplate {
                     div()
                         .flex_none()
                         .w(px(EDIT_LABEL))
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
+                        .text_size(rems(TYPE_LABEL))
                         .child(label),
                 )
                 .child(div().flex_1().min_w_0().child(control))
@@ -394,37 +394,33 @@ impl Footplate {
                 .child(kit_input(state))
                 .into_any_element()
         };
-        let roles = ButtonGroup::new("teammates invite role")
-            .outline()
-            .small()
-            .children(ROLES.into_iter().map(|(role, word)| {
-                Button::new(SharedString::from(format!("teammates invite {role}")))
-                    .label(word)
-                    .selected(draft.role == role)
-                    .tab_stop(false)
-                    .debug_selector(move || format!("teammates invite {role}"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // A press takes the focus from the fields: the
-                        // window keeps the keys, so that esc still shuts.
-                        window.focus(&this.focus, cx);
-                        this.pick_invite_role(role, cx)
-                    }))
-            }));
+        let roles = ui::segmented(
+            "teammates invite role",
+            &ROLES.map(|(_, selector, word)| (selector, word, None)),
+            (ROLES.iter().position(|(role, _, _)| *role == draft.role)).unwrap_or(0),
+            cx.listener(|this, at: &usize, _, cx| {
+                if let Some((role, _, _)) = ROLES.get(*at) {
+                    this.pick_invite_role(role, cx)
+                }
+            }),
+        )
+        .into_any_element();
         let mut lines = div()
             .flex()
             .flex_col()
             .gap_2p5()
             .px_3p5()
-            .py_3()
+            .pt_2p5()
+            .pb_3()
             .child(field(
-                "name",
+                "Name",
                 input("teammates invite name", &self.invite_name),
             ))
             .child(field(
-                "address",
+                "Address",
                 input("teammates invite email", &self.invite_email),
             ))
-            .child(field("role", div().flex().child(roles).into_any_element()));
+            .child(field("Role", div().flex().child(roles).into_any_element()));
         if draft.role == "member" {
             let on = draft.crew_talk;
             let switch = switch_control(
@@ -439,7 +435,7 @@ impl Footplate {
                 })),
             );
             lines = lines.child(field(
-                "crew talk",
+                "Crew Talk",
                 div().flex().child(switch).into_any_element(),
             ));
         }
@@ -472,14 +468,18 @@ impl Footplate {
         let lines = lines.child(said);
         let typed = !self.invite_name.read(cx).value().trim().is_empty()
             && !self.invite_email.read(cx).value().trim().is_empty();
-        let cancel = ui::button_bezel("teammates invite cancel", "Cancel")
-            .tab_stop(false)
-            .on_click(cx.listener(|this, _, window, cx| this.shut_invite(Some(window), cx)));
-        let review = ui::button_filled("teammates invite review", "Review")
-            .tab_stop(false)
-            .disabled(!typed || draft.filing)
-            .loading(draft.filing)
-            .on_click(cx.listener(|this, _, _, cx| this.review_invite(cx)));
+        let cancel = ui::focus_ring(
+            ui::button_bezel("teammates invite cancel", "Cancel"),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.shut_invite(Some(window), cx)));
+        let review = ui::focus_ring(
+            ui::button_filled("teammates invite review", "Review\u{2026}"),
+            palette,
+        )
+        .disabled(!typed || draft.filing)
+        .loading(draft.filing)
+        .on_click(cx.listener(|this, _, _, cx| this.review_invite(cx)));
         let hang = self.panel_spots.hang(INVITE_SPOT, EDIT_TALL);
         let foot = div()
             .flex_none()
@@ -510,7 +510,15 @@ impl Footplate {
                     .child(cancel)
                     .child(review),
             );
-        let el = div()
+        let title = div()
+            .debug_selector(|| "teammates invite title".to_string())
+            .flex_none()
+            .px_3p5()
+            .pt_3()
+            .text_size(rems(TYPE_SECTION))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Invite Teammate");
+        let el = form(div())
             .debug_selector(|| "teammates invite panel".to_string())
             .occlude()
             .w(px(INVITE_WIDE))
@@ -522,6 +530,7 @@ impl Footplate {
             .on_mouse_down_out(
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_invite(None, cx)),
             )
+            .child(title)
             .child(lines.id("lines").min_h_0().overflow_y_scroll())
             .child(foot);
         popped(el, "teammates invite panel", hang, palette, cx)

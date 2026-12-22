@@ -729,6 +729,7 @@ pub(crate) fn floating<E: Styled>(el: E, level: Level, palette: Palette) -> E {
 pub(crate) struct PaneHead {
     code: SharedString,
     title: SharedString,
+    tip: Option<Tip>,
     quiet: Option<SharedString>,
     leads: Vec<AnyElement>,
     back: Option<Button>,
@@ -745,6 +746,7 @@ pub(crate) fn pane_head(code: &str, title: impl Into<SharedString>, palette: Pal
     PaneHead {
         code: code.to_string().into(),
         title: title.into(),
+        tip: None,
         quiet: None,
         leads: Vec::new(),
         back: None,
@@ -758,6 +760,13 @@ impl PaneHead {
     /// Words beside the title that are the first to go.
     pub(crate) fn quiet(mut self, words: impl Into<SharedString>) -> Self {
         self.quiet = Some(words.into());
+        self
+    }
+
+    /// What the title says under the pointer (`{code} title`): what the pane
+    /// holds in one sentence, where its rows say it too.
+    pub(crate) fn tip(mut self, tip: Tip) -> Self {
+        self.tip = Some(tip);
         self
     }
 
@@ -845,15 +854,19 @@ impl RenderOnce for PaneHead {
                             .map(|back| div().flex_none().ml(px(-6.)).child(back)),
                     )
                     .when(titled, |el| {
-                        el.child(
-                            div()
-                                .debug_selector(move || title)
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(TYPE_TITLE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.title),
-                        )
+                        let named = title.clone();
+                        let words = div()
+                            .id(SharedString::from(title.clone()))
+                            .debug_selector(move || title)
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems(TYPE_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title);
+                        el.child(match self.tip {
+                            Some(tip) => tipped_row(words, &named, tip),
+                            None => words,
+                        })
                     })
                     .children(self.quiet.map(|words| {
                         // Where a test reads what the head says.

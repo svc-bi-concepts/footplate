@@ -1,2 +1,296 @@
 //! Window tests of the People & Access group of the Yard view: Grants,
 //! Teammates, Pair a Phone and the Invite form.
+
+use super::*;
+
+/// What a `none open` answer to `DevicePairState` is.
+#[cfg(unix)]
+const NONE_OPEN: &str =
+    r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#;
+
+/// The answer to `DevicePairState` while one is open for `device`.
+#[cfg(unix)]
+fn pairing_for(device: &str) -> String {
+    let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(9)).to_rfc3339();
+    json!({"result": {"user": "jo", "device": device, "state": "open",
+        "expires": ends, "code": "K7QM-2XPD",
+        "qr": "https://edge.example.com#K7QM-2XPD#jo/edgeyard"}})
+    .to_string()
+}
+
+/// The Yard view over jo's conversation with the yardmaster.
+fn on_the_yard<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    yard.answer("Teammates", r#"{"result": []}"#);
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    to_people(&view, cx);
+    (view, cx)
+}
+
+/// The pages of People & Access are the Yard view's, in the operator's
+/// window: they stand over what was open, which is there again when the view
+/// is left, in the mode it was in. No list of a mode has them.
+#[gpui::test]
+fn a_page_of_people_leaves_what_was_open_as_it_was(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    let at = |cx: &mut VisualTestContext| (rail_mode(&view, cx), open_row(&view, cx));
+    let before = at(cx);
+    assert!(before.1.is_some());
+    for (row, pane, keys) in [
+        ("row teammates", Selected::Teammates, KeysView::Teammates),
+        ("row grants", Selected::Grants, KeysView::Grants),
+    ] {
+        click_on(cx, row);
+        cx.run_until_parked();
+        assert_eq!(people(&view, cx), Some(pane));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), keys);
+        assert_eq!(at(cx), before, "{row}");
+    }
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!agents_open(&view, cx));
+    assert_eq!(people(&view, cx), None);
+    assert_eq!(at(cx), before);
+    // From a mode's own row a door leads there, and back.
+    to_decisions(&view, cx);
+    let before = at(cx);
+    view.update_in(cx, |v, window, cx| v.select(Selected::Grants, window, cx));
+    cx.run_until_parked();
+    assert_eq!(people(&view, cx), Some(Selected::Grants));
+    assert_eq!(at(cx), before);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(at(cx), before);
+}
+
+/// Each page is read again as it comes to show, by whatever brought it
+/// there, and by no frame after.
+#[gpui::test]
+fn a_page_of_people_is_read_as_it_comes_to_show(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    let reads = yard.asked("Teammates").len();
+    click_on(cx, "row teammates");
+    wait(cx, "the teammates read", |_| {
+        yard.asked("Teammates").len() == reads + 1
+    });
+    for _ in 0..3 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    assert_eq!(yard.asked("Teammates").len(), reads + 1);
+    // Tab goes on to the next page, and back to it reads it again.
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(people(&view, cx), Some(Selected::Grants));
+    cx.simulate_keystrokes("shift-tab");
+    wait(cx, "the teammates read again", |_| {
+        yard.asked("Teammates").len() == reads + 2
+    });
+    assert_eq!(people(&view, cx), Some(Selected::Teammates));
+}
+
+/// An open pairing is said where the person is and on the way to it: by the
+/// rail's dot, the group's head and the page's row.
+// The page is the socket's: a yard at its listener is offered none.
+#[cfg(unix)]
+#[gpui::test]
+fn an_open_pairing_shows_on_the_rail_and_at_the_group(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    yard.answer("DevicePairState", NONE_OPEN);
+    let (view, cx) = on_the_yard(&yard, cx);
+    assert!(drawn(cx, "row pairing"));
+    assert!(!drawn(cx, "row pairing dot"));
+    let tip = || ui::key_tip_given("agents tile").unwrap();
+    assert!(!tip().contains("paired"), "{}", tip());
+    yard.answer("DevicePairState", &pairing_for("iphone"));
+    yard.emit(r#"{"seq": 21, "kind": "device_pair_opened", "actor": "jo", "data": {"user": "jo", "device": "iphone"}}"#);
+    wait(cx, "the pairing read", |cx| {
+        view.read_with(cx, |v, _| v.phone_pairing().is_some())
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "row pairing dot"));
+    assert!(drawn(cx, "row pairing count"));
+    assert!(drawn(cx, "agents tile dot"));
+    assert!(tip().contains("a phone is being paired"), "{}", tip());
+}
+
+/// `n` is Invite… on Teammates and New Route… on Routing, in one context,
+/// and nothing on the pages that have neither.
+#[gpui::test]
+fn n_invites_on_teammates_and_adds_a_route_on_routing(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    let open = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.invite.is_some(), v.agents_route_editing.is_some())
+        })
+    };
+    let go = |cx: &mut VisualTestContext, entry: YardEntry| {
+        view.update_in(cx, |v, window, cx| v.open_entry(entry, window, cx));
+        cx.run_until_parked();
+    };
+    go(cx, YardEntry::Grants);
+    cx.simulate_keystrokes("n");
+    assert_eq!(open(cx), (false, false));
+    go(cx, YardEntry::Teammates);
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    assert_eq!(open(cx), (true, false));
+    // Esc shuts the form and the page stays; a second leaves the view.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(open(cx), (false, false));
+    assert!(agents_open(&view, cx));
+    // The form goes with its page.
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    go(cx, YardEntry::Connection);
+    assert_eq!(open(cx), (false, false));
+    if view.read_with(cx, |v, _| v.yard_entries().contains(&YardEntry::Routing)) {
+        go(cx, YardEntry::Routing);
+        cx.simulate_keystrokes("n");
+        cx.run_until_parked();
+        assert_eq!(open(cx), (false, true));
+    }
+}
+
+/// The letters the Yard view's pages answer to are text in the form's fields
+/// and in the phone's name: a space, `g`, a dot, `n` and `?` among them.
+#[gpui::test]
+fn the_view_s_keys_are_text_in_a_name_and_an_address(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    yard.answer("InviteTeammate", r#"{"result": {"does": []}}"#);
+    let (view, cx) = on_the_yard(&yard, cx);
+    let typed = "greg n. ng?";
+    let type_it = |cx: &mut VisualTestContext| {
+        for letter in typed.chars() {
+            let key = match letter {
+                ' ' => "space".to_string(),
+                letter => letter.to_string(),
+            };
+            // A key that a binding takes types nothing.
+            cx.simulate_keystrokes(&key);
+        }
+        cx.run_until_parked();
+    };
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    click_on(cx, "teammates invite");
+    cx.run_until_parked();
+    cx.run_until_parked();
+    type_it(cx);
+    click_on(cx, "teammates invite email");
+    type_it(cx);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.invite_name.read(cx).value().as_ref(), typed);
+        assert_eq!(v.invite_email.read(cx).value().as_ref(), typed);
+        assert!(!v.show_keys, "a `?` typed opens no sheet");
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    if view.read_with(cx, |v, _| v.yard_entries().contains(&YardEntry::PairPhone)) {
+        click_on(cx, "row pairing");
+        cx.run_until_parked();
+        click_on(cx, "pairing name");
+        type_it(cx);
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.device_name.read(cx).value().as_ref(), typed);
+            assert_eq!(v.people_shown(), Some(Selected::Pairing));
+        });
+        // Gone from the page, its field keeps no key from the window.
+        click_on(cx, "row grants");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!agents_open(&view, cx));
+    }
+}
+
+/// The form's fields and buttons are one ring for Tab, the page behind it
+/// out of it.
+#[gpui::test]
+fn tab_stays_in_the_invite_form(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    cx.run_until_parked();
+    let on = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            [&v.invite_name, &v.invite_email].map(|f| f.focus_handle(cx).is_focused(window))
+        })
+    };
+    assert_eq!(on(cx), [true, false]);
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(on(cx), [false, true]);
+    for _ in 0..8 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
+        if on(cx)[0] {
+            break;
+        }
+    }
+    assert_eq!(on(cx), [true, false], "round to the name");
+}
+
+/// ⌘Z on a page of People & Access is the last answer, as it is over a card,
+/// and undoes no group's save.
+#[gpui::test]
+fn the_last_answer_is_what_is_taken_back_on_these_pages(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    click_on(cx, "row grants");
+    cx.run_until_parked();
+    let (takes, undo) = cx.update(|window, cx| {
+        let v = view.read(cx);
+        (v.takes_back(window, cx), v.undo_stands(window, cx))
+    });
+    assert!(takes);
+    assert_eq!(undo, None);
+    view.update_in(cx, |v, window, cx| {
+        v.open_entry(YardEntry::Connection, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|window, cx| view.read(cx).takes_back(window, cx)));
+}
+
+/// The grants' page says the command that takes each back whole, and its
+/// Copy puts it on the clipboard as it stands.
+#[gpui::test]
+fn a_grant_s_revoke_command_is_copied_whole(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (_, cx) = on_the_yard(&yard, cx);
+    yard.answer(
+        "SourceGrants",
+        r#"{"result": [{"source": "google-mail", "crew": "yardmaster", "as": "ada",
+            "calls": ["send"], "at": "2026-10-17T19:04:00Z", "by": "jo"}]}"#,
+    );
+    click_on(cx, "row grants");
+    wait(cx, "the grant", |cx| drawn(cx, "grants group"));
+    // One row in a window of every width, and nothing of it past its group.
+    for (wide, high) in [(1280., 860.), (960., 640.), (624., 418.)] {
+        cx.simulate_resize(gpui::size(px(wide), px(high)));
+        cx.run_until_parked();
+        let group = bounds_of(cx, "grants group");
+        for part in ["holder", "given", "revoke"] {
+            let at = bounds_of(cx, &format!("grants {part} google-mail send"));
+            assert!(at.left() >= group.left() && at.right() <= group.right());
+        }
+    }
+    click_on(cx, "grants copy google-mail send");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("yardr source revoke google-mail send --crew yardmaster --as ada")
+    );
+}

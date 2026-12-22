@@ -48,7 +48,8 @@ use gpui_kit::component::{
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, setting_stacks};
 use super::keys::{FORM_CONTEXT, MAC, Row, row, spell};
 use super::metrics::{
-    HEAD_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, TABLE_MAX, ledger_fits,
+    HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_FLOAT, ROW_LAMP, ROW_TWO, TABLE_MAX,
+    ledger_fits,
 };
 use super::motion;
 use super::providers::{
@@ -160,13 +161,21 @@ impl Field {
 /// What the item says under the pointer: its name with its key, and how
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
-pub(crate) fn tip(live: bool, needing: usize) -> Tip {
+pub(crate) fn tip(live: bool, needing: usize, pairing: bool) -> Tip {
     let named = tip_of("Yard", Some(spell("secondary-shift-y", MAC)));
-    match (live, needing) {
+    let mut says = Vec::new();
+    match needing {
+        0 => {}
+        1 => says.push("1 needs you".to_string()),
+        n => says.push(format!("{n} need you")),
+    }
+    if pairing {
+        says.push("a phone is being paired".to_string());
+    }
+    match (live, says.is_empty()) {
         (false, _) => named.help(RAIL_AWAY),
-        (true, 0) => named,
-        (true, 1) => named.help("1 needs you"),
-        (true, n) => named.help(format!("{n} need you")),
+        (true, true) => named,
+        (true, false) => named.help(says.join(" \u{b7} ")),
     }
 }
 
@@ -1264,7 +1273,7 @@ fn into_view((top, bottom): (f32, f32), (above, below): (f32, f32)) -> f32 {
 
 /// `room` shared out among `columns`, each its least and its share of what
 /// is over them, in one unit. None where the room is less than the leasts.
-fn share_out<const N: usize>(room: f32, columns: [(f32, f32); N]) -> Option<[f32; N]> {
+pub(crate) fn share_out<const N: usize>(room: f32, columns: [(f32, f32); N]) -> Option<[f32; N]> {
     let least: f32 = columns.iter().map(|(least, _)| least).sum();
     let shares: f32 = columns.iter().map(|(_, share)| share).sum();
     let over = room - least;
@@ -1661,6 +1670,9 @@ impl Footplate {
                 .collect(),
             YardEntry::Routing => self.route_ids(),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => Vec::new(),
@@ -1845,6 +1857,9 @@ impl Footplate {
             }
             YardEntry::Groups
             | YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -1864,6 +1879,9 @@ impl Footplate {
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => {}
@@ -2488,6 +2506,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let live = self.down.is_none();
+        let pairing = self.phone_pairing().is_some();
         rail_tile(
             "agents tile",
             yard_glyph(palette.text).into_any_element(),
@@ -2495,8 +2514,8 @@ impl Footplate {
             self.agents_shown(),
             // The view stands while the yard is away, so the tile is a press.
             true,
-            marked(live, needing).then_some(palette.accent),
-            tip(live, needing),
+            (marked(live, needing) || pairing).then_some(palette.accent),
+            tip(live, needing, pairing),
             palette,
         )
         .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
@@ -2547,12 +2566,18 @@ impl Footplate {
                 YardEntry::Routing => model.routes().and_then(|_| {
                     routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())
                 }),
+                YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => {
+                    self.people_words(entry, model)
+                }
                 YardEntry::AgentsYou
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => None,
             }
         };
+        // A pairing that is open says so at its group's head, where the
+        // rail's dot leads.
+        let pairing = self.phone_pairing().is_some();
         let shown = self.yard_entry();
         // Of an entry and the row chosen under it, that row alone is filled.
         let staged = shown == YardEntry::Routing && !stages.is_empty();
@@ -2561,10 +2586,23 @@ impl Footplate {
             rows.push(
                 ui::section_label(group.key(), group.title(), palette)
                     .px(px(HEAD_INSET))
+                    .when(group == yard::Group::People && pairing, |el| {
+                        el.flex().items_center().justify_between().child(
+                            div()
+                                .debug_selector(|| "row pairing dot".to_string())
+                                .flex_none()
+                                // Under the dot of the rows, whose ground is
+                                // set in from the column's edge.
+                                .mr(px(LIST_INSET))
+                                .size(px(ROW_LAMP))
+                                .rounded_full()
+                                .bg(palette.accent),
+                        )
+                    })
                     .into_any_element(),
             );
             for entry in entries {
-                let id = format!("agents entry {}", entry.key());
+                let id = entry.row();
                 let count_selector = format!("{id} count");
                 let filled = shown == entry && !(staged && entry == YardEntry::Routing);
                 let words = count(entry).map(capital);
@@ -2716,6 +2754,10 @@ impl Footplate {
     ) -> Div {
         let entry = self.yard_entry();
         let narrow = !ledger_fits(pane, rem);
+        // People & Access are panes of their own, with their own heads.
+        if let (Some(people), Some(model)) = (entry.people(), model) {
+            return self.talk_people(model, &people, (pane, rem), palette, cx);
+        }
         // Agents & you's page and Connection's are no read of the yard: they
         // stand with no model, as while the yard is away, and have no counts
         // and no keys.
@@ -2849,6 +2891,9 @@ impl Footplate {
             }
             YardEntry::Routing => self.routing_page(body, model, !narrow, palette, cx),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => body,
@@ -2875,6 +2920,9 @@ impl Footplate {
                 || self.agents_route_saved.is_some())
             .then(|| key_bar(&self.route_bar_keys(cx), palette)),
             YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -2901,6 +2949,9 @@ impl Footplate {
             YardEntry::Routing => self.route_undo_promise(),
             YardEntry::Providers
             | YardEntry::AgentsYou
+            | YardEntry::Teammates
+            | YardEntry::Grants
+            | YardEntry::PairPhone
             | YardEntry::Connection
             | YardEntry::Telemetry
             | YardEntry::StartAtLogin => None,
@@ -4497,6 +4548,9 @@ impl Footplate {
                     return Some((format!("providers menu {key}"), entries));
                 }
                 YardEntry::AgentsYou
+                | YardEntry::Teammates
+                | YardEntry::Grants
+                | YardEntry::PairPhone
                 | YardEntry::Connection
                 | YardEntry::Telemetry
                 | YardEntry::StartAtLogin => {}
@@ -5263,7 +5317,7 @@ mod tests {
             true => "⇧⌘Y",
             false => "Ctrl+Shift+Y",
         };
-        let said = |live, needing| crate::window::ui::tip_text(&tip(live, needing));
+        let said = |live, needing| crate::window::ui::tip_text(&tip(live, needing, false));
         let named = |help: Option<&str>| {
             (
                 "Yard".to_string(),

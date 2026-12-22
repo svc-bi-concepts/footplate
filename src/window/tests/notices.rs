@@ -439,9 +439,12 @@ fn show_goes_to_what_it_names(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.agents_entry),
         YardEntry::Providers
     );
+    let under = open_row(&view, cx);
     go(cx, Show::Teammates);
-    assert!(!agents_open(&view, cx));
-    assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+    assert!(agents_open(&view, cx));
+    assert_eq!(people(&view, cx), Some(Selected::Teammates));
+    // What is under the view is still the open row.
+    assert_eq!(open_row(&view, cx), under);
 }
 
 /// The undo of a group's save and of a route's change, from the toast: each

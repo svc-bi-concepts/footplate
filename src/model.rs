@@ -864,9 +864,11 @@ pub enum Selected {
 
 impl Selected {
     /// The mode whose list holds the row: the conversations and the yard
-    /// row are chat's, the beads with open asks, the parked beads, the
-    /// dealt with, the grants, the teammates and the pairing are
-    /// decisions', the timetable's rows and a travelling bead timetable's.
+    /// row are chat's, the beads with open asks, the parked beads and the
+    /// dealt with are decisions', the timetable's rows and a travelling bead
+    /// timetable's. The grants, the teammates and the pairing are the Yard
+    /// view's and stand in no list ([`Model::show_people`]): decisions' is
+    /// what they were.
     pub fn mode(&self) -> Mode {
         match self {
             Selected::Conversation(_) | Selected::Yard => Mode::Chat,
@@ -2868,6 +2870,8 @@ pub struct Model {
     /// The list and pane the open row belongs to. A mode switch must not
     /// leave a row from another list selected when a queue update removes it.
     mode: Mode,
+    /// The pane of People & Access that shows ([`Model::people_pane`]).
+    people: Option<Selected>,
     selected: Option<Selected>,
     /// The conversation that was open last: the one opened again when the
     /// open row is gone, so that a decision dealt with leads back to where
@@ -3251,9 +3255,7 @@ impl Model {
                 // A kept expansion makes dealt-with rows visible, but a
                 // saved row that disappeared falls back to the first card
                 // Decide's column stands, the newest that waits, an ask or a
-                // bead parked for a move alike, or none. The grants stand in
-                // the list, but never take a card's place: an answer must
-                // come back to a card, not jump aside.
+                // bead parked for a move alike, or none.
                 Mode::Decisions => order
                     .iter()
                     .find(|s| matches!(s, Selected::Decision(_) | Selected::Waiting(_)))
@@ -3267,6 +3269,8 @@ impl Model {
     /// on with the yard; what went wrong last was said while it showed.
     pub fn leave(&mut self) {
         self.selected = None;
+        // Its pane of People & Access is read again when it is back.
+        self.people = None;
         // A yard that is held is not on the screen, and its card with it:
         // no sign-in code is kept for the window's return.
         self.login_codes.clear();
@@ -3763,10 +3767,8 @@ impl Model {
     /// Every row of one mode's list from the top: the conversations and
     /// the yard row in chat, the beads with open asks, then the beads
     /// parked for the person's move unless their section is folded, with
-    /// the dealt with the history draws when "Decided" stands open and the
-    /// grants with the teammates last
-    /// where the window is the operator's in decisions, with the pairing
-    /// after them where the yard is near too, the arrivals row, the
+    /// the dealt with the history draws when "Decided" stands open in
+    /// decisions, the arrivals row, the
     /// lines in the served order and No line last in timetable, while
     /// unassigned beads travel. A travelling bead is open from the board,
     /// a flow, Elsewhere or No line, and has no row here.
@@ -3808,13 +3810,6 @@ impl Model {
                 if self.decided_expanded {
                     for ask in self.drawn_decided() {
                         out.push(Selected::Decided(ask.bead.clone(), ask.ask));
-                    }
-                }
-                if self.is_operator() {
-                    out.push(Selected::Grants);
-                    out.push(Selected::Teammates);
-                    if self.near {
-                        out.push(Selected::Pairing);
                     }
                 }
             }
@@ -5221,6 +5216,7 @@ impl Model {
     }
 
     /// Every teammate of the yard, as read.
+    #[cfg(test)]
     pub fn teammate_records(&self) -> &[Teammate] {
         &self.teammates
     }
@@ -9693,7 +9689,7 @@ impl Model {
             || self.order().contains(sel)
     }
 
-    /// Opens a row of a list: a bead, one dealt with, the grants, a
+    /// Opens a row of a list: a bead, one dealt with, a
     /// conversation, the yard row, a timetable row, or one travelling bead
     /// from the board, a flow, Elsewhere or No line, which has no row of
     /// the list. A row that is not there changes nothing.
@@ -9903,23 +9899,6 @@ impl Model {
                 }
                 effects
             }
-            Some(Selected::Grants) => match self.is_operator() {
-                true if !self.grants_too_old => self.read_grants(),
-                false => Vec::new(),
-                true => Vec::new(),
-            },
-            // The pane lists every user, so the users are read with the
-            // teammates they are joined to.
-            Some(Selected::Teammates) => match self.is_operator() {
-                true if !self.teammates_too_old => vec![Effect::Teammates, Effect::Users],
-                false => Vec::new(),
-                true => Vec::new(),
-            },
-            Some(Selected::Pairing) => match self.pair_offered() {
-                true if !self.pairing_too_old => vec![Effect::Pairing],
-                false => Vec::new(),
-                true => Vec::new(),
-            },
             // A flow's pane in Build draws the depot's line, which the
             // drawer reads the same way.
             Some(Selected::Flow(_, _, _)) => self.read_build_line(),
@@ -9941,6 +9920,35 @@ impl Model {
                 before: 0,
             },
         }
+    }
+
+    /// The pane of the Yard view's People & Access that shows: the grants,
+    /// the teammates or the pairing, none where none does. It stands over
+    /// the open row and is none of its own.
+    pub fn people_pane(&self) -> Option<&Selected> {
+        self.people.as_ref()
+    }
+
+    /// Stands `pane` of People & Access shown, or none, and reads again what
+    /// it shows where this window is offered it and the yard has the call.
+    pub fn show_people(&mut self, pane: Option<Selected>) -> Vec<Effect> {
+        let pane = pane.filter(|pane| match pane {
+            Selected::Grants | Selected::Teammates => self.is_operator(),
+            Selected::Pairing => self.pair_offered(),
+            _ => false,
+        });
+        let effects = match &pane {
+            Some(Selected::Grants) if !self.grants_too_old => self.read_grants(),
+            // The pane lists every user, so the users are read with the
+            // teammates they are joined to.
+            Some(Selected::Teammates) if !self.teammates_too_old => {
+                vec![Effect::Teammates, Effect::Users]
+            }
+            Some(Selected::Pairing) if !self.pairing_too_old => vec![Effect::Pairing],
+            _ => Vec::new(),
+        };
+        self.people = pane;
+        effects
     }
 
     /// Reads the bead whole when it was not read before: what the
@@ -11337,7 +11345,7 @@ impl Model {
                 if self.is_operator() {
                     effects.push(Effect::Teammates);
                 }
-                if self.selected == Some(Selected::Teammates) {
+                if self.people == Some(Selected::Teammates) {
                     effects.push(Effect::Users);
                 }
                 effects
@@ -11356,7 +11364,7 @@ impl Model {
                 // A user added or their role changed: the Teammates pane
                 // lists every user with their role, so the users are read
                 // again while it shows.
-                if kind.starts_with("user_") && self.selected == Some(Selected::Teammates) {
+                if kind.starts_with("user_") && self.people == Some(Selected::Teammates) {
                     effects.push(Effect::Users);
                 }
                 if self.pair_offered() {
@@ -11405,6 +11413,7 @@ impl Model {
                 self.provider_step_refused.clear();
                 self.provider_card_wanted = None;
                 self.invite_card_wanted = None;
+                self.people = None;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -11414,13 +11423,6 @@ impl Model {
                     effects.extend(self.read_telemetry());
                     effects.extend(self.ask_agents());
                     effects
-                } else if self.selected == Some(Selected::Grants)
-                    || self.selected == Some(Selected::Teammates)
-                    || self.selected == Some(Selected::Pairing)
-                {
-                    self.selected = self.row_in(Mode::Decisions, None);
-                    self.opened();
-                    self.open()
                 } else {
                     Vec::new()
                 }
@@ -12134,9 +12136,9 @@ impl Model {
     /// When the open row is gone, falls back within its mode. In chat, a
     /// decision opened from a conversation leads back there; decisions
     /// stay among their own rows, and the timetable keeps its board,
-    /// line, No line or bead. A travelling bead is never gone: it shows
-    /// what the Bead call returns, whether the yard serves the row still
-    /// or not.
+    /// line, No line or bead. A travelling bead is never gone, whatever
+    /// mode it was opened from: it shows what the Bead call returns, whether
+    /// the yard serves the row still or not.
     fn reselect(&mut self) -> Vec<Effect> {
         // The open asks changed, or may have: a code is held no longer for
         // a card that is answered, put aside or taken back.
@@ -12146,10 +12148,11 @@ impl Model {
             return Vec::new();
         }
         let order = self.order_in(self.mode);
-        if self.selected.as_ref().is_some_and(|s| {
-            (self.mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
-                || self.stands(self.mode, &order, s)
-        }) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|s| matches!(s, Selected::Bead(_)) || self.stands(self.mode, &order, s))
+        {
             // Asks before it may have come or gone: its place is where it
             // stands now.
             self.note_decide_place();
@@ -29528,29 +29531,39 @@ mod tests {
         assert!(TELEMETRY_DELETION.contains("send the project this install id"));
     }
 
-    /// The grants view is the operator's alone: its row stands in
-    /// decisions where the window runs as the yard's operator, and
-    /// nowhere else. Opening it reads the grants again, so a revoke,
-    /// which tells no event, is seen; a grant given reads them again
+    /// No list of a mode walks to a pane of People & Access: they are the
+    /// Yard view's.
+    fn no_people(order: &[Selected]) -> bool {
+        order.iter().all(|row| {
+            !matches!(
+                row,
+                Selected::Grants | Selected::Teammates | Selected::Pairing
+            )
+        })
+    }
+
+    /// The grants view is the operator's alone: it shows where the window
+    /// runs as the yard's operator, and nowhere else. Opening it reads the
+    /// grants again, so a revoke, which tells no event, is seen; a grant given reads them again
     /// through its event. Where the yard serves the list on its machine
-    /// alone, the row stands and none of that asks it.
+    /// alone, the pane stands and none of that asks it.
     #[test]
     fn the_grants_row_stands_for_the_operator_alone_and_reads_again() {
-        // Not the operator's: no row, no read.
+        // Not the operator's: no pane, no read.
         let (mut m, _) = Model::new(yard(&[]), Mode::Decisions, None);
         assert!(!m.is_operator());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Grants));
-        assert_eq!(m.select(Selected::Grants), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Grants));
+        assert_eq!(m.show_people(Some(Selected::Grants)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Grants));
 
-        // The operator's: the row stands first, and selecting it reads.
+        // The operator's: the pane shows, and opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates]));
-        assert_eq!(m.select(Selected::Grants), vec![Effect::Grants]);
+        assert!(no_people(&order));
+        assert_eq!(m.show_people(Some(Selected::Grants)), vec![Effect::Grants]);
 
         // With nothing asking, decisions opens on none, with the
         // grants in the list to open; with an ask, on the ask. The grants
@@ -29559,7 +29572,7 @@ mod tests {
         state.operator = "jo".into();
         let (m, _) = Model::new(state.clone(), Mode::Decisions, None);
         assert_eq!(m.selected(), None);
-        assert!(m.order_in(Mode::Decisions).contains(&Selected::Grants));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
         state.asks.open.push(OpenAsk {
             bead: "bead-a".into(),
             ..Default::default()
@@ -29582,19 +29595,16 @@ mod tests {
         assert!(m.event(&event("source_granted")).is_empty());
 
         // The operator's window of a yard that serves the list on its
-        // machine alone: the row stands, and neither opening it nor a
+        // machine alone: the pane shows, and neither opening it nor a
         // grant given asks the yard for the list.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.grants_on_the_yard = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
-        assert!(
-            m.order_in(Mode::Decisions)
-                .ends_with(&[Selected::Grants, Selected::Teammates])
-        );
-        assert_eq!(m.select(Selected::Grants), Vec::new());
-        assert_eq!(m.selected(), Some(&Selected::Grants));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
+        assert_eq!(m.show_people(Some(Selected::Grants)), Vec::new());
+        assert_eq!(m.people_pane(), Some(&Selected::Grants));
         assert!(m.event(&event("source_granted")).is_empty());
 
         // Changing the operator clears the grants at once. The old
@@ -29606,7 +29616,9 @@ mod tests {
             source: "crm".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Grants));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Grants));
+        assert_eq!(m.people_pane(), Some(&Selected::Grants));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -29619,7 +29631,7 @@ mod tests {
         assert!(!m.event(&changed).contains(&Effect::Grants));
         assert!(!m.is_operator());
         assert!(m.grant_records().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Grants));
+        assert_ne!(m.people_pane(), Some(&Selected::Grants));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Grants));
 
         let mut state = yard(&[]);
@@ -29648,31 +29660,30 @@ mod tests {
         assert!(m.grants_on_the_yard());
     }
 
-    /// The teammates view is the operator's alone: its row stands last
-    /// of decisions where the window runs as the yard's operator, and
+    /// The teammates view is the operator's alone: it shows where the
+    /// window runs as the yard's operator, and
     /// nowhere else. Opening it reads the teammates again; a teammate
     /// added, removed, changed or paired reads them again through its
     /// event. A removal that is only approved reads nothing until then.
     #[test]
     fn the_teammates_row_stands_for_the_operator_alone_and_reads_again() {
-        // Not the operator's: no row, no read.
+        // Not the operator's: no pane, no read.
         let (mut m, _) = Model::new(yard(&[]), Mode::Decisions, None);
         assert!(!m.is_operator());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Teammates));
-        assert_eq!(m.select(Selected::Teammates), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Teammates));
+        assert_eq!(m.show_people(Some(Selected::Teammates)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Teammates));
 
-        // The operator's: the row stands last, beside the grants', and
-        // selecting it reads.
+        // The operator's: the pane shows, and opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates]));
+        assert!(no_people(&order));
         // The pane lists every user, so the users are read with them.
         assert_eq!(
-            m.select(Selected::Teammates),
+            m.show_people(Some(Selected::Teammates)),
             vec![Effect::Teammates, Effect::Users]
         );
         // While it shows, a user's event reads the users again too, and a
@@ -29740,7 +29751,9 @@ mod tests {
             name: "sam".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Teammates));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Teammates));
+        assert_eq!(m.people_pane(), Some(&Selected::Teammates));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -29753,7 +29766,7 @@ mod tests {
         assert!(!m.event(&changed).contains(&Effect::Teammates));
         assert!(!m.is_operator());
         assert!(m.teammate_records().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Teammates));
+        assert_ne!(m.people_pane(), Some(&Selected::Teammates));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Teammates));
 
         let mut state = yard(&[]);
@@ -29773,14 +29786,14 @@ mod tests {
     }
 
     /// The Pair a phone pane is the operator's on the yard's own machine
-    /// alone: its row stands last of decisions, after the teammates',
+    /// alone: it shows
     /// where the window runs as the yard's operator and the yard is near,
     /// and nowhere else. Opening it reads the pairing again; a pairing
     /// opened, used or refused elsewhere arrives as a user or device
     /// event, which reads it again too.
     #[test]
     fn the_pairing_row_stands_for_the_operator_on_a_near_yard_and_reads_again() {
-        // Not the operator's: no row, no read, near or far.
+        // Not the operator's: no pane, no read, near or far.
         for near in [false, true] {
             let mut state = yard(&[]);
             state.near = near;
@@ -29788,46 +29801,46 @@ mod tests {
             assert!(!m.is_operator());
             assert!(!m.pair_offered());
             assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
-            assert_eq!(m.select(Selected::Pairing), Vec::new());
-            assert_ne!(m.selected(), Some(&Selected::Pairing));
+            assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+            assert_ne!(m.people_pane(), Some(&Selected::Pairing));
         }
 
-        // The operator's, but the yard is at an address: no row, no read.
+        // The operator's, but the yard is at an address: no pane, no read.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.is_operator());
         assert!(!m.pair_offered());
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
-        assert_eq!(m.select(Selected::Pairing), Vec::new());
-        assert_ne!(m.selected(), Some(&Selected::Pairing));
+        assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+        assert_ne!(m.people_pane(), Some(&Selected::Pairing));
 
-        // The operator's on the yard's own machine: the row stands last,
-        // after the teammates', and selecting it reads.
+        // The operator's on the yard's own machine: the pane shows, and
+        // opening it reads.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.near = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.pair_offered());
         let order = m.order_in(Mode::Decisions);
-        assert!(order.ends_with(&[Selected::Grants, Selected::Teammates, Selected::Pairing]));
-        assert_eq!(m.select(Selected::Pairing), vec![Effect::Pairing]);
-        assert_eq!(m.selected(), Some(&Selected::Pairing));
+        assert!(no_people(&order));
+        assert_eq!(
+            m.show_people(Some(Selected::Pairing)),
+            vec![Effect::Pairing]
+        );
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
 
-        // A yard without the calls keeps the row, which says the yard is
-        // too old, and selecting it reads nothing.
+        // A yard without the calls keeps the pane, which says the yard is
+        // too old, and opening it reads nothing.
         let mut state = yard(&[]);
         state.operator = "jo".into();
         state.near = true;
         state.pairing_too_old = true;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(m.pair_offered());
-        assert!(
-            m.order_in(Mode::Decisions)
-                .ends_with(&[Selected::Teammates, Selected::Pairing])
-        );
-        assert_eq!(m.select(Selected::Pairing), Vec::new());
-        assert_eq!(m.selected(), Some(&Selected::Pairing));
+        assert!(no_people(&m.order_in(Mode::Decisions)));
+        assert_eq!(m.show_people(Some(Selected::Pairing)), Vec::new());
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
 
         // A pairing's event reads the pairing again beside the teammates,
         // where the pane is offered, and nothing where it is not. A
@@ -29876,7 +29889,9 @@ mod tests {
             code: "K7QM-2XPD".into(),
             ..Default::default()
         });
-        let (mut m, _) = Model::new(state, Mode::Decisions, Some(Selected::Pairing));
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.show_people(Some(Selected::Pairing));
+        assert_eq!(m.people_pane(), Some(&Selected::Pairing));
         let changed = Event {
             seq: 22,
             kind: "setting_changed".into(),
@@ -29890,7 +29905,7 @@ mod tests {
         assert!(!m.is_operator());
         assert!(m.pairing().is_none());
         assert!(m.pairing_line().is_empty());
-        assert_ne!(m.selected(), Some(&Selected::Pairing));
+        assert_ne!(m.people_pane(), Some(&Selected::Pairing));
         assert!(!m.order_in(Mode::Decisions).contains(&Selected::Pairing));
 
         let mut state = yard(&[]);

@@ -495,10 +495,8 @@ fn the_yard_menu_opens_its_pages_from_anywhere(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| cx.update(|window, cx| view.read(cx).undo_stands(window, cx));
     assert_eq!(undo(cx), None);
     run(&view, cx, Id::OpenTeammates);
-    let selected = view.read_with(cx, |v, _| {
-        v.model.as_ref().and_then(|m| m.selected().cloned())
-    });
-    assert_eq!(selected, Some(Selected::Teammates));
+    assert_eq!(people(&view, cx), Some(Selected::Teammates));
+    // A group's save is no page's of People & Access to undo.
     assert_eq!(undo(cx), None);
 }
 

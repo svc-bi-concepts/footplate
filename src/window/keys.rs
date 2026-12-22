@@ -510,22 +510,27 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("?", "show these shortcuts"),
         ],
         KeysView::Grants => vec![
-            ("tab · shift-tab", "next, previous row"),
+            ("tab · shift-tab", "next, previous page"),
             ("pageup · pagedown", "scroll by a page"),
+            ("escape", "back to what was open"),
             ("?", "show these shortcuts"),
         ],
         KeysView::Teammates => vec![
             ("n", "invite a teammate"),
             ("enter", "in the invite's fields, files it for review"),
-            ("escape", "shut the invite, filing nothing"),
-            ("tab · shift-tab", "next, previous row"),
+            (
+                "escape",
+                "shut the invite, filing nothing, then back to what was open",
+            ),
+            ("tab · shift-tab", "next, previous page"),
             ("pageup · pagedown", "scroll by a page"),
             ("?", "show these shortcuts"),
         ],
         KeysView::Pairing => vec![
             ("enter", "in the name, open the pairing"),
-            ("tab · shift-tab", "next, previous row"),
+            ("tab · shift-tab", "next, previous page"),
             ("pageup · pagedown", "scroll by a page"),
+            ("escape", "back to what was open"),
             ("?", "show these shortcuts"),
         ],
         KeysView::Yard => vec![
@@ -565,13 +570,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
     // the away screen stands in place of the reading pane it shuts from.
     if drawer {
         match view {
-            KeysView::Conversation
-            | KeysView::Grants
-            | KeysView::Teammates
-            | KeysView::Pairing
-            | KeysView::Yard
-            | KeysView::Timetable
-            | KeysView::Build => {
+            KeysView::Conversation | KeysView::Yard | KeysView::Timetable | KeysView::Build => {
                 rows.insert(0, ("escape", "shut the bead drawer"));
             }
             KeysView::Card => {
@@ -589,6 +588,9 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             KeysView::Switcher
             | KeysView::Settings
             | KeysView::Agents
+            | KeysView::Grants
+            | KeysView::Teammates
+            | KeysView::Pairing
             | KeysView::Pages
             | KeysView::PagesHosted
             | KeysView::PagesFallback

@@ -28,6 +28,7 @@ use crate::theme::Palette;
 use crate::titlebar;
 use crate::yard::Env;
 
+mod access;
 mod acts;
 mod agents;
 mod app_menu;
@@ -376,7 +377,7 @@ pub fn bind_keys(cx: &mut App) {
         // Decide's open card's ⋯ menu, and the last answer opened again.
         KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
-        // The Teammates pane's Invite form.
+        // The Teammates page's Invite form.
         KeyBinding::new("n", InviteTeammate, Some(NO_LINE_CONTEXT)),
     ]);
     // A history list has no waiting card beneath its rows. It can scroll,
@@ -406,7 +407,8 @@ pub fn bind_keys(cx: &mut App) {
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
         key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
-        // New Route… on Routing.
+        // New Route… on Routing, and Invite… on Teammates.
+        KeyBinding::new("n", InviteTeammate, Some(AGENTS_CONTEXT)),
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
     ]);
     // The Pages sheet's own, where the note box does not take the letters.
@@ -904,6 +906,8 @@ pub struct Footplate {
     /// with the settings. It is the rail's Agents item, and not the
     /// settings' "Agents and you" section.
     agents_open: bool,
+    /// Where the shown page of People & Access stands.
+    people_scroll: ScrollHandle,
     /// The Pages sheet: the pages published for the person, its list and
     /// the page shown, for the run of the window.
     pages: pages::Pages,
@@ -1754,6 +1758,7 @@ impl Footplate {
             agents_groups_scroll: ScrollHandle::new(),
             agents_providers_scroll: ScrollHandle::new(),
             agents_routes_scroll: ScrollHandle::new(),
+            people_scroll: ScrollHandle::new(),
             providers_pulled: None,
             providers_failed: None,
             providers_confirm: None,
@@ -1939,6 +1944,8 @@ impl Render for Footplate {
         self.sync_flow_picker(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
+        // So do People & Access's pages the yard.
+        self.sync_people(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -2050,13 +2057,20 @@ impl Render for Footplate {
                 }
             }))
             .on_action(
-                cx.listener(|this, _: &InviteTeammate, window, cx| this.open_invite(window, cx)),
+                // `n` is two pages' of one context: each lets the other's by.
+                cx.listener(|this, _: &InviteTeammate, window, cx| {
+                    match this.people_shown() == Some(Selected::Teammates) {
+                        true => this.open_invite(window, cx),
+                        false => cx.propagate(),
+                    }
+                }),
             )
-            .on_action(cx.listener(|this, _: &NewRoute, window, cx| {
-                if this.routes_walked() {
-                    this.new_route(window, cx);
-                }
-            }))
+            .on_action(cx.listener(
+                |this, _: &NewRoute, window, cx| match this.routes_walked() {
+                    true => this.new_route(window, cx),
+                    false => cx.propagate(),
+                },
+            ))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(false, window, cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
             // Files dropped anywhere on the window are for the note of
@@ -5248,7 +5262,8 @@ mod tests {
         };
         assert!(keys(KeysView::Timetable).contains(&"tab · shift+tab".to_string()));
         assert!(!keys(KeysView::Build).contains(&"tab · shift+tab".to_string()));
-        assert_eq!(does(KeysView::Grants, true), ["shut the bead drawer"]);
+        // A page of the Yard view stands over the drawer, as the view does.
+        assert_eq!(does(KeysView::Grants, true), ["back to what was open"]);
         assert_eq!(
             does(KeysView::Card, true),
             [
@@ -18567,9 +18582,9 @@ yardr.dev
         yard.answer("Bead", &bead_three());
         yard.answer("SourceGrants", &grants());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decide waiting"));
+        assert!(agents_open(&view, cx));
         assert!(drawn(cx, "row grants"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -18578,10 +18593,15 @@ yardr.dev
         });
         click_on(cx, "row grants");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Grants));
+        assert_eq!(people(&view, cx), Some(Selected::Grants));
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Grants);
         assert!(drawn(cx, "grants head"));
-        assert!(drawn(cx, "grants summary"));
+        assert!(drawn(cx, "grants quiet"));
+        // The whole of it is under the pointer on the title.
+        assert!(
+            ui::key_tip_given("grants title")
+                .is_some_and(|tip| tip.contains("5 calls granted of 3 sources to 2 holders"))
+        );
         assert!(drawn(cx, "grants source google-mail"));
         assert!(drawn(cx, "grants source telegram"));
         assert!(drawn(cx, "grants row google-mail read"));
@@ -18653,9 +18673,9 @@ yardr.dev
         yard.answer("UserAsks", &asks());
         yard.answer("Bead", &bead_three());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decide waiting"));
+        assert!(agents_open(&view, cx));
         assert!(!drawn(cx, "row grants"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -18682,12 +18702,12 @@ yardr.dev
         });
         assert_eq!(notice(&view, cx), "");
         assert!(!drawn(cx, "grants too old"));
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row grants"));
         click_on(cx, "row grants");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Grants));
+        assert_eq!(people(&view, cx), Some(Selected::Grants));
         assert!(drawn(cx, "grants too old"));
         assert_eq!(yard.asked("SourceGrants").len(), 1);
         assert_eq!(notice(&view, cx), "");
@@ -18717,7 +18737,7 @@ yardr.dev
             &json!({"error": {"code": "error", "message": "the operator's grant list is not read over the link: this request came down the link from the edge. Read it on the yard's machine (`yardr source grants`). The edge saw the device's token with it: remove the device and add it again (yardr user device rm)."}}).to_string(),
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(!drawn(cx, "row grants"));
         assert!(yard.asked("SourceGrants").is_empty());
@@ -18735,7 +18755,7 @@ yardr.dev
         assert!(drawn(cx, "row grants"));
         click_on(cx, "row grants");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Grants));
+        assert_eq!(people(&view, cx), Some(Selected::Grants));
         assert!(drawn(cx, "grants on the yard"));
         assert!(!drawn(cx, "grants too old"));
         assert!(!drawn(cx, "grants empty"));
@@ -18836,12 +18856,12 @@ yardr.dev
             assert_eq!(model.screen_for_crew("yardmaster"), None);
         });
 
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row grants"));
         click_on(cx, "row grants");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Grants));
+        assert_eq!(people(&view, cx), Some(Selected::Grants));
         assert!(drawn(cx, "grants on the yard"));
         assert!(!drawn(cx, "grants too old"));
         assert!(!drawn(cx, "grants empty"));
@@ -18898,9 +18918,9 @@ yardr.dev
         yard.answer("Bead", &bead_three());
         yard.answer("Teammates", &teammates());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decide waiting"));
+        assert!(agents_open(&view, cx));
         assert!(drawn(cx, "row grants"));
         assert!(drawn(cx, "row teammates"));
         view.read_with(cx, |v, _| {
@@ -18911,7 +18931,7 @@ yardr.dev
         let users = yard.asked("Users").len();
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         // Opening the pane reads the users it lists, with the teammates.
         assert_eq!(yard.asked("Users").len(), users + 1);
         assert_eq!(
@@ -18919,7 +18939,11 @@ yardr.dev
             KeysView::Teammates
         );
         assert!(drawn(cx, "teammates head"));
-        assert!(drawn(cx, "teammates summary"));
+        assert!(drawn(cx, "teammates quiet"));
+        assert!(
+            ui::key_tip_given("teammates title")
+                .is_some_and(|tip| tip.contains("4 people: 2 with an address, 1 paired."))
+        );
         assert!(drawn(cx, "teammates invite"));
         for name in ["jo", "ada", "hal", "sam"] {
             assert!(drawn(cx, &format!("teammates row {name}")), "{name}");
@@ -19025,9 +19049,9 @@ yardr.dev
         yard.answer("UserAsks", &asks());
         yard.answer("Bead", &bead_three());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decide waiting"));
+        assert!(agents_open(&view, cx));
         assert!(!drawn(cx, "row teammates"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -19070,12 +19094,12 @@ yardr.dev
             assert_eq!(model.teammate_records().len(), 1);
         });
         assert_eq!(far.asked("Teammates"), vec![json!({})]);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         assert!(drawn(cx, "teammates row sam"));
         assert!(drawn(cx, "teammates state sam"));
         assert_eq!(notice(&view, cx), "");
@@ -19098,12 +19122,12 @@ yardr.dev
         });
         assert_eq!(notice(&view, cx), "");
         assert!(!drawn(cx, "teammates too old"));
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         assert!(drawn(cx, "teammates too old"));
         assert_eq!(yard.asked("Teammates").len(), 1);
         assert_eq!(notice(&view, cx), "");
@@ -19144,11 +19168,11 @@ yardr.dev
             r#"{"result": {"bead": "yd-uninvite", "ask": 83}}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         // Sam's row has its Remove; jo's own row has none.
         assert!(drawn(cx, "teammates row jo"));
         assert!(!drawn(cx, "teammates remove jo"));
@@ -19247,11 +19271,11 @@ yardr.dev
             ]),
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         assert!(!drawn(cx, "teammates invite panel"));
         // `n` opens the form, as the button does, with the focus in the
         // name; it floats, so the rows under it stay where they stood.
@@ -19503,14 +19527,14 @@ yardr.dev
         });
         // For the opening below the yard starts with none open.
         yard.answer("DevicePairState", none);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         assert!(drawn(cx, "row pairing"));
-        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Card);
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Agents);
         click_on(cx, "row pairing");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(people(&view, cx), Some(Selected::Pairing));
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Pairing);
         // Opening the pane reads the pairing again: none is open, and
         // the form stands.
@@ -19521,7 +19545,8 @@ yardr.dev
         });
         cx.run_until_parked();
         assert!(drawn(cx, "pairing head"));
-        assert!(drawn(cx, "pairing summary"));
+        // With none open the head has no more to say.
+        assert!(!drawn(cx, "pairing quiet"));
         assert!(drawn(cx, "pairing name"));
         assert!(drawn(cx, "pairing help"));
         assert!(drawn(cx, "pairing open"));
@@ -19557,6 +19582,7 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "pairing qr"));
         assert!(drawn(cx, "pairing code"));
+        assert!(drawn(cx, "pairing quiet"));
         assert!(drawn(cx, "pairing left"));
         assert!(drawn(cx, "pairing end"));
         view.read_with(cx, |v, _| {
@@ -19627,12 +19653,12 @@ yardr.dev
         // with the rest holds it already.
         yard.answer("DevicePairState", &open);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row pairing"));
         click_on(cx, "row pairing");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(people(&view, cx), Some(Selected::Pairing));
         assert!(drawn(cx, "pairing qr"));
         assert!(drawn(cx, "pairing code"));
         let reads = yard.asked("DevicePairState").len();
@@ -19640,13 +19666,13 @@ yardr.dev
         // Away and back: the pairing is read again, with the same code.
         click_on(cx, "row teammates");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
         click_on(cx, "row pairing");
         wait(cx, "the pairing read again", |_| {
             yard.asked("DevicePairState").len() == reads + 1
         });
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(people(&view, cx), Some(Selected::Pairing));
         assert!(drawn(cx, "pairing qr"));
         view.read_with(cx, |v, _| {
             assert_eq!(
@@ -19691,11 +19717,11 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         click_on(cx, "row pairing");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(people(&view, cx), Some(Selected::Pairing));
         // A name the yard will not pair.
         let bad = "device \"!\": use letters, digits, '.', '_', '-' or '/' (starting with a letter or digit)";
         yard.answer(
@@ -19764,12 +19790,12 @@ yardr.dev
         });
         assert_eq!(notice(&view, cx), "");
         assert!(!drawn(cx, "pairing too old"));
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row pairing"));
         click_on(cx, "row pairing");
         cx.run_until_parked();
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert_eq!(people(&view, cx), Some(Selected::Pairing));
         assert!(drawn(cx, "pairing too old"));
         assert_eq!(yard.asked("DevicePairState").len(), 1);
         assert_eq!(notice(&view, cx), "");
@@ -19802,7 +19828,7 @@ yardr.dev
         wait(cx, "the hosted yard's conversation", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
         });
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(drawn(cx, "row teammates"));
         assert!(!drawn(cx, "row pairing"));
@@ -19851,7 +19877,7 @@ yardr.dev
         wait(cx, "the far yard's conversation", |cx| {
             texts(&view, cx) == ["From afar."]
         });
-        to_decisions(&view, cx);
+        to_people(&view, cx);
         cx.run_until_parked();
         assert!(!drawn(cx, "row pairing"));
         view.read_with(cx, |v, _| {
@@ -29271,6 +29297,13 @@ yardr.dev
         assert!(agents_open(&view, cx));
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Routing);
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::AgentsYou);
+        // The people's are the operator's, the pairing where the yard is
+        // this machine's.
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Teammates);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Grants);
+        if cfg!(unix) {
+            assert_eq!(step_entry(&view, cx, "tab"), YardEntry::PairPhone);
+        }
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Connection);
         // Connection holds the address fields: what is typed there is text,
         // so the window's keys answer as the settings' do.
@@ -29287,6 +29320,11 @@ yardr.dev
             assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::StartAtLogin);
         }
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Connection);
+        if cfg!(unix) {
+            assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::PairPhone);
+        }
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Grants);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Teammates);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::AgentsYou);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Routing);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Groups);
@@ -37474,6 +37512,18 @@ yardr.dev
 
     /// Steps the rail to decisions, from any mode, as the brackets do.
     /// Idempotent: in decisions already, it changes nothing.
+    fn to_people(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        if !agents_open(view, cx) {
+            click_on(cx, "agents tile");
+            cx.run_until_parked();
+        }
+    }
+
+    /// The pane of People & Access that shows.
+    fn people(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<Selected> {
+        view.read_with(cx, |v, _| v.people_shown())
+    }
+
     fn to_decisions(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
         match rail_mode(view, cx) {
             Mode::Chat => cx.simulate_keystrokes("secondary-]"),

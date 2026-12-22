@@ -35,6 +35,12 @@ impl Footplate {
             _ if self.switch_question.is_some() && (self.down.is_none() || self.agents_shown()) => {
                 CONTEXT
             }
+            // Before the view's own keys: with the focus in Pair a Phone's field
+            // its keys are text, a space, a `g` or a dot among them.
+            _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
+            // So with the Invite form open: its fields take a name and an
+            // address, whatever letters they hold.
+            _ if self.invite.is_some() => CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -137,13 +143,6 @@ impl Footplate {
             // With the focus in the history's filter its keys are text,
             // whatever is open: a `d` or `/` typed there is no card's.
             _ if self.filter.focus_handle(cx).is_focused(window) => CONTEXT,
-            // With the focus in the Pair a phone pane's field its keys
-            // are text, whatever is open: an `i` or `e` typed there is
-            // no card's.
-            _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
-            // So with the Invite form open: its fields take a name and an
-            // address, whatever letters they hold.
-            _ if self.invite.is_some() => CONTEXT,
             Some(Selected::Decision(_))
             | Some(Selected::Waiting(_))
             | Some(Selected::Decided(_, _))

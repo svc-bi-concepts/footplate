@@ -34,7 +34,7 @@ use super::ui::{
 };
 use super::yards::status_line;
 use crate::api::{Address, Reach, TelemetryPreview};
-use crate::model::{self, Effect, Model};
+use crate::model::{self, Effect, Model, Selected};
 use crate::select;
 use crate::setup;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, yard_color};
@@ -61,6 +61,12 @@ pub(crate) enum YardEntry {
     /// about them, read and set through the yardr of the yard's home, with
     /// the Shell cards switch under them.
     AgentsYou,
+    /// The people of the yard, with who stands where and their Invite.
+    Teammates,
+    /// What the yard's agents may call outside it, and who holds each.
+    Grants,
+    /// A pairing of one more device of the operator's.
+    PairPhone,
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
     Connection,
@@ -75,11 +81,14 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 7] = [
+    pub const ALL: [YardEntry; 10] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
         YardEntry::AgentsYou,
+        YardEntry::Teammates,
+        YardEntry::Grants,
+        YardEntry::PairPhone,
         YardEntry::Connection,
         YardEntry::Telemetry,
         YardEntry::StartAtLogin,
@@ -92,6 +101,9 @@ impl YardEntry {
             YardEntry::Groups => "Agent Groups",
             YardEntry::Routing => "Routing",
             YardEntry::AgentsYou => "Agents & You",
+            YardEntry::Teammates => "Teammates",
+            YardEntry::Grants => "Grants",
+            YardEntry::PairPhone => "Pair a Phone",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
             YardEntry::StartAtLogin => "Start at Login",
@@ -105,9 +117,37 @@ impl YardEntry {
             YardEntry::Groups => "groups",
             YardEntry::Routing => "routing",
             YardEntry::AgentsYou => "agents-you",
+            YardEntry::Teammates => "teammates",
+            YardEntry::Grants => "grants",
+            YardEntry::PairPhone => "pairing",
             YardEntry::Connection => "connection",
             YardEntry::Telemetry => "telemetry",
             YardEntry::StartAtLogin => "start-at-login",
+        }
+    }
+
+    /// The pane of People & Access the entry shows, none for another's.
+    pub(crate) fn people(self) -> Option<Selected> {
+        match self {
+            YardEntry::Teammates => Some(Selected::Teammates),
+            YardEntry::Grants => Some(Selected::Grants),
+            YardEntry::PairPhone => Some(Selected::Pairing),
+            _ => None,
+        }
+    }
+
+    /// The entry of a pane of People & Access.
+    pub(crate) fn of_people(pane: &Selected) -> Option<YardEntry> {
+        Self::ALL
+            .into_iter()
+            .find(|entry| entry.people().as_ref() == Some(pane))
+    }
+
+    /// The selector of the entry's row.
+    pub(crate) fn row(self) -> String {
+        match self.people() {
+            Some(_) => format!("row {}", self.key()),
+            None => format!("agents entry {}", self.key()),
         }
     }
 }
@@ -117,17 +157,20 @@ impl YardEntry {
 pub(crate) enum Group {
     /// What runs the work, and how it works with the person.
     Agents,
+    /// Who and what has a way into the yard.
+    People,
     /// The yard itself, and how this machine reaches it.
     ThisYard,
 }
 
 impl Group {
-    pub(crate) const ALL: [Group; 2] = [Group::Agents, Group::ThisYard];
+    pub(crate) const ALL: [Group; 3] = [Group::Agents, Group::People, Group::ThisYard];
 
     /// The group's head in the list.
     pub(crate) fn title(self) -> &'static str {
         match self {
             Group::Agents => "Agents",
+            Group::People => "People & Access",
             Group::ThisYard => "This Yard",
         }
     }
@@ -136,6 +179,7 @@ impl Group {
     pub(crate) fn key(self) -> &'static str {
         match self {
             Group::Agents => "yard-agents",
+            Group::People => "yard-people",
             Group::ThisYard => "yard-this",
         }
     }
@@ -146,6 +190,7 @@ impl Group {
             | YardEntry::Groups
             | YardEntry::Routing
             | YardEntry::AgentsYou => Group::Agents,
+            YardEntry::Teammates | YardEntry::Grants | YardEntry::PairPhone => Group::People,
             YardEntry::Connection | YardEntry::Telemetry | YardEntry::StartAtLogin => {
                 Group::ThisYard
             }
@@ -175,13 +220,17 @@ pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
 /// serves the telemetry calls to it (`Model::telemetry_offered`, which a
 /// hosted yard does to no request down the link), and whether the yard is
 /// one of this machine whose system the yardr of its home has not said
-/// has no service manager (`Footplate::login_offered`).
+/// has no service manager (`Footplate::login_offered`), whether the window
+/// is the operator's, and whether it is offered the pairing
+/// (`Model::pair_offered`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     pub live: bool,
     pub providers: bool,
     pub telemetry: bool,
     pub login: bool,
+    pub operator: bool,
+    pub pairing: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -200,6 +249,10 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // for every window (of the one yard the environment names, each
             // as the line that says none is kept), and neither asks the yard.
             YardEntry::AgentsYou | YardEntry::Connection => true,
+            // Read by the yard's operator alone; a yard too old for one
+            // says so in its page.
+            YardEntry::Teammates | YardEntry::Grants => facts.live && facts.operator,
+            YardEntry::PairPhone => facts.live && facts.pairing,
             // The switch is drawn from the yard's answer to the operator.
             YardEntry::Telemetry => facts.live && facts.telemetry,
             // The switch is drawn from the yardr of the yard's home, which
@@ -442,6 +495,8 @@ impl Footplate {
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
             telemetry: self.telemetry_offered(),
             login: self.login_offered(),
+            operator: self.model.as_ref().is_some_and(Model::is_operator),
+            pairing: self.model.as_ref().is_some_and(Model::pair_offered),
         })
     }
 
@@ -1235,6 +1290,14 @@ mod tests {
                     ]
                 ),
                 (
+                    Group::People,
+                    vec![
+                        YardEntry::Teammates,
+                        YardEntry::Grants,
+                        YardEntry::PairPhone,
+                    ],
+                ),
+                (
                     Group::ThisYard,
                     vec![
                         YardEntry::Connection,
@@ -1260,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_has_seven_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_ten_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::title),
             [
@@ -1268,6 +1331,9 @@ mod tests {
                 "Agent Groups",
                 "Routing",
                 "Agents & You",
+                "Teammates",
+                "Grants",
+                "Pair a Phone",
                 "Connection",
                 "Telemetry",
                 "Start at Login"
@@ -1277,7 +1343,7 @@ mod tests {
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..11 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -1287,6 +1353,9 @@ mod tests {
                 YardEntry::Groups,
                 YardEntry::Routing,
                 YardEntry::AgentsYou,
+                YardEntry::Teammates,
+                YardEntry::Grants,
+                YardEntry::PairPhone,
                 YardEntry::Connection,
                 YardEntry::Telemetry,
                 YardEntry::StartAtLogin,
@@ -1317,13 +1386,16 @@ mod tests {
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
         use YardEntry::{
-            AgentsYou, Connection, Groups, Providers, Routing, StartAtLogin, Telemetry,
+            AgentsYou, Connection, Grants, Groups, PairPhone, Providers, Routing, StartAtLogin,
+            Teammates, Telemetry,
         };
         let facts = |live, providers, telemetry| Facts {
             live,
             providers,
             telemetry,
             login: false,
+            operator: false,
+            pairing: false,
         };
         let near = |live, providers, telemetry| Facts {
             login: true,
@@ -1356,8 +1428,8 @@ mod tests {
         // is read through yardr on the yard's home, or is its sentence.
         assert_eq!(listed(facts(false, true, true)), [AgentsYou, Connection]);
         assert_eq!(listed(facts(false, false, false)), [AgentsYou, Connection]);
-        // A yard of this machine whose system has a service manager: all
-        // seven, Start at login last, and it stays while the yard is away.
+        // A yard of this machine whose system has a service manager: all of
+        // these, Start at login last, and it stays while the yard is away.
         assert_eq!(
             listed(near(true, true, true)),
             [
@@ -1374,6 +1446,25 @@ mod tests {
             listed(near(false, true, true)),
             [AgentsYou, Connection, StartAtLogin]
         );
+        // The people and what the agents may call are the operator's to
+        // read, the pairing where the yard is this machine's besides, and
+        // none of them while the yard is away.
+        let operator = |live, pairing| {
+            listed(Facts {
+                operator: true,
+                pairing,
+                ..facts(live, false, false)
+            })
+        };
+        assert_eq!(
+            operator(true, true),
+            [AgentsYou, Teammates, Grants, PairPhone, Connection]
+        );
+        assert_eq!(
+            operator(true, false),
+            [AgentsYou, Teammates, Grants, Connection]
+        );
+        assert_eq!(operator(false, true), [AgentsYou, Connection]);
     }
 
     /// The entry shown is the one chosen while it is listed, and else the

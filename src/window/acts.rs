@@ -10,7 +10,6 @@ use gpui_kit::base::input;
 
 use super::ask::Approval;
 use super::commands::{self, Bar, Id};
-use super::decide;
 use super::firstrun::SystemAct;
 use super::keys::{AGENTS_CONTEXT, NO_LINE_CONTEXT};
 use super::state::SwitchFor;
@@ -64,6 +63,9 @@ fn entry(id: Id) -> Option<YardEntry> {
         Id::OpenGroups => YardEntry::Groups,
         Id::OpenRouting => YardEntry::Routing,
         Id::OpenAgentsYou => YardEntry::AgentsYou,
+        Id::OpenTeammates => YardEntry::Teammates,
+        Id::OpenGrants => YardEntry::Grants,
+        Id::OpenPairing => YardEntry::PairPhone,
         Id::OpenConnection => YardEntry::Connection,
         Id::OpenTelemetry => YardEntry::Telemetry,
         Id::OpenStartAtLogin => YardEntry::StartAtLogin,
@@ -246,20 +248,20 @@ impl Footplate {
             | Id::OpenGroups
             | Id::OpenRouting
             | Id::OpenAgentsYou
+            | Id::OpenTeammates
+            | Id::OpenGrants
+            | Id::OpenPairing
             | Id::OpenConnection
             | Id::OpenTelemetry
             | Id::OpenStartAtLogin => {
                 self.yard_open()
                     && entry(id).is_some_and(|entry| self.yard_entries().contains(&entry))
             }
-            Id::OpenTeammates | Id::OpenGrants => {
-                self.decides() && model.is_some_and(Model::is_operator)
-            }
-            Id::OpenPairing => self.decides() && model.is_some_and(Model::pair_offered),
             Id::YardInvite => {
-                self.decides()
+                !self.covered()
                     && self.invite.is_none()
-                    && model.is_some_and(|m| m.is_operator() && !m.teammates_too_old())
+                    && model.is_some_and(|m| !m.teammates_too_old())
+                    && self.can_in(Id::OpenTeammates, "", window, cx)
             }
             // One that is being written keeps its words.
             Id::YardNewRoute => {
@@ -384,11 +386,11 @@ impl Footplate {
                     self.open_entry(entry, window, cx);
                 }
             }
-            Id::OpenTeammates => self.open_decide_row(Selected::Teammates, window, cx),
-            Id::OpenGrants => self.open_decide_row(Selected::Grants, window, cx),
-            Id::OpenPairing => self.open_decide_row(Selected::Pairing, window, cx),
+            Id::OpenTeammates => self.show_people(&Selected::Teammates, window, cx),
+            Id::OpenGrants => self.show_people(&Selected::Grants, window, cx),
+            Id::OpenPairing => self.show_people(&Selected::Pairing, window, cx),
             Id::YardInvite => {
-                self.open_decide_row(Selected::Teammates, window, cx);
+                self.show_people(&Selected::Teammates, window, cx);
                 self.open_invite(window, cx);
             }
             Id::YardNewRoute => {
@@ -577,7 +579,12 @@ impl Footplate {
     }
 
     /// Shows the Yard view at `entry`, as a press on its row does.
-    fn open_entry(&mut self, entry: YardEntry, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_entry(
+        &mut self,
+        entry: YardEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The settings stand over a Yard view that is open under them.
         if !self.agents_shown() || self.settings_open {
             self.agents_open = false;
@@ -587,13 +594,6 @@ impl Footplate {
         self.next_provider_act();
         self.agents_band = None;
         cx.notify();
-    }
-
-    /// Opens one of Decide's own rows, from any place.
-    fn open_decide_row(&mut self, row: Selected, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_mode(Mode::Decisions, window, cx);
-        self.decide_section = decide::DecideSection::Waiting;
-        self.select(row, window, cx);
     }
 
     /// Whether space would pull a switch: an agent group's, or that of a
@@ -702,6 +702,11 @@ impl Footplate {
     /// the Yard view, Build's last write where it stands, and elsewhere the
     /// last answer opened again. What a standing toast offers goes first.
     pub(crate) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // People & Access has no write of its own to take back: there it is
+        // the last answer, as over a card.
+        if self.people_shown().is_some() {
+            return self.answer_back(window, cx);
+        }
         match (self.agents_shown(), self.routes_walked()) {
             (true, true) => self.undo_route_save(cx),
             (true, false) => self.undo_group_save(cx),
@@ -716,9 +721,12 @@ impl Footplate {
     }
 
     /// Whether ⌘Z reaches [`Footplate::answer_back`]: no field has the keys
-    /// and no sheet stands.
+    /// and no sheet stands, but for People & Access.
     pub(crate) fn takes_back(&self, window: &Window, cx: &App) -> bool {
-        !self.sheet_open() && self.key_context(window, cx) == NO_LINE_CONTEXT
+        match self.people_shown() {
+            Some(_) => self.key_context(window, cx) == AGENTS_CONTEXT,
+            None => !self.sheet_open() && self.key_context(window, cx) == NO_LINE_CONTEXT,
+        }
     }
 
     /// What the toast that stands offers to undo.
@@ -741,6 +749,8 @@ impl Footplate {
                 // While it cannot be made (`can_act`) the row is dim: the key
                 // does as little.
                 Some(act @ NoticeAct::Undo(undo)) => self.can_act(act).then(|| undo.name()),
+                // Build's own is no page's over it.
+                _ if self.people_shown().is_some() => None,
                 _ => self.build_undoes().map(Undo::name),
             };
         }

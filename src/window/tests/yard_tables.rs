@@ -68,7 +68,7 @@ fn the_column_groups_its_entries_and_fills_one_row(cx: &mut TestAppContext) {
         assert!(last <= head.top(), "{group:?}: {head:?} under {last:?}");
         last = head.bottom();
         for entry in entries {
-            let row = bounds_of(cx, &format!("agents entry {}", entry.key()));
+            let row = bounds_of(cx, &entry.row());
             assert!(last <= row.top(), "{entry:?}: {row:?} under {last:?}");
             assert_eq!(row.size.height, px(48.), "{entry:?}");
             last = row.bottom();

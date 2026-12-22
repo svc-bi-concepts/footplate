@@ -80,6 +80,7 @@ use super::views::{Stop, View};
 use super::words::{
     crew_shape, footplate_words, reveal, tray_label, unread_words, yardr_place, yardr_words,
 };
+use super::yard::YardEntry;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
 /// A tile of the rail.
@@ -2240,6 +2241,18 @@ impl Footplate {
                             | "agents-fresh"
                             | "agents-unstaged",
                         ) => self.agents_open = true,
+                        Ok("grants") => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Grants;
+                        }
+                        Ok("teammates-list" | "teammates-invite") => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Teammates;
+                        }
+                        Ok("pairing") => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::PairPhone;
+                        }
                         // OpenAI's row, whose groups are paused, with its
                         // "…" menu open: Turn on and Remove sign-in. A shot
                         // has no pointer to press it.
@@ -2249,7 +2262,7 @@ impl Footplate {
                         }
                         Ok("agents-groups") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Groups;
+                            self.agents_entry = YardEntry::Groups;
                         }
                         // The Pages sheet over the yardmaster's
                         // conversation, as a press on its item leaves it:
@@ -2294,7 +2307,7 @@ impl Footplate {
                         // shot has no pointer to press with.
                         Ok("agents-groups-menu") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Groups;
+                            self.agents_entry = YardEntry::Groups;
                             self.providers_menu = Some(super::agents::menu_key("reviewers"));
                         }
                         // The Edit panel's state: builders' panel open
@@ -2307,11 +2320,11 @@ impl Footplate {
                             | "agents-groups-saved",
                         ) => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Groups;
+                            self.agents_entry = YardEntry::Groups;
                         }
                         Ok("agents-groups-failed") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Groups;
+                            self.agents_entry = YardEntry::Groups;
                             self.agents_failed = Some((
                                 "kimi-builders".to_string(),
                                 "Kimi is not signed in on this machine.".to_string(),
@@ -2352,7 +2365,7 @@ impl Footplate {
                             | "yard-shell-cards-far-on",
                         ) => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::AgentsYou;
+                            self.agents_entry = YardEntry::AgentsYou;
                         }
                         // The question before stopping, over the Yard view:
                         // two agents at work and two idle.
@@ -2371,22 +2384,22 @@ impl Footplate {
                         // yard and of a far one behind the edge.
                         Ok("yard-connection" | "yard-connection-edge") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Connection;
+                            self.agents_entry = YardEntry::Connection;
                         }
                         // The Yard view's Telemetry, on and off.
                         Ok("yard-telemetry" | "yard-telemetry-off") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Telemetry;
+                            self.agents_entry = YardEntry::Telemetry;
                         }
                         // The Yard view's Start at login, off and on as
                         // the shot's yardr says.
                         Ok("yard-start-at-login" | "yard-start-at-login-on") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::StartAtLogin;
+                            self.agents_entry = YardEntry::StartAtLogin;
                         }
                         Ok("agents-routing") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Routing;
+                            self.agents_entry = YardEntry::Routing;
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
@@ -2399,12 +2412,12 @@ impl Footplate {
                             | "agents-routing-delete",
                         ) => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Routing;
+                            self.agents_entry = YardEntry::Routing;
                             self.agents_stage = Some("new".to_string());
                         }
                         Ok("agents-routing-new") => {
                             self.agents_open = true;
-                            self.agents_entry = super::yard::YardEntry::Routing;
+                            self.agents_entry = YardEntry::Routing;
                             self.agents_stage = Some("new".to_string());
                             // The shot's yard is a unix one's alone.
                             #[cfg(unix)]
@@ -3405,6 +3418,9 @@ impl Footplate {
     /// shares the pane's handle; none is shown under settings or for a
     /// conversation of mail, whose view is the list's.
     pub(crate) fn scrolled(&self) -> Option<&ScrollHandle> {
+        if self.people_shown().is_some() {
+            return Some(&self.people_scroll);
+        }
         if self.sheet_open() {
             return None;
         }
@@ -4257,13 +4273,10 @@ impl Footplate {
                     if !self.agents_shown() {
                         self.toggle_agents(window, cx);
                     }
-                    self.agents_entry = super::yard::YardEntry::Providers;
+                    self.agents_entry = YardEntry::Providers;
                     cx.notify();
                 }
-                model::Show::Teammates => {
-                    self.set_mode(Mode::Decisions, window, cx);
-                    self.select(Selected::Teammates, window, cx);
-                }
+                model::Show::Teammates => self.show_people(&Selected::Teammates, window, cx),
             },
         }
     }
@@ -5412,6 +5425,9 @@ impl Footplate {
     }
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
+        if YardEntry::of_people(&sel).is_some() {
+            return self.show_people(&sel, window, cx);
+        }
         if self.panel.plugin.is_some()
             && let Selected::Line(name) = &sel
             && self.model.as_ref().is_some_and(|m| {
@@ -6613,7 +6629,12 @@ impl Footplate {
             return KeysView::Settings;
         }
         if self.agents_shown() {
-            return KeysView::Agents;
+            return match self.yard_entry() {
+                YardEntry::Grants => KeysView::Grants,
+                YardEntry::Teammates => KeysView::Teammates,
+                YardEntry::PairPhone => KeysView::Pairing,
+                _ => KeysView::Agents,
+            };
         }
         if self.pages_shown() {
             return match (self.means.web)() {
@@ -6649,9 +6670,6 @@ impl Footplate {
             // The Lines details of a parked bead hold the card's keys for
             // its moves.
             Some(Selected::Bead(_)) if self.waiting_card().is_some() => KeysView::Moves,
-            Some(Selected::Grants) => KeysView::Grants,
-            Some(Selected::Teammates) => KeysView::Teammates,
-            Some(Selected::Pairing) => KeysView::Pairing,
             Some(Selected::Yard) => KeysView::Yard,
             Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::building) => {
                 KeysView::Build
@@ -8889,6 +8907,7 @@ impl Footplate {
         if !model.building() {
             self.letters_room.set(self.talk_room(window));
         }
+        let room = (self.pane(window), f32::from(window.rem_size()));
         match model.selected() {
             Some(Selected::Conversation(with)) => self
                 .talk_conversation(model, with, Thread::Pane, palette, cx)
@@ -8935,9 +8954,10 @@ impl Footplate {
             Some(Selected::Decided(bead, ask)) => self
                 .talk_decided(model, bead, *ask, palette, cx)
                 .into_any_element(),
-            Some(Selected::Grants) => self.talk_grants(model, palette, cx).into_any_element(),
-            Some(Selected::Teammates) => self.talk_teammates(model, palette, cx).into_any_element(),
-            Some(Selected::Pairing) => self.talk_pairing(model, palette, cx).into_any_element(),
+            // The Yard view's: no row of a mode opens them.
+            Some(people @ (Selected::Grants | Selected::Teammates | Selected::Pairing)) => self
+                .talk_people(model, people, room, palette, cx)
+                .into_any_element(),
             // Decide with no card open: its pane says so, or shows the
             // section of the column that is open.
             None if self.mode() == Mode::Decisions => self
@@ -9342,9 +9362,6 @@ fn shot_selected() -> Option<Selected> {
         Ok("line-stage-edit") | Ok("line-stage-review") | Ok("line-stage-drift-drawer") => {
             return Some(Selected::Line("yardr".into()));
         }
-        Ok("grants") => return Some(Selected::Grants),
-        Ok("teammates-list") | Ok("teammates-invite") => return Some(Selected::Teammates),
-        Ok("pairing") => return Some(Selected::Pairing),
         Ok("delivery") | Ok("hook-message") => return Some(Selected::Yard),
         _ => {}
     }
