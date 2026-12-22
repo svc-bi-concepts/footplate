@@ -709,7 +709,7 @@ impl Footplate {
     /// What the toast that stands offers to undo.
     fn toast_undo(&self) -> Option<&Undo> {
         match self.model.as_ref()?.notice.act.as_ref()? {
-            NoticeAct::Undo(undo) => Some(undo),
+            act @ NoticeAct::Undo(undo) if self.can_act(act) => Some(undo),
             _ => None,
         }
     }

@@ -313,6 +313,101 @@ fn a_press_before_the_history_has_the_answer_is_kept(cx: &mut TestAppContext) {
     );
 }
 
+/// A read of the whole queue made before the press may be older than the
+/// answer: it does not end the wait. Another card opened meanwhile does.
+#[gpui::test]
+fn an_older_read_does_not_end_the_wait_and_another_card_does(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let whole = |decided: &[u64]| {
+        let read: Value = serde_json::from_str(&queue(decided)).unwrap();
+        crate::api::OpenQueue::whole(serde_json::from_value(read["result"].clone()).unwrap())
+    };
+    let stamp = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.stamp_in(v.session));
+    let land = |cx: &mut VisualTestContext, stamp: u64, decided: &[u64]| {
+        // What the card asks for as it opens says the same.
+        yard.answer("UserAsks", &queue(decided));
+        view.update(cx, |v, cx| {
+            assert!(v.queue_in(v.session, stamp, whole(decided), cx))
+        });
+        cx.run_until_parked();
+    };
+    let before = stamp(cx);
+    say(&view, cx, change(23));
+    click_on(cx, "toast take back");
+    land(cx, before, &[21, 22]);
+    assert!(!matches!(open_row(&view, cx), Some(Selected::Decided(..))));
+    let after = stamp(cx);
+    land(cx, after, &[21, 22, 23]);
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decided("bead-23".into(), 23))
+    );
+
+    // The person goes on to an open card, by its row or by the arrows.
+    open_band(&view, cx, "bead-a 3");
+    say(&view, cx, change(24));
+    click_on(cx, "toast take back");
+    cx.simulate_keystrokes("down");
+    let on = current_ask_of(&view, cx);
+    assert_ne!(on, 3);
+    let after = stamp(cx);
+    land(cx, after, &[21, 22, 23, 24]);
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-a".into()))
+    );
+    assert_eq!(current_ask_of(&view, cx), on);
+}
+
+/// The undo of a write of Build is one more write. While that cannot be
+/// made the press does not spend it: the toast stands with its act, dim, and
+/// neither ⌘Z nor Edit's Undo has it.
+#[cfg(unix)]
+#[gpui::test]
+fn an_undo_that_cannot_be_written_now_is_not_spent(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    standin::answers(&program, "flow-set", 0, &json!({"name": "default"}));
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let restore = crate::model::FlowRestore {
+        depot: "yardr".into(),
+        flow: "default".into(),
+        stage: "review".into(),
+        text: "{}".into(),
+        after: "{}".into(),
+        added: None,
+        renamed: None,
+    };
+    view.update(cx, |v, _| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        v.line_filing = true;
+    });
+    say(&view, cx, NoticeAct::Undo(Undo::Flow(Box::new(restore))));
+    let undo =
+        |cx: &mut VisualTestContext| cx.update(|window, cx| view.read(cx).undo_stands(window, cx));
+    click_on(cx, "toast undo deletion");
+    cx.simulate_keystrokes("secondary-z");
+    assert!(drawn(cx, "toast undo deletion"));
+    assert_eq!(undo(cx), None);
+    assert!(standin::calls(&program).is_empty());
+
+    view.update(cx, |v, cx| {
+        v.line_filing = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(undo(cx), Some("Delete Stage"));
+    click_on(cx, "toast undo deletion");
+    wait(cx, "the flow put back", |_| {
+        standin::calls(&program).len() == 1
+    });
+    assert!(!drawn(cx, "toast undo deletion"));
+}
+
 /// Show leads to the answer, the bead, or the view that has it.
 #[gpui::test]
 fn show_goes_to_what_it_names(cx: &mut TestAppContext) {

@@ -1035,6 +1035,8 @@ impl Footplate {
         self.providers_menu = None;
         self.declining = None;
         self.decide_note = None;
+        // An answer still waited for does not take the person from here.
+        self.answer_wanted = None;
         // A parked card opened, by the keys or the next card's line, shows
         // its row: its section opens.
         if card.ask.is_none() {

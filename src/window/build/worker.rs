@@ -508,7 +508,7 @@ impl Footplate {
         )
     }
 
-    fn worker_cli(&self) -> Option<Yardr> {
+    pub(crate) fn worker_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return None;

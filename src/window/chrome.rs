@@ -4029,7 +4029,7 @@ impl Footplate {
         self.step_card_in(session, cx);
         self.invite_card_in(session, cx);
         if history {
-            self.open_wanted_in(session, cx);
+            self.open_wanted_in(session, stamp, cx);
         }
         true
     }
@@ -4352,6 +4352,7 @@ impl Footplate {
             (Some(act), false) => {
                 let last = (model.last_answered.as_ref()).filter(|_| model.last_answer_held());
                 let button = button_bezel(act.selector(), act.label())
+                    .disabled(!self.can_act(act))
                     .on_click(cx.listener(|this, _, window, cx| this.press_notice_act(window, cx)));
                 Some(match act_tip(act, last, self.takes_back(window, cx), MAC) {
                     Some(tip) => tipped(button, act.selector(), tip),
@@ -5405,6 +5406,8 @@ impl Footplate {
             self.toggle_quiet(cx);
         }
         self.shut_sheets();
+        // An answer still waited for does not take the person from here.
+        self.answer_wanted = None;
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
     }

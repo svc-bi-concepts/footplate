@@ -61,15 +61,15 @@ fn undo_takes_back_build_s_last_write_after_its_toast(cx: &mut TestAppContext) {
                 && drawn(cx, "build stage approved")
                 && !drawn(cx, "build stage review")
         });
-        // While another write is on its way a press spends no undo.
+        // While another write is on its way a press spends no undo, and
+        // Edit's Undo has none to name.
         view.update_in(cx, |v, window, cx| {
             v.line_filing = true;
             v.press_notice_act(window, cx);
-            assert!(
-                v.undo_stands(window, cx)
-                    .is_some_and(|_| v.build_undoes().is_none())
-            );
+            assert_eq!(v.undo_stands(window, cx), None);
+            assert!(v.build_undoes().is_none());
             v.line_filing = false;
+            assert_eq!(v.undo_stands(window, cx), Some("Delete Stage"));
         });
         assert!(drawn(cx, "toast undo deletion"));
         // The toast goes, as its six seconds take it.

@@ -71,9 +71,10 @@ use crate::theme::{
 use crate::unlock;
 
 /// An answered ask to open once the history holds it: in which yard's
-/// following, and where the person stood as they asked for it.
+/// following, when, and where the person stood as they asked for it.
 pub(crate) struct AnswerWanted {
     session: u64,
+    stamp: u64,
     bead: String,
     ask: u64,
     from: (Mode, bool),
@@ -2454,8 +2455,10 @@ impl Footplate {
             return;
         }
         if !self.answer_known(&bead, ask) {
+            let stamp = self.stamp_in(self.session);
             self.answer_wanted = Some(AnswerWanted {
                 session: self.session,
+                stamp,
                 bead,
                 ask,
                 from: (self.mode(), self.sheet_open()),
@@ -2486,18 +2489,21 @@ impl Footplate {
         })
     }
 
-    /// A read of the whole queue of the yard of the following `session` is
-    /// in: an answered ask asked for before it is opened now. A person who
-    /// went to another place meanwhile is not taken from it, and an ask
-    /// this read does not hold is let go of.
-    pub(crate) fn open_wanted_in(&mut self, session: u64, cx: &mut Context<Self>) {
+    /// A read of the whole queue of the yard of the following `session`,
+    /// stamped `stamp`, is in: an answered ask asked for before it is opened
+    /// now. A person who went to another place meanwhile is not taken from
+    /// it. An ask the read does not hold is let go of where the read was
+    /// made after it was asked for; an older read may have been made before
+    /// that answer, so the next is waited for.
+    pub(crate) fn open_wanted_in(&mut self, session: u64, stamp: u64, cx: &mut Context<Self>) {
         let Some(wanted) = self.answer_wanted.take_if(|w| w.session == session) else {
             return;
         };
-        if session != self.session
-            || wanted.from != (self.mode(), self.sheet_open())
-            || !self.answer_known(&wanted.bead, wanted.ask)
-        {
+        if session != self.session || wanted.from != (self.mode(), self.sheet_open()) {
+            return;
+        }
+        if !self.answer_known(&wanted.bead, wanted.ask) {
+            self.answer_wanted = (stamp < wanted.stamp).then_some(wanted);
             return;
         }
         let (view, handle) = (cx.entity().downgrade(), self.handle);
