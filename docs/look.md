@@ -664,14 +664,14 @@ at the most).
 A bead opened from Lines, or from a mail where no drawer fits, is a page
 (`talk_bead`) under the pane's head: a chevron back, whose tooltip names where
 it leads (Overview, Arrivals, the flow or the depot), the bead's id as the
-title, and Open in Browser at the right where the web view answers. It is one centred
-column of at most 720, its parts 16 apart. First the bead's title whole, in
-the question role; its depot and labels in one quiet line; its route as a
-strip of stages with the one it is at; what the yard remarks of it in the
+title, and Open in Browser at the right where the web view answers. It is one
+centred column of at most 720, its parts 16 apart. First the bead's title
+whole, in the question role; its depot and labels in one quiet line; its route
+as a strip of stages with the one it is at; what the yard remarks of it in the
 remark's own colour, with when it is expected quiet after it; and who works
-it, with Screen beside it. Then its open asks put to you, each a card
-answered where it stands, as under a letter in Crew. A secret, an identity and
-a sign-in code are a preview with Open in Decide. Where every open ask is for
+it, with Screen beside it. Then its open asks put to you, each a card answered
+where it stands, as under a letter in Crew. A secret, an identity and a
+sign-in code are a preview with Open in Decide. Where every open ask is for
 another, one quiet line counts them. Then the body in the read role, and under
 Notes each note, the newest first, with its author semibold and its time in
 the meta role over it. A bead the yard serves moves for, one that is parked or
