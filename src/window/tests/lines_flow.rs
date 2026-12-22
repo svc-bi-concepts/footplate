@@ -309,6 +309,62 @@ fn zoom_to_fit_does_what_its_key_does(cx: &mut TestAppContext) {
     }
 }
 
+/// Why a view cannot be drawn is read whole in its pane: one line in the
+/// middle where that has the room, and wrapped inside it where it has not.
+#[gpui::test]
+fn why_a_view_is_not_drawn_reads_whole_at_every_width(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Arrivals", &arrivals_board());
+    yard.answer("Flows", &flows_board());
+    let (view, cx) = on_lines(&yard, 1280., cx);
+    view.update_in(cx, |v, window, cx| {
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        v.select(flow, window, cx)
+    });
+    wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+    let dir = tempfile::tempdir().unwrap();
+    let installed = crate::plugins::tests::installed_fixture(dir.path());
+    view.update(cx, |v, cx| {
+        v.installed = installed;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "rail stops");
+    wait(cx, "the view", |cx| drawn(cx, "line view status"));
+    if crate::plugins::supported().is_ok() {
+        let refusal = crate::plugins::tests::fixture_refusal();
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| v.panel.failure.as_deref() == Some(refusal))
+        });
+    }
+    let mut laid = |wide: f32| {
+        cx.simulate_resize(gpui::size(px(wide), px(418.)));
+        view.update(cx, |v, cx| {
+            v.panel.failure = Some(
+                "The kernel or a security module refused user namespaces for bubblewrap".into(),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (
+            bounds_of(cx, "line view status"),
+            bounds_of(cx, "line view head"),
+        )
+    };
+    let (words, head) = laid(1280.);
+    let line = words.size.height;
+    assert!(line < px(30.), "{words:?}");
+    assert!((words.center().x - head.center().x).abs() <= px(1.));
+
+    let (words, head) = laid(624.);
+    assert!(words.size.height >= line * 2., "{words:?}");
+    assert!(
+        words.left() >= head.left() && words.right() <= head.right(),
+        "{words:?} {head:?}"
+    );
+}
+
 /// What waits for the reader is counted over the arrivals though no bead is
 /// under way, as it is over the table, and opens Decide.
 #[gpui::test]

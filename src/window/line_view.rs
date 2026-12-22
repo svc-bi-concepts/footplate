@@ -14,7 +14,7 @@ use super::{
 use crate::api::{Flow, FlowDepot};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
-use crate::select;
+use crate::select::line_of;
 use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 use gpui::{
     Context, Div, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div, prelude::*, px, rems,
@@ -874,6 +874,7 @@ impl Footplate {
             let wrong = panel.failure.is_some()
                 || plugins::supported().is_err()
                 || selected.is_some_and(|(d, _)| !d.error.is_empty());
+            // The words wrap in a narrow pane, the mark on their first line.
             let status = div()
                 .debug_selector(|| "line view status".into())
                 .min_w_0()
@@ -885,7 +886,7 @@ impl Footplate {
                     el.text_color(palette.text).child(
                         div()
                             .flex_none()
-                            .h(select::line_of(TYPE_BODY))
+                            .h(line_of(TYPE_BODY))
                             .flex()
                             .items_center()
                             .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
@@ -913,6 +914,8 @@ impl Footplate {
                 .child(match again {
                     None => status,
                     Some(button) => div()
+                        .min_w_0()
+                        .max_w_full()
                         .flex()
                         .flex_col()
                         .items_center()
