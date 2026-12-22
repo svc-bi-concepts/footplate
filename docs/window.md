@@ -449,7 +449,8 @@ clipboard, and it is gone when the card is left.
 Every secret ask is weighty, so giving passes the system unlock first: on a
 Mac, Touch ID, a paired watch or the login password; on Linux, polkit as
 described under run asks. Its cancel sends nothing and keeps what was typed
-for another try. Where no system unlock is offered, the card asks for its
+for another try, and so does putting the ask aside meanwhile where the yard
+does not take that. Where no system unlock is offered, the card asks for its
 number in a separate field before the value: `i` types the number first, then
 the value, and the value goes only when the number matches.
 
@@ -520,13 +521,17 @@ Command, but the key does the same there. While you decline a command nothing
 approves it: not `cmd+enter`, the Card menu, the number typed back or an
 unlock passed late, and no digit or arrow leaves the decline, only **Cancel**
 or `esc`. Words left half written there are in view again at the next
-**Decline…**, and Enter sends them. Approving calls `ApproveAsk`, which names
-the ask and nothing of the command: the yard runs what it stored. The notice
-says `Approved, command ran`, with the command and what it printed, or
-`Approved, being carried out` where the yard will run it after the call. Its
-**Show** opens the card among the decided, where the command and what it
-printed can still be read once the notice has gone. A command that fails says
-`Approval failed`, in red. A refusal stays on the card in the yard's words.
+**Decline…**, and Enter sends them. A decline that you begin while the
+system's unlock is asked for ends that unlock, and so does putting the card
+aside: its prompt goes away, and passed at that very moment it runs nothing,
+even once you left the decline. **Approve** then asks anew. Approving calls
+`ApproveAsk`, which names the ask and nothing of the command: the yard runs
+what it stored. The notice says `Approved, command ran`, with the command and
+what it printed, or `Approved, being carried out` where the yard will run it
+after the call. Its **Show** opens the card among the decided, where the
+command and what it printed can still be read once the notice has gone. A
+command that fails says `Approval failed`, in red. A refusal stays on the card
+in the yard's words.
 
 While the call is with the yard the card says "The approval is with the yard"
 and takes no second approval. When the call ends with no answer the yard may
@@ -618,7 +623,8 @@ why and what to do.
 **Yard Notices** holds what the yard says apart from every conversation, and
 mail from anyone who has no row. The newest stand last. **Mark Read** (`x`)
 marks the oldest unread one read, and **Mark All Read** (`shift+x`) all of
-them; mail there is read when it is shown. A hook delivery's files stand under
+them; mail there is read when it is shown, and an ask it names stands under it
+as in a conversation, with the same keys. A hook delivery's files stand under
 its notice as a mail's do: its images, a page or file as a row, a line for one
 the yard did not take. They come after the notice, and show when the yard says
 it has them, with the row left open. The operator's window also has **Read
@@ -687,12 +693,14 @@ Pick an option, answer in the card's own words field, or approve a run there.
 The mail draft stays in its own line, and what you type on the card stays with
 its question, so it stands in Decide too. Depot pushes, commands and
 follow-ons have the same controls as in Decide, a weighty approval asks for
-the system unlock or for the card's number as it does there, and `cmd+enter`
-shows a command that was not in view before it approves it. Approve names that
-key only while the card has the keys. An Enter pressed right after one that
-answered a card sends nothing from your draft. **Open in Decide** opens the
-whole card for the other moves. A secret, a sign-in code and an identity
-mapping are answered in Decide alone: their card here has only that button.
+the system unlock or for the card's number as it does there. A command that
+was not in view from its start to its end is shown before it is approved:
+**Show Command** stands in Approve's place, and it or `cmd+enter` leads to the
+command's start. Both name that key only while the card has the keys. An Enter
+pressed right after one that answered a card sends nothing from your draft.
+**Open in Decide** opens the whole card for the other moves. A secret, a
+sign-in code and an identity mapping are answered in Decide alone: their card
+here has only that button.
 
 A question or a command you began to decline in Decide is neither answered nor
 approved here: its card, in a conversation and on the bead's page, says `You
@@ -816,7 +824,7 @@ table says so.
 | `cmd+c` | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
 | `pageup`, `pagedown` | scroll the open conversation, card or notices by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home`, `cmd+end`; also `cmd+up`, `cmd+down` on a Mac | the oldest message loaded, the newest; elsewhere, the top and the end of what is open |
-| `F6`, `shift+F6` in a conversation or on [a bead's page](#a-beads-page) | the next, the previous card you can answer, from a card that is out of view too. On that card, `1`–`4` pick a visible option, `i` enters the words field, `t` the number field, and `o` opens the card in Decide |
+| `F6`, `shift+F6` in a conversation, on Yard Notices or on [a bead's page](#a-beads-page) | the next, the previous card you can answer, from a card that is out of view too. On that card, `1`–`4` pick a visible option, `i` enters the words field, `t` the number field, and `o` opens the card in Decide |
 | `1`–`9`, on a card | picks an option, or on a parked bead's card or a bead's page a move |
 | `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's page, pick a move; they act even while words are typed, from the first row of the words up and from the last down |
 | `.`, in Decide | opens the open card's ⋯ menu; the arrows move in it and Enter takes the row they are on |

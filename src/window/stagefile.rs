@@ -1441,7 +1441,7 @@ impl Footplate {
             }
             // The system's unlock first: its cancel sends nothing, and the
             // review stands as it was for another try.
-            (true, false) => self.unlock_then(session, reason, cx, go, move |this, _, cx| {
+            (true, false) => self.unlock_then(session, None, reason, cx, go, move |this, _, cx| {
                 if let Some(edit) = this.edit_of(editor) {
                     edit.sending = false;
                 }
@@ -1911,7 +1911,7 @@ impl Footplate {
                 set_input_value(self.handle, &typeback, String::new(), cx);
                 go(self, session, cx);
             }
-            false => self.unlock_then(session, reason, cx, go, |this, session, cx| {
+            false => self.unlock_then(session, None, reason, cx, go, |this, session, cx| {
                 if session == this.session
                     && let Some(copy) = this.stage_copy.as_mut()
                 {

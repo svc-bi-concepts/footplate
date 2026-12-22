@@ -5,6 +5,7 @@
 use super::*;
 
 use crate::model::{Effect, Width};
+use std::cell::Cell;
 
 /// What the edge says where the yard could not be reached: none of it is the
 /// yard's word.
@@ -19,11 +20,28 @@ pub(super) fn unlock_stands(
     let (answer, prompt) = async_channel::bounded(1);
     view.update(cx, |v, cx| {
         v.test_unlock = Some((true, false));
-        v.test_prompt = Some(prompt);
+        v.test_prompt = Some(crate::unlock::Prompt::new(prompt, || ()));
         cx.notify();
     });
     cx.run_until_parked();
     answer
+}
+
+/// The same prompt, with whether the window took it away.
+fn unlock_stands_until(
+    view: &Entity<Footplate>,
+    cx: &mut VisualTestContext,
+) -> (async_channel::Sender<bool>, std::rc::Rc<Cell<bool>>) {
+    let answer = unlock_stands(view, cx);
+    let closed = std::rc::Rc::new(Cell::new(false));
+    let tell = closed.clone();
+    view.update(cx, |v, _| {
+        let stands = v.test_prompt.take().unwrap();
+        v.test_prompt = Some(crate::unlock::Prompt::new(stands.answer, move || {
+            tell.set(true)
+        }));
+    });
+    (answer, closed)
 }
 
 /// The person passes the prompt that stands.
@@ -228,6 +246,219 @@ fn an_unlock_passed_elsewhere_runs_nothing_that_is_being_declined(cx: &mut TestA
         passes(&prompt, cx);
         wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
         assert!(near.asked("DeclineAsk").is_empty());
+    }
+}
+
+/// A decline that was begun while the unlock's prompt stood ends that unlock,
+/// also where it is left again with Esc: the prompt is taken away, and passed
+/// all the same it runs nothing. The card approves at once by a press of its
+/// own, whose prompt the late answer of the first leaves standing.
+#[gpui::test]
+fn a_decline_that_was_left_takes_a_new_press_to_approve(cx: &mut TestAppContext) {
+    for anew in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        a_command_and_questions(&near, &second);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(1600.)));
+        to_card(&view, "bead-s", cx);
+        let (first, closed) = unlock_stands_until(&view, cx);
+        click_on(cx, "approve bead-s 7");
+        assert!(view.read_with(cx, |v, _| v.approving.is_some()));
+        assert!(!closed.get());
+        begins(&view, "", cx);
+        assert!(closed.get(), "its prompt is taken away");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+        assert!(drawn(cx, "approve bead-s 7"));
+
+        if !anew {
+            passes(&first, cx);
+            assert!(near.asked("ApproveAsk").is_empty());
+            view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+        }
+        let (second_prompt, closed) = unlock_stands_until(&view, cx);
+        click_on(cx, "approve bead-s 7");
+        assert!(view.read_with(cx, |v, _| v.approving.is_some()));
+        if anew {
+            passes(&first, cx);
+            assert!(near.asked("ApproveAsk").is_empty());
+            assert!(view.read_with(cx, |v, _| v.approving.is_some()));
+        }
+        passes(&second_prompt, cx);
+        wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
+        cx.run_until_parked();
+        assert_eq!(near.asked("ApproveAsk").len(), 1);
+        assert!(near.asked("DeclineAsk").is_empty() && !closed.get());
+    }
+}
+
+/// It is over in its yard under another name too, given to it while the window
+/// shows another, and once the yard was lost and found.
+#[gpui::test]
+fn an_unlock_that_a_decline_ended_is_over_wherever_its_yard_went(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    to_card(&view, "bead-s", cx);
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    begins(&view, "", cx);
+    view.update_in(cx, |v, window, cx| v.leave_decline(window, cx));
+    view.update_in(cx, |v, window, cx| {
+        v.show("second home", true, cx);
+        v.adding = Some(Adding::Rename(settings::HERE.into()));
+        (v.yard_name).update(cx, |field, cx| field.set_value("workshop", window, cx));
+        v.rename_yard(cx);
+        assert_eq!(v.yard_said, None);
+        v.show("workshop", true, cx);
+    });
+    to_card(&view, "bead-s", cx);
+    assert!(closed.get());
+    passes(&prompt, cx);
+    assert!(near.asked("ApproveAsk").is_empty());
+    let (stands, _) = unlock_stands_until(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    passes(&stands, cx);
+    wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
+    assert_eq!(near.asked("ApproveAsk").len(), 1);
+}
+
+/// A secret whose giving waited for the unlock as its ask was put aside is back
+/// in its field, as after a cancelled prompt: the yard did not take the putting
+/// aside. Where the yard took it, or the ask was declined, it is forgotten, and
+/// the prompt gives it to nobody.
+#[gpui::test]
+fn a_secret_that_waited_for_its_unlock_is_kept_where_its_card_stays(cx: &mut TestAppContext) {
+    for (call, refused) in [
+        ("DeferAsk", true),
+        ("DeferAsk", false),
+        ("DeclineAsk", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = opened_on_a_weighty_secret_ask(&yard, &file, cx);
+        yard.answer(call, if refused { AWAY } else { "{}" });
+        let (prompt, closed) = unlock_stands_until(&view, cx);
+        cx.simulate_keystrokes("escape i");
+        cx.simulate_input(VALUE);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(secret_field(&view, cx).0, "");
+        view.update_in(cx, |v, window, cx| match call {
+            "DeferAsk" => v.later_now(cx),
+            _ => v.decline_now(window, cx),
+        });
+        assert!(closed.get(), "{call}");
+        wait(cx, call, |_| !yard.asked(call).is_empty());
+        if refused {
+            wait(cx, "why it was not put aside", |cx| {
+                notice(&view, cx).starts_with("not put aside")
+            });
+        }
+        cx.run_until_parked();
+        let kept = if refused { VALUE } else { "" };
+        assert_eq!(secret_field(&view, cx).0, kept, "{call} refused: {refused}");
+        passes(&prompt, cx);
+        assert!(yard.asked("GiveSecret").is_empty());
+        assert_eq!(secret_field(&view, cx).0, kept);
+    }
+}
+
+/// Nor does a person who passes the prompt at the very moment in which it is
+/// taken away.
+#[gpui::test]
+fn an_unlock_passed_as_a_decline_begins_runs_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    to_card(&view, "bead-s", cx);
+    let prompt = unlock_stands(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    view.update_in(cx, |v, window, cx| {
+        prompt.try_send(true).unwrap();
+        v.decline_now(window, cx);
+        v.leave_decline(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(near.asked("ApproveAsk").is_empty());
+    view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+}
+
+/// The unlock of a command goes on while another card is declined: it is that
+/// ask's alone that is turned from.
+#[gpui::test]
+fn a_decline_ends_no_unlock_of_another_ask(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    to_card(&view, "bead-s", cx);
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    to_card(&view, "bead-a", cx);
+    begins(&view, "not mine to take", cx);
+    focus_the_line(&view, cx);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline", |_| !near.asked("DeclineAsk").is_empty());
+    assert!(!closed.get());
+    passes(&prompt, cx);
+    wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
+}
+
+/// A command that was to be put aside while its unlock stood, which the yard
+/// did not take, waits for a press of its own as well.
+#[gpui::test]
+fn putting_a_command_aside_ends_its_unlock(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    near.answer("DeferAsk", AWAY);
+    to_card(&view, "bead-s", cx);
+    let (prompt, closed) = unlock_stands_until(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    view.update(cx, |v, cx| v.later_now(cx));
+    wait(cx, "why it was not put aside", |cx| {
+        notice(&view, cx).starts_with("not put aside")
+    });
+    assert!(closed.get());
+    passes(&prompt, cx);
+    assert!(near.asked("ApproveAsk").is_empty());
+    view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+}
+
+/// Nor is a pick made that waited for the unlock while its ask was being
+/// declined: not once the decline is left, and not in the place of the pick
+/// that left it.
+#[gpui::test]
+fn a_pick_made_before_a_decline_is_not_made_after_it(cx: &mut TestAppContext) {
+    for back in ["escape", "2"] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = opened_on_a_weighty_mapping_ask(&yard, &file, cx);
+        let (prompt, closed) = unlock_stands_until(&view, cx);
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.simulate_keystrokes("1 enter");
+        cx.run_until_parked();
+        begins(&view, "", cx);
+        assert!(closed.get());
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.simulate_keystrokes(back);
+        cx.run_until_parked();
+        assert!(!placeholder(&view, cx).starts_with("Why decline?"));
+        passes(&prompt, cx);
+        assert!(yard.asked("AnswerAsk").is_empty(), "back by {back}");
     }
 }
 

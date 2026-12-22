@@ -93,15 +93,41 @@ pub fn available() -> bool {
     }
 }
 
+/// A prompt of the system's that stands until the person has answered it.
+pub struct Prompt {
+    /// What they answered: true where they passed it.
+    pub answer: async_channel::Receiver<bool>,
+    close: Box<dyn FnOnce()>,
+}
+
+impl Prompt {
+    /// The prompt whose answer comes on `answer`, and which `close` takes
+    /// off the screen.
+    pub fn new(answer: async_channel::Receiver<bool>, close: impl FnOnce() + 'static) -> Self {
+        Prompt {
+            answer,
+            close: Box::new(close),
+        }
+    }
+
+    /// Takes the prompt off the screen: left there it would be answered for
+    /// nothing, and one of polkit's agents takes no second prompt while the
+    /// first stands. One who was answering it at that moment may have passed it
+    /// all the same, so whoever closes it takes no answer of it either.
+    pub fn close(self) {
+        (self.close)()
+    }
+}
+
 /// Asks the system: answers true where the person passed, false where
 /// they cancelled or failed. Never blocks the window: the answer comes
 /// on the receiver, from whatever queue the system answers on. An empty
 /// reason answers false without asking: the call throws on one.
-pub fn evaluate(reason: &str) -> async_channel::Receiver<bool> {
+pub fn evaluate(reason: &str) -> Prompt {
     let refused = || {
         let (tell, told) = async_channel::bounded(1);
         let _ = tell.try_send(false);
-        told
+        Prompt::new(told, || ())
     };
     if reason.is_empty() {
         return refused();
@@ -195,7 +221,8 @@ mod linux {
 
     use super::{ACTION, PROBE_HOLDS, Subject, details, offered, process_subject, start_time};
     use std::collections::HashMap;
-    use std::sync::{Condvar, Mutex};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
     use zbus::zvariant::Value;
 
@@ -257,31 +284,108 @@ mod linux {
         probe.offered.unwrap_or(false)
     }
 
-    pub(super) fn evaluate(reason: &str) -> async_channel::Receiver<bool> {
+    /// The number of the next prompt, which polkit knows it by to take it back.
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    /// How often and how long apart a prompt is taken back where polkit does
+    /// not know of it yet: the call that asks for it is on its way then.
+    const CLOSE_TRIES: u32 = 10;
+    const CLOSE_AGAIN: Duration = Duration::from_millis(100);
+
+    /// A check whose prompt stands: the connection it was made on, which alone
+    /// may take it back, and whether it was taken back before there was one.
+    #[derive(Default)]
+    struct Standing {
+        connection: Option<zbus::Connection>,
+        closed: bool,
+    }
+
+    pub(super) fn evaluate(reason: &str) -> super::Prompt {
+        stands(reason, || async_io::block_on(zbus::Connection::system()))
+    }
+
+    /// The prompt for `reason`, asked of the polkit that `connect` reaches.
+    pub(super) fn stands(
+        reason: &str,
+        connect: impl FnOnce() -> zbus::Result<zbus::Connection> + Send + 'static,
+    ) -> super::Prompt {
         let (tell, told) = async_channel::bounded(1);
         let reason = reason.to_string();
+        let id = format!("footplate-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let standing = Arc::new(Mutex::new(Standing::default()));
+        let (asked, named) = (standing.clone(), id.clone());
         std::thread::spawn(move || {
-            let passed = async_io::block_on(check(&reason, ALLOW_USER_INTERACTION))
-                .is_ok_and(|(authorized, _)| authorized);
-            let _ = tell.try_send(passed);
+            let passed = connect().and_then(|connection| {
+                if let Ok(mut standing) = asked.lock() {
+                    if standing.closed {
+                        return Ok(false);
+                    }
+                    standing.connection = Some(connection.clone());
+                }
+                let flags = ALLOW_USER_INTERACTION;
+                let (authorized, _) =
+                    async_io::block_on(check(&connection, &reason, flags, &named))?;
+                Ok(authorized)
+            });
+            let _ = tell.try_send(passed.unwrap_or(false));
         });
-        told
+        super::Prompt::new(told, move || {
+            let connection = match standing.lock() {
+                Ok(mut standing) => {
+                    standing.closed = true;
+                    standing.connection.take()
+                }
+                Err(_) => None,
+            };
+            let Some(connection) = connection else {
+                return;
+            };
+            std::thread::spawn(move || {
+                for _ in 0..CLOSE_TRIES {
+                    if async_io::block_on(take_back(&connection, &id)).is_ok() {
+                        return;
+                    }
+                    std::thread::sleep(CLOSE_AGAIN);
+                }
+            });
+        })
     }
 
     /// Asked without a prompt: an action polkit does not have is an
     /// error, and so is a bus or a polkit that is not there.
     async fn ask_offered() -> zbus::Result<bool> {
-        let (authorized, challenge) = check("", 0).await?;
+        let connection = zbus::Connection::system().await?;
+        let (authorized, challenge) = check(&connection, "", 0, "").await?;
         Ok(offered(authorized, challenge))
+    }
+
+    /// CancelCheckAuthorization: polkit has its agent take the prompt of the
+    /// check `id` away, and that check ends in an error.
+    async fn take_back(connection: &zbus::Connection, id: &str) -> zbus::Result<()> {
+        connection
+            .call_method(
+                Some("org.freedesktop.PolicyKit1"),
+                "/org/freedesktop/PolicyKit1/Authority",
+                Some("org.freedesktop.PolicyKit1.Authority"),
+                "CancelCheckAuthorization",
+                &(id,),
+            )
+            .await?;
+        Ok(())
     }
 
     /// CheckAuthorization of footplate's action for footplate itself:
     /// whether the person passed, and whether a prompt would ask them.
     /// With AllowUserInteraction it answers once the prompt is done with,
-    /// passed, failed or cancelled.
-    async fn check(reason: &str, flags: u32) -> zbus::Result<(bool, bool)> {
+    /// passed, failed or cancelled; `id` is what it is taken back by, none
+    /// where it is not.
+    async fn check(
+        connection: &zbus::Connection,
+        reason: &str,
+        flags: u32,
+        id: &str,
+    ) -> zbus::Result<(bool, bool)> {
         let me = subject()?;
-        let connection = zbus::Connection::system().await?;
         let mut kind = HashMap::new();
         kind.insert("pid", Value::from(me.pid));
         kind.insert("start-time", Value::from(me.start_time));
@@ -294,7 +398,7 @@ mod linux {
                 "/org/freedesktop/PolicyKit1/Authority",
                 Some("org.freedesktop.PolicyKit1.Authority"),
                 "CheckAuthorization",
-                &(("unix-process", kind), ACTION, details, flags, ""),
+                &(("unix-process", kind), ACTION, details, flags, id),
             )
             .await?;
         let (authorized, challenge, _): (bool, bool, HashMap<String, String>) =
@@ -335,7 +439,7 @@ mod mac {
         }
     }
 
-    pub(super) fn evaluate(reason: &str) -> async_channel::Receiver<bool> {
+    pub(super) fn evaluate(reason: &str) -> super::Prompt {
         let (tell, told) = async_channel::bounded(1);
         let context: Retained<LAContext> = context();
         // Held until the answer: without a strong reference the context
@@ -355,7 +459,12 @@ mod mac {
                 &answered,
             )
         };
-        told
+        super::Prompt::new(told, move || {
+            // SAFETY: the context is valid. The framework ends its prompt and
+            // answers the block with a refusal; one that is over is left as
+            // it is.
+            unsafe { context.invalidate() }
+        })
     }
 
     fn context() -> Retained<LAContext> {
@@ -478,6 +587,100 @@ mod tests {
         assert!(!offered(false, false));
     }
 
+    /// A polkit that prompts for ever, unless its check is taken back.
+    #[cfg(target_os = "linux")]
+    struct Prompts {
+        asked: std::sync::mpsc::Sender<String>,
+        taken_back: std::sync::mpsc::Sender<String>,
+        ends: async_channel::Receiver<()>,
+        end: async_channel::Sender<()>,
+    }
+
+    #[cfg(target_os = "linux")]
+    #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+    impl Prompts {
+        async fn check_authorization(
+            &self,
+            _subject: (
+                String,
+                std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            ),
+            action: String,
+            _details: std::collections::HashMap<String, String>,
+            flags: u32,
+            id: String,
+        ) -> zbus::fdo::Result<(bool, bool, std::collections::HashMap<String, String>)> {
+            assert_eq!((action.as_str(), flags), (ACTION, 1));
+            self.asked.send(id).unwrap();
+            let _ = self.ends.recv().await;
+            Err(zbus::fdo::Error::Failed("cancelled".into()))
+        }
+
+        async fn cancel_check_authorization(&self, id: String) {
+            self.taken_back.send(id).unwrap();
+            let _ = self.end.send(()).await;
+        }
+    }
+
+    /// polkit's prompt is taken away by the name it was asked for by, on the
+    /// connection it was asked on, and says then that nobody passed it. One
+    /// that is closed before the bus is reached is never asked for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_prompt_of_polkit_s_that_is_closed_goes_away() {
+        use std::time::Duration;
+        let within = Duration::from_secs(20);
+        let (asked, was_asked) = std::sync::mpsc::channel();
+        let (taken_back, was_taken_back) = std::sync::mpsc::channel();
+        let (end, ends) = async_channel::unbounded();
+        let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (reach, reached) = std::sync::mpsc::channel();
+        let prompt = linux::stands("approve in plantime", move || {
+            let client = zbus::connection::Builder::async_io_unix_stream(ours).p2p();
+            let connection = async_io::block_on(client.build())?;
+            reach.send(connection.clone()).unwrap();
+            Ok(connection)
+        });
+        let polkit = async_io::block_on(
+            zbus::connection::Builder::async_io_unix_stream(theirs)
+                .server(zbus::Guid::generate())
+                .unwrap()
+                .p2p()
+                .serve_at(
+                    "/org/freedesktop/PolicyKit1/Authority",
+                    Prompts {
+                        asked,
+                        taken_back,
+                        ends,
+                        end,
+                    },
+                )
+                .unwrap()
+                .build(),
+        )
+        .unwrap();
+        let id = was_asked.recv_timeout(within).unwrap();
+        assert!(!id.is_empty(), "none is one that nothing takes back");
+        assert!(prompt.answer.try_recv().is_err(), "it stands");
+        let answer = prompt.answer.clone();
+        prompt.close();
+        assert_eq!(was_taken_back.recv_timeout(within).unwrap(), id);
+        assert_eq!(async_io::block_on(answer.recv()), Ok(false));
+
+        let connection = reached.recv_timeout(within).unwrap();
+        let (go, gone) = std::sync::mpsc::channel();
+        let prompt = linux::stands("approve in plantime", move || {
+            gone.recv().unwrap();
+            Ok(connection)
+        });
+        let answer = prompt.answer.clone();
+        prompt.close();
+        go.send(()).unwrap();
+        assert_eq!(async_io::block_on(answer.recv()), Ok(false));
+        assert!(was_asked.try_recv().is_err());
+        drop(polkit);
+    }
+
     /// Needs Linux with polkit on the system bus, so ignored: run by hand
     /// as `FOOTPLATE_POLKIT=<answer> cargo test -- --ignored
     /// polkit_answers`, where the answer is what the system is set to
@@ -489,7 +692,7 @@ mod tests {
     #[ignore]
     fn polkit_answers() {
         let expected = std::env::var("FOOTPLATE_POLKIT").expect("FOOTPLATE_POLKIT is set");
-        let passed = async_io::block_on(evaluate("approve in plantime").recv()).unwrap();
+        let passed = async_io::block_on(evaluate("approve in plantime").answer.recv()).unwrap();
         match expected.as_str() {
             "absent" | "refuse" => {
                 assert!(!available());

@@ -3,7 +3,7 @@
 use super::*;
 
 use super::decide_cards::{hold_cards, later, let_go};
-use super::decide_list::a_long_command;
+use super::decide_list::{a_long_command, long_command, next_frame};
 use super::declines::begins;
 
 use crate::model::{CardNote, CrewNote};
@@ -986,6 +986,452 @@ fn a_long_command_is_shown_in_place_before_it_is_approved(cx: &mut TestAppContex
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
     }
+}
+
+/// The window on a long command, in a conversation or on its bead's page, moved
+/// to its end: the card's button is in view, and the command's start is not.
+/// `about` says more of the ask, to the yard, before it is read.
+fn at_the_end_of_a_long_command<'a>(
+    page: bool,
+    yard: &Yard,
+    about: impl FnOnce(&Yard),
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_long_command(yard, "open");
+    about(yard);
+    yard.answer("ApproveAsk", "{}");
+    let mail = "ask 7 waits for you";
+    mails(yard, &[mail]);
+    let (view, cx) = opened(yard, &[mail], cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+    if page {
+        to_page(&view, "bead-s", cx);
+    }
+    to_end(page, &view, cx);
+    (view, cx)
+}
+
+/// The pane, or the conversation, at its end.
+fn to_end(page: bool, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        view.update(cx, |v, cx| {
+            match page {
+                true => {
+                    let end = gpui::point(px(0.), -v.decision.max_offset().y);
+                    v.decision.set_offset(end);
+                }
+                false => v.mail.scroll_to_end(),
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        next_frame(cx);
+        cx.run_until_parked();
+    }
+}
+
+const SHOWS: &str = "show command bead-s 7";
+const APPROVES: &str = "approve bead-s 7";
+
+/// The button of a command whose start was not in view leads there and
+/// approves nothing, with the pointer as with the key, and a press made twice
+/// on it does not either. Read to its end from there the button approves.
+#[gpui::test]
+fn a_press_in_place_shows_a_long_command_before_it_approves_it(cx: &mut TestAppContext) {
+    for page in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = at_the_end_of_a_long_command(page, &yard, |_| (), cx);
+        let clock = hold_cards(&view, cx);
+        assert!(drawn(cx, SHOWS) && !drawn(cx, APPROVES), "page: {page}");
+        let pane = view.read_with(cx, |v, _| match page {
+            true => v.decision.bounds(),
+            false => v.mail.viewport_bounds(),
+        });
+        let run = "run bead-s 7";
+        assert!(bounds_of(cx, run).top() < pane.top(), "page: {page}");
+        click_on(cx, SHOWS);
+        cx.run_until_parked();
+        let start = bounds_of(cx, run).top();
+        assert!(start >= pane.top() && start < pane.top() + px(60.));
+        assert!(yard.asked("ApproveAsk").is_empty(), "page: {page}");
+
+        // Read on to its end, the button approves: not by the press that comes
+        // right after the one that led to it.
+        to_end(page, &view, cx);
+        assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS), "page: {page}");
+        click_on(cx, APPROVES);
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "page: {page}");
+        later(&clock, 600);
+        click_on(cx, APPROVES);
+        wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+        assert_eq!(yard.asked("ApproveAsk").len(), 1);
+    }
+}
+
+/// A conversation that opens at the end of a long command and stands still says
+/// Show Command by itself: nothing else has to draw it again.
+#[gpui::test]
+fn a_command_out_of_view_is_offered_no_approval_as_it_opens(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_long_command(&yard, "open");
+    let mail = "ask 7 waits for you";
+    mails(&yard, &[mail]);
+    let (view, cx) = opened(&yard, &[mail], cx);
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+    cx.run_until_parked();
+    let frame = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        cx.run_until_parked();
+    };
+    // What the last frame drew: `drawn` draws one of its own.
+    let shot = |cx: &mut VisualTestContext| {
+        (
+            cx.debug_bounds(SHOWS).is_some(),
+            cx.debug_bounds(APPROVES).is_some(),
+        )
+    };
+    for _ in 0..4 {
+        frame(cx);
+    }
+    assert_eq!(shot(cx), (true, false));
+    // Nor does the end alone, scrolled to in one step, change what it says; the
+    // start, and then the end, do.
+    let scrolls = |cx: &mut VisualTestContext, by: f32| {
+        let at = view.read_with(cx, |v, _| v.mail.viewport_bounds().center());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+            ..Default::default()
+        });
+        frame(cx);
+        frame(cx);
+    };
+    scrolls(cx, -40_000.);
+    assert_eq!(shot(cx), (true, false));
+    let run = "run bead-s 7";
+    let top = view.read_with(cx, |v, _| v.mail.viewport_bounds().top());
+    let up = top - bounds_of(cx, run).top() + px(20.);
+    scrolls(cx, f32::from(up));
+    scrolls(cx, -40_000.);
+    assert_eq!(shot(cx), (false, true));
+}
+
+/// F6 leads to a card out of view by its end, and lays the conversation out
+/// twice for it in one frame: what stood in view in the first of the two was
+/// never seen, so neither the key nor the button approves the command.
+#[gpui::test]
+fn a_command_led_to_by_its_end_is_not_read_yet(cx: &mut TestAppContext) {
+    for back in [false, true] {
+        let yard = Yard::start();
+        a_long_command(&yard, "open");
+        let mut bead: Value =
+            serde_json::from_str(&bead_run_about("Take more mail from airy?", &["it asks."]))
+                .unwrap();
+        bead["result"]["asks"][0]["run"]["command"] = json!(long_command());
+        yard.answer("Bead", &bead.to_string());
+        yard.answer("ApproveAsk", "{}");
+        let after = ["A line of a letter that came after it."; 30].join("\n\n");
+        let texts = ["ask 7 waits for you", after.as_str(), after.as_str()];
+        mails(&yard, &texts);
+        let (view, cx) = opened(&yard, &texts, cx);
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+        to_end(false, &view, cx);
+        assert!(!drawn(cx, SHOWS) && !drawn(cx, APPROVES), "out of view");
+        cx.simulate_keystrokes(if back { "shift-f6" } else { "f6" });
+        cx.run_until_parked();
+        let pane = view.read_with(cx, |v, _| v.mail.viewport_bounds());
+        let run = bounds_of(cx, "run bead-s 7");
+        assert!(run.top() < pane.top() && run.bottom() <= pane.bottom());
+        for _ in 0..3 {
+            next_frame(cx);
+            cx.run_until_parked();
+        }
+        assert!(drawn(cx, SHOWS) && !drawn(cx, APPROVES), "back: {back}");
+        cx.simulate_keystrokes("secondary-enter");
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "back: {back}");
+        assert!(bounds_of(cx, "run bead-s 7").top() >= pane.top());
+    }
+}
+
+/// The yard row, `high` in all, at two mails of the yard's own that name `ask`
+/// of `bead`.
+fn on_the_yard_row<'a>(
+    yard: &Yard,
+    (bead, ask): (&str, u64),
+    high: f32,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let mail = |seq: u64, text: &str| {
+        json!({"seq": seq, "at": "2026-10-08T09:31:00Z", "from": "yard", "to": "jo",
+            "text": text, "read": true})
+    };
+    let mails = [
+        mail(30, &format!("ask {ask} waits for you")),
+        mail(31, &format!("ask {ask} waits still")),
+    ];
+    yard.converse("yard", mails.into());
+    super::mails(yard, &["Hello."]);
+    let (view, cx) = opened(yard, &["Hello."], cx);
+    cx.simulate_resize(gpui::size(px(960.), px(high)));
+    view.update_in(cx, |v, window, cx| v.select(Selected::Yard, window, cx));
+    wait(cx, "the card", |cx| {
+        drawn(cx, &format!("inline card {bead} {ask}"))
+    });
+    for _ in 0..3 {
+        next_frame(cx);
+        cx.run_until_parked();
+    }
+    (view, cx)
+}
+
+/// A card under a mail of Yard Notices is answered there as in a conversation:
+/// a command in view by one press, a long one once it was shown, by the button
+/// and by the keys F6 gives it.
+#[gpui::test]
+fn a_command_named_on_the_yard_row_is_approved_there(cx: &mut TestAppContext) {
+    for (long, keys) in [(false, false), (false, true), (true, false), (true, true)] {
+        let at = format!("long: {long}, keys: {keys}");
+        let yard = Yard::start();
+        match long {
+            true => a_long_command(&yard, "open"),
+            false => {
+                a_yard_of_jo(&yard);
+                yard.answer("UserAsks", &queue(&[queued_run("", false)]));
+                yard.answer(
+                    "Bead",
+                    &bead_run_about("Take more mail from airy?", &["It asks."]),
+                );
+            }
+        }
+        yard.answer("ApproveAsk", "{}");
+        let high = if long { 640. } else { 860. };
+        let (view, cx) = on_the_yard_row(&yard, ("bead-s", 7), high, cx);
+        let (row, run) = (
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.conversation.bounds()),
+            "run bead-s 7",
+        );
+        if keys {
+            cx.simulate_keystrokes("f6");
+            cx.run_until_parked();
+        }
+        let mut presses = 0;
+        while yard.asked("ApproveAsk").is_empty() {
+            let (shows, approves) = (drawn(cx, SHOWS), drawn(cx, APPROVES));
+            assert!(shows != approves, "{at}: one of the two after {presses}");
+            assert!(long || approves, "{at}");
+            match (keys, shows) {
+                (true, _) => cx.simulate_keystrokes("secondary-enter"),
+                (false, true) => click_on(cx, SHOWS),
+                (false, false) => click_on(cx, APPROVES),
+            }
+            cx.run_until_parked();
+            presses += 1;
+            if presses == 1 && long {
+                let (now, row) = (bounds_of(cx, run), row(cx));
+                assert!(now.top() >= row.top() && now.top() < row.bottom(), "{at}");
+            }
+            for _ in 0..2 {
+                next_frame(cx);
+                cx.run_until_parked();
+            }
+            // The button is under the command: from its start a person scrolls
+            // down to it, where the keys go on by themselves.
+            if shows && !keys {
+                view.update(cx, |v, cx| {
+                    let end = gpui::point(px(0.), -v.conversation.max_offset().y);
+                    v.conversation.set_offset(end);
+                    cx.notify();
+                });
+                for _ in 0..2 {
+                    next_frame(cx);
+                    cx.run_until_parked();
+                }
+            }
+            assert!(presses < 40, "{at}: it leads nowhere");
+        }
+        assert_eq!(long, presses > 1, "{at}");
+        assert_eq!(yard.asked("ApproveAsk").len(), 1, "{at}");
+    }
+}
+
+/// A question named there takes words with its pick, by its own field.
+#[gpui::test]
+fn a_question_named_on_the_yard_row_takes_words_there(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(3)]));
+    yard.answer("Bead", &bead_three());
+    yard.answer("AnswerAsk", "{}");
+    let (_, cx) = on_the_yard_row(&yard, ("bead-a", 3), 860., cx);
+    cx.simulate_keystrokes("f6 1 i");
+    cx.simulate_input("as we said");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+    let sent = yard.asked("AnswerAsk")[0].clone();
+    assert_eq!(sent["option"], 1);
+    assert_eq!(sent["words"], "as we said");
+}
+
+/// What is drawn under a sheet nobody has seen: a command that stood in view
+/// there alone is shown before it is approved.
+#[gpui::test]
+fn a_command_drawn_under_a_sheet_is_not_read_yet(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let yard = Yard::start();
+        a_long_command(&yard, "open");
+        yard.answer("ApproveAsk", "{}");
+        let mail = "ask 7 waits for you";
+        mails(&yard, &[mail]);
+        let (view, cx) = opened(&yard, &[mail], cx);
+        view.update(cx, |v, cx| {
+            v.show_keys = hidden;
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(4000.)));
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+        to_end(false, &view, cx);
+        let (pane, run) = (
+            view.read_with(cx, |v, _| v.mail.viewport_bounds()),
+            bounds_of(cx, "run bead-s 7"),
+        );
+        assert!(run.top() > pane.top() && run.bottom() < pane.bottom());
+        cx.simulate_resize(gpui::size(px(1280.), px(640.)));
+        to_end(false, &view, cx);
+        view.update(cx, |v, cx| {
+            v.show_keys = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            next_frame(cx);
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            (drawn(cx, SHOWS), drawn(cx, APPROVES)),
+            (hidden, !hidden),
+            "hidden: {hidden}"
+        );
+        click_on(cx, if hidden { SHOWS } else { APPROVES });
+        cx.run_until_parked();
+        assert_eq!(yard.asked("ApproveAsk").is_empty(), hidden);
+    }
+}
+
+/// The number of a weighty command typed back is no reading of it: neither the
+/// approval's key in the number's field nor the button approves what was not in
+/// view, and the number stays for the press that does.
+#[gpui::test]
+fn a_number_typed_in_place_approves_no_command_out_of_view(cx: &mut TestAppContext) {
+    for page in [false, true] {
+        let yard = Yard::start();
+        let weighty = |yard: &Yard| {
+            let mut run = queued_run_about("Take more mail from airy?", "", false);
+            run["run"]["command"] = json!(long_command());
+            run["weight"] = weighed("outside", WEIGHTY_RUN_LINE);
+            yard.answer("UserAsks", &queue(&[run]));
+        };
+        let (view, cx) = at_the_end_of_a_long_command(page, &yard, weighty, cx);
+        assert!(drawn(cx, SHOWS) && !drawn(cx, APPROVES), "page: {page}");
+        let number = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let card = &v.inline_cards[&("bead-s".to_string(), 7)];
+                card.number_typed(cx)
+            })
+        };
+        click_on(cx, "typeback bead-s 7");
+        cx.simulate_input("7");
+        assert_eq!(number(cx), "7");
+        cx.simulate_keystrokes("secondary-enter");
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "page: {page}");
+        assert_eq!(number(cx), "7");
+        to_end(page, &view, cx);
+        assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS), "page: {page}");
+        click_on(cx, APPROVES);
+        wait(cx, "the approval", |_| {
+            yard.asked("ApproveAsk") == [weighed_approval(&yard)]
+        });
+    }
+}
+
+/// A command that was read, and that the yard has say another thing since, is
+/// to be read again: in a conversation, on its bead's page and in Decide.
+#[gpui::test]
+fn a_command_that_changed_is_shown_again_before_it_is_approved(cx: &mut TestAppContext) {
+    for place in ["conversation", "page", "decide"] {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &queue(&[queued_run("", false)]));
+        yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+        yard.answer("ApproveAsk", "{}");
+        let mail = "ask 7 waits for you";
+        mails(&yard, &[mail]);
+        let (view, cx) = opened(&yard, &[mail], cx);
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+        match place {
+            "conversation" => to_end(false, &view, cx),
+            "page" => to_page(&view, "bead-s", cx),
+            _ => {
+                to_decisions(&view, cx);
+                wait(cx, "the decision", |cx| {
+                    open_row(&view, cx) == Some(Selected::Decision("bead-s".into()))
+                });
+            }
+        }
+        let frames = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                next_frame(cx);
+                cx.run_until_parked();
+            }
+        };
+        frames(cx);
+        assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS), "{place}");
+
+        a_long_command(&yard, "open");
+        yard.emit(
+            &json!({"seq": 21, "kind": "noted", "actor": "yardmaster", "bead": "bead-s",
+                "data": {"note": 21}, "at": "2026-10-10T12:00:00Z"})
+            .to_string(),
+        );
+        let leads = match place {
+            "decide" => "pinned show command bead-s 7",
+            _ => SHOWS,
+        };
+        wait(cx, place, |cx| {
+            frames(cx);
+            drawn(cx, leads)
+        });
+        view.update(cx, |v, cx| match place {
+            "decide" => v.approve(cx),
+            _ => v.approve_inline("bead-s".into(), 7, cx),
+        });
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "{place}");
+    }
+}
+
+/// A command that is in view whole is approved by the first press, and its
+/// button never says anything else.
+#[gpui::test]
+fn a_command_in_view_is_approved_in_place_by_one_press(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued_run("", false)]));
+    yard.answer("Bead", &bead_run_about("Take more mail from airy?", &[]));
+    yard.answer("ApproveAsk", "{}");
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_page(&view, "bead-s", cx);
+    assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS));
+    next_frame(cx);
+    cx.run_until_parked();
+    assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS));
+    click_on(cx, APPROVES);
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
 
 /// A question that recommends nothing takes words with a pick alone on its

@@ -254,6 +254,12 @@ socket2 = { version = "0.6", features = ["all"] }
 [target.'cfg(unix)'.dev-dependencies]
 libc = ">=0.2.170"
 
+# A test of the unlock stands in for polkit at the other end of a socket pair
+# (unlock.rs), with no bus: a connection between two ends is behind p2p.
+# Nothing of it is in the built footplate.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }
+
 # The picture harness (shot.rs, an ignored test that scripts/shot-png.sh
 # runs) draws a shot state off screen to a PNG: the Mac's own text system
 # and the Metal renderer that reads a frame back, neither of which needs the

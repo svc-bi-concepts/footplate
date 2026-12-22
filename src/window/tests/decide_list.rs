@@ -438,7 +438,7 @@ fn a_note_is_typed_in_view_on_a_tall_card(cx: &mut TestAppContext) {
 }
 
 /// Runs what waits for a frame, which a test's platform does only when told.
-fn next_frame(cx: &mut VisualTestContext) {
+pub(super) fn next_frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.simulate_next_frame(cx);
     });
@@ -691,13 +691,18 @@ fn what_became_of_an_approval_is_said_at_the_pinned_approve(cx: &mut TestAppCont
     yard.release_calls("UserAsks");
 }
 
+/// A command of more lines than any pane of the tests has.
+pub(super) fn long_command() -> String {
+    let args: Vec<String> = (0..400).map(|n| format!("--crew=builder-{n}")).collect();
+    format!("yardr source grant {}", args.join(" "))
+}
+
 /// Files a run ask whose command is longer than a pane, under more words than
 /// one shows, in `state`: `open`, or `put aside`.
 pub(super) fn a_long_command(yard: &Yard, state: &str) {
     let told = ["airy's yard was refused 4 mails in the last hour."; 30];
     a_yard_of_jo(yard);
-    let args: Vec<String> = (0..400).map(|n| format!("--crew=builder-{n}")).collect();
-    let command = json!(format!("yardr source grant {}", args.join(" ")));
+    let command = json!(long_command());
     let aside = state == "put aside";
     let listed = if aside { state } else { "" };
     let mut queued = queued_run_about("Take more mail from airy?", listed, false);

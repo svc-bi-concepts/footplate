@@ -125,7 +125,11 @@ impl Footplate {
         let drawer = self.drawer.is_some();
         let cards = matches!(
             view,
-            KeysView::Conversation | KeysView::Build | KeysView::Timetable | KeysView::Moves
+            KeysView::Conversation
+                | KeysView::Yard
+                | KeysView::Build
+                | KeysView::Timetable
+                | KeysView::Moves
         );
         Shown {
             view,

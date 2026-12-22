@@ -473,6 +473,19 @@ impl Footplate {
         self.stands(&[Layer::GoTo]) || self.over_panes()
     }
 
+    /// Whether something hides the panes or a part of them, a menu too: what
+    /// is drawn under it nobody has seen.
+    pub(super) fn hides_panes(&self) -> bool {
+        self.covered()
+            || self.stands(&[
+                Layer::AppMenu,
+                Layer::Keys,
+                Layer::About,
+                Layer::Menu,
+                Layer::Usage,
+            ])
+    }
+
     /// Whether something does that Go to… does not open over: a picture at
     /// full size, a session's screen, the switcher or the question before a
     /// yard is stopped; or the panes are not there, before a yard is made or

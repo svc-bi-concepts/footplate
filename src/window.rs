@@ -818,8 +818,9 @@ pub struct Footplate {
     decide_command: std::rc::Rc<Cell<Option<decide::CommandAt>>>,
     decide_foot_top: std::rc::Rc<Cell<Option<(u64, f32)>>>,
     /// The run cards whose commands have been in view to their end
-    /// (`Footplate::command_unread`), by [`decide::CommandAt::card`].
-    commands_read: std::collections::HashSet<u64>,
+    /// (`Footplate::command_unread`), by [`decide::CommandAt::card`], each with
+    /// the words it had then.
+    commands_read: std::collections::HashMap<u64, u64>,
     /// Where the fields and the buttons of the card open under Put Aside or
     /// Answered stood in the last frame, and whether they are to be shown
     /// after the next one (`Footplate::recheck_dealt`).
@@ -932,7 +933,12 @@ pub struct Footplate {
     /// The next prompt of that unlock where a test holds it: it stands until
     /// the test answers it, as the system's does until the person passes it,
     /// and the window goes on meanwhile.
-    test_prompt: Option<async_channel::Receiver<bool>>,
+    test_prompt: Option<crate::unlock::Prompt>,
+    /// The prompts of the system's unlock that stand now
+    /// ([`Footplate::unlock_then`]).
+    unlocks: Vec<asks::Unlocking>,
+    /// The number of the next one.
+    next_unlock: u64,
     /// The run asks this yard took no approval of from this window, having
     /// no such call for it: their cards say where to approve instead.
     approve_elsewhere: HashSet<(String, u64)>,
@@ -1851,6 +1857,8 @@ impl Footplate {
             pairing_opening: false,
             pairing_ending: false,
             test_prompt: None,
+            unlocks: Vec::new(),
+            next_unlock: 0,
             test_unlock: match cfg!(test) {
                 true => Some((false, false)),
                 false => None,
@@ -2116,6 +2124,7 @@ impl Render for Footplate {
         self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
+        self.recheck_inline(window, cx);
         self.sync_typed_on(cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.

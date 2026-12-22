@@ -177,8 +177,9 @@ The window, its state and the yard:
     name).
   - `src/window/asks.rs`: an ask's card and what it does. `decision_card_in`
     draws the card in one order wherever it stands: in Decide's pane, in a
-    conversation or on its bead's page (`InlineCard`, `inline_decision_card`).
-    In the last two each card has fields and keys of its own
+    conversation, under a mail of Yard Notices or on its bead's page
+    (`InlineCard`, `inline_decision_card`; `inline_scroll` says what scrolls
+    it there). In all but the first each card has fields and keys of its own
     (`Model::inline_cards`, `sync_inline_fields`), F6 walks from one to the
     next (`step_inline`), and a card stands on while its bead or its mail is
     read again (`Model::card_reading`). A decided one is `talk_decided`'s. The
@@ -226,8 +227,13 @@ The window, its state and the yard:
     a system unlock lets by is weighed again as it is passed, whichever card
     or yard is open: it goes nowhere where the ask is being declined, has
     another write out or is open no more (`turned_from`), or was put aside
-    since the press (`put_aside_since`). `Footplate::test_prompt` lets a test
-    hold that prompt (`src/window/tests/declines.rs`).
+    since the press (`put_aside_since`). A decline that is begun, and any
+    write of the ask but a note, ends an unlock of it whose prompt stands
+    (`let_unlock_go`, over `Footplate::unlocks`): the prompt is closed
+    (`unlock::Prompt::close`), its late answer is nobody's even once the
+    decline was left, and the card approves by a press of its own at once.
+    `Footplate::test_prompt` lets a test hold that prompt
+    (`src/window/tests/declines.rs`).
 
     A press never answers the card that opened under it. A card that opened by
     itself, as the yard took the one before it, takes no answer for
@@ -237,7 +243,15 @@ The window, its state and the yard:
     at once (`card_opened`), but one opened in the place of its own list,
     whose double click would answer it. The key that approves a run shows its
     command first where that was not in view to its end: `decide.rs` has it
-    for the pane, `approve_inline` for a letter's card.
+    for the pane, `approve_inline` for a card in a letter or on a page, by its
+    key, its button and its number's field alike. Its button says Show Command
+    until the command was in view from start to end (`inline_unread`,
+    `recheck_inline`), which counts what was painted alone
+    (`inline_measured`): the list lays its rows out twice in the frame in
+    which F6 leads to a card, and what is painted under a sheet or a menu
+    nobody has seen (`hides_panes` in `acts.rs`, asked in Decide too). A
+    command whose words changed since is read again, here and in Decide
+    (`approved_text`).
 
     What a card weighs is drawn by `consequence_line`, and so is a grant's in
     `access.rs`. A run ask's block is its command, its help line and each file
@@ -1169,7 +1183,10 @@ Platform surface:
   ask's number typed back instead (`Approval::TypeBack`), and a stage file's,
   a prompt's or a copy's review the stage's, the group's or crew member's, or
   the depot's name. A depot's own role file passes neither: its save files a
-  bead.
+  bead. `evaluate` answers a `Prompt`: what the person answered, and `close`,
+  which takes it off the screen (the Mac's context invalidated, polkit's check
+  cancelled by its id on the connection it was made on), since an agent of
+  polkit's takes no second prompt while the first stands.
 - `src/titlebar.rs`: the window's title bar options per platform, the height
   of its one top line (`HEIGHT`) and where a Mac's traffic lights stand in it,
   and on macOS, where the content reaches up into it, the drag and

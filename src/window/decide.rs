@@ -914,7 +914,7 @@ impl Footplate {
     pub(crate) fn command_measured(
         &self,
         (bead, ask): (&str, u64),
-        follows: usize,
+        (follows, text): (usize, u64),
         first: bool,
         block: impl IntoElement,
     ) -> Div {
@@ -928,7 +928,12 @@ impl Footplate {
                         Some(before) => before.top,
                         None => top,
                     };
-                    at.set(Some(CommandAt { card, top, end }));
+                    at.set(Some(CommandAt {
+                        card,
+                        text,
+                        top,
+                        end,
+                    }));
                 },
                 |_, _, _, _| {},
             )
@@ -962,7 +967,12 @@ impl Footplate {
         let Some(card) = self.open_command(model) else {
             return false;
         };
-        if self.commands_read.contains(&card) {
+        // Read once is read, but not where the yard has it say another thing
+        // since.
+        let drawn = self.decide_command.get().filter(|at| at.card == card);
+        if (self.commands_read.get(&card))
+            .is_some_and(|read| drawn.is_none_or(|at| at.text == *read))
+        {
             return false;
         }
         let dealt = matches!(model.selected(), Some(Selected::Decided(_, _)));
@@ -1116,12 +1126,17 @@ impl Footplate {
         });
     }
 
-    /// Once seen, a command is not asked to be shown again.
+    /// Once seen, a command is not asked to be shown again. Under a sheet
+    /// nobody sees it.
     fn note_command(&mut self) {
+        if self.hides_panes() {
+            return;
+        }
         let read = (self.model.as_ref())
             .and_then(|m| self.open_command(m))
             .filter(|card| self.command_seen(*card));
-        self.commands_read.extend(read);
+        let drawn = self.decide_command.get();
+        (self.commands_read).extend(read.zip(drawn.map(|at| at.text)));
     }
 
     /// The same for a card under Put Aside or Answered, which pins nothing:
@@ -2207,6 +2222,8 @@ pub(crate) struct Foot {
 pub(crate) struct CommandAt {
     /// The card and how many follow-ons it drew ([`command_card`]).
     pub card: u64,
+    /// The words of what it runs.
+    pub text: u64,
     pub top: f32,
     pub end: f32,
 }

@@ -9653,8 +9653,8 @@ impl Model {
     }
 
     /// Cards that take keys where they are met, and whether they need a words
-    /// field: those in the `rows` of the conversation that shows, or the open
-    /// asks of the bead whose page does. Don't treat a question still waiting
+    /// field: those in the `rows` of the conversation or the yard row that
+    /// shows, or the open asks of the bead whose page does. Don't treat a question still waiting
     /// on its bead as a words-only question.
     pub fn inline_cards<'a>(
         &'a self,
@@ -9936,6 +9936,12 @@ impl Model {
         Some(self.mail_rows_of(&sel))
     }
 
+    /// The mail of the yard row as rows, which its cards are placed by; the
+    /// row itself draws them among its notices.
+    pub fn yard_rows(&self) -> MailRows {
+        self.mail_rows_of(&Selected::Yard)
+    }
+
     fn mail_rows_of(&self, sel: &Selected) -> MailRows {
         let names = self.sources(sel);
         let horizon = self.horizon(sel);
@@ -10001,7 +10007,8 @@ impl Model {
         // mentions once per layout, never by walking back from a visible row.
         let mut named = HashMap::new();
         let mut cards = Vec::new();
-        if matches!(sel, Selected::Conversation(_))
+        let conversation = matches!(sel, Selected::Conversation(_));
+        if (conversation || *sel == Selected::Yard)
             && !(self.open.is_empty() && self.decided.is_empty())
         {
             let known = self.known_beads();
@@ -10021,7 +10028,10 @@ impl Model {
                         .iter()
                         .map(|a| (&a.asker, &a.since, &a.bead, a.ask)),
                 )
-                .filter(|(asker, _, _, _)| names.contains(asker) && self.loaded.contains(*asker))
+                // The yard row has the cards its mail names and no more.
+                .filter(|(asker, _, _, _)| {
+                    conversation && names.contains(asker) && self.loaded.contains(*asker)
+                })
                 .filter_map(|(_, since, bead, ask)| {
                     let key = (bead.clone(), ask);
                     (!named.contains_key(&key) && seen.insert(key.clone()))
