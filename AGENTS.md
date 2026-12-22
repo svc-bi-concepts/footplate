@@ -581,61 +581,55 @@ The window, its state and the yard:
     answer everywhere, from `commands.rs`, with the key hints' switch at its
     foot.
   - `src/window/stagefile.rs`: a stage file or a prompt edited in place: one
-    editor (`stage_editor`), which the context drawer's tabs draw
-    (`stage_file_editor`, `prompt_editor`) and the sheets of Build and of the
+    editor (`stage_editor`), drawn in the context drawer's tabs
+    (`stage_file_editor`, `prompt_editor`) and in the sheets of Build and the
     Agent Groups page (`stage_file_sheet`, `prompt_sheet`). `EditAt` says what
-    it is over, a stage file, a prompt, or a prompt that is a depot's own role
-    file, and with it what differs: the button's word, the name the gate takes
-    back, and whether there is a gate. One stands at a time
-    (`Footplate::stage_edit`, a `StageEdit`), and an Edit elsewhere never
-    drops text typed in it (`open_editor`). It has two steps (`StageStep`):
-    the text, then Review… (`review_stage_edit`), which shows the change line
-    by line (`model::line_diff`, drawn by `change_box`, as on Build's cards),
+    it is over (a stage file, a prompt, or a depot's own role file) and what
+    differs with it: the button's word, the name the gate takes back, whether
+    there is a gate. One stands at a time (`Footplate::stage_edit`, a
+    `StageEdit`), and an Edit elsewhere never drops text typed in it. It has
+    two steps (`StageStep`): the text, then Review…, with the change line by
+    line (`model::line_diff`, drawn by `change_box`, as on Build's cards),
     what the save weighs, and the button that saves.
 
     A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
-    (`Footplate::unlock_then`), or the stage's, the group's or the crew
-    member's name typed back where `unlock_available` is false. Only then it
-    writes `PutStageFile` (`put_stage_file_in`) or `PutPrompt`
-    (`put_prompt_in`, with the depot for a group alone), `weighed`, over the
-    digest that was read. A text that moved since holds the save
-    (`stage_edit_moved`); a refusal, no answer or a yard from before the call
-    (`model::PUT_PROMPT_TOO_OLD`) leaves the text typed, with why, and no mail
-    goes in its place. After a save the line is read again and one line says
-    what it did (`StageSaved`): a stage file has Restore Prior Text…, the same
-    review over the text before, and a prompt names the file its old text is
-    kept in (`prompt_saved`). A crew member's proposal is still a card, in
-    Decide.
+    (`Footplate::unlock_then`) or, where there is none, the stage's, the
+    group's or the crew member's name typed back. Then it writes
+    `PutStageFile` or `PutPrompt`, `weighed`, over the digest that was read. A
+    text that moved since holds the save (`stage_edit_moved`); a refusal or no
+    answer leaves the text typed, with why, and no mail goes in its place.
+    After it the line is read again and one line says what was done
+    (`StageSaved`): a stage file has Restore Prior Text…, the same review over
+    the text before; a prompt names the file its old text is kept in
+    (`prompt_saved`). A crew member's proposal is still a card, in Decide.
 
     A role file (`EditAt::RoleFile`, by `model::prompt_is_role_file`) is the
-    repository's, which the yard does not write to. File Bead files a bead in
+    repository's, which the yard does not write to: File Bead files a bead in
     that depot with the new text, for a builder to commit
-    (`file_role_file_in`, `Client::file_bead`), with no gate, since nothing
-    changes until that commit lands; the line it leaves links the bead.
+    (`file_role_file_in`), with no gate, since nothing changes until that
+    commit lands.
 
     A prompt is one file wherever it is read, so its editor says over the
     field, and again in the review, every stage and crew member that reads it
     (`reach_view`, over `model::prompt_uses`). `read_reach` asks for the
-    `Line` of each other depot once, as the editor opens, and keeps them in
-    the editor (`PromptReach`), since the model's one `line` is the open
-    depot's. A role file is its depot's alone, so no other is asked.
+    `Line` of each other depot once, as the editor opens, and the editor keeps
+    them (`PromptReach`), since the model's one `line` is the open depot's.
 
     Where a flow's stage files come from is said once, on its top line in
     Build's head (`flow_source_line`, over `model::line_source`), with Copy
-    Flows into Yard… for a repository's (`StageCopy`). The first save on such
-    a flow (`StageSource::copies_first`) copies the depot's flows and then
-    saves over the copy, in one review and behind one gate
-    (`copy_then_put_in`); `follow_copy` moves the picks, the drawer, Build and
-    the editor to the store flow each became. A copy that is refused writes
-    nothing; a save refused after it leaves the editor over the copy, which is
-    read again before another try (`stage_line_read`). A yard whose reads tell
-    of no copy (no `shadows`, yardr-449y) is told by the answers the window
-    holds (`Footplate::flows_copied`), never written to disk, until a read
-    says the same (`copies_read`); that goes for good with the fallback of
-    `model::line_source`. `stage_file_source` is the drawer's section under
-    the file: the yard's warning of a broken `## Ask`, where a store flow
-    differs from the repository's (`model::line_drift_words`), and the
-    controls.
+    Flows into Yard… for a repository's. The first save on such a flow
+    (`StageSource::copies_first`) copies the depot's flows and then saves over
+    the copy, in one review and behind one gate (`copy_then_put_in`), and
+    `follow_copy` moves the picks, the drawer, Build and the editor to the
+    copies. A refused copy writes nothing; a save refused after it leaves the
+    editor over the copy, which is read again before another try
+    (`stage_line_read`). A yard whose reads tell of no copy (no `shadows`,
+    yardr-449y) is told by the answers the window holds
+    (`Footplate::flows_copied`, let go by `copies_read`), which goes for good
+    with the fallback of `model::line_source`. The drawer's section under the
+    file is `stage_file_source`: the yard's warning of a broken `## Ask`,
+    where a store flow differs from the repository's
+    (`model::line_drift_words`), and the controls.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, `Counts`), how the open yard stands and what mends it
