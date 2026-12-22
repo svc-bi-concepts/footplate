@@ -747,83 +747,62 @@ depot's line, and is not asked again.
 
 ### Editing a prompt
 
-A group's prompt and a crew member's have an Edit where the `Line` read
+A group's prompt and a crew member's have an **Edit** where the `Line` read
 answers that a card can carry the prompt, and on a depot's own role file
-([below](#a-depots-own-role-file)). Otherwise that answer decides, not where
-the prompt's file stands. Where the read says a card cannot carry it, the
-read's reason stands in Edit's place. The reasons are
-a text longer than a card shows and a text a card does not show as written. A
-prompt file the yard wrote is named by its digest, and a row says the digest
-by its first twelve digits.
+([below](#a-depots-own-role-file)). That answer decides, not where the
+prompt's file stands. Where the read says a card cannot carry it, the read's
+reason stands in Edit's place: a text longer than a card shows, or one a card
+does not show as written. A prompt file the yard wrote is named by its digest,
+and a row says the digest by its first twelve digits.
 
 A prompt is edited as a stage file is ([the editor, the review and the
-gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail
-and no card, and no yardmaster between. The editor is the same one. Edit opens
-it where the text stood, over the text that stands, with the focus in it, and
-Edit gives way to it. Enter breaks a line there and sends nothing, Esc leaves
-the field and keeps the text, Cancel drops it, and Save… is held while the
-text is blank or is what stands. One editor stands at a time, whether it is
-over a prompt or a stage file: Edit elsewhere, while the open editor holds
-typed text, says to finish or cancel that one first. It stands under every row
-that shows that prompt, in the context drawer's Prompt and Role tabs (where
-Edit is in the foot, with a note of what an edit does) and in Build's sheet
-(below), since the prompt is the group's or the crew member's whatever stage
-reads it.
+gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail,
+no card, and no yardmaster between. The same editor stands wherever the prompt
+is shown, since the prompt is the group's or the crew member's whatever stage
+reads it: in the context drawer's **Prompt** and **Role** tabs, where Edit is
+in the foot with a note of what an edit does, in a sheet over
+[Build](#build), and in one over [Agent Groups](#agent-groups).
 
 A prompt is one file wherever it is read, so a save changes it for every stage
-and crew member that reads that file, in every depot, and the editor says so
-before Save…. Over the field it names the group the prompt is of, with what
-runs it as the stage detail words a group (`Assigned: builders (herdr · kind
-claude · model opus)`; a crew member's says `Crew member yardmaster`), and
-under that it says `Used by: 3 stages in 2 depots`, with `, 1 crew member`
-after it where crew read the file too. Each use is a row, `yardr · default ·
-new — builders` (a flow of a bead type is named by its type first, `task ·
-default`) or `crew yardmaster`, and a list of more than eight rows ends in
-`and K more`, which a press opens. The same list stands in the review under
-the weight line, so the save is made with it in view. Two prompts are one file
-where the yard found both at the same place by the same source; a depot's own
-role file is that depot's alone, so another depot's file of the same relative
-path is another file and is not listed. The list is made from the `Line` read
-of every depot the yard serves, which the editor asks for once as it opens,
-with no polling (Cancel and Edit again asks again); a depot's own role file's
-is made from that depot's line alone, which the window holds, so it stands at
-once and asks for no other. Until the answers are in it says `reading where
-this is used…`, and a depot whose line could not be read is named under the
-list, `other: not read (why)`, while the rest still show. A group that serves
-a stage only behind another rule's first group, in a depot where no chain
-shows its prompt, is not listed: the read carries no prompt for it.
+and crew member that reads that file, in every depot. The editor says so over
+its field, and again in the review over the weight. It names the group the
+prompt is of, with what runs it (`Assigned: builders (herdr · kind claude ·
+model opus)`; a crew member's says `Crew member yardmaster`), and under that
+what reads the file: `Used by: 3 stages in 2 depots, 1 crew member`. Each use
+is a row, `yardr · default · new — builders` (a flow of a bead type is named
+by its type first, `task · default`) or `crew yardmaster`. A list of more than
+four rows ends in `and K more`, and a press opens the rest, which scroll. Two
+prompts are one file where the yard found both at the same place by the same
+source; a depot's own role file is that depot's alone, so another depot's file
+of the same relative path is another file and is not listed.
 
-Save… opens the review, which writes nothing: the change line by line, as a
-stage file's is, and the weight, in the words of a card's: `WEIGHTY · code:
-changes what every new session of builders reads`, naming the group or the
-crew member. Confirm save passes the weighty gate before anything is
-written: the system's unlock where it offers one, and where it offers none
-the group's or the crew member's name typed back into the review's field,
-with anything else sending nothing. An unlock that is cancelled writes
-nothing, and the review stands as it was. Passed, the window writes the text
-whole through `PutPrompt`, over the digest the `Line` read named for the
-prompt, with `weighed`: a group's by its name and its depot, a crew member's
-by its name alone. The yard writes the prompt where it keeps it and answers
-it as it now stands, the editor closes and the line is read again.
+The list is made from the `Line` read of every depot the yard serves, which
+the editor asks for once as it opens, with no polling (Cancel and Edit again
+asks again). A depot's own role file's is made from that depot's line alone,
+which the window holds, so it stands at once and asks for no other. Until the
+answers are in it says `reading where this is used…`. Depots whose lines could
+not be read are named under the list with why, those with one reason on one
+line (`docs, web: not read (store busy)`), while the rest still show. A group
+that serves a stage only behind another rule's first group, in a depot where
+no chain shows its prompt, is not listed: the read carries no prompt for it.
 
-Under the prompt a line says it was saved, where the text it replaced is
-kept (the file the yard names, which stays on disk, said as a row says a
-path), that one more Edit with that text, saved again, is the way back (there
-is no Restore for a prompt), and that a session already running keeps the
+The review's weight is `WEIGHTY · code: changes what every new session of
+builders reads`, naming the group or the crew member, and that name is the one
+typed back where no unlock is offered. **Save** writes the text whole through
+`PutPrompt`, over the digest the `Line` read named for the prompt, with
+`weighed`: a group's by its name and its depot, a crew member's by its name
+alone. The yard writes the prompt where it keeps it and answers it as it now
+stands, the editor closes and the line is read again.
+
+Under the prompt a line says it was saved, in which file the text it replaced
+is kept (it stays on disk), that editing and saving that text again puts it
+back (a prompt has no Restore), and that a session already running keeps the
 prompt it started with. The line stands while the prompt reads as the one
 saved, and goes with the next edit.
 
-The save is refused where the prompt moved since it was read: a line read
-again that says the prompt is another (another digest, or none) holds Save…
-and Confirm save, with a line saying so and the typed text kept, and a yard
-that refuses the call for the same reason, or for another (a text a card
-would refuse), says so in its words in red, in the
-editor, with the review and the text as they were. Copy the text out if you
-want it, cancel, and edit again over the text that stands. A yard from before
-the call, which has no `PutPrompt`, says in red `this yard is older than
-saving a prompt in place; update yardr`, with the text kept: there is no mail
-to fall back to. A yard that did not answer may or may not have written the
-prompt, and says so; the editor stays.
+A yard from before the call, which has no `PutPrompt`, says `this yard is
+older than saving a prompt in place; update yardr`, with the text kept: there
+is no mail to fall back to.
 
 #### A depot's own role file
 
@@ -833,44 +812,49 @@ file, such as a group's relative `roles/builder.md`, read against each depot.
 No card carries it, and the yard does not write it: pointing the group at a
 copy in the yard would change it for every depot. It has an Edit all the same,
 in the same places and with the same editor, review and list of what reads it.
-Its save writes no prompt. Confirm save files one bead in that depot
-(`FileBead`), titled by the file's path and no other word
-(`.yardr/roles/builder.md: update the role file`, since a title goes into a
-commit), whose body says to replace that file whole with the text below it, in
+
+Its save writes no prompt. The review's button is **File Bead**, which files
+one bead in that depot (`FileBead`), titled by the file's path and no other
+word (`.yardr/roles/builder.md: update the role file`, since a title goes into
+a commit). Its body says to replace that file whole with the text below it, in
 a fence; that it was edited in footplate from the file at the commit the line
 read; and, where the file has changed since, to keep both changes and say in
 the note what was merged. A builder commits it, and the text applies once that
 commit has passed review and landed. Nothing changes before then, so no unlock
-is asked and no name typed back, and the review says what the save does in the
-weight's place: `Files a bead in yardr: applies after a builder commits it and
-it lands`. The drawer's foot note says the same in its own words. The prompt
-keeps the text the read gave, which is the text in force, and a line under it
-says `Filed yd-abc in yardr: the new text applies once it lands.`, the bead's
-id a link that opens the bead as a bead's id does in mail. The line stands
-while the line reads the file at the commit the bead was filed from, and goes
-with the next edit; the window does not follow the bead to its landing. A yard
-that refuses the filing says so in its words in red (`not filed: …`), with the
-review and the text as they were, and one that did not answer may or may not
-have filed it, and says so. A directory depot's role file has no commit, and
-nothing lands from a directory depot, so it has no Edit: the read's reason
-stands there.
+is asked and no name typed back, and the review says what the button does in
+the weight's place: `Files a bead in yardr: applies after a builder commits it
+and it lands`. The drawer's foot note says the same in its own words.
+
+The prompt keeps the text the read gave, which is the text in force, and a
+line under it says `Filed yd-abc in yardr: the new text applies once it
+lands.`, the bead's id a link that opens the bead as a bead's id does in mail.
+The line stands while the line reads the file at the commit the bead was filed
+from, and goes with the next edit; the window does not follow the bead to its
+landing. What the yard refuses is said in its words (`not filed: …`). A
+directory depot's role file has no commit, and nothing lands from a directory
+depot, so it has no Edit: the read's reason stands there.
 
 ### Editing a stage file
 
 A stage file is the text a session in the stage reads when it starts. Every
-stage file has an Edit, in the context drawer's Stage tab and in Build's panel
-(Add stage file where the stage has none), and the edit saves in place: no
-mail, no card and no yardmaster between. A file of a flow whose source this
-window does not know has none. Where a flow's stage files come from is said
-once, at the top of the flow (below), and not under each stage. The drawer's
-Stage tab draws the section under the file's head:
+stage file has an **Edit**, in the context drawer's **Stage** tab and in
+Build's panel (**Add Stage File** where the stage has none), and the edit
+saves in place: no mail, no card and no yardmaster between. A file of a flow
+whose source this window does not know has none. Where a flow's stage files
+come from is said once, at the top of the flow (below), and not under each
+stage. The drawer's Stage tab draws the section under the file's head:
 
 - the yard's warning, in red, where the file's `## Ask` is broken. The
   yard saves such a file all the same, and says so on every read until
   it is fixed;
-- Edit, or Add stage file where the stage has none, and Restore prior
-  text… where the yard kept the text the file stood as before its last
-  save;
+- where the yard says a store flow differs from the repository's file, a line
+  saying so, for the stage whose file differs and, on the others, for the flow
+  as a whole. It does not say which side changed, since the yard compares both
+  as they stand and keeps no record of what a copy was made from. Switching
+  back or copying again is yours to do in the yard, and this window offers
+  neither;
+- **Edit** or **Add Stage File**, and **Restore Prior Text…** where the yard
+  kept the text the file stood as before its last save;
 - the line that says what the last save left.
 
 #### Where the flow's stage files come from
@@ -908,54 +892,57 @@ where the file comes from. The words are the flow's source:
 
 #### The editor, the review and the gate
 
-Edit opens an editor over the text that stands, with the focus in it, as a
-prompt's does: Enter breaks a line, Esc leaves the field and keeps the
-text, Cancel drops it, and Edit elsewhere, while the open editor holds
-typed text, says to finish or cancel that one first. Save… is held while
-the text is blank or is what stands. It opens the review, which writes
-nothing:
+An edit is two steps: the text, then the review, which is where it is saved.
 
-- the change line by line, a `-` before each line taken out in red and a
-  `+` before each line put in in green, three unchanged lines either side
-  of a change, and a longer run counted (`12 unchanged lines`). A last
-  line with no break at the end is said so, since it is not the line with
-  one;
-- on a repository's flow, under the change, once: that the save first
-  copies all of the depot's repository flows into the yard's store, with
-  their stage files, and the yard holds them from then on; that a later
-  change in the repository no longer governs them until the depot's flows
-  are switched back, which the yard names when it is done; and that the
-  change is then saved over the copy;
-- the weight, in the words of a card's: `WEIGHTY · code: changes what
-  every future session in this stage reads`, and on a repository's flow
-  the copy's beside it: `WEIGHTY · code: copies the depot's repository
-  flows into the yard, which then holds them instead of the repository`;
-- Cancel, Back to edit, which keeps what was typed, and Confirm save.
+**The text.** Edit opens a field over the text that stands, with the focus in
+it. Enter breaks a line, `esc` leaves the field and keeps the text, and
+**Cancel** drops it. **Review…** is held while the text is blank or is what
+stands. One editor stands at a time, over a stage file or a prompt: Edit
+elsewhere, while the open one holds typed text, says to finish or cancel that
+one first.
 
-Confirm save passes the weighty gate before anything is written: the
-system's unlock where it offers one (Touch ID or the login password on a
-Mac, polkit on Linux), and where it offers none the stage's name typed
-back into the review's field, with anything else sending nothing. An
-unlock that is cancelled writes nothing, and the review stands as it was.
-Passed, the window writes the text whole through `PutStageFile`, over the
-digest the file was read at, with `weighed`. The yard answers the file as
-it now stands, the editor closes and the line is read again. A line under
-the file says it was saved, or, where the yard found its `## Ask` broken,
-says so in red with the yard's words.
+**The review**, headed **Review Change**, writes nothing. It has, in order:
 
-The save is refused where the file moved since it was read: a line read
-again that says the file is another holds Save and Confirm save, with a
-line saying so and the typed text kept, and a yard that refuses the call
-for the same reason, or because it is older than the call, says so in its
-words in red, in the editor, with the review and the text as they were.
-Copy the text out if you want it, cancel, and edit again over the text
-that stands. A yard that did not answer may or may not have written the
-file, and says so; the editor stays.
+- how many lines are taken out and put in, and the change line by line: a `-`
+  before each line taken out, in red, and a `+` before each put in, in green,
+  three unchanged lines either side, and a longer run counted (`12 unchanged
+  lines`). A last line with no break at the end is said so, since it is not
+  the line with one;
+- for a prompt, what reads it ([Editing a prompt](#editing-a-prompt));
+- on a repository's flow, that the save first copies all of the depot's
+  repository flows into the yard's store, with their stage files, and the yard
+  holds them from then on, and that a later change in the repository no longer
+  governs them until the depot's flows are switched back, which the yard names
+  when it is done;
+- the weight, in the words of a card's: `WEIGHTY · code: changes what every
+  future session in this stage reads`, and on a repository's flow the copy's
+  beside it: `WEIGHTY · code: copies the depot's repository flows into the
+  yard, which then holds them instead of the repository`;
+- **Cancel**, **Back to Edit**, which keeps what was typed, and **Save**.
 
-Restore prior text… opens the same review from the text that stands to the
-text the file stood as before its last save, passes the same gate and
-writes it over the digest that stands now. It keeps one step back and no
-more: the text the restore replaces becomes the new prior text.
+**Save** passes the weighty gate before anything is written: the system's
+unlock where it offers one (Touch ID or the login password on a Mac, polkit on
+Linux), and where it offers none the stage's name typed back in the review,
+with anything else sending nothing. An unlock that is cancelled writes
+nothing, and the review stands as it was. Passed, the window writes the text
+whole through `PutStageFile`, over the digest the file was read at, with
+`weighed`. The yard answers the file as it now stands, the editor closes and
+the line is read again. In the drawer a line under the file says it was saved,
+or, where the yard found its `## Ask` broken, says so in red with the yard's
+words.
+
+A file or a prompt that moved since it was read is not written over. A line
+read again that says it is another holds **Review…** and **Save**, with a line
+saying so and the typed text kept. A yard that refuses the call, for the same
+reason or another, says so in its words under the review, with the text as it
+was. Copy the text out if you want it, cancel, and edit again over the text
+that stands. A yard that did not answer may or may not have written it, and
+says so; the editor stays.
+
+**Restore Prior Text…** opens the same review from the text that stands to the
+text the file stood as before its last save, passes the same gate and writes
+it over the digest that stands. It keeps one step back and no more: the text
+the restore replaces becomes the new prior text.
 
 #### The first save on a repository's flow
 
@@ -975,31 +962,24 @@ read says it, as above). Where the drawer has no top line, the line under the
 stage says the flows were copied and the file saved.
 
 - A copy the yard refuses writes nothing. The editor says so in the yard's
-  words, in red (`not copied, so nothing was saved: …`), over the repository's
-  flow, with the review and the text as they were.
+  words (`not copied, so nothing was saved: …`), over the repository's flow,
+  with the review and the text as they were.
 - A copy that went with a save the yard refuses (the file moved, or any
   refusal) leaves the copy standing. The editor stays open over the copy, with
-  the text typed, and says in red: `the flows are copied into the yard; the
-  save did not go: ` and the yard's words. Save… over it is a plain save that
-  copies nothing again. A save that got no answer says what the yard does not
-  know, after the words that the flows are copied.
+  the text typed, and says `the flows are copied into the yard; the save did
+  not go: ` and the yard's words. A save from there is a plain one that copies
+  nothing again. A save that got no answer says what the yard does not know,
+  after the words that the flows are copied.
 
 **Copy Flows into Yard…**, on the top line of a repository's flow, is the copy
 alone, with no edit. It opens its confirmation under the top line: what it
 copies (the depot's repository flows, with their stage files, into the yard's
 store), that the yard holds them from then on and a later change in the
 repository no longer governs them until the depot's flows are switched back,
-and the weight. Confirm copy passes the same gate, with the depot's name typed
-back where no unlock is offered, and asks the yard through `CopyRepoFlows`
-with `weighed`. The window follows the flow as above. A copy the yard refuses
-says so in the confirmation, which stands for another try.
-
-Where the yard says a store flow differs from the repository's file, the
-section says so in the accent colour, for the stage whose file differs and, on
-the others, for the flow as a whole. It does not say which side changed, since
-the yard compares both as they stand now and keeps no record of what a copy
-was made from. Switching back or copying again is yours to do in the yard, and
-this window offers neither.
+and the weight. **Copy Flows** passes the same gate, with the depot's name
+typed back where no unlock is offered, and asks the yard through
+`CopyRepoFlows` with `weighed`. The window follows the flow as above. A copy
+the yard refuses says so in the confirmation, which stands for another try.
 
 ### Choosing what serves a stage
 
@@ -1179,28 +1159,25 @@ whole until another view is chosen (the context drawer folds at 30):
   under the pointer on its title (who may move a bead out of the stage, which
   no card carries), and its stage file, which holds its `## Ask`.
 
-A stage file has an Edit, and an **Add Stage File** where the stage has none,
-on every flow whose source this window knows: a repository's too, whose first
-save copies the depot's flows into the yard (see [Editing a stage
-file](#editing-a-stage-file)). The context drawer's Stage tab keeps Restore
-prior text and the yard's warning of a broken `## Ask`, which Build does not
-draw.
+A stage file has an **Edit**, and an **Add Stage File** where the stage has
+none, on every flow whose source this window knows: a repository's too, whose
+first save copies the depot's flows into the yard (see [Editing a stage
+file](#editing-a-stage-file)). The context drawer's Stage tab keeps **Restore
+Prior Text…** and the yard's warning of a broken `## Ask`, which Build does
+not draw.
 
 The stage file's Edit opens the drawer's editor in a sheet over the Build
 pane, below the line's name: 756 pixels wide and 584 high at the most, in from
-the pane's sides. Its head names the file and the stage, under it stand the
-file's path and where its text comes from, and the editor stands whole under
-that, its field taking the room the sheet leaves. On a repository's flow its
-review says the save copies the depot's flows first, as in the drawer, and one
-gate is for both writes. The track and the panel stay under the sheet until it
-closes. It behaves as it does in the drawer: Esc in the field leaves it with
-the text kept, Cancel drops the text, Save… shows the change line by line, and
-Confirm save passes the weighty gate before one write to the yard, over the
-digest the file was read at. The line is read again after it, and the panel
-reads what the yard holds. At the window's floor the panel is a page under the
-head, in the place of the track, with a way back to the line; the sheet covers
-that page and fills the pane, where it is a few lines taller than the pane,
-which scrolls to Cancel and Save….
+the pane's sides. Its head names the stage and its flow, under it stand the
+file's path and, but for a plain flow of the yard's store, where its text
+comes from, and the editor's field takes the room the sheet leaves. It works
+as [in the drawer](#the-editor-the-review-and-the-gate): **Review…** shows the
+change, which scrolls in a box of its own while the weight and the buttons
+stay in view, and **Save** there passes the gate. The track and the panel stay
+under the sheet until it closes, and then the panel reads what the yard holds.
+At the window's floor the panel is a page under the head, in the place of the
+track, with a way back to the line; the sheet covers that page and fills the
+pane, which scrolls to the buttons where it is a few lines too low for them.
 
 A script's command is changed from its panel, in two steps: it is proposed
 here, and filed by mail. Edit opens the window's field in the code face in the
@@ -1222,24 +1199,14 @@ another depot's wait for its return, a yard lost and found takes none away,
 and none is kept for the next start. A second change to the same group's
 command replaces the first.
 
-A group's prompt is changed from its panel in place, as a stage file is, in a
-sheet. Edit, where the read says a card can carry the prompt, opens the same
-editor in a sheet over the pane, as the stage file's does: its head names the
-prompt and its group, under it stand the prompt's file and what it is, and the
-editor stands whole under that, its field taking the room the sheet leaves.
-Its words and buttons are [a prompt's](#editing-a-prompt): Cancel drops the
-text, Esc in the field leaves it with the text kept, Save… shows the change
-line by line, with its weight (it is held while the text is blank or is what
-stands, and while the prompt has moved under the editor, a line read again
-showing another digest, which the sheet says), and Confirm save passes the
-weighty gate (the group's name typed back where no unlock is offered) before
-one write to the yard through `PutPrompt`, over the digest the prompt was read
-at. The sheet shuts once the save went, the line is read again, and under the
-prompt's read the line that says it was saved stands as in the drawer. The
-prompt is no change on the line: nothing of it is marked proposed, counted
-under the head or laid out among the cards to file, and nothing is mailed. The
-editor is the window's one: a prompt's editor opened in the drawer stands in
-Build too, as the sheet, over a flow that has a stage the group serves.
+A group's prompt is changed from its panel in the same sheet, whose head names
+the group and the flow, over the prompt's file. Its words and its gate are [a
+prompt's](#editing-a-prompt), and the line that says it was saved stands under
+the prompt's read. The prompt is no change on the line: nothing of it is
+marked proposed, counted under the head or laid out among the cards to file,
+and nothing is mailed. The editor is the window's one: a prompt's editor
+opened in the drawer stands in Build too, as the sheet, over a flow that has a
+stage the group serves.
 
 If you're the operator on the yard's machine, press × beside a stage on a
 store flow. The question at the stage says where beads will go (its `done`
@@ -1653,20 +1620,24 @@ writes the settings back as they were, once.
 prompt](#editing-a-prompt) has everywhere, in a sheet over the page under its
 head. A prompt is read through a depot's line, so the window reads the line of
 a depot whose routes name the group (its own first, then any other where a
-yard default names it) and the sheet's head says which: `as yardr reads it`.
+yard default names it), and the sheet's head says which: `as yardr reads it`.
 Until that line has answered the sheet says `Reading the prompt…`. A group no
 route names has no line that reads its prompt, and a prompt no card can carry
-says why; either is said in a notice and nothing opens. While the sheet stands
-the yardmaster's conversation has the list's place, where the window has the
-room for it and the yard has a yardmaster, as it stands beside
-[Build](#build): what is written there is mailed from `Agent groups` and the
-depot. **Discuss** in the sheet's head puts `About the prompt of the group
-builders (roles/builder.md), as yardr reads it:` in that line, with the focus.
-Cancel, Save…, the review and Confirm save are the editor's; a save says what
-it did in a notice, and the sheet and the conversation give way to the page
-and its list. `esc` shuts a sheet with nothing typed in it and keeps one with
-text, which Cancel drops; another page of the Yard view, or the view shut,
-drops it too.
+says why; either is said in a notice and nothing opens.
+
+While the sheet stands the yardmaster's conversation has the list's place,
+where the window has the room for it and the yard has a yardmaster, as it
+stands beside [Build](#build): what is written there is mailed from `Agent
+Groups` and the depot. **Discuss** in the sheet's head puts `About the prompt
+of the group builders (roles/builder.md), as yardr reads it:` in that line,
+with the focus.
+
+A save says what it did in a notice, and the sheet and the conversation give
+way to the page and its list. `esc` shuts a sheet with nothing typed in it and
+keeps one with text, which **Cancel** drops. With text typed you can leave the
+page or the view: the sheet stands again, with the text, when you are back.
+Opened from the group's Edit panel, it gives the panel back as it shuts, with
+what was changed there.
 
 ### Routing
 
