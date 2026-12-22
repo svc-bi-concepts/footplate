@@ -106,7 +106,7 @@ const SAID_MOST: f32 = 5.;
 
 /// What the editor says in the list's place while the lines of the other
 /// depots are still being read.
-const REACH_READING: &str = "reading where this is used…";
+const REACH_READING: &str = "Reading where this is used…";
 
 /// What the review says of what a save changes, as the weighty class the
 /// yard words the cards' weight by: a stage file is what each session in
