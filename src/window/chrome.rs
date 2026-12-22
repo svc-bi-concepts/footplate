@@ -5085,9 +5085,10 @@ impl Footplate {
 /// What Esc finds in the window, read once as it is pressed
 /// ([`Footplate::leave_state`]): a field for each thing [`leave_step`] asks
 /// after, in the order of its steps. One that begins `in_` says that the
-/// keys are there; the rest say that a thing is open, not that it is in
-/// view: what a sheet covers, or a view that was left keeps, is open still,
-/// and the table says where it is Esc's.
+/// keys are there; the rest say that a thing is open, which is not always
+/// that it is in view: what a sheet covers, or a view that was left keeps,
+/// is open still, and the table says where it is Esc's. Under a sheet or
+/// the Feedback form there is no parked bead and no open card.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct LeaveState {
     /// The cheatsheet.
@@ -5135,7 +5136,7 @@ pub(crate) struct LeaveState {
     /// A popover at a band of the Yard view: why a pull, a step or an undo
     /// did not go, or the question before a sign-in is removed.
     pub band_popover: bool,
-    /// A ⋯ menu of the Yard view, or of a yard's card in the settings.
+    /// A ⋯ menu: the Yard view's, a yard card's in the settings or Decide's.
     pub menu: bool,
     /// The ⋯ menu of Decide's open card.
     pub card_menu: bool,

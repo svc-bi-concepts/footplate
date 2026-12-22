@@ -781,3 +781,150 @@ fn esc_never_clears_what_is_typed_to_the_crew(cx: &mut TestAppContext) {
         assert!(line_focused(&view, cx));
     }
 }
+
+/// A toast that says what was done goes by itself, and Esc does not spend a
+/// press on it: the press takes what it would with no toast there.
+#[gpui::test]
+fn a_toast_of_what_was_done_takes_no_press(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    view.update(cx, |v, cx| v.done("saved".into(), cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
+    assert_eq!(notice(&view, cx), "saved");
+}
+
+/// Esc at a decline that waits for its words leaves it with nothing sent:
+/// the line asks for the words of a pick again, and the window has the keys,
+/// with the pick standing for the press after.
+#[gpui::test]
+fn esc_leaves_a_decline_that_waits_for_its_words(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let asks = placeholder(&view, cx);
+    cx.simulate_keystrokes("d");
+    cx.run_until_parked();
+    assert!(line_focused(&view, cx));
+    assert_ne!(placeholder(&view, cx), asks);
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    assert!(!line_focused(&view, cx));
+    assert_eq!(placeholder(&view, cx), asks);
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+    assert!(yard.asked("DeclineAsk").is_empty());
+}
+
+/// Esc in the history's filter leaves the field, with what is typed there
+/// narrowing the rows still. The card dealt with that is open beside it
+/// keeps its pick for the press after, which lets it go.
+#[gpui::test]
+fn esc_leaves_the_history_s_filter_and_then_the_card_s_pick(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = history_view(&yard, cx);
+    to_decisions(&view, cx);
+    open_decided(&view, cx, "bead-d", 11);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    let filter = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let field = &view.read(cx).filter;
+            (
+                field.focus_handle(cx).is_focused(window),
+                field.read(cx).value().to_string(),
+            )
+        })
+    };
+    cx.simulate_keystrokes("2 /");
+    cx.simulate_input("attention");
+    assert_eq!(filter(&view, cx), (true, "attention".into()));
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(filter(&view, cx), (false, "attention".into()));
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(filter(&view, cx), (false, "attention".into()));
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 0);
+}
+
+/// Esc in the field of a script's command, in Build's panel, leaves the
+/// field: the editor stands with what is typed, for Propose or Cancel.
+#[gpui::test]
+fn esc_leaves_the_field_of_a_script_s_command(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer_for(
+        "Line",
+        "depot",
+        "yardr",
+        &panel_line(&numbered("the check", 12)).to_string(),
+    );
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    click_on(cx, "build stage merged");
+    wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
+    click_on(cx, "build cmd edit");
+    wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
+    click_on(cx, "build cmd editor");
+    cx.simulate_input(" --dry-run");
+    let field = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let field = &view.read(cx).build_cmd.as_ref()?.field;
+            Some((
+                field.focus_handle(cx).is_focused(window),
+                field.read(cx).value().to_string(),
+            ))
+        })
+    };
+    let typed = "scripts/assemble --squash --dry-run".to_string();
+    assert_eq!(field(&view, cx), Some((true, typed.clone())));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(field(&view, cx), Some((false, typed)));
+}
+
+/// Esc in the fields of a way to a yard, where there is none, shuts them
+/// with what was said of them, and the window has the keys, not a field that
+/// is gone.
+#[gpui::test]
+fn esc_leaves_a_way_s_fields_and_what_was_said_of_them(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    click_on(cx, "way far");
+    cx.simulate_keystrokes("enter");
+    assert!(drawn(cx, "yard address") && drawn(cx, "yard said"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "yard address") && !drawn(cx, "yard said"));
+    assert_eq!(yard_said(&view, cx), "");
+    assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
+    assert!(view.read_with(cx, |v, _| v.down.is_some()));
+}
+
+/// Esc in a way's fields opens the yard that answered under them, as the
+/// screen says, with the keys in its line. The next time that yard is away
+/// its rows stay in view, as at any other time.
+#[gpui::test]
+fn esc_opens_the_yard_that_answered_under_a_way_s_fields(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    view.update_in(cx, |v, window, cx| {
+        v.down = Some("gone".into());
+        v.adding = Some(Adding::Far);
+        v.answered_while_adding = true;
+        window.focus(&v.yard_name.focus_handle(cx), cx);
+        cx.notify();
+    });
+    assert!(drawn(cx, "away answers") && drawn(cx, "yard address"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "yard address"));
+    assert!(line_focused(&view, cx));
+    view.update(cx, |v, _| {
+        assert!(v.adding.is_none() && v.down.is_none());
+        v.down = Some("gone again".into());
+        assert!(v.reconnecting());
+    });
+}
