@@ -3671,6 +3671,16 @@ fn hang_in(at: Bounds<Pixels>, room: Size<Pixels>, tall: f32) -> Hang {
 }
 
 impl PanelSpots {
+    /// The window measures `room`, told at the start of each frame.
+    pub(crate) fn stand_in(&self, room: Size<Pixels>) {
+        self.room.set(room);
+    }
+
+    /// What the window measured at the start of this frame.
+    pub(crate) fn window(&self) -> Size<Pixels> {
+        self.room.get()
+    }
+
     /// Whether the control for `selector` has stood drawn, so its floating
     /// panel draws in the current frame.
     pub(crate) fn drawn(&self, selector: &str) -> bool {
@@ -3715,6 +3725,35 @@ pub(crate) fn kit_hang_aligned(
     panel: Option<Div>,
     align: Align,
 ) -> Div {
+    kit_hang_placed(control, selector, spots, panel, Placement::Bottom, align)
+}
+
+/// [`kit_hang`] for a control at the window's left edge: the panel stands at
+/// its right, their feet level, so that it grows upward from there.
+pub(crate) fn kit_hang_beside(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+) -> Div {
+    kit_hang_placed(
+        control,
+        selector,
+        spots,
+        panel,
+        Placement::Right,
+        Align::End,
+    )
+}
+
+fn kit_hang_placed(
+    control: Div,
+    selector: String,
+    spots: &PanelSpots,
+    panel: Option<Div>,
+    placement: Placement,
+    align: Align,
+) -> Div {
     let at = spots.spot(&selector);
     let wanted = panel.is_some();
     let spots = spots.clone();
@@ -3738,7 +3777,7 @@ pub(crate) fn kit_hang_aligned(
         .when_some(panel.zip(at), |el, (panel, at)| {
             el.child(deferred(
                 Positioner::side(at)
-                    .placement(Placement::Bottom)
+                    .placement(placement)
                     .align(align)
                     .offset(px(HANG))
                     .margin(px(HANG_MARGIN))

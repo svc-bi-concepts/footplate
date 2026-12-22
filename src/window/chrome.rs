@@ -638,6 +638,11 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("keys") {
             this.show_keys = true;
         }
+        // The usage panel hangs from the rail once the dials stand there.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("rail-usage") {
+            this.usage_open = Some(super::usage::UsageFrom::Rail);
+        }
         // The About shots open with the card standing over the yardmaster's
         // conversation: the first with the yardr the shot script installs,
         // the second with the card pointed at a machine that has none. A
@@ -1279,7 +1284,7 @@ impl Footplate {
         self.build_plus = None;
         self.build_rename = None;
         self.build_worker = None;
-        self.usage_open = false;
+        self.usage_open = None;
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
@@ -5710,7 +5715,7 @@ impl Footplate {
             build_plus: self.build_plus.is_some(),
             build_delete: self.build_delete.is_some(),
             build_rename: self.build_rename.is_some(),
-            usage: self.usage_open,
+            usage: self.usage_shown(),
             invite: self.invite.is_some(),
             group_prompt: self.group_prompt_shown(),
             prompt_typed: (self.stage_edit.as_ref())
@@ -5790,7 +5795,7 @@ impl Footplate {
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
             LeaveStep::Usage => {
-                self.usage_open = false;
+                self.usage_open = None;
                 cx.notify();
             }
             LeaveStep::Invite => self.shut_invite(Some(window), cx),
@@ -8094,8 +8099,9 @@ impl Footplate {
     /// The rail on the window's far left: the room of the window's top line
     /// ([`Footplate::rail_top_part`]), then a tile for each view and one for
     /// the Pages, which scroll where the window is short, and at its foot
-    /// Feedback, where it is offered, the Yard, where one is open, and the
-    /// settings, which stay in view. The tile of what shows is filled. A
+    /// Feedback, where it is offered, the Yard, where one is open, how far
+    /// the providers are used ([`Footplate::rail_usage`]) and the settings,
+    /// which stay in view. The tile of what shows is filled. A
     /// tile carries a dot where something in it waits, and its tooltip says
     /// what in words. While the yard is away the views and the Pages stand
     /// dimmed and take no press; the foot stays alive, because leaving is
@@ -8196,6 +8202,9 @@ impl Footplate {
                 })
         });
         let feedback = self.means.feedback.is_some();
+        // The Pages and the settings stand in every rail.
+        let count =
+            self.plugin_rail().len() + 2 + usize::from(feedback) + usize::from(providers.is_some());
         div()
             .debug_selector(|| "rail".to_string())
             .w(px(RAIL))
@@ -8214,6 +8223,7 @@ impl Footplate {
             .child(tiles)
             .children(feedback.then(|| self.feedback_tile(palette, cx)))
             .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
+            .children(self.rail_usage(count, !away, palette, cx))
             .child(
                 rail_tile(
                     "settings",

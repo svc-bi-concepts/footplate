@@ -651,8 +651,8 @@ pub struct Footplate {
     /// The renaming of the picked stage, while its name's field stands.
     build_rename: Option<build::BuildRename>,
     build_worker: Option<build::WorkerEdit>,
-    /// Whether the flow head's usage panel floats from its chip.
-    usage_open: bool,
+    /// The control the usage panel floats from, while it is open.
+    usage_open: Option<usage::UsageFrom>,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1563,7 +1563,7 @@ impl Footplate {
             build_plus: None,
             build_rename: None,
             build_worker: None,
-            usage_open: false,
+            usage_open: None,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -1994,6 +1994,7 @@ impl Render for Footplate {
         // The commands of the menus, each while it can run (acts.rs).
         let root = self.listen(root, window, cx);
         let top = metrics::PANE_HEAD;
+        self.panel_spots.stand_in(window.viewport_size());
         // One place stands in the window. A function of
         // src/window/layout.rs gives its elements, the rail first, and the
         // first arm that holds picks it.
@@ -2149,6 +2150,7 @@ mod tests {
     mod place;
     mod providers_page;
     mod rail_frame;
+    mod rail_usage;
     mod reaching;
     mod route_rows;
     mod settings_pane;
@@ -31738,7 +31740,7 @@ yardr.dev
         click_on(cx, "usage providers");
         wait(cx, "the providers page", |cx| drawn(cx, "agents content"));
         view.read_with(cx, |v, _| {
-            assert!(!v.usage_open);
+            assert_eq!(v.usage_open, None);
             assert_eq!(v.agents_entry, YardEntry::Providers);
         });
     }

@@ -188,6 +188,7 @@ use crate::yard::Env;
 pub const STATES: &[&str] = &[
     "yardmaster",
     "crew",
+    "rail-usage",
     "thread",
     "column",
     "column-hover",
@@ -905,6 +906,46 @@ fn provider_status_ledger_shot() -> String {
         "paused": [],
         "signed_out": []}})
     .to_string()
+}
+
+/// The usage as a working yard tells it: Anthropic's weekly window and the one
+/// that counts for Fable alone, OpenAI's weekly, nothing of Moonshot or, with
+/// `third`, its window past its pace, and the machine's own load, which is no
+/// provider's and has no dial.
+fn usage_status_shot(third: bool) -> String {
+    let mut status: serde_json::Value =
+        serde_json::from_str(&provider_status_ledger_shot()).unwrap();
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let (plan, windows) = match third {
+        true => (
+            "Allegretto",
+            json!([{"label": "5h", "used_percent": 78, "target_percent": 60,
+                    "resets_at": at(95)}]),
+        ),
+        false => ("", json!([])),
+    };
+    status["result"]["limits"] = json!([
+        {"source": "aiquokka", "provider": "claude", "login": "ambient",
+         "at": at(-4), "plan": "max/default_claude_max_20x",
+         "windows": [
+            {"label": "Weekly", "used_percent": 45, "target_percent": 85,
+             "resets_at": at(60 * 10)},
+            {"label": "Weekly", "model": "Fable", "used_percent": 12,
+             "target_percent": 85, "resets_at": at(60 * 10)}],
+         "unknown": ""},
+        {"source": "aiquokka", "provider": "codex", "login": "ambient",
+         "at": at(-2), "plan": "prolite",
+         "windows": [
+            {"label": "Weekly", "used_percent": 25, "target_percent": 28,
+             "resets_at": at(60 * 130)}],
+         "unknown": ""},
+        {"source": "aiquokka", "provider": "kimi", "login": "ambient",
+         "at": at(-6), "plan": plan, "windows": windows, "unknown": ""},
+        {"source": "machine", "provider": "machine", "login": "",
+         "at": at(-1), "plan": "",
+         "windows": [{"label": "disk", "used_percent": 96}],
+         "unknown": ""}]);
+    status.to_string()
 }
 
 /// What the yard answers `ProviderStatus` in the Providers shots, with its
@@ -2616,6 +2657,8 @@ fn populate(yard: &Yard, state: &str) {
         "behind" => "decide-run",
         // The shared pieces, drawn beside a list that is full.
         "pieces" => "crew",
+        // The crew's yard, with the panel of the providers' usage open.
+        "rail-usage" => "crew",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -2651,6 +2694,15 @@ fn populate(yard: &Yard, state: &str) {
             200,
             r#"{"error": {"code": "not-found", "message": "user: not found"}}"#,
         );
+    }
+    // A state of each place has the providers' usage, for the dials at the
+    // rail's foot.
+    if matches!(
+        state,
+        "crew" | "decide-ask" | "lines-flow" | "pages" | "settings" | "reconnecting"
+    ) {
+        yard.answer("Providers", &providers_ledger_shot());
+        yard.answer("ProviderStatus", &usage_status_shot(true));
     }
     yard.answer(
         "Settings",
@@ -3183,37 +3235,7 @@ fn populate(yard: &Yard, state: &str) {
             // the flow head's usage chip and its panel stand in it.
             if state == "build-agent" {
                 yard.answer("Providers", &providers_ledger_shot());
-                // The usage as a working yard tells it: Anthropic's
-                // weekly window and the one that counts for Fable alone,
-                // OpenAI's weekly, nothing of Moonshot, and the machine's
-                // own load, which is no provider's and has no dial.
-                let mut status: serde_json::Value =
-                    serde_json::from_str(&provider_status_ledger_shot()).unwrap();
-                let at = |minutes: i64| {
-                    (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339()
-                };
-                status["result"]["limits"] = json!([
-                    {"source": "aiquokka", "provider": "claude", "login": "ambient",
-                     "at": at(-4), "plan": "max/default_claude_max_20x",
-                     "windows": [
-                        {"label": "Weekly", "used_percent": 45, "target_percent": 85,
-                         "resets_at": at(60 * 10)},
-                        {"label": "Weekly", "model": "Fable", "used_percent": 12,
-                         "target_percent": 85, "resets_at": at(60 * 10)}],
-                     "unknown": ""},
-                    {"source": "aiquokka", "provider": "codex", "login": "ambient",
-                     "at": at(-2), "plan": "prolite",
-                     "windows": [
-                        {"label": "Weekly", "used_percent": 25, "target_percent": 28,
-                         "resets_at": at(60 * 130)}],
-                     "unknown": ""},
-                    {"source": "aiquokka", "provider": "kimi", "login": "ambient",
-                     "at": at(-6), "plan": "", "windows": [], "unknown": ""},
-                    {"source": "machine", "provider": "machine", "login": "",
-                     "at": at(-1), "plan": "",
-                     "windows": [{"label": "disk", "used_percent": 96}],
-                     "unknown": ""}]);
-                yard.answer("ProviderStatus", &status.to_string());
+                yard.answer("ProviderStatus", &usage_status_shot(false));
             }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
@@ -3234,7 +3256,15 @@ fn populate(yard: &Yard, state: &str) {
                 )
             {
                 yard.answer("Providers", &frame_providers_shot());
-                yard.answer("ProviderStatus", &frame_status_shot());
+                let mut status: serde_json::Value =
+                    serde_json::from_str(&frame_status_shot()).unwrap();
+                // The page's own picture has the dials at the rail's foot.
+                if state == "agents-groups" {
+                    let usage: serde_json::Value =
+                        serde_json::from_str(&usage_status_shot(true)).unwrap();
+                    status["result"]["limits"] = usage["result"]["limits"].clone();
+                }
+                yard.answer("ProviderStatus", &status.to_string());
             } else if state.starts_with("agents") {
                 yard.answer("Providers", &providers_shot(state));
                 if state != "agents-pane" {
@@ -8558,7 +8588,7 @@ mod tests {
                     assert!(prompt.text.lines().count() > 30, "{state}");
                     assert_eq!(loaded.operator, "jo", "{state}");
                 }
-                "crew" | "pieces" => {
+                "crew" | "pieces" | "rail-usage" => {
                     // The sidebar's groups full: three crew with their
                     // states, three of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads

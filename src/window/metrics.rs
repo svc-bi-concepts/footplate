@@ -195,6 +195,12 @@ pub(crate) const RAIL_FILL_Y: f32 = 2.;
 pub(crate) const RAIL_PAD_TOP: f32 = 4.;
 pub(crate) const RAIL_PAD_FOOT: f32 = 6.;
 
+/// Over and under the providers' dials in their fill at the rail's foot, and
+/// between one and the next, in pixels: a dial with the count of the rest
+/// under it is as high as a tile ([`RAIL_TILE_H`]).
+pub(crate) const RAIL_DIALS_PAD: f32 = 4.;
+pub(crate) const RAIL_DIALS_GAP: f32 = 5.;
+
 /// A rail tile's glyph, in pixels.
 pub(crate) const RAIL_GLYPH: f32 = 20.;
 

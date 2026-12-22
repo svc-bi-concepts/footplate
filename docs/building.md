@@ -509,7 +509,8 @@ The states are `yardmaster` (the conversation with the yardmaster, with a
 few mails), `pieces` (every shared piece of `src/window/ui.rs` in each of
 its states, beside that list), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread
-notices), `thread` (a long wrapped thread from alternating senders,
+notices), `rail-usage` (that chat with the usage panel open from the three
+dials at the rail's foot), `thread` (a long wrapped thread from alternating senders,
 the newest mail holding the whole-text Markdown sample, above one with an
 image), `column` (a long conversation over
 three days, grouped by sender, with short links, a correction and a
