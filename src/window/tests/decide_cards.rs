@@ -883,3 +883,58 @@ fn a_weighty_card_s_button_waits_for_its_number(cx: &mut TestAppContext) {
         yard.asked("ApproveAsk") == [weighed_approval(&yard)]
     });
 }
+
+/// A row's menu puts aside a question that is not the open one: what is typed
+/// on the open card stays in its line, and goes with no other ask.
+#[gpui::test]
+fn put_aside_from_a_row_leaves_the_open_card_its_words(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("half an answer");
+    let other = view.read_with(cx, |v, _| {
+        let cards = v.model.as_ref().unwrap().decide_cards();
+        cards.into_iter().find(|card| card.ask == Some(5)).unwrap()
+    });
+    waiting_without(&yard, &[5]);
+    view.update(cx, |v, cx| v.decide_menu_act(&other, "aside", cx));
+    wait(cx, "put aside", |cx| notice(&view, cx) == "Put aside");
+    assert_eq!(yard.asked("DeferAsk")[0]["ask"], json!(5));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert_eq!(typed(&view, cx), "half an answer");
+    view.read_with(cx, |v, _| {
+        let kept = v.ask_words.get(&("bead-a".to_string(), 5));
+        assert!(kept.is_none_or(String::is_empty), "{kept:?}");
+    });
+}
+
+/// The words of an answer the yard refuses are back with their own question,
+/// in its line where it is open and never in the line of the card the person
+/// went on to, over which the window says what was refused.
+#[gpui::test]
+fn refused_words_come_back_to_their_own_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error": {"code": "refused", "message": "it is closed"}}"#,
+    );
+    cx.simulate_keystrokes("1 i");
+    cx.simulate_input("after lunch");
+    // The person goes on before the yard has answered: no turn runs the call
+    // between the two.
+    view.update_in(cx, |v, window, cx| v.decide(window, cx));
+    view.update(cx, |v, cx| v.step_decide(1, cx));
+    assert_eq!(current_ask_of(&view, cx), 4);
+    wait(cx, "the refusal", |cx| {
+        view.read_with(cx, |v, _| {
+            v.refused.contains_key(&("bead-a".to_string(), 3))
+        })
+    });
+    assert_eq!(typed(&view, cx), "");
+    let said = notice(&view, cx);
+    assert!(said.starts_with("ask 3 on bead-a: not answered"), "{said}");
+    cx.simulate_keystrokes("up");
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert_eq!(typed(&view, cx), "after lunch");
+}

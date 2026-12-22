@@ -752,10 +752,11 @@ impl Footplate {
     }
 
     /// Words for the ask `at` of `yard` that the yard did not take are
-    /// back with what was typed since: in the line while that yard is
-    /// still the open one, as it was opened then, which is answered, and
-    /// else with the ask they were written for, in its own yard. Why
-    /// they are back is the caller's to say.
+    /// back with what was typed since: in the line where its card is still
+    /// the open one, and else with the ask they were written for, in its own
+    /// yard: another card's line would send them with its own answer. Why
+    /// they are back is the caller's to say, which is answered whether that
+    /// yard is still the open one, as it was opened then.
     pub(crate) fn words_back(
         &mut self,
         (yard, opening): (&str, u64),
@@ -763,7 +764,8 @@ impl Footplate {
         words: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        if opening == self.opening {
+        let here = opening == self.opening;
+        if here && self.open_ask().as_ref() == Some(&at) {
             let back = draft::rejoin(words, self.line.read(cx).value().to_string());
             self.set_line(back, cx);
             return true;
@@ -774,7 +776,7 @@ impl Footplate {
         };
         let typed = kept.remove(&at).unwrap_or_default();
         kept.insert(at, draft::rejoin(words, typed));
-        false
+        here
     }
 
     /// The open card's ask: the current one of a decision, or the dealt
@@ -1540,7 +1542,9 @@ impl Footplate {
     /// A write of the following `session`'s yard ended in a refusal, a
     /// connect that gave up, or with no answer (`lost`). The first two the
     /// card says as `refusal`: the yard's words, whole, or that nothing was
-    /// sent. A call with no answer is waited for ([`Footplate::write_lost_in`]).
+    /// sent; where the person has gone on to another card, the window says it
+    /// too, with the ask it is of. A call with no answer is waited for
+    /// ([`Footplate::write_lost_in`]).
     #[allow(clippy::too_many_arguments)]
     fn write_failed_in(
         &mut self,
@@ -1556,6 +1560,10 @@ impl Footplate {
             return self.write_lost_in(session, at, write, words, cx);
         }
         self.write_over_in(session, &at, cx);
+        let in_view = self.open_ask().as_ref() == Some(&at) || self.inline_cards.contains_key(&at);
+        if session == self.session && !in_view {
+            self.notice(format!("ask {} on {}: {refusal}", at.1, at.0), cx);
+        }
         self.refused_in(session, at, refusal, cx);
     }
 
@@ -2575,19 +2583,24 @@ impl Footplate {
     /// put aside or says the yard still lists it open
     /// ([`Footplate::write_lost_in`]). The words typed on the card do not go
     /// with it: they stay with the ask, for the day it comes back, and are
-    /// back in the line where it was not put aside.
+    /// back in the line where it was not put aside. A row's menu puts aside
+    /// what is not open: the line has the open card's words then, and keeps
+    /// them.
     pub(crate) fn send_later(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         // Held with the card's answers: the words stay where they are.
         if self.reconnecting() {
             return;
         }
         let at = (bead.clone(), ask);
-        let words = self.line.read(cx).value().trim().to_string();
-        self.set_line(String::new(), cx);
-        self.keys_from_line(cx);
-        self.ask_words.remove(&at);
+        let mut words = String::new();
+        if self.open_ask().as_ref() == Some(&at) {
+            words = self.line.read(cx).value().trim().to_string();
+            self.set_line(String::new(), cx);
+            self.keys_from_line(cx);
+            self.ask_words.remove(&at);
+            self.declining = None;
+        }
         self.refused.remove(&at);
-        self.declining = None;
         self.notice(String::new(), cx);
         let call_bead = bead.clone();
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
@@ -3133,19 +3146,11 @@ impl Footplate {
         }
         // Another card than the one filed from a view.
         self.filed_from = None;
-        let typed = self.line.read(cx).value().to_string();
-        if let Some(old) = old {
-            self.ask_words.insert((bead.clone(), old), typed);
-        }
         self.change(cx, |m| {
             m.select_ask(&bead, ask);
             Vec::new()
         });
         self.card_turned = None;
-        let text = self.ask_words.remove(&(bead, ask)).unwrap_or_default();
-        self.set_line(text, cx);
-        self.declining = None;
-        self.shown(cx);
     }
 
     /// Clicks an option of any card of the open bead: it becomes current,

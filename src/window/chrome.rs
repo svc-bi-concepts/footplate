@@ -2812,7 +2812,7 @@ impl Footplate {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
-        let before_card = self.answering();
+        let (before_card, before_ask) = (self.answering(), self.open_ask());
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -2961,6 +2961,9 @@ impl Footplate {
         }
         self.card_turns(before_card, cx);
         self.turned(before_row, window.as_deref_mut(), cx);
+        if before_sel == after_sel {
+            self.ask_turned(before_ask, window.as_deref_mut(), cx);
+        }
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
         // old mode's again when the person steps back.
@@ -3866,6 +3869,29 @@ impl Footplate {
         self.declining = None;
         self.keep_typed(&from, cx);
         let text = self.typed_for(to.as_ref());
+        self.set_line_in_window(text, window, cx);
+    }
+
+    /// The row is open still, and its card may be another ask's than
+    /// `before`: the bead has several, and the person turned to one or the
+    /// yard took one away. What is typed stays with the ask it was typed on,
+    /// and the line has what was typed on the one that is open.
+    fn ask_turned(
+        &mut self,
+        before: Option<(String, u64)>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(before), Some(now)) = (before, self.open_ask()) else {
+            return;
+        };
+        if before == now {
+            return;
+        }
+        self.declining = None;
+        let typed = self.line.read(cx).value().to_string();
+        self.ask_words.insert(before, typed);
+        let text = self.ask_words.remove(&now).unwrap_or_default();
         self.set_line_in_window(text, window, cx);
     }
 
