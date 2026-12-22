@@ -144,6 +144,17 @@ impl YardEntry {
             .find(|entry| entry.people().as_ref() == Some(pane))
     }
 
+    /// Whether the entry's row keeps the room of a line under its name while
+    /// it says none: the line comes with an answer, and the rows under it
+    /// must not move from the pointer then. The others have none to come and
+    /// stand at one line's height.
+    pub(crate) fn keeps_line(self) -> bool {
+        !matches!(
+            self,
+            YardEntry::Grants | YardEntry::PairPhone | YardEntry::Connection
+        )
+    }
+
     /// The selector of the entry's row.
     pub(crate) fn row(self) -> String {
         match self.people() {
@@ -227,6 +238,9 @@ pub(crate) fn grouped(listed: &[YardEntry]) -> Vec<(Group, Vec<YardEntry>)> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     pub live: bool,
+    /// The yard answers, or it did in this run and is asked again: what was
+    /// last seen of it still stands.
+    pub held: bool,
     pub providers: bool,
     pub telemetry: bool,
     pub login: bool,
@@ -251,9 +265,10 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // as the line that says none is kept), and neither asks the yard.
             YardEntry::AgentsYou | YardEntry::Connection => true,
             // Read by the yard's operator alone; a yard too old for one
-            // says so in its page.
-            YardEntry::Teammates | YardEntry::Grants => facts.live && facts.operator,
-            YardEntry::PairPhone => facts.live && facts.pairing,
+            // says so in its page. They stand as last seen while the yard
+            // reconnects, so that a moment's loss takes no form away.
+            YardEntry::Teammates | YardEntry::Grants => facts.held && facts.operator,
+            YardEntry::PairPhone => facts.held && facts.pairing,
             // The switch is drawn from the yard's answer to the operator.
             YardEntry::Telemetry => facts.live && facts.telemetry,
             // The switch is drawn from the yardr of the yard's home, which
@@ -490,10 +505,17 @@ impl Footplate {
         self.first_run.is_none() && (self.model.is_some() || self.down.is_some())
     }
 
+    /// Whether the open yard answers, or is away for the moment and asked
+    /// again ([`Footplate::reconnecting`]).
+    pub(crate) fn answers_or_tries(&self) -> bool {
+        self.down.is_none() || self.reconnecting()
+    }
+
     /// The entries the window lists now ([`listed`]).
     pub(crate) fn yard_entries(&self) -> Vec<YardEntry> {
         listed(Facts {
             live: self.down.is_none(),
+            held: self.answers_or_tries(),
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
             telemetry: self.telemetry_offered(),
             login: self.login_offered(),
@@ -1417,6 +1439,7 @@ mod tests {
         };
         let facts = |live, providers, telemetry| Facts {
             live,
+            held: live,
             providers,
             telemetry,
             login: false,
@@ -1491,6 +1514,17 @@ mod tests {
             [AgentsYou, Teammates, Grants, Connection]
         );
         assert_eq!(operator(false, true), [AgentsYou, Connection]);
+        // But for one that is asked again: they stand as last seen.
+        let tried = Facts {
+            held: true,
+            operator: true,
+            pairing: true,
+            ..facts(false, true, true)
+        };
+        assert_eq!(
+            listed(tried),
+            [AgentsYou, Teammates, Grants, PairPhone, Connection]
+        );
     }
 
     /// The entry shown is the one chosen while it is listed, and else the

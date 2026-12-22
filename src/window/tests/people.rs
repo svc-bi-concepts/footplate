@@ -302,3 +302,102 @@ fn a_grant_s_revoke_command_is_copied_whole(cx: &mut TestAppContext) {
         Some("yardr source revoke google-mail send --crew yardmaster --as ada")
     );
 }
+
+/// A yard that is lost for a moment takes no page of People & Access away:
+/// what was typed in the Invite form stands through it and after, with the
+/// keys, and the page is read again once the yard is back. A form goes with
+/// its page all the same.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn a_moment_s_loss_takes_no_page_and_no_typed_invite(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("yard.sock");
+    let file = dir.path().join("footplate/settings.json");
+    Settings::default().write(&file).unwrap();
+    let start = || {
+        let yard = Yard::start_at(&socket);
+        a_yard_of_jo(&yard);
+        yard.answer("Teammates", r#"{"result": []}"#);
+        yard.answer("InviteTeammate", r#"{"result": {"does": []}}"#);
+        yard
+    };
+    let yard = start();
+    let env = Env {
+        socket: socket.clone(),
+        ..Env::default()
+    };
+    let (view, cx) = watching_at(env, &file, cx);
+    wait(cx, "the yardmaster's conversation", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    to_people(&view, cx);
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("e v e");
+    let stands = |cx: &mut VisualTestContext, name: &str| {
+        assert_eq!(people(&view, cx), Some(Selected::Teammates));
+        assert!(drawn(cx, "teammates invite panel"));
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            assert_eq!(v.invite_name.read(cx).value().as_ref(), name);
+            assert!(v.invite_name.focus_handle(cx).is_focused(window));
+        });
+    };
+    stands(cx, "eve");
+    yard.stop();
+    wait(cx, "that the yard reconnects", |cx| {
+        view.read_with(cx, |v, _| v.reconnecting())
+    });
+    cx.run_until_parked();
+    stands(cx, "eve");
+    let yard = start();
+    wait(cx, "the yard again", |cx| {
+        view.read_with(cx, |v, _| v.down.is_none())
+    });
+    wait(cx, "the page read again", |_| {
+        // Once with the yard's state, and once for the page.
+        yard.asked("Teammates").len() == 2
+    });
+    cx.simulate_keystrokes("n");
+    stands(cx, "even");
+    view.update_in(cx, |v, window, cx| {
+        v.open_entry(YardEntry::Grants, window, cx)
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let v = view.read(cx);
+        assert!(v.invite.is_none());
+        assert!(!v.invite_name.focus_handle(cx).is_focused(window));
+    });
+}
+
+/// Where a teammate's cells stand under one another, their Remove… is beside
+/// their name, and what the yard says of them has the row's width.
+#[gpui::test]
+fn a_teammate_s_status_has_the_row_s_width_in_a_small_window(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (_, cx) = on_the_yard(&yard, cx);
+    yard.answer(
+        "Teammates",
+        r#"{"result": [{"name": "hal", "email": "hal@example.net", "role": "member",
+            "state": "invited", "says": "invited, no mail sent: they may have an account already"}]}"#,
+    );
+    click_on(cx, "row teammates");
+    wait(cx, "the teammate", |cx| drawn(cx, "teammates remove hal"));
+    for (wide, high, under) in [(1280., 860., false), (624., 418., true)] {
+        cx.simulate_resize(gpui::size(px(wide), px(high)));
+        cx.run_until_parked();
+        let (group, state, remove) = (
+            bounds_of(cx, "teammates group"),
+            bounds_of(cx, "teammates state hal"),
+            bounds_of(cx, "teammates remove hal"),
+        );
+        assert!(remove.right() <= group.right(), "{wide}");
+        assert_eq!(state.right() > remove.left(), under, "{wide}");
+        assert_eq!(state.top() >= remove.bottom(), under, "{wide}");
+    }
+}

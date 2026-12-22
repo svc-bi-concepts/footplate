@@ -295,11 +295,28 @@ impl Footplate {
     }
 
     /// Tells the model which pane of People & Access shows, which reads it
-    /// again as it comes to, whatever brought it there; and shuts what was
-    /// typed in the pane that went, so that no key goes to a field that is
-    /// not drawn. Called as each frame starts.
+    /// again as it comes to, whatever brought it there. The Invite form goes
+    /// with its page and its yard, and so does the focus of a field that is
+    /// not drawn any more; both stay while the yard reconnects under the
+    /// page. Called as each frame starts.
     pub(crate) fn sync_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.people_shown();
+        let invites = shown == Some(Selected::Teammates)
+            && (self.invite.as_ref()).is_none_or(|draft| draft.session == self.session);
+        let pairs = shown == Some(Selected::Pairing);
+        let gone = [
+            (&self.invite_name, invites),
+            (&self.invite_email, invites),
+            (&self.device_name, pairs),
+        ]
+        .iter()
+        .any(|(field, drawn)| !drawn && field.focus_handle(cx).is_focused(window));
+        if gone {
+            window.focus(&self.focus, cx);
+        }
+        if !invites {
+            self.shut_invite(None, cx);
+        }
         if self
             .model
             .as_ref()
@@ -307,20 +324,14 @@ impl Footplate {
         {
             return;
         }
-        let typing = [&self.device_name, &self.invite_name, &self.invite_email]
-            .iter()
-            .any(|field| field.focus_handle(cx).is_focused(window));
-        if typing {
-            window.focus(&self.focus, cx);
-        }
-        self.shut_invite(None, cx);
         self.people_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |model| model.show_people(shown));
     }
 
-    /// The device of the pairing that is open, where this window shows it.
+    /// The device of the pairing that is open, where this window shows it: as
+    /// last seen while the yard reconnects.
     pub(crate) fn phone_pairing(&self) -> Option<String> {
-        let model = self.model.as_ref().filter(|_| self.down.is_none())?;
+        let model = self.model.as_ref().filter(|_| self.answers_or_tries())?;
         let open = model
             .pairing()
             .filter(|_| model.pair_offered() && !model.pairing_too_old());
@@ -702,10 +713,29 @@ impl Footplate {
                 .into_any_element()
             }
         });
+        let end = end.map(|end| div().flex_none().child(end));
+        // Of cells under one another, Remove stands beside the name alone, so
+        // that the others have the row's whole width for their words.
+        let (cells, end) = match widths {
+            Some(_) => (cells, end),
+            None => {
+                let mut cells = cells.into_iter();
+                let first = cells.next().map(|name| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(name.flex_1())
+                        .children(end)
+                });
+                (first.into_iter().chain(cells).collect(), None)
+            }
+        };
         page_row(named("row"), ends, agents::RowState::Rest, false, palette)
             .items_start()
             .child(laid(cells, TEAMMATE_COLUMNS, widths, palette).flex_1())
-            .children(end.map(|end| div().flex_none().child(end)))
+            .children(end)
     }
 
     /// Pair a Phone: the phone's name with Show Code where no pairing is

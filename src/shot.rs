@@ -309,6 +309,7 @@ pub const STATES: &[&str] = &[
     "old-lines",
     "grants",
     "pairing",
+    "pairing-new",
     "pair-ask",
     "pair-qr",
     "pair-ended",
@@ -9702,6 +9703,12 @@ mod tests {
                         "{state}"
                     );
                     assert_eq!(loaded.pairing_notice, None, "{state}");
+                    assert!(!loaded.pairing_too_old, "{state}");
+                }
+                "pairing-new" => {
+                    // No pairing open: the page is its form.
+                    assert_eq!(loaded.operator, "jo", "{state}");
+                    assert!(loaded.pairing.is_none(), "{state}");
                     assert!(!loaded.pairing_too_old, "{state}");
                 }
                 "screen" => {

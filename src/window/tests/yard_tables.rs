@@ -70,7 +70,10 @@ fn the_column_groups_its_entries_and_fills_one_row(cx: &mut TestAppContext) {
         for entry in entries {
             let row = bounds_of(cx, &entry.row());
             assert!(last <= row.top(), "{entry:?}: {row:?} under {last:?}");
-            assert_eq!(row.size.height, px(48.), "{entry:?}");
+            // One line's height where the row has one line and none to come.
+            let two = drawn(cx, &format!("{} count", entry.row())) || entry.keeps_line();
+            let tall = if two { px(48.) } else { px(32.) };
+            assert_eq!(row.size.height, tall, "{entry:?}");
             last = row.bottom();
         }
     }

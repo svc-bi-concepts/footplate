@@ -29510,14 +29510,21 @@ yardr.dev
         });
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
-        // Start at login stays where the yard is this machine's, as it is
-        // but on Windows.
+        // Start at login and Pair a Phone stay where the yard is this
+        // machine's, as it is but on Windows; the people and the grants as
+        // last seen, since the yard is asked again.
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
-            [YardEntry::AgentsYou, YardEntry::Connection]
-                .into_iter()
-                .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
-                .collect::<Vec<_>>()
+            [
+                YardEntry::AgentsYou,
+                YardEntry::Teammates,
+                YardEntry::Grants
+            ]
+            .into_iter()
+            .chain(cfg!(unix).then_some(YardEntry::PairPhone))
+            .chain([YardEntry::Connection])
+            .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
+            .collect::<Vec<_>>()
         );
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry agents-you") && !drawn(cx, "agents entry providers"));

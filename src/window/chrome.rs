@@ -2250,7 +2250,7 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Teammates;
                         }
-                        Ok("pairing") => {
+                        Ok("pairing" | "pairing-new") => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::PairPhone;
                         }

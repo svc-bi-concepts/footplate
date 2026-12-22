@@ -2525,7 +2525,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let live = self.down.is_none();
-        let pairing = self.phone_pairing().is_some();
+        let pairing = live && self.phone_pairing().is_some();
         rail_tile(
             "agents tile",
             yard_glyph(palette.text).into_any_element(),
@@ -2625,6 +2625,7 @@ impl Footplate {
                 let count_selector = format!("{id} count");
                 let filled = shown == entry && !(staged && entry == YardEntry::Routing);
                 let words = count(entry).map(capital);
+                let two = words.is_some() || entry.keeps_line();
                 // The line under the name is cut where the column is too
                 // narrow for it, so the row says it whole under the pointer.
                 let row = row_shell(id.clone(), filled, palette);
@@ -2633,7 +2634,7 @@ impl Footplate {
                     None => row,
                 };
                 rows.push(
-                    row.min_h(px(ROW_TWO))
+                    row.when(two, |el| el.min_h(px(ROW_TWO)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.agents_entry = entry;
                             // A menu or a popover stands over its band: it

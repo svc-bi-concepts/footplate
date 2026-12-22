@@ -3398,6 +3398,8 @@ impl Model {
         m.login_codes.clear();
         effects.retain(|effect| !matches!(effect, Effect::LoginCode { .. }));
         effects.extend(m.code_wanted());
+        // A page of People & Access stays shown, and is read again.
+        effects.extend(m.show_people(self.people.clone()));
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
