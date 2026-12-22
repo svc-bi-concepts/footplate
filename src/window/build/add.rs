@@ -40,7 +40,7 @@ pub(crate) struct WorkerFields {
 /// The form a write of a station was made from: it stays up until the answer
 /// is there, and after one that refused it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StationForm {
+pub(crate) enum StationForm {
     Add,
     Worker,
     /// An undo, which has none.
@@ -802,7 +802,7 @@ impl Footplate {
 
     /// Whether `form` is in view: its flow stands open in Build, and for a
     /// change of who works a stage the panel of that stage.
-    fn station_form_shown(&self, form: StationForm) -> bool {
+    pub(crate) fn station_form_shown(&self, form: StationForm) -> bool {
         let Some(model) = self.model.as_ref().filter(|m| m.building()) else {
             return false;
         };

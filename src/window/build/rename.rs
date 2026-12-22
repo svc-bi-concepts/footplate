@@ -201,6 +201,17 @@ impl Footplate {
         cx.notify();
     }
 
+    /// Whether the field is in view: the flow of its stage stands open.
+    pub(crate) fn build_rename_shown(&self) -> bool {
+        let selected = self.model.as_ref().and_then(Model::selected);
+        self.build_rename.as_ref().is_some_and(|open| {
+            matches!(selected, Some(Selected::Flow(depot, flow, kind))
+                if *depot == open.pick.depot
+                    && *flow == open.pick.flow
+                    && *kind == open.pick.flow_type)
+        })
+    }
+
     /// Esc or Cancel: lets the field go, and the name stays.
     pub(crate) fn build_cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.build_rename.take().is_some() {

@@ -1358,3 +1358,135 @@ fn a_worker_chosen_stays_as_the_line_is_read_again(cx: &mut TestAppContext) {
         assert_eq!(drawn(cx, "build worker save"), !chosen.is_empty(), "{by}");
     }
 }
+
+/// Esc is of what is in view in Build: a stage half named, or half renamed,
+/// waits while another flow is shown, and under the usage panel, which the
+/// first Esc shuts.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn esc_keeps_a_build_form_that_is_not_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = crate::setup::standin::make(dir.path());
+    let window = json!([{"name": "Weekly", "used_percent": 40, "target_percent": 60}]);
+    let source = json!([{"provider": "claude", "windows": window}]);
+    let status = status_answer(source, status_kinds(), json!([]), json!([]));
+    yard.answer("ProviderStatus", &status);
+    let (view, cx) = on_review(&yard, &program, cx);
+    let shown = |flow: &str, cx: &mut VisualTestContext| {
+        let flow = Selected::Flow("yardr".into(), flow.into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        wait(cx, "the line", |cx| drawn(cx, "build stage new"));
+        cx.run_until_parked();
+    };
+    let added = |v: &Footplate, cx: &App| {
+        (v.build_plus.as_ref()).map(|form| form.field.read(cx).value().to_string())
+    };
+    let renamed = |v: &Footplate, cx: &App| {
+        (v.build_rename.as_ref()).map(|form| form.field.read(cx).value().to_string())
+    };
+    // The "+" and a stage's name each, over another flow and under the panel.
+    type Typed<'a> = &'a dyn Fn(&Footplate, &App) -> Option<String>;
+    let forms: [(&str, &str, Typed); 2] = [
+        ("build plus 1", "build naming field", &added),
+        ("build rename", "build rename field", &renamed),
+    ];
+    for (press, field, typed) in forms {
+        if !drawn(cx, press) {
+            click_on(cx, "build stage review");
+        }
+        click_on(cx, press);
+        wait(cx, "the field", |cx| drawn(cx, field));
+        cx.simulate_input("check");
+        let stands = |cx: &mut VisualTestContext| {
+            let typed = view.read_with(cx, |v, cx| typed(v, cx));
+            assert_eq!(typed.as_deref(), Some("check"), "{press}");
+        };
+        shown("repo", cx);
+        assert!(!drawn(cx, field), "{press}");
+        assert_eq!(view.read_with(cx, |v, _| v.layer_over()), None, "{press}");
+        cx.simulate_keystrokes("escape");
+        stands(cx);
+        shown("default", cx);
+        wait(cx, "the field again", |cx| drawn(cx, field));
+        stands(cx);
+
+        view.update(cx, |v, cx| {
+            v.usage_open = true;
+            cx.notify();
+        });
+        wait(cx, "the usage panel", |cx| {
+            view.read_with(cx, |v, _| v.usage_shown())
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |v, _| v.usage_open), "{press}");
+        stands(cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(view.read_with(cx, |v, cx| typed(v, cx)), None, "{press}");
+    }
+}
+
+/// A new group half written in Who works it waits as the "+" does: through a
+/// look at Decide and at another flow, where Esc is not its own. It goes with
+/// another stage picked, or with Build left for the flow's list.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_worker_half_written_waits_while_build_is_out_of_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = crate::setup::standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let to = |flow: &str, cx: &mut VisualTestContext| {
+        let flow = Selected::Flow("yardr".into(), flow.into(), String::new());
+        view.update_in(cx, |v, window, cx| v.select(flow, window, cx));
+        cx.run_until_parked();
+    };
+    let half_written = |cx: &mut VisualTestContext| {
+        click_on(cx, "build type exec off");
+        wait(cx, "the list", |cx| drawn(cx, "worker new"));
+        click_on(cx, "worker new");
+        wait(cx, "the fields", |cx| drawn(cx, "build group name"));
+        view.update_in(cx, |v, window, cx| {
+            let name = v.build_worker.as_ref().unwrap().fields.group.clone();
+            window.focus(&name.focus_handle(cx), cx);
+        });
+        cx.simulate_input("checkers");
+    };
+    let written = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let group = &v.build_worker.as_ref()?.fields.group;
+            Some(group.read(cx).value().to_string()).filter(|name| !name.is_empty())
+        })
+    };
+    half_written(cx);
+    to_decisions(&view, cx);
+    cx.simulate_keystrokes("escape");
+    to_timetable(&view, cx);
+    wait(cx, "the fields again", |cx| drawn(cx, "build group name"));
+    assert_eq!(written(cx).as_deref(), Some("checkers"));
+    to("repo", cx);
+    cx.simulate_keystrokes("escape");
+    to("default", cx);
+    wait(cx, "the fields again", |cx| drawn(cx, "build group name"));
+    assert_eq!(written(cx).as_deref(), Some("checkers"));
+
+    // A list left open there has no key of Decide's.
+    click_on(cx, "build type exec off");
+    wait(cx, "the list", |cx| drawn(cx, "worker new"));
+    to_decisions(&view, cx);
+    assert!(!cx.update(|window, cx| view.read(cx).build_field_focused(window, cx)));
+    to_timetable(&view, cx);
+    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
+
+    // The first press beside the list shuts it.
+    click_on(cx, "build stage merged");
+    click_on(cx, "build stage merged");
+    wait(cx, "the other stage", |cx| written(cx).is_none());
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
+    half_written(cx);
+    view.update(cx, |v, cx| v.set_flow_view(FlowView::List, cx));
+    assert!(view.read_with(cx, |v, _| v.build_worker.is_none()));
+}

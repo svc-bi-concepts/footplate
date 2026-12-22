@@ -9,6 +9,7 @@
 use gpui::{App, Context, Div, Focusable, KeyContext, Keystroke, Window, prelude::*};
 
 use super::add_yard::in_dialog;
+use super::build::StationForm;
 use super::keys::{CONTEXT, KEYS_CONTEXT, SWITCH_CONTEXT};
 use super::yard::YardEntry;
 use super::{Footplate, go_to};
@@ -44,14 +45,14 @@ pub(crate) enum Layer {
     /// The list of yards.
     Switcher,
     GoTo,
+    /// The usage panel at the rail's foot.
+    Usage,
     /// The form of Build's "+".
     BuildPlus,
     /// The question before a stage of Build's is deleted.
     BuildDelete,
     /// The field a stage of Build's is renamed in.
     BuildRename,
-    /// The usage panel at the rail's foot.
-    Usage,
     /// The Teammates page's form.
     Invite,
     /// The editor of a group's prompt.
@@ -117,10 +118,13 @@ impl Footplate {
             (Layer::StopQuestion, self.switch_question.is_some()),
             (Layer::Switcher, self.switching.is_some()),
             (Layer::GoTo, self.going.is_some()),
-            (Layer::BuildPlus, building && self.build_plus.is_some()),
-            (Layer::BuildDelete, building && self.build_delete.is_some()),
-            (Layer::BuildRename, building && self.build_rename.is_some()),
             (Layer::Usage, self.usage_shown()),
+            (
+                Layer::BuildPlus,
+                building && self.station_form_shown(StationForm::Add),
+            ),
+            (Layer::BuildDelete, building && self.build_delete.is_some()),
+            (Layer::BuildRename, building && self.build_rename_shown()),
             (
                 Layer::Invite,
                 on(YardEntry::Teammates) && self.invite.is_some(),

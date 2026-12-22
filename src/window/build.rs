@@ -83,7 +83,7 @@ pub(crate) struct BuildCmd {
 
 mod add;
 mod worker;
-pub(crate) use add::BuildPlus;
+pub(crate) use add::{BuildPlus, StationForm};
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;
@@ -275,6 +275,7 @@ impl Footplate {
             self.build_cmd = None;
             self.build_plus = None;
             self.build_rename = None;
+            self.build_worker = None;
             self.build_delete = None;
             self.build_cards = None;
         }
@@ -366,13 +367,19 @@ impl Footplate {
     /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
-        self.build_worker.as_ref().is_some_and(|edit| {
-            focused(&edit.fields.group) || focused(&edit.fields.cmd) || edit.fields.list_open(cx)
+        // A form that waits out of view has no key, whatever list of its was
+        // left open.
+        let worker = (self.build_worker.as_ref())
+            .filter(|_| self.station_form_shown(StationForm::Worker))
+            .map(|edit| &edit.fields);
+        let add = (self.build_plus.as_ref()).filter(|_| self.station_form_shown(StationForm::Add));
+        worker.is_some_and(|fields| {
+            focused(&fields.group) || focused(&fields.cmd) || fields.list_open(cx)
         }) || self
             .build_cmd
             .as_ref()
             .is_some_and(|edit| focused(&edit.field))
-            || self.build_plus.as_ref().is_some_and(|edit| {
+            || add.is_some_and(|edit| {
                 focused(&edit.field)
                     || focused(&edit.fields.group)
                     || focused(&edit.fields.cmd)

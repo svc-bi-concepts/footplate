@@ -51,6 +51,7 @@ use super::add_yard::{in_dialog, yard_field, yard_help, yard_submit};
 use super::agents::{Hang, Question, question_box};
 use super::ask::group_head;
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
+use super::build::StationForm;
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{KeysView, MAC, spell};
 use super::metrics::{
@@ -6025,12 +6026,12 @@ pub(crate) enum LeaveStep {
     StopQuestion,
     Switcher,
     GoTo,
+    Usage,
     BuildPlus,
     BuildDelete,
     BuildRename,
     /// Another worker chosen for the picked stage and not saved.
     BuildWorker,
-    Usage,
     Invite,
     GroupPrompt,
     GroupEdit,
@@ -6100,11 +6101,12 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.stop_question => LeaveStep::StopQuestion,
         _ if state.switcher => LeaveStep::Switcher,
         _ if state.go_to => LeaveStep::GoTo,
+        // The usage panel floats over the form that stood when it opened.
+        _ if state.usage => LeaveStep::Usage,
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
         _ if state.build_rename && !sheet => LeaveStep::BuildRename,
         _ if state.build_worker && !sheet => LeaveStep::BuildWorker,
-        _ if state.usage => LeaveStep::Usage,
         // The Teammates pane's Invite form shuts first, filing nothing.
         _ if state.invite => LeaveStep::Invite,
         // A group's prompt editor shuts where nothing is typed in it, and
@@ -6218,7 +6220,8 @@ impl Footplate {
         let card = self.card().filter(|_| !hidden);
         let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
         // What Build has open waits for it, with what was typed: in another
-        // mode or under a sheet it is not in view, nor Esc's.
+        // mode, in another flow or under a sheet it is not in view, nor
+        // Esc's.
         let building = !self.sheet_open() && self.model.as_ref().is_some_and(Model::building);
         LeaveState {
             app_menu: self.app_menu.is_open(),
@@ -6234,10 +6237,12 @@ impl Footplate {
             stop_question: self.switch_question.is_some(),
             switcher: self.switching.is_some(),
             go_to: self.going.is_some(),
-            build_plus: building && self.build_plus.is_some(),
+            build_plus: building && self.station_form_shown(StationForm::Add),
             build_delete: building && self.build_delete.is_some(),
-            build_rename: building && self.build_rename.is_some(),
-            build_worker: building && self.worker_chosen(),
+            build_rename: building && self.build_rename_shown(),
+            build_worker: building
+                && self.station_form_shown(StationForm::Worker)
+                && self.worker_chosen(),
             usage: self.usage_shown(),
             invite: self.invite.is_some(),
             group_prompt: self.group_prompt_shown(),

@@ -418,7 +418,10 @@ impl Footplate {
 
     pub(super) fn sync_worker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some((pick, current)) = self.worker_stage() else {
-            self.build_worker = None;
+            // Out of view, in another flow or another mode, what was chosen
+            // and typed waits for its stage; with another picked it goes.
+            self.build_worker
+                .take_if(|edit| self.build_pick.as_ref() != Some(&edit.pick));
             return;
         };
         let pick = pick.clone();
