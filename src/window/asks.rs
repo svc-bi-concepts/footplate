@@ -146,6 +146,11 @@ impl Footplate {
             .map(|(at, _)| at.clone())
     }
 
+    /// Whether the open row is the page of `bead`.
+    fn on_page(&self, bead: &str) -> bool {
+        (self.model.as_ref()).and_then(Model::bead_page) == Some(bead)
+    }
+
     /// What has the keys once an inline card gives them up: the line of the
     /// conversation it stands in, or the window over a bead's page.
     pub(super) fn beside_inline(&self, cx: &gpui::App) -> gpui::FocusHandle {
@@ -3872,7 +3877,9 @@ impl Footplate {
             }
             false => self.card_menu(cx).into_any_element(),
         };
-        let asked = asked_line(&ask.asker, ask.run.is_some(), &bead_id);
+        // On its bead's own page the head and the title name both already.
+        let depot = if self.on_page(&bead_id) { "" } else { &bead_id };
+        let asked = asked_line(&ask.asker, ask.run.is_some(), depot);
         card = card.child(self.quiet_line(
             (&bead_id, ask_seq),
             card_key,
@@ -4211,6 +4218,7 @@ impl Footplate {
 
     /// A card's one quiet line: `asked` (who asks, the kind, the depot), the
     /// bead and the ask as one text to select and copy, and `end` after it.
+    /// On the bead's own page, which names the bead, it is the ask alone.
     /// It wraps where the card is narrower, and `trail` keeps its place at
     /// the line's end.
     fn quiet_line(
@@ -4223,7 +4231,10 @@ impl Footplate {
         palette: Palette,
     ) -> Div {
         let (bead, ask) = at;
-        let line = ask_line(bead, ask);
+        let line = match self.on_page(bead) {
+            true => format!("ask {ask}"),
+            false => ask_line(bead, ask),
+        };
         let key = expanded_text_key(card_key, "ask", 0, &line);
         div()
             .flex()
@@ -4594,7 +4605,13 @@ impl Footplate {
         block
     }
 
-    fn open_inline(&mut self, bead: &str, ask: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_inline(
+        &mut self,
+        bead: &str,
+        ask: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_reference(
             select::RefTarget::Ask {
                 bead: bead.into(),

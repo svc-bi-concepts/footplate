@@ -9747,6 +9747,11 @@ impl Model {
         if let Some(bead) = &afresh {
             self.beads.remove(bead);
         }
+        // The mode follows the row, as the window's does. But a card opened
+        // from a conversation leads back there once it is dealt with.
+        if (self.mode, sel.mode()) != (Mode::Chat, Mode::Decisions) {
+            self.mode = sel.mode();
+        }
         self.selected = Some(sel);
         self.opened();
         let mut effects = self.open();
@@ -12180,20 +12185,19 @@ impl Model {
         if self.aside {
             return Vec::new();
         }
-        let order = self.order_in(self.mode);
         // A bead's page has no row in any list and stands wherever it was
         // opened from, a mail's words among them: answering on it leaves the
-        // person on it.
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|s| matches!(s, Selected::Bead(_)) || self.stands(self.mode, &order, s))
-        {
+        // person on it. Any other row stands in the list that is its own,
+        // which for a card opened from a conversation is not this mode's.
+        if self.selected.as_ref().is_some_and(|s| {
+            matches!(s, Selected::Bead(_)) || self.stands(s.mode(), &self.order_in(s.mode()), s)
+        }) {
             // Asks before it may have come or gone: its place is where it
             // stands now.
             self.note_decide_place();
             return Vec::new();
         }
+        let order = self.order_in(self.mode);
         self.selected = match self.mode {
             Mode::Chat => self
                 .back

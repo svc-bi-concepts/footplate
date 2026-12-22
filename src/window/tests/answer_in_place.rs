@@ -74,6 +74,10 @@ fn an_ask_is_answered_on_its_bead_s_page(cx: &mut TestAppContext) {
     assert!(drawn(cx, "inline card bead-a 4"));
     assert!(drawn(cx, "inline open bead-a 4"));
     assert!(!drawn(cx, "open card bead-a 4"));
+    // The page names the bead once: its card's quiet line fits where the
+    // whole of it, bead and depot too, would not.
+    let line = bounds_of(cx, "ask line bead-a 4");
+    assert!(line.size.width < px(60.), "{line:?}");
     click_on(cx, "pick bead-a 4 2");
     yard.answer("UserAsks", &queue(&[]));
     click_on(cx, "send bead-a 4");
@@ -273,6 +277,50 @@ fn what_a_page_s_card_may_not_take_opens_in_decide(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "bead back"));
     click_on(cx, "open card bead-a 4");
     assert_eq!(current_ask_of(&view, cx), 4);
+}
+
+/// Presses `door` on a page opened from a conversation, or with none opens
+/// the ask in Decide straight from the conversation, and has the queue read
+/// again with one ask more: what was opened, and what is open after.
+fn led_to(door: Option<&str>, cx: &mut TestAppContext) -> [Option<Selected>; 2] {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    match door {
+        Some(door) => click_on(cx, door),
+        None => view.update_in(cx, |v, window, cx| {
+            v.set_mode(Mode::Chat, window, cx);
+            v.open_inline("bead-a", 4, window, cx);
+        }),
+    }
+    let opened = open_row(&view, cx);
+    yard.answer("UserAsks", &queue(&[queued(4), queued(5)]));
+    yard.emit(&noted_on_the_links(21));
+    wait(cx, "the queue read again", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().bead_open_asks("bead-a").len() == 2
+        })
+    });
+    [opened, open_row(&view, cx)]
+}
+
+/// The list a page's way back opens stays open when the yard is read again,
+/// where the page itself was opened from a mail.
+#[gpui::test]
+fn the_way_back_from_a_page_is_not_undone_by_the_next_read(cx: &mut TestAppContext) {
+    let there = Some(Selected::Arrivals);
+    assert_eq!(led_to(Some("bead back"), cx), [there.clone(), there]);
+}
+
+/// So does the ask that its card opened in Decide, and one that a letter's
+/// card did, for as long as it is open.
+#[gpui::test]
+fn an_ask_opened_from_a_page_stays_open_in_decide(cx: &mut TestAppContext) {
+    let there = Some(Selected::Decision("bead-a".into()));
+    assert_eq!(led_to(None, cx), [there.clone(), there.clone()]);
+    assert_eq!(
+        led_to(Some("inline open bead-a 4"), cx),
+        [there.clone(), there]
+    );
 }
 
 /// The page's head stands with its way back before the bead is read and at
