@@ -850,14 +850,16 @@ file and the prompts of the groups that serve it, and the crew's prompts. The
 drawer reads it when it opens on a depot, and not again for another stage of
 the same depot while it stays open; Build reads it when it opens on a flow.
 Both read it again once the yard has answered a write of their own (a stage
-file or a prompt saved, a repository flow copied). The line stays in view
-meanwhile, and nothing is written from it until the new one is in. A read that
-fails says `The line could not be read.` with the yard's words and **Try
-Again**. A prompt's editor, as it opens, reads each of the yard's other depots
-once, to say where the prompt is used ([Editing a prompt](#editing-a-prompt)).
-A filing by mail says to look again once the card lands, rather than
-pretending to be live. A yard from before the call says, in no red, that its
-yardr is older than reading a depot's line, and is not asked again.
+file or a prompt saved, a repository flow copied), and whenever the yard says
+that a flow was changed, removed or chosen for a depot, whoever did it. The
+line stays in view meanwhile, what you typed stays too, and nothing is written
+from it until the new one is in. A read that fails says `The line could not be
+read.` with the yard's words and **Try Again**. A prompt's editor, as it
+opens, reads each of the yard's other depots once, to say where the prompt is
+used ([Editing a prompt](#editing-a-prompt)). A filing by mail says to look
+again once the card lands, rather than pretending to be live. A yard from
+before the call says, in no red, that its yardr is older than reading a
+depot's line, and is not asked again.
 
 ### Editing a prompt
 
@@ -1013,7 +1015,8 @@ it. Enter breaks a line, `esc` leaves the field and keeps the text, and
 **Cancel** drops it. **Review…** is held while the text is blank or is what
 stands. One editor stands at a time, over a stage file or a prompt: Edit
 elsewhere, while the open one holds typed text, says to finish or cancel that
-one first.
+one first. A text half edited waits while you have another yard open, each
+yard with its own, and is there again when you come back.
 
 **The review**, headed **Review Change**, writes nothing. It has, in order:
 
@@ -1047,11 +1050,16 @@ with the yard's words.
 
 A file or a prompt that moved since it was read is not written over. A line
 read again that says it is another holds **Review…** and **Save**, with a line
-saying so and the typed text kept. A yard that refuses the call, for the same
-reason or another, says so in its words under the review, with the text as it
-was. Copy the text out if you want it, cancel, and edit again over the text
-that stands. A yard that did not answer may or may not have written it, and
-says so; the editor stays.
+saying so and the typed text kept, and so it is with a text you come back to
+after another yard. While the line is being read again **Save** of a stage
+file waits for it, since the read says whether the save copies the depot's
+flows first. A yard that refuses the call, for the same reason or another,
+says so in its words under the review, with the text as it was. Copy the text
+out if you want it, cancel, and edit again over the text that stands. A yard
+that did not answer may or may not have written it, and says so; the editor
+stays. A save on its way when you open another yard goes to its own yard,
+once. When you are back that yard's notice says that the text is saved, or why
+it is not; a text that was not saved is still in the editor.
 
 **Restore Prior Text…** opens the same review from the text that stands to the
 text the file stood as before its last save, passes the same gate and writes
@@ -1132,16 +1140,17 @@ it goes with the window. The Board and Build have no fold.
 Build draws the depot's line as one track of round stages, read through `Line`
 as the context drawer reads it ([A depot's line](#a-depots-line)), for the
 operator's window alone. It asks for the line of the depot the flow stands in
-when Build opens, and again when it is opened anew or another depot's flow is
-opened in it, not while it stays on flows of one depot; no event moves it, so
-open the List and Build again to see what the yard holds now. The pane says
-"Reading the line…" until the first read is in. After a write the line stays
-in view while it is read again, and nothing else is written from it until
-then. A read that fails says `The line could not be read.`, the yard's words
-and **Try Again**, over the track where one stands. A yard from before the
-call says its yardr is older than reading a depot's line, in no red. In Build
-the head's names give way to two pickers, the depots that have a flow and the
-open depot's flows, and a pick opens that flow in Build.
+when Build opens, again when it is opened anew or another depot's flow is
+opened in it, after each write, and whenever the yard says that a flow
+changed, so that the track is what the yard holds now. The pane says "Reading
+the line…" until the first read is in. The line stays in view while it is read
+again, and nothing is written from it until then. A form you have open keeps
+what you typed, and goes only where its stage or its flow is gone. A read that
+fails says `The line could not be read.`, the yard's words and **Try Again**,
+over the track where one stands. A yard from before the call says its yardr is
+older than reading a depot's line, in no red. In Build the head's names give
+way to two pickers, the depots that have a flow and the open depot's flows,
+and a pick opens that flow in Build.
 
 Under the head one quiet line says what the flow is made of (`5 stages · 5
 groups`), and, where the flow is not a plain one of the yard's own store,
@@ -1200,7 +1209,10 @@ The last line shows where beads will go. **Cancel** or Esc leaves the yard
 alone. **Add** or Enter applies the change immediately. Every move from review
 to merged now goes to the new stage, whose `done` leads to merged. Review's
 other outcomes stay as they were. No stage file is required. A form you have
-begun waits here while you look at another place.
+begun waits here while you look at another flow or another place, and so do a
+new name and a pick under **Who works it**. Esc shuts none of them while they
+are out of view, and the usage panel opened over one shuts first. List or
+Board, another stage picked or another yard drops them.
 
 If several depots use this flow, the stage appears in all of them. Build
 checks their routes before making any changes. It creates any new group first,
@@ -1208,9 +1220,13 @@ then adds a route in each depot that needs one. An AI group can use an
 existing yard default. People and scripts need a route in each depot. Build
 never creates a yard default.
 
-Build writes the flow last. The form stays until the yard has answered, and
-takes no change meanwhile. A refusal stops the remaining steps, and stands in
-the form with what you typed: it gives the reason and names any new group and
+Build writes the flow last. It reads the flow once more before it makes
+anything, and again right before it writes it: a flow someone changed since is
+never written over, and the form says `default changed since.` Deleting,
+renaming and an Undo ask the same first. Build then reads the line again and
+shows what the yard has. The form stays until the yard has answered, and takes
+no change meanwhile. A refusal stops the remaining steps, and stands in the
+form with what you typed: it gives the reason and names any new group and
 routes that remain, and a group that was made is then the one picked. Where
 the form is out of view the notice says it. **Undo** in the notice of an added
 stage restores the previous flow, then removes only the routes Add created.
@@ -1261,11 +1277,13 @@ one for the operator's beads only. The track shows the new worker when Build
 reads the line again.
 
 **Undo** restores the previous groups and removes the routes this save added.
-A new group stays available. If a depot refuses a change, Build stops, puts
-the earlier routes back and says so in the form, which keeps what you picked.
-Where one could not be put back, a notice names it. Stages that close a bead
-have no picker. On repository flows and remote yards, the panel still shows
-the serving group under `Works it`, `Runs it`, `Answered by` or `Served by`.
+Save and Undo read the routes first, and change none that someone changed
+since. A new group stays available. If a depot refuses a change, Build stops,
+puts the earlier routes back and says so in the form, which keeps what you
+picked. Where one could not be put back, a notice names it. Stages that close
+a bead have no picker. On repository flows and remote yards, the panel still
+shows the serving group under `Works it`, `Runs it`, `Answered by` or `Served
+by`.
 
 What the stage reads stands under that, each text in place and folded at eight
 lines, with how many more there are and **Show All**, which opens that text
@@ -1342,7 +1360,9 @@ Esc leaves it alone. Press a grey × to see why the stage must stay.
 **Delete** runs `yardr flow set` as you. The track refreshes and the stage
 disappears. **Undo** in the notice writes the previous flow back. The stage
 file, route and group stay in place. If yardr refuses, for example because a
-bead entered the stage, the notice gives its reason. Existing stages on
+bead entered the stage, or the flow changed since, the notice gives the reason
+(`Not deleted: …`, or `Not restored: …` for the Undo). While the line is being
+read again the question stays, with **Delete** faint. Existing stages on
 repository flows or remote yards have no ×.
 
 On the same store flows, **Rename** beside the picked stage's name opens a
@@ -1357,8 +1377,14 @@ digits and dashes, beads still in the stage, a yard-wide route that serves it
 stage of that name. Esc or Cancel leaves the name alone. The panel follows the
 new name, and **Undo** in the notice writes the flow back and moves the routes
 back. The old stage file stays unused after a rename, as the copy does after
-Undo. Where a step fails after the flow was written, the notice says which
-steps were done.
+Undo. The flow, the routes and the stage file are read right before the write:
+where the flow or a route changed since, nothing is renamed and the field says
+so (`Not renamed: The routes changed. Check them again.`). Where a step fails
+after the flow was written, the notice says which steps were done. Undo is
+refused where a moved route was changed or removed since (`Undo failed: The
+route in yardr changed.`), and one that stops half way says what is back and
+what is not (`Undo failed: The flow is back, but a route could not be put
+back: …`).
 
 Where **Who works it** stands, the three **Type** tiles are a way into it. A
 press on another type opens its list with that kind's groups alone (agents,
