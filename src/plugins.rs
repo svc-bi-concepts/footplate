@@ -11,6 +11,7 @@ use std::{
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 use tempfile::{NamedTempFile, TempDir};
 
@@ -497,6 +498,11 @@ pub fn installed() -> Vec<Arc<Plugin>> {
         .unwrap_or_default()
 }
 
+/// How long a change of the views waits for the lock. A child process that
+/// another thread is just starting holds a copy of every open file until it
+/// becomes its program, so a lock let go of can stand a moment longer.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 fn lock(dir: &Path) -> Result<File> {
     fs::create_dir_all(dir)?;
     let file = File::options()
@@ -504,8 +510,16 @@ fn lock(dir: &Path) -> Result<File> {
         .truncate(false)
         .write(true)
         .open(dir.join(".lock"))?;
-    file.try_lock()
-        .map_err(|_| "Another window is changing views. Try again.")?;
+    let start = Instant::now();
+    while let Err(why) = file.try_lock() {
+        if let fs::TryLockError::Error(why) = why {
+            return Err(why.into());
+        }
+        if start.elapsed() >= LOCK_WAIT {
+            return Err("Another window is changing views. Try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     Ok(file)
 }
 
@@ -621,7 +635,7 @@ impl Plugin {
         }
         #[cfg(target_os = "macos")]
         {
-            let lease = crate::view_cage::lease(&self.id, std::time::Duration::from_secs(15))?;
+            let lease = crate::view_cage::lease(&self.id, Duration::from_secs(15))?;
             let bytes = read(&self.path, MAX)?;
             let zip = self.payload(source, &bytes)?;
             let dir = self.path.with_file_name(&self.id);
@@ -723,8 +737,6 @@ mod linux {
 
     #[cfg(target_os = "linux")]
     fn probe() -> Probe {
-        use std::time::{Duration, Instant};
-
         let mut child = match Command::new(BWRAP)
             .env_clear()
             .args([
@@ -992,6 +1004,24 @@ pub(crate) mod tests {
             } else {
                 "This view is for another platform."
             })
+    }
+
+    /// A lock another holds is waited for, and refused in words only once
+    /// the wait is over.
+    #[test]
+    fn a_lock_let_go_of_in_a_moment_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock(dir.path()).unwrap();
+        assert_eq!(
+            lock(dir.path()).unwrap_err().to_string(),
+            "Another window is changing views. Try again."
+        );
+        let gone = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            drop(held);
+        });
+        assert!(lock(dir.path()).is_ok());
+        gone.join().unwrap();
     }
 
     #[test]
