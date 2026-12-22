@@ -50775,7 +50775,8 @@ yardr.dev
 
     /// A yard whose jo has the first seven issues of `triage_board` parked,
     /// and no questions, opened on Decide: the column shows the first five
-    /// rows and an "N more" link, and the first card is open in the pane.
+    /// rows and an "N more" link, and the first card is open in the pane,
+    /// picked with down from the pane's "Nothing waits for you.".
     fn opened_on_seven_parked<'a>(
         yard: &Yard,
         cx: &'a mut TestAppContext,
@@ -50789,6 +50790,17 @@ yardr.dev
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
         wait(cx, "the parked section", |cx| drawn(cx, "decide parked"));
+        // None opens by itself: the pane says that nothing waits. Up does
+        // nothing there, and down opens the newest.
+        assert_eq!(open_row(&view, cx), None);
+        wait(cx, "the empty words", |cx| drawn(cx, "decide clear"));
+        let (words, pane) = (bounds_of(cx, "decide clear"), bounds_of(cx, "decide bands"));
+        let off = words.center() - pane.center();
+        assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx), None);
+        cx.simulate_keystrokes("down");
         wait(cx, "the newest open", |cx| {
             drawn(cx, "decide open signalbox-t006")
         });
@@ -51339,6 +51351,25 @@ yardr.dev
             })
         });
         assert!(drawn(cx, "decide aside count"));
+        // The last question gone, no card opens by itself; Decide left and
+        // come back to stands the same, though a card was open there before.
+        wait(cx, "nothing open", |cx| open_row(&view, cx).is_none());
+        view.update_in(cx, |v, window, cx| {
+            v.set_mode(Mode::Chat, window, cx);
+            v.set_mode(Mode::Decisions, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx), None);
+        // A field that held the keys as its card went gives them back, so
+        // that down still steps: to the first card.
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
+        wait(cx, "the window's keys", |cx| {
+            cx.update(|window, cx| view.read(cx).focus.is_focused(window))
+        });
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert!(matches!(open_row(&view, cx), Some(Selected::Waiting(_))));
+        click_on(cx, "decide row signalbox-t000");
         wait(cx, "the parked card behind history", |cx| {
             open_row(&view, cx) == Some(Selected::Waiting("signalbox-t000".into()))
         });

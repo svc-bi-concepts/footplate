@@ -44,6 +44,12 @@ Where the window runs as the yard's operator, "Yard" heads its own rows
 (below). A press on a head
 folds its rows, and the open card's row stands under a folded head; a press
 on "Waits for you" from Done's rows goes back to the waiting cards.
+Only a question that waits opens by itself: the first as you come to Decide,
+and the next as you answer one. A parked bead, or a question the yard will
+take the default of, opens when you pick it, by a press on its row or with ↓,
+and once a parked bead's move is made the next parked bead opens. With no card
+open the pane shows a check mark over "Nothing waits for you."; ↓ opens the
+column's first card, and ↑ does nothing.
 The pane shows the card you picked, alone, centred, from its top: an ask's
 card names its bead, its number and who asks on one line over its question;
 a parked bead's says its bead, what it asks and its depot, with how long it

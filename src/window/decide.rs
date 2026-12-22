@@ -11,6 +11,8 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window, div,
     prelude::*, px, rems,
 };
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
 
 use super::Expanded;
 use super::Footplate;
@@ -393,6 +395,24 @@ pub(crate) fn foot_below(top: f32, bottom: f32, offset: f32, pane_bottom: f32) -
     top + offset < pane_bottom && bottom + offset > pane_bottom + 1.
 }
 
+/// What stands in the pane with no card open: a check mark over the words,
+/// quiet, since it asks for nothing.
+pub(crate) fn nothing_waits(palette: Palette) -> Div {
+    div()
+        .debug_selector(|| "decide clear".to_string())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .text_color(palette.faint)
+        .child(
+            Icon::new(IconName::CircleCheck)
+                .large()
+                .text_color(palette.faint),
+        )
+        .child("Nothing waits for you.")
+}
+
 impl Footplate {
     /// Whether the pane is a read-only history list rather than the picked
     /// waiting card or a decided card opened from that list.
@@ -592,17 +612,15 @@ impl Footplate {
     }
 
     /// Shows a section of the column in the pane: the open waiting card (the
-    /// first opens where none is), or the asks put aside, or today's answers.
+    /// first question that waits opens where none is, and with none the pane
+    /// says that nothing waits), or the asks put aside, or today's answers.
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
         self.providers_menu = None;
         self.decide_opened.set(None);
         self.decide_parked_all = false;
         if section == DecideSection::Waiting {
-            self.change(cx, |m| match m.open_card(&m.decide_cards()) {
-                Some(_) => Vec::new(),
-                None => m.step_card(0),
-            });
+            self.change(cx, Model::show_waiting);
             return;
         }
         cx.notify();
@@ -610,7 +628,8 @@ impl Footplate {
 
     /// Decide's pane: only the picked card below its head, from the top on a
     /// change of card. A tall card keeps its answer row pinned at the pane's
-    /// foot with the next card's line above it; an empty queue says so.
+    /// foot with the next card's line above it; with no card open it says
+    /// that nothing waits.
     pub(crate) fn talk_decide(
         &self,
         model: &Model,
@@ -686,13 +705,24 @@ impl Footplate {
         let noting = parked.is_none()
             || self.decide_note == parked
             || !self.line.read(cx).value().is_empty();
-        if !noting && self.line.focus_handle(cx).is_focused(window) {
-            let view = cx.entity().downgrade();
-            window.on_next_frame(move |window, cx| {
-                if let Some(view) = view.upgrade() {
-                    let focus = view.read(cx).focus.clone();
-                    window.focus(&focus, cx);
-                }
+        // With no card open none of the fields is drawn, and one that kept
+        // the keys as its card went would leave the arrows dead.
+        let undrawn = match open {
+            Some(_) => !noting && self.line.focus_handle(cx).is_focused(window),
+            None => [
+                self.line.focus_handle(cx),
+                self.secret.focus_handle(cx),
+                self.typeback.focus_handle(cx),
+            ]
+            .iter()
+            .any(|field| field.is_focused(window)),
+        };
+        if undrawn {
+            let (handle, focus) = (self.handle, self.focus.clone());
+            // Afterwards: the window is not to be had while it draws.
+            cx.defer(move |cx| {
+                // A window that is closed has no focus to move.
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
         if let Some(at) = open {
@@ -700,15 +730,8 @@ impl Footplate {
                 .child(self.open_band(model, &cards[at], noting, palette, cx))
                 .children(self.band_activity(model, &cards[at], palette, cx));
         }
-        if cards.is_empty() {
-            bands = bands.child(
-                div()
-                    .pt_8()
-                    .flex()
-                    .justify_center()
-                    .text_color(palette.faint)
-                    .child("Nothing to decide."),
-            );
+        if open.is_none() {
+            bands = bands.justify_center().child(nothing_waits(palette));
         }
         // The pinned foot, while the open band's foot is below the fold: the
         // next card's line over the answer row, at the band's width.
@@ -892,21 +915,12 @@ impl Footplate {
     }
 
     /// Opens the card `by` after the open one, as ↑↓ and the next card's
-    /// line do: its band's top meets the pane's top.
+    /// line do: its band's top meets the pane's top. With none open, ↓ opens
+    /// the column's first.
     pub(crate) fn step_decide(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let cards = model.decide_cards();
-        if cards.is_empty() {
-            return;
+        if let Some(card) = self.model.as_ref().and_then(|m| m.stepped_card(by)) {
+            self.open_decide(card, cx);
         }
-        let at = match model.open_card(&cards) {
-            Some(at) => at.saturating_add_signed(by).min(cards.len() - 1),
-            None => 0,
-        };
-        let card = cards[at].clone();
-        self.open_decide(card, cx);
     }
 
     /// Opens a card's band: its bead's row, then its ask, each through the
@@ -930,14 +944,17 @@ impl Footplate {
         }
     }
 
-    /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards.
+    /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards, or
+    /// that nothing waits.
     pub(crate) fn decide_steps(&self) -> bool {
         !self.sheet_open()
             && self.decide_section == DecideSection::Waiting
-            && matches!(
-                self.model.as_ref().and_then(|m| m.selected()),
-                Some(Selected::Decision(_) | Selected::Waiting(_))
-            )
+            && self.model.as_ref().is_some_and(|m| {
+                matches!(
+                    m.selected(),
+                    None | Some(Selected::Decision(_) | Selected::Waiting(_))
+                )
+            })
             && self.mode() == model::Mode::Decisions
     }
 

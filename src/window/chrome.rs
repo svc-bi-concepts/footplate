@@ -1016,6 +1016,12 @@ impl Footplate {
             // in, which beside Build is not the open row.
             let typed_in = self.model.as_ref().and_then(Self::line_row).unwrap_or(from);
             self.keep_typed(&typed_in, cx);
+        } else if self.model.is_some()
+            && self.mode() == Mode::Decisions
+            && let Some(kept) = self.places.get_mut(&self.yard)
+        {
+            // Decide with no card open, as in `set_mode`.
+            kept.rows[Mode::Decisions.index()] = None;
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -4979,9 +4985,12 @@ impl Footplate {
             }
             return;
         }
-        if let Some(open) = self.model.as_ref().and_then(|m| m.selected().cloned()) {
+        // Decide left with no card open is come back to so: the row kept of
+        // an earlier visit would open a parked bead by itself.
+        let open = self.model.as_ref().and_then(|m| m.selected().cloned());
+        if open.is_some() || from == Mode::Decisions {
             let mut kept = self.places.get(&self.yard).cloned().unwrap_or_default();
-            kept.rows[from.index()] = Some(open);
+            kept.rows[from.index()] = open;
             kept.lists[from.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
             self.places.insert(self.yard.clone(), kept);
         }
@@ -8226,7 +8235,7 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(match self.mode() {
                     Mode::Chat => "Nobody to write to yet.",
-                    Mode::Decisions => "Nothing to decide.",
+                    Mode::Decisions => "Nothing waits for you.",
                     Mode::Timetable => "None in transit.",
                 })
                 .into_any_element(),
@@ -8559,11 +8568,15 @@ fn shot_selected() -> Option<Selected> {
     None
 }
 
-/// The empty Decide shot still opens its mode, though no selected card can
-/// name it. This has no effect in release builds, which have no shots.
+/// The Decide shots with no card open still open their mode, though no
+/// selected card can name it. This has no effect in release builds, which
+/// have no shots.
 fn shot_mode() -> Option<Mode> {
     #[cfg(debug_assertions)]
-    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-none") {
+    if matches!(
+        std::env::var("FOOTPLATE_SHOT").as_deref(),
+        Ok("decide-none" | "decide-clear")
+    ) {
         return Some(Mode::Decisions);
     }
     None

@@ -526,7 +526,8 @@ open),
 `decide-menu` (that pane with yardr-kmvb's ⋯ menu open), `decide-ask`
 (33 parked issues and three asks, the core question open), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
-beads), `decide-run` (the security review's run open, its real one-line
+beads), `decide-clear` (the parked issues of `decide-triage`, no asks and two
+answered today, no card open: "Nothing waits for you."), `decide-run` (the security review's run open, its real one-line
 command, and a line the clerk signed onto it under the clerk's name), `decide-many` (the last of the three asks open, above the parked
 queue), `toast-done` and `toast-fault` (the core question with the previous
 approval's command and result above its answer buttons), `decide-ask-long`

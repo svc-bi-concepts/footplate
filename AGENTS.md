@@ -410,7 +410,9 @@ The window, its state and the yard:
     bead's read, made afresh as it opens, still has it put aside
     (`Model::aside_open`), and stands read-only with
     `model::NO_LONGER_ASIDE` where not. The pane (`talk_decide`) draws only the picked card, alone from its
-    top (`open_band`); a parked card's note line appears only after `i` asks
+    top (`open_band`), or `nothing_waits` with no card open: only a question
+    that waits opens by itself (`Model::first_wait`), and ↓ opens the
+    column's first card (`Model::stepped_card`); a parked card's note line appears only after `i` asks
     for it, and its moves are `moves_row` / `waiting.rs`'s moves block. A card
     change (`open_decide`, stepped by ↑↓ through `step_decide`) resets the
     scroll to its top. A card taller than the pane (`foot_below`) keeps its

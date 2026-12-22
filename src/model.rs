@@ -2994,7 +2994,7 @@ impl Model {
     /// The row to open in `mode`: `selected` where it is still there,
     /// else the mode's own default. In chat that is the yardmaster's
     /// conversation, as in `yardr chat`, else the first row from the top;
-    /// in decisions the first open decision, and none where there is
+    /// in decisions the first question that waits, and none where there is
     /// none; in timetable the arrivals row. A travelling bead has no row
     /// of the list, and stays open as a row that is still there does: it
     /// shows what the Bead call returns, whether the yard serves the row
@@ -3015,17 +3015,22 @@ impl Model {
                     })
                     .or_else(|| order.into_iter().next()),
                 // A kept expansion makes dealt-with rows visible, but a
-                // saved row that disappeared falls back to the first card
-                // Decide's column stands, the newest that waits, an ask or a
-                // bead parked for a move alike, or none. The grants stand in
-                // the list, but never take a card's place: an answer must
-                // come back to a card, not jump aside.
-                Mode::Decisions => order
-                    .iter()
-                    .find(|s| matches!(s, Selected::Decision(_) | Selected::Waiting(_)))
-                    .cloned(),
+                // saved row that disappeared falls back to the first question
+                // that waits, or none: a parked bead, or a question the yard
+                // will take the default of, opens when it is picked, so that
+                // the pane can say that nothing waits. The grants stand in
+                // the list, but never take a card's place.
+                Mode::Decisions => self.first_wait().map(|card| card.selected()),
                 Mode::Timetable => Some(Selected::Arrivals),
             })
+    }
+
+    /// The first card of a question that waits on the person: what Decide
+    /// opens by itself, or none where nothing waits.
+    fn first_wait(&self) -> Option<DecideCard> {
+        let cards = self.decide_cards();
+        let waits = decide_waits(&cards);
+        cards.into_iter().take(waits).next()
     }
 
     /// The window shows another yard from here on: the open row is shut,
@@ -4157,12 +4162,15 @@ impl Model {
         if let Some(at) = parked_at
             && self.selected == Some(Selected::Waiting(bead.to_string()))
         {
-            // The row that took its place, else the last, else whatever
-            // the list falls back to.
+            // The row that took its place, else the last, else the first
+            // card there is.
             let next = before
                 .get(at + 1)
                 .or_else(|| at.checked_sub(1).and_then(|i| before.get(i)));
-            self.selected = next.map(|next| Selected::Waiting(next.clone()));
+            self.selected = match next {
+                Some(next) => Some(Selected::Waiting(next.clone())),
+                None => self.decide_cards().first().map(DecideCard::selected),
+            };
             effects.extend(self.reselect());
             if self.selected.is_some() {
                 self.opened();
@@ -4287,19 +4295,33 @@ impl Model {
         }
     }
 
-    /// Opens the card `by` after the open one in the pane, stopping at the
-    /// ends; with no card open, the first.
-    pub fn step_card(&mut self, by: isize) -> Vec<Effect> {
+    /// The card `by` after the open one in the pane, stopping at the ends.
+    /// With no card open, the first of the column on the way down, parked
+    /// beads included, and none on the way up.
+    pub fn stepped_card(&self, by: isize) -> Option<DecideCard> {
         let cards = self.decide_cards();
-        if cards.is_empty() {
+        let last = cards.len().checked_sub(1)?;
+        let at = match self.open_card(&cards) {
+            Some(at) => at.saturating_add_signed(by).min(last),
+            None if by > 0 => 0,
+            None => return None,
+        };
+        cards.into_iter().nth(at)
+    }
+
+    /// Shows the waiting cards: the open one stays, else the first question
+    /// that waits opens. Where none does, the open row is shut, so that the
+    /// pane says that nothing waits and no decided card stays in it.
+    pub fn show_waiting(&mut self) -> Vec<Effect> {
+        if self.open_card(&self.decide_cards()).is_some() {
             return Vec::new();
         }
-        let at = match self.open_card(&cards) {
-            Some(at) => at.saturating_add_signed(by).min(cards.len() - 1),
-            None => 0,
-        };
-        let card = cards[at].clone();
-        self.open_decide_card(&card)
+        if let Some(card) = self.first_wait() {
+            return self.open_decide_card(&card);
+        }
+        self.selected = None;
+        self.opened();
+        self.open()
     }
 
     /// The yard may finish after the pending toast has gone. Only report
@@ -11653,19 +11675,19 @@ impl Model {
 
     /// The card opened in place of a Decide card that went, answered or
     /// moved on: the one that stands in its place in its group now, which
-    /// is the next one, or with none left after it, the first card, so that
-    /// the asks are seen to the end before the parked beads.
+    /// is the next one. With none left after a question, the first question
+    /// that waits, or none: only a question that waits opens by itself. With
+    /// none left after a parked bead, the first card.
     fn decide_next(&self) -> Option<Selected> {
         let (ask, at) = self.decide_place?;
         let cards = self.decide_cards();
         let asks = decide_asks(&cards);
-        let (from, to) = match ask {
-            true => (0, asks),
-            false => (asks, cards.len()),
-        };
-        let card = match from + at < to {
-            true => &cards[from + at],
-            false => cards.first()?,
+        let card = match ask {
+            true => {
+                let waits = &cards[..decide_waits(&cards)];
+                waits.get(at).or_else(|| waits.first())?
+            }
+            false => cards.get(asks + at).or_else(|| cards.first())?,
         };
         Some(card.selected())
     }
@@ -22763,6 +22785,13 @@ mod tests {
         }
     }
 
+    /// The arrows' step, as the window makes it.
+    fn step_card(m: &mut Model, by: isize) {
+        if let Some(card) = m.stepped_card(by) {
+            let _ = m.open_decide_card(&card);
+        }
+    }
+
     /// Decide's pane stands every open ask first, oldest first, then every
     /// parked bead, oldest first, each with its kind and depot; the column's
     /// head counts the asks, and the arrows step the open card through
@@ -22845,13 +22874,13 @@ mod tests {
         assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
 
         // The arrows step the open card and stop at the ends.
-        let _ = m.step_card(1);
+        step_card(&mut m, 1);
         assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
-        let _ = m.step_card(1);
+        step_card(&mut m, 1);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
-        let _ = m.step_card(-5);
+        step_card(&mut m, -5);
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
-        let _ = m.step_card(9);
+        step_card(&mut m, 9);
         assert_eq!(m.open_card(&m.decide_cards()), Some(4));
 
         // A bead's depot by its id.
@@ -22862,8 +22891,9 @@ mod tests {
     }
 
     /// An answer takes its card away, and the card that stood after it in
-    /// its group opens in its place; with none after it, the first card, so
-    /// the asks are seen to the end before the parked beads.
+    /// its group opens in its place; with none after it, the first question
+    /// that waits. With none left no card opens by itself, a parked bead's
+    /// neither, until a question comes in; and an open parked bead stays.
     #[test]
     fn decide_opens_the_next_card_of_the_group_after_an_answer() {
         let mut state = yard(&[]);
@@ -22881,21 +22911,56 @@ mod tests {
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         // The newest stands first: c, b, a. The second answered: a opens.
         assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
-        let _ = m.step_card(1);
+        step_card(&mut m, 1);
         assert_eq!(m.current_ask(), Some(("yardr-b2".into(), 2)));
         let _ = m.open_asks(vec![a.clone(), c.clone()]);
         assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
         // The last ask answered with another before it: the first ask.
         let _ = m.open_asks(vec![c.clone()]);
         assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
-        // The last ask of all answered: the first parked bead, the newest.
+        // The last ask of all answered: none opens, and one that then comes
+        // in does.
         let _ = m.open_asks(Vec::new());
+        assert_eq!(m.selected(), None);
+        let _ = m.open_asks(vec![b.clone()]);
+        assert_eq!(m.current_ask(), Some(("yardr-b2".into(), 2)));
+        let _ = m.open_asks(Vec::new());
+        assert_eq!(m.selected(), None);
+        // With no card open up does nothing, and down opens the first card,
+        // the newest parked bead.
+        step_card(&mut m, -1);
+        assert_eq!(m.selected(), None);
+        step_card(&mut m, 1);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-27fw".into())));
         // An ask that comes in before the open card keeps it open.
-        let _ = m.step_card(1);
+        step_card(&mut m, 1);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
         let _ = m.open_asks(vec![b.clone()]);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+
+        // A question the yard will take the default of opens by itself
+        // neither from the start, nor in the place of one answered, nor as
+        // the waiting cards are shown again. It opens as it is picked.
+        let mut quiet = a.clone();
+        quiet.default = vec![1];
+        quiet.default_at = (chrono::Utc::now() + chrono::TimeDelta::hours(2)).to_rfc3339();
+        let mut state = yard(&[]);
+        state.asks.open = vec![quiet.clone(), b.clone()];
+        state.parked = vec![parked("yardr-26fw", "Keep it", "2026-12-01T09:00:00Z")];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        assert_eq!(m.current_ask(), Some(("yardr-b2".into(), 2)));
+        let _ = m.open_asks(vec![quiet]);
+        assert_eq!(m.selected(), None);
+        let _ = m.show(Mode::Decisions, None);
+        assert_eq!(m.selected(), None);
+        let _ = m.show_waiting();
+        assert_eq!(m.selected(), None);
+        step_card(&mut m, 1);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        // The last parked bead moved: the first card, as there is one.
+        m.select(Selected::Waiting("yardr-26fw".into()));
+        m.moved("yardr-26fw");
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
     }
 
     /// An ask stands before every parked bead however new it is, and
@@ -23383,8 +23448,8 @@ mod tests {
             parked("yd-c", "C", "2026-11-03T09:00:00Z"),
         ];
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        // With no ask the newest parked bead is what opens.
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
+        // With no ask none opens by itself.
+        assert_eq!(m.selected(), None);
         m.select(Selected::Waiting("yd-b".into()));
         m.choose_move("yd-b", 1);
         let effects = m.moved("yd-b");
@@ -23471,6 +23536,7 @@ mod tests {
         let mut state = yard(&[]);
         state.parked = vec![parked("yd-a", "A", "2026-11-01T09:00:00Z")];
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        m.select(Selected::Waiting("yd-a".into()));
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
         m.waiting_failed(&api::Error::Refused {
             code: "error".into(),
