@@ -598,8 +598,9 @@ pub struct Footplate {
     /// top of the view. Standing there still asks for nothing again, so a
     /// page the yard did not answer is not asked for with every frame.
     older_at: Option<(String, u64, usize)>,
-    /// The conversation that was left for a decision, so dealing with that
-    /// decision can return to the same place: the list keeps its view.
+    /// The conversation that was left for a decision or a bead's page, so
+    /// that dealing with the one, or the way back from the other, can return
+    /// to the same place: the list keeps its view.
     back_position: Option<String>,
     /// The open card's own scroll: mail and notices arriving never move it.
     decision: ScrollHandle,

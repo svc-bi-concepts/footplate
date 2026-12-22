@@ -2838,14 +2838,16 @@ impl Footplate {
         }
         let after_sel = model.selected().cloned();
         let after_row = Self::line_row(model);
-        if let (Some(Selected::Conversation(name)), Some(Selected::Decision(_))) =
-            (&before_sel, &after_sel)
+        if let (
+            Some(Selected::Conversation(name)),
+            Some(Selected::Decision(_) | Selected::Bead(_)),
+        ) = (&before_sel, &after_sel)
         {
             self.back_position = Some(name.clone());
         }
         let returning_here = match (&before_sel, &after_sel) {
             (
-                Some(Selected::Decision(_) | Selected::Decided(_, _)),
+                Some(Selected::Decision(_) | Selected::Decided(_, _) | Selected::Bead(_)),
                 Some(Selected::Conversation(name)),
             ) => self.back_position.take().is_some_and(|back| back == *name),
             _ => false,

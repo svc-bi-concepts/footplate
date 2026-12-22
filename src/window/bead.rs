@@ -31,6 +31,7 @@ use super::Expanded;
 use super::agents::{MenuEntry, own_press};
 use super::ask::ask_preview_head;
 use super::asks::LINE_READ;
+use super::chrome::YOUR_NOTES;
 use super::commands::{self, Id};
 use super::expanded_text_key;
 use super::firstrun::Clock;
@@ -3156,7 +3157,7 @@ impl Footplate {
         let state = model.crew_state(with).map(str::to_string);
         let mine = with == model.me();
         let title = match mine {
-            true => super::chrome::YOUR_NOTES.to_string(),
+            true => YOUR_NOTES.to_string(),
             false => with.to_string(),
         };
         // Who that is, where the head has no state to say beside the name.
@@ -3498,9 +3499,13 @@ impl Footplate {
         });
         let (head, open) = match page {
             true => {
-                let back = model.bead_back();
+                let back = model.bead_opened_from();
+                let parent = match &back {
+                    Selected::Conversation(who) if who == model.me() => YOUR_NOTES.to_string(),
+                    _ => bead_back_name(&back, model.departures()),
+                };
                 let mut head = pane_head("bead", bead.to_string(), palette).back(
-                    &bead_back_name(&back, model.departures()),
+                    &parent,
                     cx.listener(move |this, _, window, cx| this.select(back.clone(), window, cx)),
                 );
                 if let Some(yard) = self.yard_lead(palette, cx) {

@@ -449,8 +449,71 @@ fn led_to(door: Option<&str>, cx: &mut TestAppContext) -> [Option<Selected>; 2] 
 /// where the page itself was opened from a mail.
 #[gpui::test]
 fn the_way_back_from_a_page_is_not_undone_by_the_next_read(cx: &mut TestAppContext) {
-    let there = Some(Selected::Arrivals);
+    let there = Some(Selected::Conversation("yardmaster".into()));
     assert_eq!(led_to(Some("bead back"), cx), [there.clone(), there]);
+    let there = Some(Selected::Arrivals);
+    assert_eq!(led_to(Some("row arrivals"), cx), [there.clone(), there]);
+}
+
+/// Where the way back from the open bead's page leads, and its name.
+fn back_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> (Selected, String) {
+    view.read_with(cx, |v, _| {
+        let model = v.model.as_ref().unwrap();
+        let back = model.bead_opened_from();
+        let name = bead_back_name(&back, model.departures());
+        (back, name)
+    })
+}
+
+/// A page opened from a mail leads back to that mail, where it stood, and
+/// so does a page opened from that page. One opened from a card of Decide
+/// leads back to the card, or once that is answered to the page's own row.
+#[gpui::test]
+fn a_page_leads_back_to_the_mail_or_the_card_it_was_opened_from(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &queue(&[queued(4)]));
+    yard.answer("Bead", &bead_three());
+    long_conversation(&yard, 120);
+    let (view, cx) = opened_on(&yard, 50, cx);
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(800.)));
+    frames(cx);
+    view.read_with(cx, |v, _| v.mail.scroll_by(px(-300.)));
+    frames(cx);
+    let stood = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let top = v.mail.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        })
+    };
+    let before = stood(cx);
+    let mail = Selected::Conversation("yardmaster".into());
+    for bead in ["bead-a", "bead-b"] {
+        // No drawer fits, so the bead a mail names opens as a page.
+        view.update_in(cx, |v, window, cx| v.open_bead(bead.into(), window, cx));
+        wait(cx, "the page", |cx| {
+            open_row(&view, cx) == Some(Selected::Bead(bead.into())) && drawn(cx, "bead back")
+        });
+        assert_eq!(back_of(&view, cx), (mail.clone(), "yardmaster".into()));
+    }
+    click_on(cx, "bead back");
+    frames(cx);
+    assert_eq!(open_row(&view, cx), Some(mail));
+    assert_eq!(stood(cx), before);
+
+    let card = Selected::Decision("bead-a".into());
+    view.update_in(cx, |v, window, cx| {
+        v.set_mode(Mode::Decisions, window, cx);
+        v.select(card.clone(), window, cx);
+        v.open_bead("bead-a".into(), window, cx);
+    });
+    wait(cx, "the page", |cx| drawn(cx, "bead page"));
+    assert_eq!(back_of(&view, cx), (card, "Decide".into()));
+    yard.answer("UserAsks", &queue(&[]));
+    yard.emit(&noted_on_the_links(121));
+    wait(cx, "the card gone", |cx| {
+        back_of(&view, cx) == (Selected::Arrivals, "Overview".into())
+    });
 }
 
 /// So does the ask that its card opened in Decide, and one that a letter's

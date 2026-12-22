@@ -5,12 +5,13 @@ use std::collections::HashSet;
 
 use gpui::{Div, Rgba, prelude::*};
 
+use super::chrome::YARD_LOG;
 use super::panel::waits_head;
 use super::ui;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
 use crate::model::{
-    self, ArrivalDetail, Dot, Route, Selected, WorkingGroup, WorkingSplit, backlog_count,
+    self, ArrivalDetail, Dot, Mode, Route, Selected, WorkingGroup, WorkingSplit, backlog_count,
     held_by_you, is_held, waits_on_you,
 };
 use crate::theme::Palette;
@@ -479,9 +480,15 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
 }
 
 /// What the way back from a bead's page names: where it was opened from,
-/// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow.
+/// as the list has it: Overview or Arrivals, the depot, the flow, or No Flow;
+/// or the conversation, the yard's notices, or Decide.
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
+        Selected::Conversation(name) => name.clone(),
+        Selected::Yard => YARD_LOG.to_string(),
+        Selected::Decision(_) | Selected::Waiting(_) | Selected::Decided(_, _) => {
+            Mode::Decisions.label().to_string()
+        }
         Selected::Arrivals => match departures {
             true => "Arrivals".to_string(),
             false => "Overview".to_string(),

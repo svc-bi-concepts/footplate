@@ -2868,6 +2868,9 @@ pub struct Model {
     /// line or No line. The list's open row and the details' back link
     /// while the bead is open.
     bead_from: Option<Selected>,
+    /// The conversation, the yard's notices or the card of Decide the open
+    /// bead's page was opened from; `None` for one opened from Lines.
+    bead_opener: Option<Selected>,
     /// The users of the yard by name, the window's own among them.
     users: Vec<String>,
     /// Each user's role as the yard read it (`operator`, `member`, or
@@ -3396,6 +3399,7 @@ impl Model {
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
+        m.bead_opener = self.bead_opener.clone();
         // The stage groups of a flow's list the person folded stay folded: a
         // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
@@ -6729,6 +6733,17 @@ impl Model {
         }
     }
 
+    /// Where the way back from a bead's page leads: the conversation, the
+    /// yard's notices or the card of Decide it was opened from, for as long
+    /// as that is there, else its row of Lines ([`Model::bead_back`]), which
+    /// is the one the list shows as open meanwhile.
+    pub fn bead_opened_from(&self) -> Selected {
+        self.bead_opener
+            .clone()
+            .filter(|sel| self.has_row(sel))
+            .unwrap_or_else(|| self.bead_back())
+    }
+
     /// The arrivals row of the timetable list: with the yard-wide
     /// travelling total the Flows call serves. It stands open for a
     /// travelling bead from the board too, which has no row of its own.
@@ -9979,6 +9994,20 @@ impl Model {
         // from a conversation leads back there once it is dealt with.
         if (self.mode, sel.mode()) != (Mode::Chat, Mode::Decisions) {
             self.mode = sel.mode();
+        }
+        // A bead opened from another bead's page leads back to where that
+        // one was opened from.
+        if matches!(sel, Selected::Bead(_)) && !matches!(self.selected, Some(Selected::Bead(_))) {
+            self.bead_opener = self.selected.clone().filter(|from| {
+                matches!(
+                    from,
+                    Selected::Conversation(_)
+                        | Selected::Yard
+                        | Selected::Decision(_)
+                        | Selected::Waiting(_)
+                        | Selected::Decided(_, _)
+                )
+            });
         }
         self.selected = Some(sel);
         self.opened();
