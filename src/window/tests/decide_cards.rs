@@ -581,3 +581,207 @@ fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestA
         "{own:?} {foot:?}"
     );
 }
+
+/// The clock the window keeps, held by the test, and the hold a card that
+/// opened by itself has in a release.
+fn hold_cards(
+    view: &Entity<Footplate>,
+    cx: &mut VisualTestContext,
+) -> std::rc::Rc<std::cell::Cell<std::time::Instant>> {
+    let clock = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+    view.update(cx, |v, _| {
+        let now = clock.clone();
+        v.means.now = std::rc::Rc::new(move || now.get());
+        v.means.card_hold = std::time::Duration::from_millis(500);
+    });
+    clock
+}
+
+fn later(clock: &std::rc::Rc<std::cell::Cell<std::time::Instant>>, millis: u64) {
+    clock.set(clock.get() + std::time::Duration::from_millis(millis));
+}
+
+fn let_go(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+/// The questions the yard lists once `gone` are dealt with: what the window
+/// reads after each answer.
+fn waiting_without(yard: &Yard, gone: &[u64]) {
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    (queue["result"]["open"].as_array_mut().unwrap())
+        .retain(|ask| !gone.contains(&ask["ask"].as_u64().unwrap()));
+    yard.answer("UserAsks", &queue.to_string());
+}
+
+/// The card that opens by itself after an answer takes none for a moment: a
+/// second Return, a held one and an `x` meant for the card before are let go
+/// by, each starts the moment again, and a key held down answers nothing
+/// until it is let go, however long the system waits before it repeats one.
+/// A card the person opened answers at once.
+#[gpui::test]
+fn the_card_that_opens_by_itself_is_not_answered_unread(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let clock = hold_cards(&view, cx);
+
+    waiting_without(&yard, &[3]);
+    cx.simulate_keystrokes("enter");
+    let_go(cx, "enter");
+    wait(cx, "the next card", |cx| current_ask_of(&view, cx) == 4);
+    for _ in 0..3 {
+        later(&clock, 400);
+        cx.simulate_keystrokes("enter");
+        let_go(cx, "enter");
+        cx.simulate_keystrokes("x");
+        let_go(cx, "x");
+        cx.run_until_parked();
+    }
+    assert_eq!(current_ask_of(&view, cx), 4);
+    assert_eq!(yard.asked("AnswerAsk").len(), 1);
+    assert!(yard.asked("DeferAsk").is_empty());
+
+    // Read, it is answered, and the key that answers it is held down.
+    waiting_without(&yard, &[3, 4]);
+    later(&clock, 600);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the third card", |cx| current_ask_of(&view, cx) == 5);
+    assert_eq!(yard.asked("AnswerAsk").len(), 2);
+    later(&clock, 1_800);
+    cx.simulate_keystrokes("enter enter");
+    cx.run_until_parked();
+    assert_eq!(yard.asked("AnswerAsk").len(), 2);
+
+    // Stepped to, a card is the person's to answer at once.
+    let_go(cx, "enter");
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("1 enter");
+    wait(cx, "the answer", |_| yard.asked("AnswerAsk").len() == 3);
+}
+
+/// The second press of a double click on a parked bead's move is on the bead
+/// that opened under it, and moves nothing.
+#[gpui::test]
+fn a_double_click_moves_one_parked_bead(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    let open = |cx: &mut VisualTestContext| match open_row(&view, cx) {
+        Some(Selected::Waiting(bead)) => bead,
+        other => panic!("no parked bead is open: {other:?}"),
+    };
+    wait(cx, "the row", |cx| drawn(cx, "decide row bead-q"));
+    let first = open(cx);
+    wait(cx, "its moves", |cx| {
+        drawn(cx, &format!("decide move {first} 1"))
+    });
+    let clock = hold_cards(&view, cx);
+    click_on(cx, &format!("decide move {first} 1"));
+    wait(cx, "the next bead", |cx| open(cx) != first);
+    let next = open(cx);
+    wait(cx, "its moves", |cx| {
+        drawn(cx, &format!("decide move {next} 1"))
+    });
+    later(&clock, 200);
+    click_on(cx, &format!("decide move {next} 1"));
+    cx.run_until_parked();
+    assert_eq!(yard.asked("MoveBead").len(), 1);
+    later(&clock, 600);
+    click_on(cx, &format!("decide move {next} 1"));
+    wait(cx, "the second move", |_| yard.asked("MoveBead").len() == 2);
+}
+
+/// The key that approves a command approves no second one that opened under
+/// it, nor does the button.
+#[cfg(unix)]
+#[gpui::test]
+fn an_approval_is_for_the_command_that_was_read(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+    let (bead, ask) = view.read_with(cx, |v, _| v.card().unwrap());
+    let clock = hold_cards(&view, cx);
+    // As if the card before it had just been answered.
+    view.update(cx, |v, cx| v.card_turns(None, cx));
+    later(&clock, 300);
+    cx.simulate_keystrokes("secondary-enter");
+    click_on(cx, &format!("approve {bead} {ask}"));
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+    later(&clock, 600);
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+}
+
+/// Words sent with an answer leave the keys with the window, so that what is
+/// pressed on the next question picks and is not typed. A plain note leaves
+/// them in the line, since its question stays open.
+#[gpui::test]
+fn the_keys_leave_the_line_with_the_answer(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let in_line = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.line.focus_handle(cx).is_focused(window)
+        })
+    };
+    waiting_without(&yard, &[3]);
+    cx.simulate_keystrokes("1 i");
+    cx.simulate_input("after lunch");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the next card", |cx| current_ask_of(&view, cx) == 4);
+    assert!(!in_line(cx));
+    cx.simulate_keystrokes("2");
+    assert_eq!(typed(&view, cx), "");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 4), 2);
+
+    // A decline with its words, and Put Aside pressed while typing.
+    waiting_without(&yard, &[3, 4]);
+    cx.simulate_keystrokes("d");
+    assert!(in_line(cx));
+    cx.simulate_input("not mine");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the third card", |cx| current_ask_of(&view, cx) == 5);
+    assert!(!in_line(cx));
+    cx.simulate_keystrokes("i");
+    assert!(in_line(cx));
+    click_on(cx, "later bead-a 5");
+    wait(cx, "the deferral", |_| !yard.asked("DeferAsk").is_empty());
+    assert!(!in_line(cx));
+}
+
+/// A window that starts on a question has its keys on the card: the first
+/// digit picks.
+#[gpui::test]
+fn a_window_that_starts_on_a_question_picks_with_the_first_digit(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &asks_three());
+    yard.answer("Bead", &bead_three());
+    cx.update(|cx| {
+        crate::theme::kit_ensure(cx);
+        bind_keys(cx);
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+        let kept = view.settings.clone().with_mode(&view.yard, Mode::Decisions);
+        let mut view = view;
+        view.settings = kept;
+        window.focus(&view.line.focus_handle(cx), cx);
+        view
+    });
+    wait(cx, "the card", |cx| {
+        open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
+            && has_bead(&view, cx, "bead-a")
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("2");
+    assert_eq!(typed(&view, cx), "");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}

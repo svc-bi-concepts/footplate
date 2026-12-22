@@ -128,6 +128,11 @@ pub struct Means {
     pub devices: Plugs,
     pub inputs: Lists,
     pub now: Clock,
+    /// How long a card that opened by itself takes no answer
+    /// (`Footplate::card_held`): what is pressed in that time was meant for
+    /// the card before it. Nothing in a test, which answers the next card at
+    /// once, but in the one that tries the hold.
+    pub card_hold: Duration,
     pub hidden: Hidden,
     /// When the window last had a frame, as a standing voice session keeps
     /// it (`Footplate::watch_frames`): a Wayland compositor tells a client
@@ -269,6 +274,10 @@ impl Means {
             #[cfg(test)]
             inputs: Arc::new(Vec::new),
             now: Rc::new(Instant::now),
+            #[cfg(not(test))]
+            card_hold: Duration::from_millis(500),
+            #[cfg(test)]
+            card_hold: Duration::ZERO,
             #[cfg(not(test))]
             hidden: {
                 let frame = frame.clone();

@@ -318,6 +318,9 @@ impl Footplate {
     /// wants words and finds the line empty is not made, and says so; so
     /// does Enter when several are offered and none is picked.
     pub(crate) fn make_picked_move(&mut self, bead: String, cx: &mut Context<Self>) {
+        if self.card_held() {
+            return;
+        }
         // Folded moves stand unfolded first: expanding is local, so it
         // goes even while the yard is not answering.
         if self.model.as_ref().is_some_and(|m| m.moves_folded(&bead)) {
@@ -398,6 +401,11 @@ impl Footplate {
 
     /// A click on a move: it is picked, and made at once.
     pub(crate) fn make_move(&mut self, bead: String, number: usize, cx: &mut Context<Self>) {
+        // Held before it is picked, too: the second press of a double click
+        // is on the bead that opened under it.
+        if self.card_held() {
+            return;
+        }
         self.change(cx, |m| {
             m.choose_move(&bead, number as u64);
             Vec::new()

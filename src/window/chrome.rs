@@ -1657,6 +1657,8 @@ impl Footplate {
             self.pictures(cx);
             self.run(effects, cx);
         }
+        // The key or the press that picked the yard answers nothing in it.
+        self.card_turns(None, cx);
         cx.notify();
     }
 
@@ -1807,6 +1809,7 @@ impl Footplate {
         let was_down = self.down.is_some();
         match update {
             Update::Up(state) => {
+                let before_card = self.answering();
                 let mut state = *state;
                 let head = state.head;
                 self.said = state.yard.take();
@@ -2555,6 +2558,7 @@ impl Footplate {
                     }
                 }
                 self.model = Some(model);
+                self.card_turns(before_card, cx);
                 // As of a held yard: what the state read again says of a
                 // write that got no answer settles it.
                 let session = self.session;
@@ -2631,6 +2635,13 @@ impl Footplate {
                 self.images
                     .retain(|_, picture| matches!(picture, Picture::Here(_)));
                 self.shown(cx);
+                // The window starts with the keys in the line. On a card a
+                // digit picks and a letter acts, and neither is typed.
+                if fresh
+                    && (self.model.as_ref()).is_some_and(|m| m.selected_conversation().is_none())
+                {
+                    self.keys_from_line(cx);
+                }
                 self.pictures(cx);
                 self.run(effects, cx);
                 self.schedule_return(cx);
@@ -2796,6 +2807,7 @@ impl Footplate {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
+        let before_card = self.answering();
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -2942,6 +2954,7 @@ impl Footplate {
                 let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
+        self.card_turns(before_card, cx);
         self.turned(before_row, window.as_deref_mut(), cx);
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
@@ -5514,6 +5527,7 @@ impl Footplate {
         self.answer_wanted = None;
         self.row_to.set(!matches!(sel, Selected::Bead(_)));
         self.change_in_window(Some(window), cx, |m| m.select(sel));
+        self.card_turned = None;
         self.focus_row(window, cx);
     }
 
@@ -5747,6 +5761,7 @@ impl Footplate {
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
         self.shut_sheets();
         self.change_in_window(Some(window), cx, |m| m.show(mode, row));
+        self.card_turned = None;
         let mut at = self.rows.offset();
         at.y = px(0.)
             - self

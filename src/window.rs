@@ -794,13 +794,19 @@ pub struct Footplate {
     /// The view that filed the card open now, where a step of Providers or
     /// an invite did: where its answer's notice leads back to.
     filed_from: Option<model::Show>,
+    /// The card open now opened by itself, and takes no answer yet
+    /// (`Footplate::card_held`).
+    card_turned: Option<std::time::Instant>,
+    /// The key pressed last, while it has not been let go.
+    key_down: Option<gpui::Keystroke>,
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
     switching: Option<usize>,
     /// Go to…, while it stands over the window.
     going: Option<go_to::GoTo>,
-    /// Keeps the Return that went somewhere from it, until it is let go.
-    return_held: Option<gpui::Subscription>,
+    /// Keeps a key that did its work from what opened under it, until it is
+    /// let go (`Footplate::hold_key`).
+    key_held: Option<(gpui::Keystroke, gpui::Subscription)>,
     /// The cheatsheet of the open view's keys stands over the window.
     show_keys: bool,
     /// The window's own menu, open under its button (`app_menu.rs`).
@@ -1558,6 +1564,14 @@ impl Footplate {
             }
         })
         .detach();
+        // Before any binding answers it: a key that answers a card may still
+        // be down as the next one opens. The root hears it let go.
+        let this = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, _, cx| {
+            let key = event.keystroke.clone();
+            let _ = this.update(cx, |this, _| this.key_down = Some(key));
+        })
+        .detach();
         // The frame the window is moved or resized to is kept for the next
         // launch, once it has stood still, and as footplate quits, for a
         // window moved a moment before.
@@ -1725,9 +1739,11 @@ impl Footplate {
             decide_options_top: Default::default(),
             answer_wanted: None,
             filed_from: None,
+            card_turned: None,
+            key_down: None,
             switching: None,
             going: None,
-            return_held: None,
+            key_held: None,
             show_keys: false,
             app_menu: app_menu::AppMenu::default(),
             about: None,
@@ -2043,8 +2059,10 @@ impl Render for Footplate {
             // web view, which a press in the page gave them to.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                this.return_released(&event.keystroke.key)
+                this.key_released(Some(&event.keystroke.key))
             }))
+            // A Mac says nothing of a key let go under ⌘, only that ⌘ is.
+            .on_modifiers_changed(cx.listener(|this, _, _, _| this.key_released(None)))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
             .on_action(cx.listener(|this, _: &VersionUp, _, cx| this.step_version(1, cx)))
@@ -48012,11 +48030,11 @@ yardr.dev
         wait(cx, "the second card", |cx| drawn(cx, "typeback bead-s 8"));
         assert_eq!(typeback_text(&view, cx), "");
         // Words alone go as a note with no option chosen: the line is set
-        // straight, since `i` takes the empty number field first.
+        // straight, since `i` takes the empty number field first. The keys
+        // are the window's since the last answer went.
         view.update_in(cx, |v, window, cx| {
             v.set_line_in_window("is this the same sender?".to_string(), Some(window), cx)
         });
-        cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("enter");
         wait(cx, "the note", |_| {
             yard.asked("AddNote")

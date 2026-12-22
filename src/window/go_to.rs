@@ -7,7 +7,6 @@
 //! what is typed leaves, and in which order, are plain functions.
 
 use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -45,7 +44,7 @@ const MARGIN: f32 = 16.;
 /// rows than that scroll.
 const HIGH: f32 = 400.;
 
-/// How long after a Return another is still the same one held down, where its
+/// How long after a key another is still the same one held down, where its
 /// release was not heard: longer than any system waits to repeat a key.
 const HELD: Duration = Duration::from_secs(2);
 
@@ -284,7 +283,7 @@ impl Footplate {
                     let at = this.going.as_ref().map_or(0, |going| going.at);
                     this.go_to(at, window, cx);
                     if this.going.is_none() {
-                        this.hold_return(cx);
+                        this.hold_key(cx);
                     }
                 }
                 _ => {}
@@ -451,29 +450,39 @@ impl Footplate {
         }
     }
 
-    /// The Return that went somewhere does nothing there while it is still
+    /// The key that is down did its work and does no more while it stays
     /// down: a system repeats a held key, and the next one would answer the
-    /// card it opened, or send what stands in the line. Its release ends it
-    /// (`return_released`), as another key does.
-    fn hold_return(&mut self, cx: &mut Context<Self>) {
-        let last = Rc::new(Cell::new(Some(Instant::now())));
-        self.return_held = Some(cx.intercept_keystrokes(move |event, _, cx| {
-            let key = &event.keystroke;
+    /// card it opened, or the one that opened by itself under it, or send what
+    /// stands in the line. Its release ends it ([`Footplate::key_released`]),
+    /// as another key does.
+    pub(crate) fn hold_key(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.key_down.clone() else {
+            return;
+        };
+        let last = Cell::new(Some(Instant::now()));
+        let key = held.clone();
+        let keeps = cx.intercept_keystrokes(move |event, _, cx| {
             let now = Instant::now();
-            let again = key.key == "enter" && !key.modifiers.modified();
+            let again =
+                event.keystroke.key == key.key && event.keystroke.modifiers == key.modifiers;
             last.set((last.get()).filter(|last| again && now - *last < HELD));
             if last.get().is_some() {
                 last.set(Some(now));
                 cx.stop_propagation();
             }
-        }));
+        });
+        self.key_held = Some((held, keeps));
     }
 
-    /// A key was let go: the Return that went somewhere, if it was that one.
-    pub(crate) fn return_released(&mut self, key: &str) {
-        if key == "enter" {
-            self.return_held = None;
-        }
+    /// `key` was let go, or with none a modifier was: what was held of it is
+    /// over.
+    pub(crate) fn key_released(&mut self, key: Option<&str>) {
+        let over = |down: &gpui::Keystroke| match key {
+            Some(key) => down.key == key,
+            None => down.modifiers.modified(),
+        };
+        self.key_down.take_if(|down| over(down));
+        self.key_held.take_if(|(held, _)| over(held));
     }
 
     /// Every row there is to go to now, in the order they stand.

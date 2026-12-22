@@ -496,18 +496,7 @@ impl Footplate {
             })
         });
         if no_line && !self.sheet_open() {
-            let (handle, line, focus) =
-                (self.handle, self.line.focus_handle(cx), self.focus.clone());
-            // Afterwards: the window is not to be had while a key or click
-            // that came through it is still on its way.
-            cx.defer(move |cx| {
-                // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, cx| {
-                    if line.is_focused(window) {
-                        window.focus(&focus, cx);
-                    }
-                });
-            });
+            self.keys_from_line(cx);
         }
         // The number field stands on a weighty card with no gate alone. A
         // focus left in it by a card that approved since, or by another
@@ -795,6 +784,57 @@ impl Footplate {
             Selected::Decided(bead, ask) => Some((bead.clone(), *ask)),
             _ => None,
         }
+    }
+
+    /// The card the answer keys act on now: an ask's, or a parked bead's
+    /// under ask 0.
+    pub(crate) fn answering(&self) -> Option<(String, u64)> {
+        self.card().or_else(|| Some((self.waiting_card()?, 0)))
+    }
+
+    /// Another card than `before` may be open now, and the person did not
+    /// open it: the yard took an answer, or took the card away. It is held
+    /// ([`Footplate::card_held`]), and so is the key that is down. The
+    /// person's own ways of opening a card let it go again at once.
+    pub(crate) fn card_turns(&mut self, before: Option<(String, u64)>, cx: &mut Context<Self>) {
+        if self.means.card_hold.is_zero() || self.answering() == before {
+            return;
+        }
+        self.card_turned = Some((self.means.now)());
+        self.hold_key(cx);
+    }
+
+    /// Whether the open card takes no answer yet: it opened by itself a
+    /// moment ago, so what comes now was meant for the card before it. The
+    /// press is let go by, and the moment starts again, so that neither a
+    /// second press nor a held key answers a question, runs a command or
+    /// closes a bead nobody has read.
+    pub(crate) fn card_held(&mut self) -> bool {
+        let now = (self.means.now)();
+        let hold = self.means.card_hold;
+        self.card_turned = (self.card_turned)
+            .filter(|turned| now.saturating_duration_since(*turned) < hold)
+            .map(|_| now);
+        self.card_turned.is_some()
+    }
+
+    /// Gives the keys to the window where the line has them: what was typed
+    /// there is sent, and a digit or a letter typed next is for the card that
+    /// opens, where it picks or acts. Asked for where this window sends, and
+    /// not as another card opens: where the yard took a card away the rest of
+    /// a sentence would act on the next one.
+    pub(crate) fn keys_from_line(&self, cx: &mut Context<Self>) {
+        let (handle, line, focus) = (self.handle, self.line.focus_handle(cx), self.focus.clone());
+        // Afterwards: the window is not to be had while a key or click that
+        // came through it is still on its way.
+        cx.defer(move |cx| {
+            // A window that is closed has no focus to move.
+            let _ = handle.update(cx, |_, window, cx| {
+                if line.is_focused(window) {
+                    window.focus(&focus, cx);
+                }
+            });
+        });
     }
 
     /// Whether the system unlock stands in front of a weighty approval:
@@ -1185,6 +1225,9 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
+        if self.card_held() {
+            return;
+        }
         self.approve_for(bead, ask, cx);
     }
 
@@ -2050,6 +2093,9 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
+        if self.card_held() {
+            return;
+        }
         // A card with a write out, or not known to have reached the yard,
         // offers no second one: the words stay in the line, and the card
         // says what it waits for.
@@ -2252,6 +2298,7 @@ impl Footplate {
         if session == self.session {
             if opening.is_some() && self.card().as_ref() == Some(&(bead.clone(), ask)) {
                 self.set_line(String::new(), cx);
+                self.keys_from_line(cx);
             }
             if opening.is_some() {
                 self.ask_words.remove(&(bead.clone(), ask));
@@ -2460,6 +2507,7 @@ impl Footplate {
         let at = (bead.clone(), ask);
         let words = self.line.read(cx).value().trim().to_string();
         self.set_line(String::new(), cx);
+        self.keys_from_line(cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
         self.declining = None;
@@ -2517,6 +2565,7 @@ impl Footplate {
         }
         let at = (bead.clone(), ask);
         self.set_line(String::new(), cx);
+        self.keys_from_line(cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
         self.declining = None;
@@ -2564,6 +2613,7 @@ impl Footplate {
     pub(crate) fn later_now(&mut self, cx: &mut Context<Self>) {
         let current = self.model.as_ref().and_then(|m| m.current_ask());
         if let Some((bead, ask)) = current
+            && !self.card_held()
             && self.write_sending(&bead, ask).is_none()
         {
             self.send_later(bead, ask, cx);
@@ -2640,6 +2690,7 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead, ask)));
             effects
         });
+        self.card_turned = None;
     }
 
     /// Whether the history holds the ask.
@@ -2797,6 +2848,9 @@ impl Footplate {
         let Some((bead, ask)) = current else {
             return;
         };
+        if self.card_held() {
+            return;
+        }
         // As Enter: no second write while one is with the yard.
         if self.write_sending(&bead, ask).is_some() {
             return;
@@ -3008,6 +3062,7 @@ impl Footplate {
             m.select_ask(&bead, ask);
             Vec::new()
         });
+        self.card_turned = None;
         let text = self.ask_words.remove(&(bead, ask)).unwrap_or_default();
         self.set_line(text, cx);
         self.declining = None;

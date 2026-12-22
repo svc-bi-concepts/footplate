@@ -698,6 +698,7 @@ impl Footplate {
                 Some(_) => Vec::new(),
                 None => m.step_card(0),
             });
+            self.card_turned = None;
             return;
         }
         cx.notify();
@@ -1180,6 +1181,7 @@ impl Footplate {
         if let Some(ask) = card.ask {
             self.select_ask(card.bead.clone(), ask, cx);
         }
+        self.card_turned = None;
     }
 
     /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards.
