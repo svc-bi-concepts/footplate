@@ -150,7 +150,11 @@ impl Means {
         #[cfg(not(test))]
         let machine = Machine::here();
         #[cfg(test)]
-        let machine = Machine::default();
+        let machine = match std::env::var_os("SHOT_OUT") {
+            // A picture's run has a home of its own, with the canned yardr.
+            Some(_) => Machine::here(),
+            None => Machine::default(),
+        };
         let frame = Rc::new(Cell::new(Instant::now()));
         Means {
             yardr: {

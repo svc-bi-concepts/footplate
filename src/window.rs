@@ -2246,14 +2246,15 @@ mod tests {
     // Window tests of newer work stand in files of their own under
     // `src/window/tests/`, each a module in here: `use super::*;` at a
     // file's top gives it the helpers of this one.
-    mod access;
     mod adding_yard;
     mod answer_in_place;
     mod build_track;
     mod colours;
     mod crew_talk;
     mod decide_cards;
+    mod decide_list;
     mod doors;
+    mod editors;
     mod first_run;
     mod going_to;
     mod hints;
@@ -2273,6 +2274,8 @@ mod tests {
     mod place;
     mod providers_page;
     mod rail_frame;
+    mod reaching;
+    mod route_rows;
     mod settings_pane;
     mod window_behind;
     mod yard_tables;

@@ -190,7 +190,6 @@ pub struct Machine {
 impl Machine {
     /// This machine: the local yard's by its socket, the rest from the
     /// environment and the settings.
-    #[cfg_attr(test, allow(dead_code))]
     pub fn here() -> Machine {
         let socket = api::socket_path();
         let local = socket.parent().map(Path::to_path_buf);
