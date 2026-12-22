@@ -655,6 +655,8 @@ fn an_undo_of_a_name_left_half_way_shows_what_the_yard_has(cx: &mut TestAppConte
         &json!({"error": "the yard is busy"}),
     );
     // Asked right before the write, the yard has the new name still.
+    let route = json!({"id": "r2", "stage": "checks", "depot": "yardr", "group": "reviewers"});
+    yard.answer("Routes", &json!({"result": [route]}).to_string());
     yard.answer_once_status("Line", 200, &named);
     yard.answer_for("Line", "depot", "yardr", &as_it_was);
     let asked = yard.asked("Line").len();
@@ -1261,7 +1263,7 @@ fn build_writes_over_no_change_it_was_not_told_of(cx: &mut TestAppContext) {
 
 /// A rename moves the stage's file and its routes as the yard has them then,
 /// and nothing where a route changed with no word of it yet; its Undo takes
-/// back no route another set since.
+/// back no route another set or removed since.
 // The stand-in yardr is a shell script.
 #[cfg(unix)]
 #[gpui::test]
@@ -1311,12 +1313,21 @@ fn a_rename_takes_no_file_or_route_back(cx: &mut TestAppContext) {
         "Check it twice.\n"
     );
     let calls = standin::calls(&program).len();
-    yard.answer("Routes", &route("r2", "check", "reviewers"));
-    click_on(cx, "toast undo deletion");
-    wait(cx, "the undo's refusal", |cx| {
-        told(&view, cx).ends_with("The route in yardr changed.")
-    });
-    assert_eq!(standin::calls(&program).len(), calls);
+    let undo = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.act.clone());
+    let undo = undo.expect("the toast's Undo");
+    let gone = json!({"result": []}).to_string();
+    for routes in [route("r2", "check", "reviewers"), gone] {
+        yard.answer("Routes", &routes);
+        view.update_in(cx, |v, window, cx| {
+            v.notice(String::new(), cx);
+            v.perform_notice_act(undo.clone(), window, cx)
+        });
+        wait(cx, "the undo's refusal", |cx| {
+            told(&view, cx).ends_with("The route in yardr changed.")
+                && view.read_with(cx, |v, _| !v.line_held())
+        });
+        assert_eq!(standin::calls(&program).len(), calls, "{routes}");
+    }
 }
 
 /// Another worker chosen for a stage and not saved stays chosen where someone

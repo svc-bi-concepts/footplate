@@ -102,15 +102,14 @@ impl Renaming {
 }
 
 /// Whether a route a rename moved has other groups than the ones it moved
-/// with, which its Undo would take back. One that is gone is not said here:
-/// it is refused as it is removed.
+/// with, or is gone: its Undo would take back what someone did with it since.
 pub(super) fn moved_since(client: &Client, renamed: &model::RenamedStation) -> Result<(), String> {
     if renamed.moved.is_empty() {
         return Ok(());
     }
     let routes = client.routes().map_err(|err| err.to_string())?;
     let changed = (renamed.moved.iter())
-        .find(|(was, id)| (routes.iter()).any(|now| now.id == *id && !now.links().eq(was.links())));
+        .find(|(was, id)| !(routes.iter()).any(|now| now.id == *id && now.links().eq(was.links())));
     match changed {
         Some((was, _)) => Err(format!(
             "The route in {} changed.",

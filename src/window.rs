@@ -32417,6 +32417,9 @@ yardr.dev
 
         // Undo: the flow as it stood, the route back on review.
         standin::answers(&program, "route-add", 0, &json!({"id": "r3"}));
+        let moved = json!({"id": "r2", "stage": "check", "depot": "yardr",
+            "group": "reviewers", "when": "Weekly<80", "note": "the review"});
+        yard.answer("Routes", &json!({"result": [moved]}).to_string());
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
         click_on(cx, "toast undo deletion");
         wait(cx, "renamed back", |cx| {
@@ -32442,8 +32445,14 @@ yardr.dev
 
         // Type: a press on another tile opens Who works it with that kind's
         // groups alone; a press on the station's own type lists every kind.
-        wait(cx, "the groups", |cx| {
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups().is_some())
+        yard.answer("Routes", &json!({"result": [route]}).to_string());
+        view.update(cx, |v, cx| v.change(cx, |m| m.reread_groups()));
+        wait(cx, "the groups and the route on review", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let routes = model.routes().unwrap_or_default();
+                model.groups().is_some() && routes.iter().any(|route| route.id == "r1")
+            })
         });
         click_on(cx, "build type exec off");
         wait(cx, "the command groups", |cx| drawn(cx, "worker assembly"));
