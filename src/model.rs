@@ -7373,6 +7373,14 @@ impl Model {
                 .is_some_and(|f| f.state == "put aside")
     }
 
+    /// Whether the history alone has the ask put aside: the bead's read says
+    /// otherwise, and the queue doesn't have it back.
+    fn aside_gone(&self, bead: &str, ask: u64) -> bool {
+        let listed =
+            (self.decided.iter()).any(|a| a.bead == bead && a.ask == ask && a.state == "put aside");
+        listed && self.has_bead(bead) && !self.aside_open(bead, ask) && !self.asks_still(bead, ask)
+    }
+
     /// Whether the ask is dealt with: in the history, and not put aside
     /// with an early answer open ([`Model::aside_open`]). A dealt-with card
     /// takes only a new pick; an early answer takes the recommendation, as
@@ -7673,10 +7681,12 @@ impl Model {
     /// dealt with takes only a new pick: nothing is chosen by default, and
     /// Enter alone sends nothing, not even the recommendation. One taken
     /// back takes nothing at all: the yard refuses an answer to an ask that
-    /// is asked no more.
+    /// is asked no more. Nor does one that is put aside no longer
+    /// ([`NO_LONGER_ASIDE`]): its card draws no option, so a pick made while
+    /// it was would answer unseen.
     pub fn answer_action(&self, bead: &str, ask: u64, words: &str) -> Option<AnswerAction> {
         let full = self.bead_ask(bead, ask)?;
-        if self.taken_back(bead, ask) {
+        if self.taken_back(bead, ask) || self.aside_gone(bead, ask) {
             return None;
         }
         // A secret ask takes no words and no pick: its answer is typed in
@@ -32363,8 +32373,14 @@ mod tests {
         m.bead_loaded(aside.clone());
         m.choose("yardr-n8ta", 3, 2);
         let (mut m, _) = m.resumed(yard(&[]), Mode::Decisions);
-        m.bead_loaded(aside);
+        m.bead_loaded(aside.clone());
         assert_eq!(m.answer_action("yardr-n8ta", 3, ""), option(2));
+        // Answered elsewhere meanwhile, which the history does not say until
+        // it is read, its card draws no option and Enter sends none.
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Decisions);
+        aside.asks[0].state = "answered".into();
+        m.bead_loaded(aside);
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), None);
     }
 
     /// An ask answered elsewhere while the yard was away keeps nothing that
