@@ -12,6 +12,7 @@ cp "$root/view-cage-linux.c" .
 # Exercise just the process check. A fork refusal must not supply the
 # shell's errno, nor may an exit status masquerade as one.
 cat > processes.c <<'EOF'
+#define _GNU_SOURCE
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -39,6 +40,7 @@ EOF
 cc processes.c -o processes
 env -i PATH=/usr/bin:/bin ./processes
 sed -e 's|^BWRAP = .*|BWRAP = "./bin/bwrap"|' -e 's|^DRI = .*|DRI = Path(".")|' \
+    -e 's|^OUTSIDE = .*|OUTSIDE = Path("/dev/null")|' \
     "$root/proof-view-linux.sh" > proof.sh
 cat > bin/bwrap <<'EOF'
 #!/bin/sh
@@ -111,7 +113,11 @@ else:
     assert hashlib.sha256(payload).hexdigest() == entry["sha256"] and len(payload) == entry["size"]
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         assert archive.read("render") and json.loads(archive.read("view.json")) == entry["view"]
-        port, home, runtime, x, wayland, node = archive.read("assets/targets").decode().splitlines()
+        targets = archive.read("assets/targets").decode().splitlines()
+        port, home, runtime, x, wayland, node, device, outside = targets
+        dev = os.stat(node).st_rdev
+        assert device == f"/sys/dev/char/{os.major(dev)}:{os.minor(dev)}/device/uevent"
+        assert outside == "/dev/null"
         assert home == os.environ["HOME"] and runtime == os.environ["XDG_RUNTIME_DIR"]
         with socket.create_connection(("127.0.0.1", int(port)), timeout=2):
             pass
@@ -124,6 +130,9 @@ else:
                  x11_dir=errno.ENOENT, x11=errno.ENOENT, wayland=errno.ENOENT,
                  write=errno.EROFS, fork=errno.EPERM if gpu else 0,
                  shell=0 if case == ("gpu-shell" if gpu else "cpu-shell") else errno.ENOENT,
+                 userns=0 if case == ("gpu-userns" if gpu else "cpu-userns") else errno.ENOSPC,
+                 outside=0 if gpu and case == "outside" else errno.ENOENT,
+                 device=0 if gpu and case != "device" else errno.ENOENT,
                  render=0 if gpu and case != "gpu" else errno.ENOENT)
     frame.update(view=entry["view"]["id"], size=[1, 1], probe=probe)
 if case == "stage":
@@ -160,6 +169,10 @@ check_proof cpu-shell 1 'FAIL cpu exec /bin/sh'
 grep -Fq 'gpu exec /bin/sh — ENOENT' cpu-shell/report.md
 grep -Fq 'Signalbox frame' cpu-shell/report.md
 check_proof gpu-shell 1 'FAIL gpu exec /bin/sh'
+check_proof cpu-userns 1 'FAIL cpu userns'
+check_proof gpu-userns 1 'FAIL gpu userns'
+check_proof outside 1 'FAIL gpu outside'
+check_proof device 1 'FAIL gpu device'
 check_proof gpu 1 'FAIL gpu render'
 check_proof size 1 'FAIL Signalbox frame'
 check_proof refusal 1 'FAIL missing bubblewrap'

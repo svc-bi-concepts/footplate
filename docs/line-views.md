@@ -12,11 +12,11 @@ current depot or flow in its pane. If a check fails, the pane and the
 installed row in Settings show why. Where the pane offers Retry, press
 0 to try again. There are no packages for Intel Macs or Windows.
 
-On Linux, install bubblewrap at `/usr/bin/bwrap`. Footplate checks that
-bubblewrap can create the required namespaces on the first launch and
-keeps the result until you quit. If the check times out or the system
-refuses it, the view stays closed. Restart Footplate after fixing the
-problem to run the check again.
+On Linux, install bubblewrap 0.8 or later at `/usr/bin/bwrap`. On the first
+launch, Footplate checks that bubblewrap can create the required namespaces
+and prevent the view from creating nested user namespaces. If the check
+fails or times out, the view stays closed. Footplate keeps the result
+until you quit. Restart it after fixing the problem to run the check again.
 
 Each Linux launch checks the signed package and checksum again and
 expands it into a fresh directory. The view runs as `/view/render` with
@@ -33,10 +33,11 @@ directories, so the view cannot run `/bin/sh`. Linux limits what the view
 can run by which files it can see. Executables in the library and data
 directories may still run.
 
-Only a view with the `gpu` permission gets the GPU render nodes
-(`/dev/dri/renderD<number>`) and read-only access to `/sys/dev`,
-`/sys/devices` and `/sys/class/drm`. It needs at least one render node
-to start.
+Only a view with the `gpu` permission gets GPU render nodes
+(`/dev/dri/renderD<number>`). For each node, it can follow
+`/sys/dev/char/<major>:<minor>` into the device's read-only directory
+under `/sys/devices`. The rest of sysfs stays hidden. A GPU view needs
+at least one render node with a matching sysfs entry to start.
 
 On an Apple silicon Mac, Footplate starts the view in a fresh Seatbelt sandbox
 and checks the sandbox before sending the first request. Seatbelt denies
