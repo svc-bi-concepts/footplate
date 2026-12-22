@@ -399,8 +399,9 @@ fn a_start_that_yardr_refuses_is_said_on_the_stopped_yard_s_screen(cx: &mut Test
 
 /// The same on a yard this run has read, which is reconnecting: its panes
 /// stay, so what the start could not start is said over them, whether yardr
-/// refused or left a part not running. Another start, and the yard once it
-/// answers, take that down.
+/// refused or left a part not running, and whether Start asked for it or the
+/// switch of Start at Login, which starts a stopped yard too. Another start,
+/// and the yard once it answers, take that down.
 #[cfg(unix)]
 #[gpui::test]
 fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAppContext) {
@@ -430,6 +431,13 @@ fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAp
             "parts": [{"part": "herdr", "running": false,
                        "error": "herdr's server does not run", "do": "install herdr"}]}),
     );
+    standin::answers(
+        &program,
+        "up.3",
+        0,
+        &json!({"up": false, "login": [],
+            "parts": [{"part": "daemon", "running": false, "error": "the daemon ended"}]}),
+    );
     view.update(cx, |v, _| v.means = means);
     wait(cx, "that nothing reads the switch", |cx| settled(&view, cx));
     view.update(cx, |v, cx| v.refresh_switch(cx));
@@ -450,6 +458,10 @@ fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAp
         assert_eq!(notice(&view, cx), words);
         assert!(drawn(cx, "toast words") && drawn(cx, "switch start"));
     }
+    view.update(cx, |v, cx| v.set_login(true, cx));
+    wait(cx, "the start at login said", |cx| {
+        settled(&view, cx) && notice(&view, cx) == "daemon: the daemon ended"
+    });
 
     let yard = Yard::start_at(&at);
     a_yard_of_jo(&yard);

@@ -488,12 +488,20 @@ impl Footplate {
                 this.switch_busy = None;
                 match did {
                     LoginDid::Checked(Ok(up)) => {
-                        let failed: Vec<String> = up
+                        let mut failed: Vec<String> = up
                             .login
                             .iter()
                             .filter(|unit| unit.error.is_some())
                             .map(|unit| unit.said())
                             .collect();
+                        // It starts a stopped yard as well: what did not
+                        // start is said as Start says it.
+                        if !up.up {
+                            this.switch_troubles = up.troubles();
+                            if this.model.is_some() {
+                                failed.extend(this.switch_troubles.clone());
+                            }
+                        }
                         if !failed.is_empty() {
                             this.login_told(model::Notice::sent(failed.join("\n")), cx);
                         }

@@ -43940,7 +43940,9 @@ yardr.dev
             &program,
             "up.2",
             0,
-            &json!({"up": true, "parts": [],
+            &json!({"up": false,
+                "parts": [{"part": "herdr", "running": false,
+                           "error": "herdr's server does not run", "do": "install herdr"}],
                 "login": [
                     {"part": "daemon", "result": "", "error": "launchd refused the file",
                      "do": "look at it"}]}),
@@ -44048,6 +44050,11 @@ yardr.dev
             assert!(!v.switch_status.as_ref().unwrap().starts_at_login());
             // It is said under the switch, and nowhere after.
             assert!(v.late.is_none());
+            // What did not start is the yard's to say, as after Start.
+            assert_eq!(
+                v.switch_troubles,
+                ["herdr: herdr's server does not run install herdr"]
+            );
         });
         assert!(drawn(cx, "login said"));
         // No restart: the yard is down, and nothing was unloaded.
