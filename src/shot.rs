@@ -216,8 +216,10 @@ pub const STATES: &[&str] = &[
     "toast-fault",
     "toast-answered",
     "toast-undo",
+    "toast-moved",
     "decide-unfolded",
     "decide-run",
+    "decide-run-refused",
     "behind",
     "decide-many",
     "decide-ask-long",
@@ -2747,6 +2749,10 @@ fn populate(yard: &Yard, state: &str) {
         "other-menu" => "decide-ask",
         // The same yard, under Go to… as it opens, and with words typed.
         "quick" | "quick-typed" => "decide-ask",
+        // The issues in triage, after the one before was dropped.
+        "toast-moved" => "decide-triage",
+        // The same yard's run, its approval refused.
+        "decide-run-refused" => "decide-run",
         // The decide-run yard, in a window behind another one.
         "behind" => "decide-run",
         // The shared pieces, drawn beside a list that is full.
@@ -8927,12 +8933,15 @@ mod tests {
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "other-menu"
                 | "quick" | "quick-typed" | "toast-done" | "toast-fault" | "toast-answered"
-                | "toast-undo" | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
-                | "decide-ask-long" | "decide-none" => {
+                | "toast-undo" | "decide-unfolded" | "decide-run" | "decide-run-refused"
+                | "toast-moved" | "behind" | "decide-many" | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
-                    let asks = !matches!(*state, "decide-triage" | "decide-menu" | "decide-none");
+                    let asks = !matches!(
+                        *state,
+                        "decide-triage" | "toast-moved" | "decide-menu" | "decide-none"
+                    );
                     let parked = if *state == "decide-none" {
                         0
                     } else if asks {

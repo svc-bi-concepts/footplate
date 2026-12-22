@@ -1918,8 +1918,8 @@ impl Footplate {
                     model.notice = model::ran_notice(ask, ran);
                     model.last_answered = Some(at);
                 }
-                // An answer that another pick can replace, and the words
-                // Esc cleared from the open card.
+                // An answer that another pick can replace, the words Esc
+                // cleared from the open card, and a parked bead's move.
                 #[cfg(debug_assertions)]
                 if fresh {
                     let act = match std::env::var("FOOTPLATE_SHOT").as_deref() {
@@ -1943,6 +1943,11 @@ impl Footplate {
                                 ask: 31590,
                                 text: "Cut it, but count the rows again first.".into(),
                             }),
+                        )),
+                        Ok("toast-moved") => Some((
+                            "Drop · Wish: show dependency-blocked beads on the board".to_string(),
+                            None,
+                            NoticeAct::Show(model::Show::Bead("yardr-blkd".into())),
                         )),
                         _ => None,
                     };
@@ -9514,7 +9519,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("frame") | Ok("decide") => {
             return Some(Selected::Decision("footplate-q2rd".into()));
         }
-        Ok("decide-triage") => {
+        Ok("decide-triage" | "toast-moved") => {
             return Some(Selected::Waiting("yardr-26fw".into()));
         }
         Ok("decide-menu") => {
@@ -9529,7 +9534,9 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("yd-p1js".into()));
         }
         Ok("decide-many") => return Some(Selected::Decision("yardr-55a8".into())),
-        Ok("decide-run" | "behind") => return Some(Selected::Decision("yardr-qbhp".into())),
+        Ok("decide-run" | "decide-run-refused" | "behind") => {
+            return Some(Selected::Decision("yardr-qbhp".into()));
+        }
         Ok("held-message") | Ok("decide-several") => {
             return Some(Selected::Decision("bead-s".into()));
         }

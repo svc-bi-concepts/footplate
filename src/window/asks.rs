@@ -463,6 +463,16 @@ impl Footplate {
                 );
             }
         }
+        // The refused run shot poses the yard's refusal of its approval: a
+        // debug build's alone, as above.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-run-refused") {
+            let refused = api::Error::Refused {
+                code: "error".to_string(),
+                message: "the pack contributors changed since the card was filed: apply it again to see what it does now".to_string(),
+            };
+            (self.refused).insert(("yardr-qbhp".into(), 31081), model::not_approved(&refused));
+        }
         // A bead ID and ask number can recur in another yard. Keep the
         // typed number only for the session and ask it was typed on.
         let typeback_for = ask
@@ -6216,7 +6226,12 @@ impl Footplate {
                     .debug_selector(|| format!("typeback {bead} {ask}"))
                     .key_context(APPROVE_FIELD_CONTEXT)
                     .on_action(cx.listener(move |this, _: &super::Approve, _, cx| {
-                        this.approve_for(bead_click.clone(), ask, cx);
+                        // Decide's card holds, and shows its command first,
+                        // from here as from anywhere in it.
+                        match this.card().as_ref() == Some(&(bead_click.clone(), ask)) {
+                            true => this.approve(cx),
+                            false => this.approve_for(bead_click.clone(), ask, cx),
+                        }
                     }))
                     .children(
                         input

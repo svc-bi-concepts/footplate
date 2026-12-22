@@ -625,3 +625,39 @@ fn a_command_below_the_fold_is_shown_before_it_is_approved(cx: &mut TestAppConte
     cx.simulate_keystrokes("secondary-enter");
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
+
+/// The number of a weighty command stands beside the pinned row, so its
+/// field is where the approval's key is pressed: it shows the command first
+/// from there too.
+#[gpui::test]
+fn the_number_s_field_approves_no_command_below_the_fold(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    unlock_as(&view, cx, false, false);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    let shows = "pinned show command bead-s 7";
+    wait(cx, "the pinned row", |cx| {
+        next_frame(cx);
+        drawn(cx, shows)
+    });
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("7");
+    let mut presses = 0;
+    while drawn(cx, shows) {
+        assert!(yard.asked("ApproveAsk").is_empty());
+        cx.simulate_keystrokes("secondary-enter");
+        next_frame(cx);
+        cx.run_until_parked();
+        presses += 1;
+        assert!(presses < 40);
+    }
+    assert!(presses > 0);
+    assert!(yard.asked("ApproveAsk").is_empty());
+    assert_eq!(typeback_text(&view, cx), "7");
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| {
+        yard.asked("ApproveAsk") == [weighed_approval(&yard)]
+    });
+}
