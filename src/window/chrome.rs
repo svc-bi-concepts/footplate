@@ -2401,10 +2401,10 @@ impl Footplate {
                                 false,
                             ));
                         }
-                        // Decide's menu frame: yardr-kmvb's ⋯ open, as a
+                        // Decide's menu frame: the open card's ⋯ open, as a
                         // press would leave it.
                         Ok("decide-menu") => {
-                            self.providers_menu = Some("decide yardr-kmvb".to_string());
+                            self.providers_menu = Some("decide footplate-s5b9".to_string());
                         }
                         // The unfolded queue shot stands with all parked
                         // beads shown, as pressing "N more" leaves it.
