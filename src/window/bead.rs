@@ -763,7 +763,7 @@ impl Footplate {
     /// Whether voice is offered in the conversation with `with`: it is on,
     /// the conversation is with someone other than the person themselves, and
     /// what they say has somewhere to go.
-    fn voice_offered(&self, model: &Model, with: &str) -> bool {
+    pub(crate) fn voice_offered(&self, model: &Model, with: &str) -> bool {
         self.settings.voice && with != model.me() && model.target().is_some()
     }
 
@@ -1135,7 +1135,7 @@ impl Footplate {
 
     /// Asks the system for files or folders to attach, and attaches
     /// what it answers as a drop of them.
-    fn choose_attachments(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,

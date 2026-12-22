@@ -1396,12 +1396,17 @@ impl Footplate {
         }
     }
 
+    /// Whether the page shown stopped, or could not be drawn: it can be
+    /// drawn again.
+    pub(crate) fn page_broken(&self) -> bool {
+        self.pages.stopped
+            || matches!(self.pages.web.borrow().as_ref(), Some(live) if live.view.is_err())
+    }
+
     /// Reload: the page drawn again in a new web view, where it stopped or
     /// could not be drawn.
     pub(crate) fn reload_page(&mut self, cx: &mut Context<Self>) {
-        let again = self.pages.stopped
-            || matches!(self.pages.web.borrow().as_ref(), Some(live) if live.view.is_err());
-        if again {
+        if self.page_broken() {
             self.drop_page_view();
             cx.notify();
         }

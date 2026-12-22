@@ -1735,7 +1735,7 @@ impl Footplate {
 
     /// The band the keys act on: the one walked to, else the one whose menu
     /// stands open, on the entry shown.
-    fn acted_band(&self) -> Option<String> {
+    pub(crate) fn acted_band(&self) -> Option<String> {
         let names = self.walked_names(self.yard_entry());
         self.agents_band
             .clone()

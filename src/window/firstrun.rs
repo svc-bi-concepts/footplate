@@ -141,6 +141,50 @@ pub struct Means {
     /// gain a frame from a resize, and in a debug build's shot, whose
     /// window has the size its pictures are taken at.
     pub place: bool,
+    /// What only the system does for the menus' commands. Shut in a test,
+    /// whose platform hides, minimizes and shows no file: one that asks for
+    /// something stands in for it, and notes what it was asked.
+    pub system: Systems,
+}
+
+/// What the system is asked to do for a command.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemAct {
+    Hide,
+    HideOthers,
+    ShowAll,
+    Minimize,
+    Zoom,
+    BringAllToFront,
+    /// The window closes, where closing it hides nothing.
+    Close,
+    /// The file is shown in its folder.
+    Reveal(PathBuf),
+}
+
+/// Does a [`SystemAct`].
+pub type Systems = Rc<dyn Fn(SystemAct, &mut Window, &mut App)>;
+
+/// The system's answer to each.
+#[cfg(not(test))]
+fn system(act: SystemAct, window: &mut Window, cx: &mut App) {
+    match act {
+        SystemAct::Hide => cx.hide(),
+        SystemAct::HideOthers => cx.hide_other_apps(),
+        SystemAct::ShowAll => cx.unhide_other_apps(),
+        SystemAct::Minimize => window.minimize_window(),
+        SystemAct::Zoom => window.zoom_window(),
+        SystemAct::BringAllToFront => {
+            cx.activate(true);
+            window.activate_window();
+        }
+        SystemAct::Close => window.remove_window(),
+        // Settings nobody changed have no file yet: their folder then.
+        SystemAct::Reveal(file) => match (file.exists(), file.parent()) {
+            (false, Some(folder)) => cx.reveal_path(folder),
+            _ => cx.reveal_path(&file),
+        },
+    }
 }
 
 impl Means {
@@ -248,6 +292,10 @@ impl Means {
             place: !super::place::posed(),
             #[cfg(test)]
             place: false,
+            #[cfg(not(test))]
+            system: Rc::new(system),
+            #[cfg(test)]
+            system: Rc::new(|_, _, _| {}),
         }
     }
 }

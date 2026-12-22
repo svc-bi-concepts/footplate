@@ -214,7 +214,7 @@ impl Panel {
             self.waiting = worker.jobs.force_send(job).is_ok();
         }
     }
-    fn zoom(&mut self, at: [f32; 2], dy: f32, cx: &mut Context<Footplate>) {
+    pub(super) fn zoom(&mut self, at: [f32; 2], dy: f32, cx: &mut Context<Footplate>) {
         let next = zoomed(self.camera, at, dy);
         if self.camera != next && self.requested.is_some() {
             self.camera = next;
@@ -587,7 +587,7 @@ impl Footplate {
     }
     /// Fits the line in the pane, or draws a view that failed again: `0`,
     /// and "Try Again" under a failed view's reason.
-    fn fit_line(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn fit_line(&mut self, cx: &mut Context<Self>) {
         let p = &mut self.panel;
         if p.failure.is_some() {
             p.reset();

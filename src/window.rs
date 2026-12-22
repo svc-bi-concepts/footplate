@@ -28,6 +28,7 @@ use crate::theme::Palette;
 use crate::titlebar;
 use crate::yard::Env;
 
+mod acts;
 mod agents;
 mod arrivals;
 mod ask;
@@ -35,6 +36,7 @@ mod asks;
 mod bead;
 mod build;
 mod chrome;
+pub(crate) mod commands;
 mod context;
 mod decide;
 mod feedback;
@@ -71,11 +73,11 @@ mod yards;
 use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
-pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
     NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
 };
+pub(crate) use keys::{MAC, key};
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
 // The window's floor, which main.rs sets as the window's minimum.
@@ -168,7 +170,78 @@ actions!(
         PageOpenAsked,
         PageDismissAsked,
         PageReload,
-        Copy
+        Copy,
+        // The commands of `commands.rs` that no key was bound to before the
+        // menus had them: a thing to do each, and the twins of what a plain
+        // letter does.
+        Quit,
+        Shortcuts,
+        NewYard,
+        AttachFiles,
+        ToggleVoice,
+        SavePicture,
+        RevealSettings,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        BringAllToFront,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        ToggleFullScreen,
+        ToggleContext,
+        ShowScreen,
+        ToggleKeyHints,
+        LookAuto,
+        LookLight,
+        LookDark,
+        Find,
+        Place1,
+        Place2,
+        Place3,
+        Place4,
+        Place5,
+        Place6,
+        Place7,
+        Place8,
+        Place9,
+        ShowFlowList,
+        ShowFlowBoard,
+        ShowFlowBuild,
+        ViewZoomIn,
+        ViewZoomOut,
+        ViewFit,
+        ReloadPage,
+        StartYard,
+        StopYard,
+        OpenProviders,
+        OpenGroups,
+        OpenRouting,
+        OpenAgentsYou,
+        OpenTeammates,
+        OpenGrants,
+        OpenPairing,
+        OpenConnection,
+        OpenTelemetry,
+        OpenStartAtLogin,
+        YardInvite,
+        YardNewRoute,
+        BandToggle,
+        BandEdit,
+        BandShowGroups,
+        NoticeRead,
+        NoticeReadAll,
+        CardAnswer,
+        CardApprove,
+        CardAskAbout,
+        CardPutAside,
+        CardDecline,
+        CardChangeLast,
+        CardExpand,
+        CardNote,
+        CardCopyId,
+        OpenManual,
+        SendFeedback
     ]
 );
 
@@ -185,6 +258,12 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
     crate::theme::kit_ensure(cx);
+    // Ahead of the rest: a menu's item shows the key its action was bound to
+    // first.
+    let extra = (keys::extra(keys::MAC).into_iter())
+        .map(|(keys, action, context)| keys::boxed(keys, action, context, cx))
+        .collect::<Vec<_>>();
+    cx.bind_keys(extra);
     line_view::bind_keys(cx);
     for context in [
         line_view::CONTEXT,
@@ -391,8 +470,9 @@ pub fn bind_keys(cx: &mut App) {
         key("secondary-shift-y", OpenYard, None, cx),
         // The pages published for the person, as the Yard's sheet is.
         key("secondary-shift-p", OpenPages, None, cx),
-        key("secondary-=", Larger, None, cx),
+        // `+` ahead of `=`, since the first is the one the menu shows.
         key("secondary-+", Larger, None, cx),
+        key("secondary-=", Larger, None, cx),
         key("secondary--", Smaller, None, cx),
         key("secondary-0", UsualSize, None, cx),
         key("secondary-shift-l", NextLook, None, cx),
@@ -1042,6 +1122,10 @@ pub struct Footplate {
     front: bool,
     /// How many things the dock's icon says wait ([`waiting`]).
     waiting: usize,
+    /// The title and the menu bar the system was last told
+    /// ([`Footplate::sync_app_menus`]).
+    told_title: String,
+    told_bar: Option<commands::Bar>,
     /// The item in the Mac's menu bar or a Linux desktop's tray (tray.rs).
     #[cfg(any(target_os = "macos", target_os = "linux", test))]
     tray: crate::tray::Tray,
@@ -1310,26 +1394,9 @@ impl Footplate {
         // drawn again.
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
-        // The settings' keys are the application's, as quit is. An action
-        // of the window goes by way of what has the focus, and while the
-        // yard is away that is a line that is not drawn: it would go
-        // nowhere.
-        Self::on_app_action::<OpenSettings>(window, cx, Self::toggle_settings);
-        // The Yard sheet, the settings' neighbour, is opened as they are.
-        Self::on_app_action::<OpenYard>(window, cx, Self::toggle_agents);
-        // So is the Pages sheet.
-        Self::on_app_action::<OpenPages>(window, cx, Self::toggle_pages);
-        // The application menu's About, which no key opens.
-        Self::on_app_action::<OpenAbout>(window, cx, Self::show_about);
-        Self::on_app_action::<Larger>(window, cx, |this, _, cx| this.resize(1, cx));
-        Self::on_app_action::<Smaller>(window, cx, |this, _, cx| this.resize(-1, cx));
-        Self::on_app_action::<UsualSize>(window, cx, |this, _, cx| this.usual_size(cx));
-        Self::on_app_action::<NextLook>(window, cx, |this, _, cx| {
-            this.look(this.settings.look.next(), cx)
-        });
-        // So are the switcher's: another yard is opened from wherever the
-        // focus is, and from a yard that is away.
-        Self::on_app_action::<SwitchYards>(window, cx, Self::toggle_switcher);
+        // The settings and the rest of what answers in every state are the
+        // application's to hear, as quit is.
+        Self::hear_everywhere(window, cx);
         // Enter for the away screen's details likewise answers from
         // wherever the focus is, but unlike those it never stops the key:
         // the fields and the line take Enter beside it, after it.
@@ -1346,15 +1413,6 @@ impl Footplate {
                 });
             });
         }
-        Self::on_app_action::<Yard1>(window, cx, |this, w, cx| this.switch_nth(0, w, cx));
-        Self::on_app_action::<Yard2>(window, cx, |this, w, cx| this.switch_nth(1, w, cx));
-        Self::on_app_action::<Yard3>(window, cx, |this, w, cx| this.switch_nth(2, w, cx));
-        Self::on_app_action::<Yard4>(window, cx, |this, w, cx| this.switch_nth(3, w, cx));
-        Self::on_app_action::<Yard5>(window, cx, |this, w, cx| this.switch_nth(4, w, cx));
-        Self::on_app_action::<Yard6>(window, cx, |this, w, cx| this.switch_nth(5, w, cx));
-        Self::on_app_action::<Yard7>(window, cx, |this, w, cx| this.switch_nth(6, w, cx));
-        Self::on_app_action::<Yard8>(window, cx, |this, w, cx| this.switch_nth(7, w, cx));
-        Self::on_app_action::<Yard9>(window, cx, |this, w, cx| this.switch_nth(8, w, cx));
         // What arrives on the open row of a window in front is read there,
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
@@ -1665,6 +1723,8 @@ impl Footplate {
             burst_generation: 0,
             front: window.is_window_active(),
             waiting: 0,
+            told_title: crate::NAME.to_string(),
+            told_bar: None,
             #[cfg(any(target_os = "macos", target_os = "linux", test))]
             tray,
             #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -1802,6 +1862,7 @@ impl Render for Footplate {
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
         self.sync_page_view(window, cx);
+        self.sync_app_menus(window, cx);
         let context = self.key_context(window, cx);
         let root = div()
             .key_context(context)
@@ -1815,16 +1876,11 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &VersionDown, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageComments, _, cx| this.fold_comments(cx)))
             .on_action(cx.listener(|this, _: &PageFiles, _, cx| this.fold_files(cx)))
-            .on_action(cx.listener(|this, _: &PageOpenHost, _, cx| this.open_page_host(cx)))
             .on_action(cx.listener(|this, _: &PageOpenAsked, _, cx| this.open_asked(cx)))
             .on_action(cx.listener(|this, _: &PageDismissAsked, _, cx| this.dismiss_asked(cx)))
             .on_action(cx.listener(|this, _: &PageReload, _, cx| this.reload_page(cx)))
             .on_action(cx.listener(|this, _: &Next, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &Previous, window, cx| this.step(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &NextMode, window, cx| this.step_mode(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousMode, window, cx| this.step_mode(-1, window, cx)),
-            )
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(|this, _: &DismissAll, _, cx| this.dismiss_all(cx)))
@@ -1838,13 +1894,7 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
-            .on_action(cx.listener(|this, _: &TakeBack, window, cx| {
-                match (this.agents_shown(), this.routes_walked()) {
-                    (true, true) => this.undo_route_save(cx),
-                    (true, false) => this.undo_group_save(cx),
-                    _ => this.answer_back(window, cx),
-                }
-            }))
+            .on_action(cx.listener(|this, _: &TakeBack, window, cx| this.take_back(window, cx)))
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
             .on_action(
@@ -1893,11 +1943,6 @@ impl Render for Footplate {
                     this.walked_menu(cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &AskLimits, _, cx| {
-                if this.agents_shown() {
-                    this.walked_limits(cx);
-                }
-            }))
             .on_action(cx.listener(|this, _: &EditGroup, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
                     (true, true) => this.route_enter(window, cx),
@@ -1913,13 +1958,6 @@ impl Render for Footplate {
                     this.new_route(window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &RemoveSignIn, _, cx| {
-                if this.agents_shown() {
-                    this.walked_remove(cx);
-                }
-            }))
-            .on_action(cx.listener(Self::jump_newest))
-            .on_action(cx.listener(Self::jump_oldest))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(false, window, cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
             // Files dropped anywhere on the window are for the note of
@@ -1941,6 +1979,8 @@ impl Render for Footplate {
         // leaves that strip to the traffic lights.
         let root = self.title_strip(root, window, cx);
         let root = line_view::actions(root, cx);
+        // The commands of the menus, each while it can run (acts.rs).
+        let root = self.listen(root, window, cx);
         let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
         // One place stands in the window. A function of
         // src/window/layout.rs gives its elements, the rail first, and the

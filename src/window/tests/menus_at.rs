@@ -15,7 +15,7 @@ const ENTRIES: [&str; 3] = [
 ];
 
 /// A yard whose answers fill the bands of the Yard view's three pages.
-fn a_yard_of_bands() -> Yard {
+pub(super) fn a_yard_of_bands() -> Yard {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Providers", &providers_answer(""));
@@ -31,7 +31,7 @@ fn a_yard_of_bands() -> Yard {
 
 /// The Yard view on its entry `entry`, in a window of the pictures' size,
 /// once `band` is drawn.
-fn on_the_page<'a>(
+pub(super) fn on_the_page<'a>(
     yard: &Yard,
     entry: &str,
     band: &str,

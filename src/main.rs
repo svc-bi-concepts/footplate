@@ -103,19 +103,15 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{
-    App, AppContext, Bounds, Focusable, Menu, MenuItem, WeakEntity, WindowBounds, WindowOptions,
-    actions, px, size,
-};
+use gpui::{App, AppContext, Bounds, Focusable, WeakEntity, WindowBounds, WindowOptions, px, size};
 
 use crate::settings::Settings;
-use crate::window::Footplate;
+use crate::window::commands::{self, Bar};
+use crate::window::{Footplate, Quit};
 
 /// The application's name: the window's title, and what a desktop groups
 /// its windows under.
 const NAME: &str = "footplate";
-
-actions!(footplate, [Quit]);
 
 /// The application's keys: the window's, and the one that quits.
 fn bind_keys(cx: &mut App) {
@@ -314,17 +310,10 @@ fn main() {
             })
             .detach();
         }
-        cx.set_menus(vec![Menu {
-            name: NAME.into(),
-            items: vec![
-                MenuItem::action("About footplate", window::OpenAbout),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", window::OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action("Quit footplate", Quit),
-            ],
-            disabled: false,
-        }]);
+        // The menus before there is a window, on the systems that draw a bar:
+        // the window tells them what it shows from its first frame. After the
+        // keys, which an item shows as they stand when it is set.
+        cx.set_menus(commands::gpui_menus(&Bar::first(window::MAC)));
         // The one window is the application: once it has closed, footplate
         // quits. Where closing hides instead (the window asks its view,
         // Footplate::closing_hides), it never closes, and only Quit quits.

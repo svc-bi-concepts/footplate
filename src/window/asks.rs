@@ -455,7 +455,7 @@ impl Footplate {
         self.approvable_for(&bead, ask)
     }
 
-    fn approvable_for(&self, bead: &str, ask: u64) -> Option<api::Run> {
+    pub(crate) fn approvable_for(&self, bead: &str, ask: u64) -> Option<api::Run> {
         self.model.as_ref()?.approving(bead, ask).cloned()
     }
 
@@ -2407,12 +2407,7 @@ impl Footplate {
         let Some((bead, ask)) = self.model.as_ref().and_then(|m| m.last_answered.clone()) else {
             return;
         };
-        let known = self.model.as_ref().is_some_and(|m| {
-            m.decided_rows()
-                .iter()
-                .any(|a| a.bead == bead && a.ask == ask)
-        });
-        if !known {
+        if !(self.model.as_ref()).is_some_and(|m| m.last_answer_held()) {
             return;
         }
         // An approval from a conversation opens its history in Decide too.

@@ -237,10 +237,10 @@ const SHEETS: [(KeysView, &[&str]); 18] = [
 ];
 
 /// A binding in the ledger's words, its keys as the system has them.
-type Bound = (String, String, Option<String>);
+pub(super) type Bound = (String, String, Option<String>);
 
 /// What `binding` is in the ledger's words.
-fn said(binding: &KeyBinding, cx: &App) -> Bound {
+pub(super) fn said(binding: &KeyBinding, cx: &App) -> Bound {
     let os = cx.platform_info().os;
     let keys: Vec<String> = (binding.keystrokes().iter())
         .map(|key| key.unparse(os))
@@ -274,7 +274,7 @@ fn ledger(cx: &App) -> Vec<Bound> {
 /// systems do, whichever of them the test runs on: `secondary` is another key
 /// there, so a binding made since can stand in the place of a ledger key on
 /// one of them alone.
-fn on_each_system(cx: &TestAppContext, held: impl Fn(bool, &mut App)) {
+pub(super) fn on_each_system(cx: &TestAppContext, held: impl Fn(bool, &mut App)) {
     for (mac, os) in [
         (true, OperatingSystem::Mac),
         (false, OperatingSystem::Linux),
@@ -359,7 +359,7 @@ fn no_later_act_is_asked_before_one_of_the_ledger(cx: &mut TestAppContext) {
 
 /// The keys a row of a cheatsheet names, as the system has them: `1–9` is
 /// nine of them and `↑↓` two.
-fn named(row: &keys::Row, cx: &App) -> Vec<String> {
+pub(super) fn named(row: &keys::Row, cx: &App) -> Vec<String> {
     let mut all = Vec::new();
     for code in row.code.split(" · ") {
         let (mut held, mut last) = (String::new(), code);

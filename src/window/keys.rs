@@ -10,11 +10,91 @@ use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
 /// system's (cmd on macOS, ctrl elsewhere) only in `KeyBinding::load`, from
 /// the app's platform: `KeyBinding::new` refuses it.
 pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    boxed(keys, Box::new(action), context, cx)
+}
+
+/// [`key`], of an action of any kind.
+pub(crate) fn boxed(
+    keys: &str,
+    action: Box<dyn Action>,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
     let context = context.map(|context| {
         Rc::new(KeyBindingContextPredicate::parse(context).expect("a context footplate names"))
     });
-    KeyBinding::load(keys, Box::new(action), context, false, None, cx)
-        .expect("keys footplate names")
+    KeyBinding::load(keys, action, context, false, None, cx).expect("keys footplate names")
+}
+
+/// A key that came with the menus: as a binding writes it, what it asks, and
+/// the context it answers in, or none where it answers in all.
+pub(crate) type Extra = (&'static str, Box<dyn Action>, Option<&'static str>);
+
+/// The keys of the commands that had none, and the Mac's own beside the ones
+/// a command has everywhere. What another system does otherwise is asked of
+/// `mac` alone. None is a letter without a modifier, and the fields' own
+/// (⌘Z, ⌘C, ⌘X, ⌘V and ⌘A) are bound in no more contexts than they were: a
+/// field must win them.
+pub(crate) fn extra(mac: bool) -> Vec<Extra> {
+    fn all<A: Action>(keys: &'static str, action: A) -> Extra {
+        (keys, Box::new(action), None)
+    }
+    fn at<A: Action>(keys: &'static str, action: A, context: &'static str) -> Extra {
+        (keys, Box::new(action), Some(context))
+    }
+    let mut extra = vec![
+        all("secondary-/", super::Shortcuts),
+        all("secondary-shift-a", super::AttachFiles),
+        all("secondary-s", super::SavePicture),
+        all("secondary-i", super::ToggleContext),
+        at("secondary-f", super::Find, NO_LINE_CONTEXT),
+        at("secondary-f", super::Find, DECIDE_HISTORY_CONTEXT),
+    ];
+    let places = [
+        "alt-secondary-1",
+        "alt-secondary-2",
+        "alt-secondary-3",
+        "alt-secondary-4",
+        "alt-secondary-5",
+        "alt-secondary-6",
+        "alt-secondary-7",
+        "alt-secondary-8",
+        "alt-secondary-9",
+    ];
+    for (n, keys) in places.into_iter().enumerate() {
+        extra.push((keys, super::commands::place(n), None));
+        // A painted page keeps the keys it had.
+        extra.push(at(keys, gpui::NoAction, PAGE_WEB_CONTEXT));
+    }
+    if mac {
+        extra.extend([
+            all("cmd-w", super::CloseWindow),
+            all("cmd-m", super::Minimize),
+            all("cmd-h", super::HideApp),
+            all("alt-cmd-h", super::HideOthers),
+            all("ctrl-cmd-f", super::ToggleFullScreen),
+        ]);
+        // The two ends of a scroll have these keys on a Mac; End and Home
+        // stay bound beside them.
+        for context in [
+            super::line_view::CONTEXT,
+            CONTEXT,
+            NO_LINE_CONTEXT,
+            AGENTS_CONTEXT,
+            PAGES_CONTEXT,
+            INLINE_CONTEXT,
+        ] {
+            extra.push(at("cmd-down", super::JumpNewest, context));
+            extra.push(at("cmd-up", super::JumpOldest, context));
+        }
+    } else {
+        extra.extend([
+            all("f11", super::ToggleFullScreen),
+            // A field's Redo has Ctrl+Y alone from the kit.
+            at("ctrl-shift-z", gpui_kit::base::input::Redo, "Input"),
+        ]);
+    }
+    extra
 }
 
 pub(crate) const CONTEXT: &str = "Footplate";
@@ -612,6 +692,40 @@ mod tests {
         KeysView::Build,
         KeysView::Away,
     ];
+
+    /// What the systems do otherwise is their extra keys alone: the rest are
+    /// the same, in the same places, and none takes a letter or a key of the
+    /// fields' from what is typed.
+    #[test]
+    fn the_extra_keys_differ_by_system_alone() {
+        let said = |mac| {
+            let rows = extra(mac).into_iter();
+            rows.map(|(keys, action, context)| (keys, action.name(), context))
+                .collect::<Vec<_>>()
+        };
+        let (mac, other) = (said(true), said(false));
+        let own = |of: &[(&'static str, &'static str, Option<&'static str>)],
+                   than: &[(&'static str, &'static str, Option<&'static str>)]| {
+            let rows = of.iter().filter(|row| !than.contains(row));
+            let mut keys: Vec<_> = rows.map(|row| row.0).collect();
+            keys.dedup();
+            keys
+        };
+        assert_eq!(
+            own(&mac, &other)[..5],
+            ["cmd-w", "cmd-m", "cmd-h", "alt-cmd-h", "ctrl-cmd-f"]
+        );
+        assert_eq!(own(&mac, &other).len(), 5 + 6 * 2);
+        assert_eq!(own(&other, &mac), ["f11", "ctrl-shift-z"]);
+        for (keys, action, context) in mac.iter().chain(&other) {
+            assert!(keys.contains('-') || *keys == "f11", "{keys} is no letter");
+            let field = ["z", "c", "x", "v", "a"].map(|key| format!("secondary-{key}"));
+            assert!(
+                context.is_some() || !field.iter().any(|field| field == keys),
+                "{action} takes {keys} from a field"
+            );
+        }
+    }
 
     /// A key is spelled as its system spells it: a Mac's signs in its menus'
     /// order with nothing between them, and elsewhere each modifier in words.

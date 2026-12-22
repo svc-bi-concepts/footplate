@@ -11558,6 +11558,19 @@ impl Model {
         self.deliveries_wanted()
     }
 
+    /// Whether a notice of the yard row is unread.
+    pub fn notice_unread(&self) -> bool {
+        self.notifications.iter().any(|n| !n.read)
+    }
+
+    /// Whether the last ask this window answered is in the history that was
+    /// read, where it can be opened again.
+    pub fn last_answer_held(&self) -> bool {
+        self.last_answered.as_ref().is_some_and(|(bead, ask)| {
+            (self.decided.iter()).any(|a| a.bead == *bead && a.ask == *ask)
+        })
+    }
+
     /// Marks one notice read: the oldest unread, one key. Elsewhere than
     /// the open yard row it does nothing.
     pub fn dismiss(&mut self) -> Vec<Effect> {
