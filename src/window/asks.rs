@@ -1207,8 +1207,11 @@ impl Footplate {
                     session,
                     reason,
                     cx,
-                    move |this, session, cx| {
-                        this.send_give_in(session, bead, ask, values, true, cx)
+                    move |this, session, cx| match this.turned_from(session, &bead, ask) {
+                        // Declined meanwhile: the values go nowhere, and none
+                        // is kept.
+                        true => this.shown(cx),
+                        false => this.send_give_in(session, bead, ask, values, true, cx),
                     },
                     move |this, session, cx| {
                         if session == this.session {
@@ -1351,7 +1354,7 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        if self.card_held() || self.no_longer_aside(&bead, ask) {
+        if self.card_held() || self.no_longer_aside(&bead, ask) || self.declines(&bead, ask) {
             return;
         }
         // Not a command nobody has seen: its key shows it, as the button in
@@ -1371,10 +1374,18 @@ impl Footplate {
             .is_some_and(|detail| detail.no_longer_aside)
     }
 
+    /// Whether a decline of the ask waits for its words. The card then offers
+    /// that and the way back out of it, and nothing else of it goes: neither
+    /// its approval by a key or a menu nor what a system unlock lets by.
+    pub(crate) fn declines(&self, bead: &str, ask: u64) -> bool {
+        (self.declining.as_ref()).is_some_and(|(of, n)| of == bead && *n == ask)
+    }
+
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
         if self.sheet_open()
             || self.form_over()
+            || self.declines(&bead, ask)
             || self.approve_elsewhere.contains(&at)
             || self.approving.is_some()
             || self.write_sending(&bead, ask).is_some()
@@ -1414,7 +1425,7 @@ impl Footplate {
                         reason,
                         cx,
                         move |this, session, cx| {
-                            this.send_approve_in(session, bead, ask, true, shown, cx)
+                            this.approve_unlocked(session, bead, ask, shown, cx)
                         },
                         move |this, session, cx| {
                             this.clear_approving_in(session);
@@ -1425,6 +1436,31 @@ impl Footplate {
                 Approval::Nowhere => {}
             }
         }
+    }
+
+    /// The person passed the system unlock of an approval: it goes to the
+    /// yard, unless they turned from it while its prompt stood.
+    pub(crate) fn approve_unlocked(
+        &mut self,
+        session: u64,
+        bead: String,
+        ask: u64,
+        shown: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.turned_from(session, &bead, ask) {
+            self.clear_approving_in(session);
+            return self.shown(cx);
+        }
+        self.send_approve_in(session, bead, ask, true, shown, cx);
+    }
+
+    /// Whether what the system unlock was asked for is wanted no more: with
+    /// its prompt standing the person began to decline the ask, or another
+    /// write of it went.
+    fn turned_from(&self, session: u64, bead: &str, ask: u64) -> bool {
+        session == self.session
+            && (self.declines(bead, ask) || self.write_sending(bead, ask).is_some())
     }
 
     /// Approves the open card's run ask. What the window says afterwards
@@ -2434,6 +2470,10 @@ impl Footplate {
                     reason,
                     cx,
                     move |this, session, cx| {
+                        // The words wait in the line, for the decline.
+                        if this.turned_from(session, &bead, ask) {
+                            return;
+                        }
                         this.send_answer_in(
                             session, bead, ask, picks, words, true, shown, yard, opening, cx,
                         )
@@ -2999,6 +3039,15 @@ impl Footplate {
         cx.notify();
     }
 
+    /// A pick leaves a decline that waits for its words. A run has no option
+    /// to pick: a digit typed there once the keys had left the field, or an
+    /// arrow, is no way back to what approves it.
+    fn leave_decline_to_pick(&mut self) {
+        if !self.run_card() {
+            self.declining = None;
+        }
+    }
+
     /// A number key chooses an option of the open card.
     pub(crate) fn pick(&mut self, option: u64, cx: &mut Context<Self>) {
         // On a parked bead's card the number is a move's place.
@@ -3012,7 +3061,7 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        self.declining = None;
+        self.leave_decline_to_pick();
         self.change(cx, |m| {
             m.choose(&bead, ask, option);
             Vec::new()
@@ -3055,7 +3104,7 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
-        self.declining = None;
+        self.leave_decline_to_pick();
         self.change(cx, |m| {
             m.move_choice(&bead, ask, by);
             Vec::new()

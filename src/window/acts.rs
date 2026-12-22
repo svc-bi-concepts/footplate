@@ -687,6 +687,7 @@ impl Footplate {
     fn card_approves(&self) -> bool {
         self.card_in_view().is_some_and(|(bead, ask)| {
             self.approvable_for(&bead, ask).is_some()
+                && !self.declines(&bead, ask)
                 && !self.approve_elsewhere.contains(&(bead.clone(), ask))
                 && self.approving.is_none()
                 && self.write_sending(&bead, ask).is_none()

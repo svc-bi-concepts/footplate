@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::model::{NoticeAct, Show, Undo};
+use crate::window::commands::Id;
 
 /// The window on Decide's first card, the keys in the window and not in a
 /// field.
@@ -1373,4 +1374,173 @@ fn a_long_move_is_whole_in_a_narrow_window(cx: &mut TestAppContext) {
         move_.left() >= pane.left() && move_.right() <= pane.right(),
         "{move_:?} in {pane:?}"
     );
+}
+
+/// The window on the run ask 7 of bead-s put aside, its card open and read,
+/// and the yard taking every write of it.
+#[cfg(unix)]
+fn on_a_run_put_aside<'a>(
+    yard: &Yard,
+    file: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    let queue = json!({"result": {"open": [], "decided": [queued_run("put aside", false)]}});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut bead: Value = serde_json::from_str(&bead_run()).unwrap();
+    bead["result"]["asks"][0]["state"] = json!("put aside");
+    yard.answer("Bead", &bead.to_string());
+    yard.answer("DeclineAsk", "{}");
+    let (view, cx) = opened_at(env_on(yard, file), file, cx);
+    to_decisions(&view, cx);
+    wait(cx, "the history", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(|m| m.decided_count() == 1)
+        })
+    });
+    open_decided(&view, cx, "bead-s", 7);
+    wait(cx, "the card", |cx| drawn(cx, "decline bead-s 7"));
+    (view, cx)
+}
+
+/// The keys are the window's again after a press on what the card says, and
+/// the yard was asked for nothing.
+#[cfg(unix)]
+fn read_once_more(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    click_on(cx, "run command bead-s 7");
+    cx.run_until_parked();
+    assert!(!line_focused(view, cx));
+}
+
+/// While a decline of a command waits for its words the command cannot run:
+/// not by the key that approves, once a press on the card took the keys from
+/// the field, not by its row in the Card menu, and not after a digit or an
+/// arrow, which a run has no use for. Return sends the decline still. The
+/// same on one that was put aside.
+#[cfg(unix)]
+#[gpui::test]
+fn a_command_that_is_being_declined_cannot_run(cx: &mut TestAppContext) {
+    for aside in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = match aside {
+            true => on_a_run_put_aside(&yard, &file, cx),
+            false => opened_on_a_run_ask(&yard, &file, cx),
+        };
+        yard.answer(
+            "ApproveAsk",
+            r#"{"result": {"command": "yardr peer allow airy", "result": "allowed"}}"#,
+        );
+        let approves = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| view.read(cx).can(Id::CardApprove, window, cx))
+        };
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        assert!(approves(&view, cx), "aside: {aside}");
+        cx.simulate_keystrokes("d");
+        cx.simulate_input("not this week");
+        read_once_more(&view, cx);
+        assert!(!approves(&view, cx), "aside: {aside}");
+        for keys in [
+            "secondary-enter",
+            "1 secondary-enter",
+            "down secondary-enter",
+        ] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert!(
+                yard.asked("ApproveAsk").is_empty(),
+                "{keys}, aside: {aside}"
+            );
+            assert!(drawn(cx, "send decline bead-s 7"), "{keys}, aside: {aside}");
+        }
+        view.update_in(cx, |v, window, cx| v.perform(Id::CardApprove, window, cx));
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty(), "aside: {aside}");
+        assert_eq!(typed(&view, cx), "not this week");
+
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the decline", |_| !yard.asked("DeclineAsk").is_empty());
+        assert_eq!(yard.asked("DeclineAsk")[0]["words"], json!("not this week"));
+        assert!(yard.asked("ApproveAsk").is_empty(), "aside: {aside}");
+    }
+}
+
+/// Esc leaves the decline, and the key approves the command again.
+#[cfg(unix)]
+#[gpui::test]
+fn a_command_runs_again_once_its_decline_is_left(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+    yard.answer(
+        "ApproveAsk",
+        r#"{"result": {"command": "yardr peer allow airy", "result": "allowed"}}"#,
+    );
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    read_once_more(&view, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(drawn(cx, "approve bead-s 7"));
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+    assert!(yard.asked("DeclineAsk").is_empty());
+}
+
+/// A weighty command's number typed back approves nothing either while the
+/// decline waits, from the number's own field.
+#[cfg(unix)]
+#[gpui::test]
+fn a_number_typed_back_runs_nothing_while_the_decline_waits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    yard.answer("DeclineAsk", "{}");
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    click_on(cx, "typeback bead-s 7");
+    cx.simulate_input("7");
+    for keys in ["enter", "secondary-enter"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+    assert!(yard.asked("ApproveAsk").is_empty());
+    assert_eq!(typed(&view, cx), "not this week");
+    assert!(drawn(cx, "send decline bead-s 7"));
+}
+
+/// A person who begins to decline a command while the system's unlock for its
+/// approval still stands runs nothing by passing it after all.
+#[cfg(unix)]
+#[gpui::test]
+fn an_unlock_passed_late_runs_nothing_that_is_being_declined(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+    let at = ("bead-s".to_string(), 7);
+    view.update(cx, |v, _| v.approving = Some(at.clone()));
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    let session = view.read_with(cx, |v, _| v.session);
+    let passed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.approve_unlocked(session, "bead-s".into(), 7, 0, cx)
+        });
+        cx.run_until_parked();
+    };
+    passed(&view, cx);
+    assert!(yard.asked("ApproveAsk").is_empty());
+    view.read_with(cx, |v, _| {
+        assert!(v.approving.is_none());
+        assert_eq!(v.declining, Some(at.clone()));
+    });
+    assert_eq!(typed(&view, cx), "not this week");
+    // Left, the unlock approves as it always did.
+    cx.simulate_keystrokes("escape");
+    passed(&view, cx);
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
