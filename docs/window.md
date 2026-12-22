@@ -1635,11 +1635,12 @@ provider sends it is under the pointer), and one that several harnesses reach
 is one row.
 
 - The mark is green where any harness of the row is on, a ring where all are
-  off, a dot in the accent where something of it needs you, and a red triangle
-  where your last act on it failed. What needs you stands under the row,
-  whole, with the button that mends it: `Claude Code sign-in lost 2h ago` with
-  **Sign In Again…**, `5h used up until 16:07`, or a harness that listed no
-  models with **Try Again**, which asks every agent once more.
+  off, a red triangle where a sign-in was lost, a limit is used up or over its
+  pace, or your last act on it failed, and a dot in the accent where it works
+  and only a harness's list of models is missing. What needs you stands under
+  the row, whole, with the button that mends it: `Claude Code sign-in lost 2h
+  ago` with **Sign In Again…**, `5h used up until 16:07`, or a harness that
+  listed no models with **Try Again**, which asks every agent once more.
 - **Usage** has a bar for each window the provider tells of, with a tick where
   the yard would have it by now, and the percent. Past the tick the plan says
   `over pace`. The reset is under the pointer (`weekly: resets 4 Dec 01:53`).

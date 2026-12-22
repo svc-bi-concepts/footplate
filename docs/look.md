@@ -213,13 +213,17 @@ each of them alone in the shot state `pieces` (`gallery`).
   the row's end. Pulling it acts at once. Nothing asks first and no card
   opens, but where what it turns on weighs: Shell cards' asks at the switch.
 - **The failure at the row.** A failed act shows at the thing it was about:
-  the row's mark is the red triangle, short words under its name say where
-  it stands (`Still paused`), and a popover at the control that failed
-  (`why_panel`) says the rest: what went back in `warn` (`builders went
-  back to paused`), or, where the answer was lost, so that the act may have
-  run, that it may not have changed; the yard's words under it as they came;
-  and a button for the fix, where there is one. It stays until the next act
-  or Esc. A toast says a failure only where it has no row.
+  the row's mark is the red triangle, short words under its name say where it
+  stands (`Still paused`), and a popover at the control that failed
+  (`why_panel`) says the rest: what went back in `warn` (`builders went back
+  to paused`), or, where the answer was lost, so that the act may have run,
+  that it may not have changed; the yard's words under it as they came; and a
+  button for the fix, where there is one. It stays until the next act or Esc.
+  A toast says a failure only where it has no row. What broke by itself is
+  said at its row too, with no popover: the triangle, the cause in `warn`
+  under the row (a sign-in that was lost, a limit used up) and the step that
+  mends it as a button. A row that works and yet needs the person has the
+  accent dot.
 - **The ⋯ is always drawn** where a row has more acts than its own
   (`dots_control`), before the switch. Its menu floats from it, and a right
   press on the row opens the same menu at the pointer. An item that takes
