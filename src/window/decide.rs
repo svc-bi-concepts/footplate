@@ -1,7 +1,7 @@
 //! Decide's pane and column. The column lists every card that waits on the
-//! person as a row: the asks under Waits for you, oldest first, then the
-//! parked beads, oldest first, under Parked beads, a section a press on its
-//! head folds and opens; then Put aside and Answered. The pane shows
+//! person as a row: the asks under Waiting for You, then the ones the yard
+//! will take the default of, then the parked beads under Parked, each group
+//! folded by a press on its head; then Done's rows. The pane shows
 //! the one card picked, alone and from its top, whole with its answer row at
 //! its foot (`Footplate::decision` is its scroller); while that foot is below
 //! the pane's, the answer row is drawn again pinned there, with the next
@@ -14,15 +14,17 @@ use gpui::{
 
 use super::Expanded;
 use super::Footplate;
-use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
+use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted, menu_on_right_press};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::keys::{APPROVE_KEY, MAC, Row, row, spell};
 use super::metrics::{
-    HEAD_INSET, LIST_INSET, PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, SUB_ROW_INDENT,
+    HEAD_INSET, LIST_INSET, PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, ROW_TWO, SUB_ROW_INDENT,
 };
 use super::providers::pill;
-use super::ui::{fold_chevron, key_tip, key_tipped, keys_hint};
+use super::ui::{
+    button_plain, fold_chevron, in_row, key_tip, key_tipped, keys_hint, tip_words, tipped_row,
+};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use super::words::lamp_dot;
 use crate::api::DecidedAsk;
@@ -32,6 +34,7 @@ use crate::model::{
 };
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, veiled};
+use gpui_kit::component::button::Button;
 use std::collections::BTreeSet;
 
 /// A read-only band's height in Put aside and Answered.
@@ -75,13 +78,13 @@ pub(crate) fn menu_key(card: &DecideCard) -> String {
 }
 
 /// The entries of a Decide card's ⋯ menu (for the kit's `PopupMenu`):
-/// Show the bead, Copy its id, and, under a separator on an ask, Put aside.
+/// Show Bead, Copy ID, and, under a separator on an ask, Put Aside.
 pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
     let prefix = format!("decide band {} menu", card_key(card));
     let mut entries = vec![
         MenuEntry {
             selector: format!("{prefix} show"),
-            label: "Show the bead".to_string(),
+            label: "Show Bead".to_string(),
             separated: false,
             danger: false,
             disabled: false,
@@ -92,7 +95,7 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
         },
         MenuEntry {
             selector: format!("{prefix} copy"),
-            label: "Copy its id".to_string(),
+            label: "Copy ID".to_string(),
             separated: false,
             danger: false,
             disabled: false,
@@ -106,7 +109,7 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
         let card = card.clone();
         entries.push(MenuEntry {
             selector: format!("{prefix} aside"),
-            label: "Put aside".to_string(),
+            label: "Put Aside".to_string(),
             separated: true,
             danger: false,
             disabled: false,
@@ -215,22 +218,27 @@ fn quiet_toggle(
 }
 
 /// The head over the asks, which a press folds.
-const WAITING: &str = "Waits for you";
-/// The head over what was put aside and answered.
+const WAITING: &str = "Waiting for You";
+/// The head over what was put aside, answered and taken.
 const DONE: &str = "Done";
 /// The head over the open asks the yard will take the default of.
-const DEFAULTING: &str = "Will take their default";
-/// The head over the asks the yard took by default in the last days.
-const TAKEN: &str = "Taken by default";
+const DEFAULTING: &str = "Will Take Their Default";
+/// The row over the asks the yard took by default in the last days.
+const TAKEN: &str = "Taken by Default";
+/// The head over the beads parked for the person's move.
+const PARKED: &str = "Parked";
+/// What the column says at its top while no card stands in it.
+const NOTHING: &str = "Nothing waits for you.";
 
 /// A head of Decide's column, in the shape every list's group head has
 /// ([`super::ask::group_head`]): its title and count quiet at the meta size,
-/// the fold's chevron at its right end. `id` is its element id and debug
-/// selector, its count's selector after it.
+/// the fold's chevron at its right end. A count is a plain number, and none
+/// is drawn where there is nothing to count. `id` is its element id and
+/// debug selector, its count's selector after it.
 fn decide_head(
     id: &'static str,
     title: &'static str,
-    count: String,
+    count: Option<usize>,
     open: bool,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
@@ -240,7 +248,6 @@ fn decide_head(
         .px(px(HEAD_INSET))
         .pt_3()
         .pb_1()
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
@@ -249,12 +256,12 @@ fn decide_head(
         .text_color(palette.faint)
         .hover(|style| style.text_color(palette.text))
         .child(title)
-        .child(
+        .children(count.map(|n| {
             div()
                 .debug_selector(move || format!("{id} count"))
                 .font_weight(FontWeight::NORMAL)
-                .child(count),
-        )
+                .child(n.to_string())
+        }))
         .child(div().flex_1())
         .child(
             div()
@@ -278,6 +285,7 @@ fn quiet_row(
     let end_id = format!("{id} end");
     let line_id = format!("{id} line");
     row_shell(id, chosen, palette)
+        .min_h(px(ROW_TWO))
         .items_start()
         .pl(px(SUB_ROW_INDENT))
         .child(
@@ -313,35 +321,128 @@ fn quiet_row(
         )
 }
 
-/// A row of Decide's column that opens a section in the pane, in the
-/// shape of the card rows over it: its name, and what it holds under it,
-/// quiet, in the lamp's room left empty.
-fn section_row(
+/// A line of the column that is read and not pressed, faint, in line with
+/// its heads.
+fn quiet_line(id: &'static str, words: &'static str, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || id.to_string())
+        .px(px(HEAD_INSET))
+        .pt_3()
+        .pb_1()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(words)
+}
+
+/// A press of the column that shows more of what stands over it: a plain
+/// button, its words in line with the rows' heads, with `says` quiet in it
+/// after them (its selector is `{id} count`).
+pub(crate) fn column_press(
+    id: &'static str,
+    label: String,
+    says: Option<String>,
+    palette: Palette,
+) -> Pressed {
+    let button = in_row(button_plain(id, label))
+        .tab_stop(false)
+        .text_color(palette.faint)
+        .children(says.map(|says| {
+            div()
+                .debug_selector(move || format!("{id} count"))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(says)
+        }));
+    Pressed { button }
+}
+
+/// What [`column_press`] draws, once it has its press.
+pub(crate) struct Pressed {
+    button: Button,
+}
+
+impl Pressed {
+    pub(crate) fn on_click(
+        self,
+        on: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> Div {
+        div()
+            .flex()
+            .pl(px(LIST_INSET + SUB_ROW_INDENT))
+            .child(div().ml(-rems(0.5)).child(self.button.on_click(on)))
+    }
+}
+
+/// The small words of what a move does, where its label does not say them
+/// already: "Move to build" needs no "to build" after it.
+fn said_once(label: &str, does: &str) -> String {
+    match label.to_lowercase().contains(&does.to_lowercase()) {
+        true => String::new(),
+        false => does.to_string(),
+    }
+}
+
+/// How many of a choice's segments stand on each line of a column `room`
+/// rems wide, in order: as many as fit, by what their labels come to at the
+/// label size with a segment's own padding, and never none.
+pub(crate) fn segment_lines(labels: &[&str], room: f32) -> Vec<usize> {
+    /// A letter's width at the label size, and a segment's padding, in rems.
+    const LETTER: f32 = TYPE_LABEL * 0.52;
+    const AROUND: f32 = 1.25;
+    let mut lines: Vec<usize> = Vec::new();
+    let mut wide = f32::MAX;
+    for label in labels {
+        let segment = label.chars().count() as f32 * LETTER + AROUND;
+        if wide + segment > room {
+            lines.push(0);
+            wide = 0.;
+        }
+        wide += segment;
+        if let Some(line) = lines.last_mut() {
+            *line += 1;
+        }
+    }
+    lines
+}
+
+/// A row of the column that is a place and no card: its name on one line,
+/// in line with the cards' heads, and at its end what it says of itself,
+/// quiet: a number, or few words where it has no number to give. `mark`
+/// stands in the lamp's room. `id` is its element id and debug selector,
+/// and what it says is `{id} count`.
+pub(crate) fn place_row(
     id: &'static str,
     name: &'static str,
-    line: String,
+    says: Option<String>,
+    mark: Option<Div>,
     chosen: bool,
     palette: Palette,
 ) -> gpui::Stateful<Div> {
     row_shell(id.to_string(), chosen, palette)
-        .items_start()
-        .pl(px(SUB_ROW_INDENT))
+        .child(
+            div()
+                .flex_none()
+                .w(px(ROW_LAMP))
+                .flex()
+                .items_center()
+                .children(mark),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().text_size(rems(TYPE_LABEL)).child(name))
-                .child(
-                    div()
-                        .debug_selector(move || format!("{id} count"))
-                        .truncate()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(line),
-                ),
+                .truncate()
+                .text_size(rems(TYPE_LABEL))
+                .child(name),
         )
+        .children(says.map(|says| {
+            div()
+                .debug_selector(move || format!("{id} count"))
+                .flex_none()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(says)
+        }))
 }
 
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
@@ -404,10 +505,13 @@ impl Footplate {
 
     /// The column's rows in Decide, in the one shape every list has: quiet
     /// heads with their counts, each folding the rows under it, and rows
-    /// under them. Waits for you heads the asks, Parked beads the beads
-    /// parked for the person's move, and Done its two rows, Put aside and
-    /// Answered today. A press on Waits for you from Done's rows goes back
-    /// to the waiting cards; on it there, it folds.
+    /// under them. Waiting for You heads the asks, Will Take Their Default
+    /// the open asks that wait on nobody, Parked the beads parked for the
+    /// person's move, and Done its rows, Put Aside, Answered Today and Taken
+    /// by Default. A head or a row with nothing to say is not drawn, and a
+    /// column with no card says so in one line. A press on Waiting for You
+    /// from Done's rows goes back to the waiting cards; on it there, it
+    /// folds.
     pub(crate) fn decide_column(
         &self,
         model: &Model,
@@ -419,54 +523,51 @@ impl Footplate {
         let seen = self.settings.asks_seen_of(&self.yard);
         let new = |card: &DecideCard| is_new(card, seen);
         let now = chrono::Local::now();
-        let aside = model.put_aside().len();
-        let answered = model.answered_today(&now).len();
         let section = self.decide_section;
         let waiting = section == DecideSection::Waiting;
         let asks = decide_asks(&cards);
         let waits = decide_waits(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
-        // Waits for you: the asks.
-        let asks_open = !self.groups_folded.contains(WAITING);
-        rows.push(
-            decide_head(
-                "decide waiting",
-                WAITING,
-                decide_line(&cards, cards.iter().filter(|c| new(c)).count()),
-                asks_open,
-                palette,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                match this.decide_section == DecideSection::Waiting {
-                    true => {
-                        if !this.groups_folded.remove(WAITING) {
-                            this.groups_folded.insert(WAITING);
+        if cards.is_empty() && !model.waiting_too_old() {
+            rows.push(quiet_line("decide none", NOTHING, palette).into_any_element());
+        }
+        // Waiting for You: the asks. How many of them are new is said under
+        // the pointer, since each says it with its dot.
+        if waits > 0 {
+            let asks_open = !self.groups_folded.contains(WAITING);
+            let line = decide_line(&cards, cards.iter().filter(|c| new(c)).count());
+            rows.push(
+                tipped_row(
+                    decide_head("decide waiting", WAITING, Some(waits), asks_open, palette),
+                    "decide waiting",
+                    tip_words(line),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    match this.decide_section == DecideSection::Waiting {
+                        true => this.fold_group(WAITING, cx),
+                        false => {
+                            this.groups_folded.remove(WAITING);
+                            this.show_decide(DecideSection::Waiting, cx);
                         }
-                        cx.notify();
                     }
-                    false => {
-                        this.groups_folded.remove(WAITING);
-                        this.show_decide(DecideSection::Waiting, cx);
-                    }
+                }))
+                .into_any_element(),
+            );
+            for (at, card) in cards.iter().enumerate().take(waits) {
+                if asks_open || open == Some(at) {
+                    let chosen = waiting && open == Some(at);
+                    rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
                 }
-            }))
-            .into_any_element(),
-        );
-        for (at, card) in cards.iter().enumerate().take(waits) {
-            if asks_open || open == Some(at) {
-                let chosen = waiting && open == Some(at);
-                rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
             }
         }
-        // Under the waits, two quiet groups of the asks that name a default,
-        // which are no wait: none has a lamp, and neither counts in the
-        // head's line. A group with no row is left out.
+        // Under the waits, the asks that name a default, which are no wait:
+        // none has a dot, and none counts in the head over them.
         if asks > waits {
             let open_group = !self.groups_folded.contains(DEFAULTING);
             rows.push(self.quiet_head(
                 "decide defaulting",
                 DEFAULTING,
-                asks - waits,
+                Some(asks - waits),
                 open_group,
                 palette,
                 cx,
@@ -478,114 +579,133 @@ impl Footplate {
                 }
             }
         }
-        let taken = model.taken_by_default(&now);
-        if !taken.is_empty() {
-            let open_group = !self.groups_folded.contains(TAKEN);
-            rows.push(self.quiet_head("decide taken", TAKEN, taken.len(), open_group, palette, cx));
-            let picked = model.selected();
-            for ask in taken {
-                let chosen = picked == Some(&Selected::Decided(ask.bead.clone(), ask.ask));
-                if open_group || chosen {
-                    rows.push(self.taken_row(ask, chosen, &now, palette, cx));
+        // Parked. The first five rows stand by default; the open card past
+        // them unfolds the rest, and the head can fold the whole group. A
+        // yard from before the parked queue says so where they would stand,
+        // faint and in no red.
+        if model.waiting_too_old() {
+            rows.push(
+                quiet_line("waiting too old", model::WAITING_TOO_OLD, palette).into_any_element(),
+            );
+        }
+        if cards.len() > asks {
+            let open_past_fold = open.is_some_and(|at| at >= asks + PARKED_FOLD);
+            let folded = self.decide_parked_folded && !open_past_fold;
+            let show_all = self.decide_parked_all || open_past_fold;
+            let drawn = match show_all {
+                true => cards.len(),
+                false => cards.len().min(asks + PARKED_FOLD),
+            };
+            rows.push(
+                tipped_row(
+                    decide_head(
+                        "decide parked",
+                        PARKED,
+                        Some(cards.len() - asks),
+                        !folded,
+                        palette,
+                    ),
+                    "decide parked",
+                    tip_words(decide_parked_line(&cards[asks..])),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.decide_parked_folded = !this.decide_parked_folded;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+            for (at, card) in cards.iter().enumerate().skip(asks) {
+                if (!folded && at < drawn) || open == Some(at) {
+                    let chosen = waiting && open == Some(at);
+                    rows.push(self.card_row(card, chosen, false, &now, palette, cx));
                 }
             }
-        }
-        // Parked beads. The first five rows stand by default; the open card
-        // past them unfolds the rest, and the head can fold the whole group.
-        let open_past_fold = open.is_some_and(|at| at >= asks + PARKED_FOLD);
-        let folded = self.decide_parked_folded && !open_past_fold;
-        let show_all = self.decide_parked_all || open_past_fold;
-        let drawn = if show_all {
-            cards.len()
-        } else {
-            cards.len().min(asks + PARKED_FOLD)
-        };
-        rows.push(
-            decide_head(
-                "decide parked",
-                "Parked beads",
-                decide_parked_line(&cards[asks..]),
-                !folded,
-                palette,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.decide_parked_folded = !this.decide_parked_folded;
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
-        for (at, card) in cards.iter().enumerate().skip(asks) {
-            if (!folded && at < drawn) || open == Some(at) {
-                let chosen = waiting && open == Some(at);
-                rows.push(self.card_row(card, chosen, false, &now, palette, cx));
-            }
-        }
-        if !folded && drawn < cards.len() {
-            let more = cards.len() - drawn;
-            rows.push(
-                div()
-                    .id("decide parked more")
-                    .debug_selector(|| "decide parked more".to_string())
-                    .pl(px(LIST_INSET + SUB_ROW_INDENT))
-                    .pt_1()
-                    .cursor_pointer()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .hover(|style| style.text_color(palette.text))
+            if !folded && drawn < cards.len() {
+                let all = cards.len() - asks;
+                rows.push(
+                    column_press(
+                        "decide parked more",
+                        format!("Show All {all}"),
+                        None,
+                        palette,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.decide_parked_all = true;
                         cx.notify();
                     }))
-                    .child(format!("▸ {more} more"))
                     .into_any_element(),
+                );
+            }
+        }
+        // Done: what was put aside, today's answers, and what the yard took
+        // by default, whose rows stand under its own.
+        let aside = model.put_aside().len();
+        let answered = model.answered_today(&now).len();
+        let taken = model.taken_by_default(&now);
+        let places = [
+            ("decide aside", "Put Aside", aside, DecideSection::Aside),
+            (
+                "decide answered",
+                "Answered Today",
+                answered,
+                DecideSection::Answered,
+            ),
+        ];
+        let places: Vec<_> = places
+            .into_iter()
+            .filter(|(_, _, n, of)| *n > 0 || section == *of)
+            .collect();
+        if places.is_empty() && taken.is_empty() {
+            return rows;
+        }
+        let done_open = !self.groups_folded.contains(DONE);
+        rows.push(self.quiet_head("decide done", DONE, None, done_open, palette, cx));
+        for (id, name, n, of) in places {
+            if done_open || section == of {
+                let says = (n > 0).then(|| n.to_string());
+                rows.push(
+                    place_row(id, name, says, None, section == of, palette)
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_decide(of, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+        let taken_open = done_open && !self.groups_folded.contains(TAKEN);
+        if done_open && !taken.is_empty() {
+            rows.push(
+                place_row(
+                    "decide taken",
+                    TAKEN,
+                    Some(taken.len().to_string()),
+                    None,
+                    false,
+                    palette,
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .child(fold_chevron(taken_open, palette.faint)),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.fold_group(TAKEN, cx)))
+                .into_any_element(),
             );
         }
-        // Done: what was put aside, and today's answers.
-        let done_open = !self.groups_folded.contains(DONE);
-        rows.push(
-            decide_head("decide done", DONE, String::new(), done_open, palette)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.groups_folded.remove(DONE) {
-                        this.groups_folded.insert(DONE);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-        if done_open || section != DecideSection::Waiting {
-            rows.push(
-                section_row(
-                    "decide aside",
-                    "Put aside",
-                    match aside {
-                        0 => "none".to_string(),
-                        n => format!("{n} put aside"),
-                    },
-                    section == DecideSection::Aside,
-                    palette,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Aside, cx)))
-                .into_any_element(),
-            );
-            rows.push(
-                section_row(
-                    "decide answered",
-                    "Answered today",
-                    match answered {
-                        0 => "none".to_string(),
-                        1 => "1 answer".to_string(),
-                        n => format!("{n} answers"),
-                    },
-                    section == DecideSection::Answered,
-                    palette,
-                )
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Answered, cx)),
-                )
-                .into_any_element(),
-            );
+        let picked = model.selected();
+        for ask in taken {
+            let chosen = picked == Some(&Selected::Decided(ask.bead.clone(), ask.ask));
+            if taken_open || chosen {
+                rows.push(self.taken_row(ask, chosen, &now, palette, cx));
+            }
         }
         rows
+    }
+
+    /// Folds the column's group `title` heads, or opens it again.
+    fn fold_group(&mut self, title: &'static str, cx: &mut Context<Self>) {
+        if !self.groups_folded.remove(title) {
+            self.groups_folded.insert(title);
+        }
+        cx.notify();
     }
 
     /// Shows a section of the column in the pane: the open waiting card (the
@@ -672,17 +792,17 @@ impl Footplate {
             // The card and what stands under it, centred in the pane.
             .items_center();
         let now = chrono::Utc::now();
-        // A parked bead's note line is drawn once `i` has asked for it, or
-        // while it holds words. Where it is not drawn the line keeps no keys
+        // A parked bead's note line is drawn once it was asked for, while it
+        // holds words, and while the picked move needs them. Where it is not drawn the line keeps no keys
         // (the window gives it them as it starts), so that what is typed
         // never goes into a line no one sees: a number picks a move.
         let parked = open
             .map(|at| &cards[at])
             .filter(|card| card.ask.is_none())
             .map(|card| card.bead.clone());
-        let noting = parked.is_none()
-            || self.decide_note == parked
-            || !self.line.read(cx).value().is_empty();
+        let noting = parked
+            .as_ref()
+            .is_none_or(|bead| self.noting_move(model, bead, cx));
         if !noting && self.line.focus_handle(cx).is_focused(window) {
             let view = cx.entity().downgrade();
             window.on_next_frame(move |window, cx| {
@@ -956,55 +1076,77 @@ impl Footplate {
     {
         let key = card_key(card);
         let open = card.clone();
-        // An ask waits on the person: the rust lamp, in the room every row
+        // An ask not opened yet has the accent's dot, in the room every row
         // keeps for one, so that the heads stand in one line.
-        let lamp = card
-            .ask
-            .and_then(|_| lamp_dot("you", format!("decide row lamp {key}"), palette));
+        let lamp = new
+            .then(|| lamp_dot("you", format!("decide row lamp {key}"), palette))
+            .flatten();
         let head_key = key.clone();
-        row_shell(format!("decide row {key}"), chosen, palette)
-            .items_start()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.decide_section = DecideSection::Waiting;
-                this.open_decide(open.clone(), cx);
-            }))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(ROW_LAMP))
-                    .h(select::line_of(TYPE_LABEL))
-                    .flex()
-                    .items_center()
-                    .children(lamp),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .debug_selector(move || match new {
-                                true => format!("decide row head {head_key} new"),
-                                false => format!("decide row head {head_key}"),
-                            })
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_LABEL))
-                            .when(new, |el| el.font_weight(FontWeight::SEMIBOLD))
-                            .child(card.head.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(row_meta(card, &model::waits(&card.since, now))),
-                    ),
-            )
-            .into_any_element()
+        self.card_menu_row(
+            row_shell(format!("decide row {key}"), chosen, palette),
+            card,
+            chosen,
+            palette,
+            cx,
+        )
+        .min_h(px(ROW_TWO))
+        .items_start()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.decide_section = DecideSection::Waiting;
+            this.open_decide(open.clone(), cx);
+        }))
+        .child(
+            div()
+                .flex_none()
+                .w(px(ROW_LAMP))
+                .h(select::line_of(TYPE_LABEL))
+                .flex()
+                .items_center()
+                .children(lamp),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .debug_selector(move || match new {
+                            true => format!("decide row head {head_key} new"),
+                            false => format!("decide row head {head_key}"),
+                        })
+                        .truncate()
+                        .overflow_hidden()
+                        .text_size(rems(TYPE_LABEL))
+                        .child(card.head.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .overflow_hidden()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(row_meta(card, &model::waits(&card.since, now))),
+                ),
+        )
+        .into_any_element()
+    }
+
+    /// A card's row, which a right press opens the card's menu at: the row
+    /// keeps the pointer's ground while the menu is open.
+    fn card_menu_row(
+        &self,
+        row: gpui::Stateful<Div>,
+        card: &DecideCard,
+        chosen: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let key = menu_key(card);
+        let open = self.menu_at_pointer(&key);
+        menu_on_right_press(row, key, cx)
+            .when(open && !chosen, |el| el.bg(palette.under_pointer(false)))
     }
 
     /// The head of one of the column's quiet groups, in the shape of every
@@ -1013,22 +1155,17 @@ impl Footplate {
         &self,
         id: &'static str,
         title: &'static str,
-        count: usize,
+        count: Option<usize>,
         open: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        decide_head(id, title, count.to_string(), open, palette)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.groups_folded.remove(title) {
-                    this.groups_folded.insert(title);
-                }
-                cx.notify();
-            }))
+        decide_head(id, title, count, open, palette)
+            .on_click(cx.listener(move |this, _, _, cx| this.fold_group(title, cx)))
             .into_any_element()
     }
 
-    /// A row of "Will take their default": the question, the time the yard
+    /// A row of "Will Take Their Default": the question, the time the yard
     /// takes it at the row's end, and under them the bead and what it
     /// takes. No lamp: it waits on nobody.
     fn defaulting_row<Tz: chrono::TimeZone>(
@@ -1043,22 +1180,23 @@ impl Footplate {
         Tz::Offset: std::fmt::Display,
     {
         let open = card.clone();
-        quiet_row(
+        let row = quiet_row(
             format!("decide row {}", card_key(card)),
             card.head.clone(),
             model::day_clock(&card.default_at, now),
             format!("{} · takes {}", card.bead, card.takes),
             chosen,
             palette,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.decide_section = DecideSection::Waiting;
-            this.open_decide(open.clone(), cx);
-        }))
-        .into_any_element()
+        );
+        self.card_menu_row(row, card, chosen, palette, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.decide_section = DecideSection::Waiting;
+                this.open_decide(open.clone(), cx);
+            }))
+            .into_any_element()
     }
 
-    /// A row of "Taken by default": the question, how long ago the yard
+    /// A row of "Taken by Default": the question, how long ago the yard
     /// took it at the row's end, and under them the bead and what it took.
     /// A press opens its card, which offers Change.
     fn taken_row<Tz: chrono::TimeZone>(
@@ -1400,12 +1538,12 @@ impl Footplate {
             )
             .children(about.map(|text| div().text_size(rems(TYPE_BODY)).child(text)));
         if detail.folded || !detail.flow_error.is_empty() || detail.moves.is_empty() {
-            return body.child(self.moves_block(detail, palette, cx));
+            return body.child(self.moves_block_noting(detail, noting, palette, cx));
         }
         let quiet = |selector: String, words: &str| {
             div()
                 .debug_selector(move || selector.clone())
-                .text_xs()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(words.to_string())
         };
@@ -1418,11 +1556,12 @@ impl Footplate {
             ))
         })
         .child(div().pt_1().child(self.moves_row(detail, "", palette, cx)))
-        .when(noting, |el| {
-            el.child(self.composer_box(cx).debug_selector({
+        .child(match noting {
+            true => self.composer_box(cx).debug_selector({
                 let bead = bead.clone();
                 move || format!("waiting note {bead}")
-            }))
+            }),
+            false => self.add_note(cx),
         })
         .children(self.refused.get(&(bead.clone(), 0)).map(|why| {
             div()
@@ -1430,7 +1569,7 @@ impl Footplate {
                     let bead = bead.clone();
                     move || format!("waiting refused {bead}")
                 })
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.warn)
                 .child(format!("! {why}"))
         }))
@@ -1446,10 +1585,10 @@ impl Footplate {
     /// A parked bead's moves as one answer row, at the band's foot and in
     /// the pinned copy, as the held frame draws a triage card's: each its
     /// number on a chip, its label and the small words of what it does
-    /// (`to the backlog`, `closes it`). The pick is filled, or the first
-    /// where none is picked, as the frame fills it; Enter still makes only
-    /// a pick. A move that waits for a note says so in its small words and
-    /// takes no press until the line holds some.
+    /// (`to the backlog`, `closes it`). The pick is filled, the one
+    /// Return makes, and none is before a pick. A move that waits for a note
+    /// says so in its small words: a press on it picks it and types in the
+    /// line it wants, and makes it once the line holds some.
     fn moves_row(
         &self,
         detail: &WaitingDetail,
@@ -1460,19 +1599,21 @@ impl Footplate {
         let has_words = !self.line.read(cx).value().trim().is_empty();
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, detail.bead.clone()));
-        let picked = detail.moves.iter().any(|how| how.chosen);
         // A move's number is its key: on its chip while the window draws
         // its key hints, and under the pointer where it draws none.
         let hints = self.hints();
         let mut row = div().flex().flex_wrap().items_center().gap_2();
-        for (at, how) in detail.moves.iter().enumerate() {
+        for how in &detail.moves {
             let waits = how.note_required && !has_words;
-            let click = (!waits && !held && !underway).then(|| {
+            let click = (!held && !underway).then(|| {
                 let bead = detail.bead.clone();
                 let number = how.number;
-                cx.listener(move |this, _: &gpui::ClickEvent, _: &mut Window, cx| {
-                    this.make_move(bead.clone(), number, cx)
-                })
+                cx.listener(
+                    move |this, _: &gpui::ClickEvent, window: &mut Window, cx| match waits {
+                        true => this.note_move(bead.clone(), number, window, cx),
+                        false => this.make_move(bead.clone(), number, cx),
+                    },
+                )
             });
             let id = format!("{prefix}decide move {} {}", detail.bead, how.number);
             let button = answer_move_button(
@@ -1481,9 +1622,9 @@ impl Footplate {
                 how.label.clone(),
                 match waits {
                     true => NEEDS_NOTE.to_string(),
-                    false => how.does.clone(),
+                    false => said_once(&how.label, &how.does),
                 },
-                how.chosen || (!picked && at == 0),
+                how.chosen,
                 palette,
                 click,
             );
@@ -1676,6 +1817,14 @@ pub(crate) fn first_paragraph(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A move's button says what it does once.
+    #[test]
+    fn a_move_says_what_it_does_once() {
+        assert_eq!(said_once("Accept", "to the backlog"), "to the backlog");
+        assert_eq!(said_once("Move to build", "to build"), "");
+        assert_eq!(said_once("Drop", ""), "");
+    }
 
     /// The words of the open band and the bar are plain functions.
     #[test]

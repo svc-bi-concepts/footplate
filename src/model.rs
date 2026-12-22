@@ -1203,7 +1203,7 @@ pub struct WaitingDetail {
     /// The moves in the yard's order, each in the yard's words. None where
     /// `flow_error` stands.
     pub moves: Vec<WaitingMove>,
-    /// Whether the moves stand folded behind the one "Move to ..." control:
+    /// Whether the moves stand folded behind the one "Move To…" control:
     /// a long uniform list not yet unfolded.
     pub folded: bool,
     /// Why the bead's flow does not resolve, where it does not.
@@ -1269,8 +1269,8 @@ impl Outcome {
         match self {
             Outcome::Approved => "Approved",
             Outcome::Words => "Words",
-            Outcome::TakenBack => "Taken back",
-            Outcome::PutAside => "Put aside",
+            Outcome::TakenBack => "Taken Back",
+            Outcome::PutAside => "Put Aside",
             Outcome::Declined => "Declined",
         }
     }
@@ -4266,7 +4266,7 @@ impl Model {
         })
     }
 
-    /// Whether the bead's moves stand folded behind the one "Move to ..."
+    /// Whether the bead's moves stand folded behind the one "Move To…"
     /// control: a long uniform list not yet unfolded. False where no move
     /// row is available for the person.
     pub fn moves_folded(&self, bead: &str) -> bool {
@@ -13037,9 +13037,9 @@ pub fn bead_moves_too_old(err: &api::Error) -> bool {
 /// What Decide says of a yard from before the beads-to-move view, in place
 /// of the section it would draw: plain words, never the wire's method name
 /// or the yard's refusal, and never in red.
-pub const WAITING_TOO_OLD: &str = "this yard's yardr is older than the beads-to-move view (it needs yardr from 9 Nov 2026 or later)";
+pub const WAITING_TOO_OLD: &str = "This yard's yardr is older than the beads-to-move view. It needs yardr from 9 Nov 2026 or later.";
 
-/// Whether the served moves fold behind the one "Move to ..." control:
+/// Whether the served moves fold behind the one "Move To…" control:
 /// more than six of them, where every one is a plain advance, with no
 /// note required and no terminal. The same predicate as the web bead
 /// page's fold (yardr's `FoldMoves`): uniformity, not flow presence, so

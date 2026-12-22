@@ -900,14 +900,22 @@ pub(crate) fn answer_move_button(
 ) -> Button {
     let enabled = click.is_some();
     card_kit_button(id, enabled)
-        .map(|el| if filled { el.primary() } else { el.outline() })
+        .when(filled, |el| {
+            // An edge of no colour, as wide as a bezel's: a pick fills its
+            // button and moves nothing beside it.
+            el.primary()
+                .border_1()
+                .border_color(gpui::transparent_black())
+        })
         .accessibility_label(label.clone())
         .when_some(click, |el, click| el.on_click(click))
         .children(key.map(Kbd::label))
-        .child(label)
+        .max_w_full()
+        .child(div().min_w_0().truncate().child(label))
         .when(!small.is_empty(), |el| {
             el.child(
                 div()
+                    .flex_none()
                     .text_size(rems(TYPE_META))
                     .when(!filled && enabled, |el| el.text_color(palette.faint))
                     .child(small),

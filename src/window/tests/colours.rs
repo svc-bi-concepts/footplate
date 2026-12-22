@@ -189,14 +189,8 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
         ),
         (
             "rail decisions",
-            &[
-                "decide row yd-p1js 31590",
-                "decide aside",
-                "decide answered",
-                "row grants",
-                "row teammates",
-                "row pairing",
-            ],
+            // The places under Access say all there is on one line.
+            &["decide row yd-p1js 31590"],
         ),
         (
             "agents tile",
@@ -228,6 +222,17 @@ fn a_row_of_two_lines_is_set_alike_in_every_list(cx: &mut TestAppContext) {
     wait(cx, "its flows", |cx| drawn(cx, "flow row yardr default"));
     let two = bounds_of(cx, "flow row yardr default").size.height;
     assert!((f32::from(two) - tall).abs() <= 1., "{two}, not {tall}");
+    // A row of one line is set alike as well, at the least a row is.
+    click_on(cx, "rail decisions");
+    for row in ["row grants", "row teammates", "row pairing"] {
+        wait(cx, row, |cx| drawn(cx, row));
+        let at = f32::from(bounds_of(cx, row).size.height);
+        let one = f32::from(name) + 2. * (6. + 1.);
+        assert!(
+            (at - one.max(super::super::metrics::ROW_ONE)).abs() <= 1.,
+            "{row} is {at} high"
+        );
+    }
 }
 
 /// The person's own message stands on a ground of its own, which is there

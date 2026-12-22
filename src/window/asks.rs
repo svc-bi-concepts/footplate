@@ -13,7 +13,7 @@ use gpui::{
     rems, rgba,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     input::{
@@ -39,22 +39,23 @@ use super::ask::{
     teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
-use super::chrome::row_shell;
+use super::decide::{column_press, place_row, segment_lines};
 use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, APPROVE_KEY, MAC, spell};
 use super::metrics::{
     ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, HEAD_INSET, KIT_BUTTON_XSMALL,
-    LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
+    LAMP_LINE_OFFSET, LEVER_H, LIST, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
     THREAD_PIC_H, THREAD_PIC_W, on_line,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
-    input as kit_input, key_tip, key_tipped, key_tipped_row, keys_row, kit_link, outcome_glyph,
-    promise_row, send_held, set_input_masked, set_input_placeholder, set_input_value,
-    set_textarea_placeholder, textarea as kit_textarea,
+    fold_chevron, input as kit_input, key_tip, key_tipped, key_tipped_row, keys_row, kit_link,
+    outcome_glyph, promise_row, segmented, send_held, set_input_masked, set_input_placeholder,
+    set_input_value, set_textarea_placeholder, textarea as kit_textarea, tip_of, tip_words,
+    tipped_row,
 };
-use super::words::{decided_words, left_words};
+use super::words::{decided_words, lamp_dot, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
@@ -100,9 +101,11 @@ pub(crate) enum CardPlace {
     Inline,
 }
 
-/// The head over Decide's rows of the yard's own: grants, teammates and
-/// the pairing.
+/// The group of Decide's rows of who and what has a way into the yard, by
+/// its code: grants, teammates and the pairing.
 const YARD_GROUP: &str = "Yard";
+/// What its head says.
+const ACCESS: &str = "Access";
 
 /// Focus follows the ask, even when older mail arrives above it or the
 /// same letter holds several cards. Neither field shares the mail draft.
@@ -3091,44 +3094,29 @@ impl Footplate {
         // Decide's heads and their rows: the asks, the parked beads, and
         // what is done.
         body = body.children(self.decide_column(model, palette, cx));
-        // A yard from before the parked queue says so, faint and in no red.
-        if model.waiting_too_old() {
-            body = body.child(
-                div()
-                    .debug_selector(|| "waiting too old".to_string())
-                    .px(px(HEAD_INSET))
-                    .py_1()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(model::WAITING_TOO_OLD),
-            );
-        }
         if decided > 0 {
             let open = model.decided_expanded();
-            // The dealt-with stands against what is above it, with no gap:
-            // the fold's own top margin is for a head that starts a section.
             body = body.child(
                 fold_head(
                     "decided",
                     "Decided",
                     "Decided",
-                    decided_words(decided),
+                    decided.to_string(),
                     open,
                     palette,
                 )
-                .mt_0()
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
             );
             if open {
                 body = body.child(self.decided_filter(palette, cx));
-                body = body.child(self.decided_chips(model, cx));
+                body = body.child(self.decided_chips(model, window, cx));
                 let groups = model.decided_groups(&chrono::Local::now());
                 if groups.iter().all(|group| group.rows.is_empty()) {
                     body = body.child(
                         div()
                             .px(px(HEAD_INSET))
                             .py_1()
-                            .text_sm()
+                            .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
                             .child("Nothing decided matches."),
                     );
@@ -3172,16 +3160,15 @@ impl Footplate {
                 }
             }
         }
-        // The yard's own rows, under a head of their own that folds them:
+        // Who and what has a way into the yard, under a head that folds it:
         // the grants and teammates for its operator, the pairing where the
         // window may open one.
         if model.is_operator() || model.pair_offered() {
             let open = !self.groups_folded.contains(YARD_GROUP);
             body = body.child(
-                group_head(YARD_GROUP, YARD_GROUP, None, Some(open), palette)
+                group_head(YARD_GROUP, ACCESS, None, Some(open), palette)
                     .id("group fold Yard")
                     .debug_selector(|| "group fold Yard".to_string())
-                    .cursor_pointer()
                     .hover(|style| style.text_color(palette.text))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.groups_folded.remove(YARD_GROUP) {
@@ -3212,249 +3199,188 @@ impl Footplate {
         )
     }
 
-    /// The history's last row while asks it finds are not drawn: it says
-    /// how many are left, quiet, in the Decided toggle's shape, and a press
-    /// draws the next page. It is no row of the keys' list, as the toggle
-    /// is none.
+    /// The history's last row while asks it finds are not drawn: a plain
+    /// button that draws the next page, with how many are left quiet in it.
+    /// It is no row of the keys' list, as the head is none.
     pub(crate) fn decided_more(
         &self,
         left: usize,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .id("decided more")
-            .debug_selector(|| "decided more".to_string())
-            .mx_2()
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, _, cx| this.show_more_decided(cx)))
-            .child(div().text_sm().text_color(palette.faint).child("Show more"))
-            .child(
-                div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector(|| "decided more count".to_string())
-                    .child(left_words(left)),
-            )
+        column_press(
+            "decided more",
+            "Show More".to_string(),
+            Some(left_words(left)),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.show_more_decided(cx)))
     }
 
     /// The history's filter field: `/` types in it, and every word typed
     /// matches a row's question, asker or outcome.
     pub(crate) fn decided_filter(
         &self,
-        _palette: Palette,
+        palette: Palette,
         _cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .id("decided filter")
-            .debug_selector(|| "decided filter".to_string())
-            .mx_2()
+        let id = "decided filter";
+        let field = div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .mx(px(HEAD_INSET))
             .mt_1()
-            .child(kit_input(&self.filter))
+            .child(
+                kit_input(&self.filter).small().prefix(
+                    Icon::new(IconName::Search)
+                        .small()
+                        .text_color(palette.faint),
+                ),
+            );
+        tipped_row(field, id, tip_of("Filter Decided", Some(spell("/", MAC))))
     }
 
-    /// The history's chips: All with the four outcomes after it, each with
-    /// how many rows choosing it would show.
+    /// The history's outcomes as one choice, All first: which of them the
+    /// rows show. It stands on as many lines as the column needs, and each
+    /// segment says under the pointer how many rows choosing it would show.
     pub(crate) fn decided_chips(
         &self,
         model: &Model,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        div()
-            .mx_2()
-            .px_3()
-            .py_1()
+        let chips: Vec<_> = model
+            .decided_chip_counts()
+            .into_iter()
+            .map(|(chip, count)| {
+                let (code, label) = match chip {
+                    None => ("decided chip all".to_string(), "All"),
+                    Some(outcome) => (format!("decided chip {}", outcome.word()), outcome.chip()),
+                };
+                (chip, code, label, decided_words(count))
+            })
+            .collect();
+        let rem = f32::from(window.rem_size());
+        let lines = segment_lines(
+            &chips
+                .iter()
+                .map(|(_, _, label, _)| *label)
+                .collect::<Vec<_>>(),
+            (LIST - 2. * HEAD_INSET) / rem,
+        );
+        let mut at = 0;
+        let mut rows = div()
+            .mx(px(HEAD_INSET))
+            .pt_2()
+            .pb_1()
             .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(
-                model
-                    .decided_chip_counts()
-                    .into_iter()
-                    .map(|(chip, count)| {
-                        let word = match chip {
-                            None => "All".to_string(),
-                            Some(outcome) => outcome.chip().to_string(),
-                        };
-                        let current = model.decided_chip() == chip;
-                        let id = match chip {
-                            None => "decided chip all".to_string(),
-                            Some(outcome) => format!("decided chip {}", outcome.word()),
-                        };
-                        Button::new(SharedString::from(id.clone()))
-                            .xsmall()
-                            .map(|el| if current { el.primary() } else { el.outline() })
-                            .label(format!("{word} {count}"))
-                            .tab_stop(false)
-                            .debug_selector(move || id.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change(cx, |m| {
-                                    m.set_decided_chip(chip);
-                                    Vec::new()
-                                })
-                            }))
-                    }),
-            )
+            .flex_col()
+            .items_start()
+            .gap_1();
+        for line in lines {
+            let part = &chips[at..at + line];
+            at += line;
+            let segments: Vec<_> = part
+                .iter()
+                .map(|(_, code, label, says)| {
+                    (code.as_str(), *label, Some(tip_words(says.clone())))
+                })
+                .collect();
+            let chosen = part
+                .iter()
+                .position(|(chip, ..)| *chip == model.decided_chip())
+                .unwrap_or(usize::MAX);
+            let of: Vec<_> = part.iter().map(|(chip, ..)| *chip).collect();
+            rows = rows.child(segmented(
+                &format!("decided outcomes {at}"),
+                &segments,
+                chosen,
+                cx.listener(move |this, picked: &usize, _, cx| {
+                    let Some(chip) = of.get(*picked).copied() else {
+                        return;
+                    };
+                    this.change(cx, |m| {
+                        m.set_decided_chip(chip);
+                        Vec::new()
+                    })
+                }),
+            ));
+        }
+        rows
     }
 
-    /// The grants row, last of decisions where the window is the
-    /// operator's: what is granted, in so many calls, or that none is,
-    /// or that the yard is too old to say, or that it says them on its
-    /// machine alone.
+    /// The grants' row, where the window is the operator's: how many calls
+    /// are granted, or in few words why the window has none to count.
     pub(crate) fn grants_row(
         &self,
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&Selected::Grants);
-        let sub = match (model.grants_too_old(), model.grants_on_the_yard()) {
-            (true, _) => "yard too old".to_string(),
-            (false, true) => "read on the yard's machine".to_string(),
-            (false, false) => {
-                let calls: usize = model.grant_records().iter().map(|g| g.calls.len()).sum();
-                match calls {
-                    0 => "none granted".to_string(),
-                    1 => "1 call granted".to_string(),
-                    n => format!("{n} calls granted"),
-                }
-            }
+        let calls: usize = model.grant_records().iter().map(|g| g.calls.len()).sum();
+        let says = match (model.grants_too_old(), model.grants_on_the_yard()) {
+            (true, _) => Some("yard too old".to_string()),
+            (false, true) => Some("on the yard's machine".to_string()),
+            (false, false) => (calls > 0).then(|| calls.to_string()),
         };
-        row_shell("row grants".into(), selected, palette)
-            .flex_col()
-            .items_stretch()
-            .gap_0()
-            .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Grants, window, cx)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .debug_selector(|| "grants head".to_string())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Grants"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .truncate()
-                    .debug_selector(|| "grants sub".to_string())
-                    .child(sub),
-            )
+        place_row(
+            "row grants",
+            "Grants",
+            says,
+            None,
+            model.selected() == Some(&Selected::Grants),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Grants, window, cx)))
     }
 
-    /// The teammates row, last of decisions where the window is the
-    /// operator's: what is invited, in so many teammates, or that none
-    /// is, or that the yard is too old to say.
+    /// The teammates' row, where the window is the operator's: how many
+    /// there are, or that the yard is too old to say.
     pub(crate) fn teammates_row(
         &self,
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&Selected::Teammates);
-        let sub = match model.teammates_too_old() {
-            true => "yard too old".to_string(),
-            false => match model.teammate_records().len() {
-                0 => "no teammates yet".to_string(),
-                1 => "1 teammate".to_string(),
-                n => format!("{n} teammates"),
-            },
+        let n = model.teammate_records().len();
+        let says = match model.teammates_too_old() {
+            true => Some("yard too old".to_string()),
+            false => (n > 0).then(|| n.to_string()),
         };
-        row_shell("row teammates".into(), selected, palette)
-            .flex_col()
-            .items_stretch()
-            .gap_0()
-            .on_click(
-                cx.listener(|this, _, window, cx| this.select(Selected::Teammates, window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .debug_selector(|| "teammates head".to_string())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Teammates"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .truncate()
-                    .debug_selector(|| "teammates sub".to_string())
-                    .child(sub),
-            )
+        place_row(
+            "row teammates",
+            "Teammates",
+            says,
+            None,
+            model.selected() == Some(&Selected::Teammates),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Teammates, window, cx)))
     }
 
-    /// The pairing row, last of decisions where the window runs as
-    /// the yard's operator on its machine: the device a pairing is open
-    /// for, or that none is, or that the yard is too old to say.
+    /// The pairing's row, where the window may open one: the accent's dot
+    /// and the device while a pairing is open, or that the yard is too old
+    /// to say.
     pub(crate) fn pairing_row(
         &self,
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = model.selected() == Some(&Selected::Pairing);
-        let sub = match (model.pairing_too_old(), model.pairing()) {
-            (true, _) => "yard too old".to_string(),
-            (false, Some(pairing)) => format!("open for {}", model::plain(&pairing.device)),
-            (false, None) => "no pairing open".to_string(),
+        let open = model.pairing().filter(|_| !model.pairing_too_old());
+        let says = match model.pairing_too_old() {
+            true => Some("yard too old".to_string()),
+            false => open.map(|pairing| model::plain(&pairing.device).to_string()),
         };
-        row_shell("row pairing".into(), selected, palette)
-            .flex_col()
-            .items_stretch()
-            .gap_0()
-            .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .debug_selector(|| "pairing head".to_string())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Pair a phone"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .truncate()
-                    .debug_selector(|| "pairing sub".to_string())
-                    .child(sub),
-            )
+        place_row(
+            "row pairing",
+            "Pair a Phone",
+            says,
+            open.and_then(|_| lamp_dot("you", "row pairing dot".to_string(), palette)),
+            model.selected() == Some(&Selected::Pairing),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.select(Selected::Pairing, window, cx)))
     }
 
     /// One dealt with, in the open rows' shape (`decided_lines`), with the
@@ -3500,7 +3426,7 @@ impl Footplate {
     /// Several look-alikes folded into one row, in a dealt with row's
     /// shape: the first's question with the shared outcome and asker. A
     /// click opens the fold to show them, or folds it shut again; the
-    /// count with ▸ and ▾ stands where one row's bead id does.
+    /// count with the fold's chevron stands where one row's bead id does.
     pub(crate) fn decided_fold(
         &self,
         fold: DecidedFold,
@@ -3509,12 +3435,15 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let bead = fold.bead.clone();
         let ask = fold.ask;
-        let mark = if fold.open { "▾" } else { "▸" };
         let count = div()
             .flex_none()
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
-            .child(format!("×{} {mark}", fold.rows.len()));
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(format!("×{}", fold.rows.len()))
+            .child(fold_chevron(fold.open, palette.faint));
         decided_lines(
             fold.mark,
             &fold.outcome,

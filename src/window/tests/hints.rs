@@ -279,8 +279,13 @@ fn a_parked_card_s_moves_lose_their_number_chips_and_say_them_under_the_pointer(
 ) {
     let yard = Yard::start();
     a_yard_with_parked_beads(&yard);
+    // Room for both moves on one row, as the test platform draws them: the
+    // second is named in few words.
+    let long = "changes: send back to shape (note required)";
+    let board = parked_board().replace(long, "changes: back to shape");
+    assert_ne!(board, parked_board());
+    yard.answer("Waiting", &board);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-    // Room for both moves on one row, as the test platform draws them.
     cx.simulate_resize(gpui::size(px(1412.), px(800.)));
     to_decisions(&view, cx);
     open_band(&view, cx, "bead-p");
@@ -306,10 +311,10 @@ fn a_parked_card_s_moves_lose_their_number_chips_and_say_them_under_the_pointer(
         tip_of(cx, moves[0]).as_deref(),
         Some("done: move to build (1)")
     );
-    let sent_back = "changes: send back to shape (note required) (2)";
+    let sent_back = "changes: back to shape (2)";
     assert_eq!(tip_of(cx, moves[1]).as_deref(), Some(sent_back));
-    // The second waits for a note, so it takes no press: its key is
-    // painted under the pointer all the same.
+    // The second waits for a note, which its button says: its key is painted
+    // under the pointer all the same.
     paints_under_the_pointer(cx, moves[1], sent_back);
     // The numbers pick as they did, and the cheatsheet has them with the
     // keys the bar named.

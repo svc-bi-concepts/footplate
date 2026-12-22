@@ -9,21 +9,21 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
-use super::Footplate;
 use super::ask::card_kit_button;
 use super::keys::{MAC, spell};
-use super::ui::{key_tip, key_tipped, keys_hint};
-use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
-use crate::theme::{Palette, TYPE_META};
+use super::ui::{button_plain, in_row, key_tip, key_tipped, keys_hint, tip_of, tipped};
+use super::{FocusWords, Footplate};
+use crate::model::{self, Effect, Model, Selected, WaitingDetail, WaitingMove};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
 /// What the card says under its moves while the yard is reconnecting, which
 /// stand faint: nothing is queued, and the move is made by hand once the
 /// yard answers.
-pub(crate) const MOVE_HELD: &str = "the yard is not answering; make the move once it does";
+pub(crate) const MOVE_HELD: &str = "The yard is not answering. Make the move once it does.";
 
 /// What the card says while a move is with the yard: no second one goes
 /// after it.
-pub(crate) const MOVE_UNDERWAY: &str = "the move is with the yard";
+pub(crate) const MOVE_UNDERWAY: &str = "The move is with the yard.";
 
 /// What a move that wants words says on its button until the line holds
 /// some.
@@ -31,14 +31,14 @@ pub(crate) const NEEDS_NOTE: &str = "needs a note";
 
 /// What the card says of a bead whose flow does not resolve, under the
 /// yard's own words: no move exists to offer until the flow is fixed.
-pub(crate) const NO_MOVE_UNTIL_FIXED: &str = "no move is offered until the flow is fixed";
+pub(crate) const NO_MOVE_UNTIL_FIXED: &str = "No move is offered until the flow is fixed.";
 
 /// What the Lines details of a bead in a stage of people say, where the
 /// moves would stand, on a yard from before `Waiting`: the stage's
 /// mechanism, to every reader alike. It offers no button and does not say
 /// that this reader may move the bead.
 pub(crate) const STAGE_HELP: &str =
-    "this stage is moved by its people: yardr review on the yard's machine offers them its moves";
+    "This stage is moved by its people: yardr review on the yard's machine offers them its moves.";
 
 /// A broken flow or template belongs beside the affected moves in
 /// both panes. It is part of the card, independent of the window toast.
@@ -46,7 +46,7 @@ pub(crate) fn move_error(bead: &str, kind: &str, why: &str, palette: Palette) ->
     let selector = format!("waiting {kind} error {bead}");
     div()
         .debug_selector(move || selector.clone())
-        .text_sm()
+        .text_size(rems(TYPE_BODY))
         .text_color(palette.warn)
         .child(format!("! {why}"))
 }
@@ -67,31 +67,28 @@ pub(crate) fn waiting_keys_folded() -> String {
     "enter shows the moves · i note".to_string()
 }
 
-/// What the folded moves' control says on its face: the yard's words for
-/// a move to a stage, with no stage named.
-pub(crate) const MOVE_TO: &str = "Move to ...";
+/// What the folded moves' control says on its face: the yard's words for a
+/// move to a stage, with no stage named.
+pub(crate) const MOVE_TO: &str = "Move To\u{2026}";
 
-/// What the folded moves' control says of how many moves stand behind it,
-/// at its right.
+/// What the folded moves' control says after them: how many it shows.
 pub(crate) fn folded_count(moves: usize) -> String {
-    format!("{moves} moves ▸")
+    format!("Show All {moves}")
 }
 
-/// What Enter says when it makes no move because none is picked.
-pub(crate) fn pick_a_move(moves: usize) -> String {
-    format!("pick a move first: 1-{moves}, or the arrows")
-}
+/// What Return says when it makes no move because none is picked.
+pub(crate) const PICK_A_MOVE: &str = "Pick a move first";
+
+/// The control that draws the line for a move's note.
+pub(crate) const ADD_NOTE: &str = "Add a Note";
 
 /// What Enter says of a move whose kind this build does not know.
 pub(crate) fn not_makeable(label: &str, kind: &str) -> String {
     format!("{label} cannot be made from here: footplate knows no move of kind {kind}")
 }
 
-/// What Enter says when the move it would make wants words.
-pub(crate) fn note_wanted(label: &str) -> String {
-    let wanted = format!("{label} {NEEDS_NOTE}: say what should change in the line");
-    key_tip(&wanted, &spell("i", MAC))
-}
+/// What Return says when the move it would make wants words.
+pub(crate) const NOTE_WANTED: &str = "This move needs a note";
 
 impl Footplate {
     /// The bead whose moves are in view: a parked bead's card, or the Lines
@@ -127,14 +124,58 @@ impl Footplate {
             .map_or(0, |detail| detail.moves.len())
     }
 
-    /// The moves under the bead, on its card and at the end of its Lines
-    /// details alike: the yard's error where its flow does not resolve, or
-    /// its words for the stage's template that broke and the moves all the
-    /// same; one button for each move; the line for the note; why the yard
-    /// refused the last move; and the keys.
+    /// Whether the parked `bead`'s card draws the line for a note: once it
+    /// was asked for (`i`, or Add a Note), while it holds words, and while
+    /// the picked move needs one.
+    pub(crate) fn noting_move(&self, model: &Model, bead: &str, cx: &Context<Self>) -> bool {
+        self.decide_note.as_deref() == Some(bead)
+            || !self.line.read(cx).value().is_empty()
+            || model.picked_move(bead).is_some_and(|at| {
+                model
+                    .waiting_detail(bead, &chrono::Utc::now())
+                    .and_then(|detail| detail.moves.into_iter().find(|how| how.number == at))
+                    .is_some_and(|how| how.note_required)
+            })
+    }
+
+    /// The control that stands where the note's line would: a press does
+    /// what `i` does, which draws the line and types in it.
+    pub(crate) fn add_note(&self, cx: &mut Context<Self>) -> Div {
+        let id = "parked note";
+        let button = in_row(button_plain(id, ADD_NOTE))
+            .tab_stop(false)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.focus_words(&FocusWords, window, cx)
+            }));
+        // The words of a plain button stand where the text over it does.
+        div().flex().ml(-rems(0.5)).child(tipped(
+            button,
+            id,
+            tip_of(ADD_NOTE, Some(spell("i", MAC))),
+        ))
+    }
+
+    /// The moves at the end of a bead's Lines details, where the line for
+    /// the note always stands.
     pub(crate) fn moves_block(
         &self,
         detail: &WaitingDetail,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.moves_block_noting(detail, true, palette, cx)
+    }
+
+    /// The moves under the bead, on its card and at the end of its Lines
+    /// details alike: the yard's error where its flow does not resolve, or
+    /// its words for the stage's template that broke and the moves all the
+    /// same; one button for each move; the line for the note where `noting`
+    /// has it drawn, else what draws it; why the yard refused the last move;
+    /// and the keys.
+    pub(crate) fn moves_block_noting(
+        &self,
+        detail: &WaitingDetail,
+        noting: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -147,7 +188,7 @@ impl Footplate {
                 .child(move_error(&bead, "flow", &detail.flow_error, palette))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(NO_MOVE_UNTIL_FIXED),
                 );
@@ -199,17 +240,19 @@ impl Footplate {
             }
         }
         block = block.child(self.clear_of_toast(buttons));
-        block = block.child(
-            self.composer_box(cx)
+        block = block.child(match noting {
+            true => self
+                .composer_box(cx)
                 .debug_selector(|| format!("waiting note {bead}")),
-        );
+            false => self.add_note(cx),
+        });
         // Why the yard did not take the last move, whole, or that it did
         // not answer: it is the card's, until the next move is made.
         if let Some(why) = self.refused.get(&(bead.clone(), 0)) {
             block = block.child(
                 div()
                     .debug_selector(|| format!("waiting refused {bead}"))
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(format!("! {why}")),
             );
@@ -218,7 +261,7 @@ impl Footplate {
             block = block.child(
                 div()
                     .debug_selector(|| format!("waiting held {bead}"))
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(MOVE_HELD),
             );
@@ -226,7 +269,7 @@ impl Footplate {
             block = block.child(
                 div()
                     .debug_selector(|| format!("waiting underway {bead}"))
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(MOVE_UNDERWAY),
             );
@@ -243,7 +286,7 @@ impl Footplate {
                 .flex_wrap()
                 .items_baseline()
                 .gap_1()
-                .text_xs()
+                .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(div().child(match detail.folded {
                     true => waiting_keys_folded(),
@@ -264,7 +307,7 @@ impl Footplate {
                 let bead = bead.to_string();
                 move || format!("stage help {bead}")
             })
-            .text_sm()
+            .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
             .child(STAGE_HELP)
     }
@@ -301,7 +344,7 @@ impl Footplate {
                 .waiting_detail(&bead, &chrono::Utc::now())
                 .map_or(0, |detail| detail.moves.len());
             if offered > 1 {
-                self.notice(pick_a_move(offered), cx);
+                self.notice(PICK_A_MOVE.to_string(), cx);
             }
             return;
         };
@@ -312,7 +355,7 @@ impl Footplate {
         }
         let words = self.line.read(cx).value().trim().to_string();
         if how.note_required && words.is_empty() {
-            return self.notice(note_wanted(&how.label), cx);
+            return self.notice(NOTE_WANTED.to_string(), cx);
         }
         self.moving.insert((session, bead.clone()));
         self.refused.remove(&(bead.clone(), 0));
@@ -359,6 +402,22 @@ impl Footplate {
             Vec::new()
         });
         self.make_picked_move(bead, cx);
+    }
+
+    /// A press on a move that wants a note its line does not hold: the move
+    /// is picked, which draws the line, and the keys type in it.
+    pub(crate) fn note_move(
+        &mut self,
+        bead: String,
+        number: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(cx, |m| {
+            m.choose_move(&bead, number as u64);
+            Vec::new()
+        });
+        self.focus_words(&FocusWords, window, cx);
     }
 
     /// A click on the folded moves' control: the moves stand unfolded,
@@ -428,7 +487,7 @@ impl Footplate {
 /// them. The pick is the one to take: the primary button, ending in the key
 /// that makes it while the window draws its key hints (`hints`), and
 /// saying that key under the pointer where it draws none; the rest are
-/// secondaries. A move that wants words says so on its button until the
+/// bezels. A move that wants words says so on its button until the
 /// line holds some, and stands quiet, as a held or underway move does. A
 /// click is the move made.
 fn move_button(
@@ -441,13 +500,7 @@ fn move_button(
     let id = format!("waiting move {bead} {}", how.number);
     let enabled = click.is_some();
     card_kit_button(id.clone(), enabled)
-        .map(|el| {
-            if how.chosen {
-                el.primary()
-            } else {
-                el.outline()
-            }
-        })
+        .map(|el| if how.chosen { el.primary() } else { el })
         .map(|el| match how.chosen && !hints {
             true => key_tipped(el, &id, key_tip(&how.label, &spell("enter", MAC))),
             false => el,
@@ -476,28 +529,27 @@ fn move_button(
         })
 }
 
-/// A folded list's one control: the yard's "Move to ..." words with how
-/// many moves stand behind it. A secondary, since it stands where the moves
-/// do; a click stands them unfolded.
+/// A folded list's one control, in the shape of the moves it stands for:
+/// the yard's words for a move to a stage, and quiet after them how many it
+/// shows. A press stands them unfolded.
 fn folded_moves_button(
     bead: &str,
     count: usize,
     click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     palette: Palette,
-) -> Button {
-    let id = format!("waiting moves {bead}");
-    card_kit_button(id, true)
-        .outline()
-        .accessibility_label(format!("{MOVE_TO} {}", folded_count(count)))
-        .on_click(click)
-        .child(div().flex_1().min_w_0().text_left().child(MOVE_TO))
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(folded_count(count)),
-        )
+) -> Div {
+    div().flex().child(
+        card_kit_button(format!("waiting moves {bead}"), true)
+            .accessibility_label(format!("{MOVE_TO} {}", folded_count(count)))
+            .on_click(click)
+            .child(MOVE_TO)
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(folded_count(count)),
+            ),
+    )
 }
 
 #[cfg(test)]
@@ -511,13 +563,10 @@ mod tests {
         assert_eq!(waiting_keys(1), "i note · enter makes the move");
         assert_eq!(waiting_keys(3), "1-3 pick a move · i note · enter makes it");
         assert_eq!(waiting_keys_folded(), "enter shows the moves · i note");
-        assert_eq!(MOVE_TO, "Move to ...");
-        assert_eq!(folded_count(12), "12 moves ▸");
-        assert_eq!(pick_a_move(3), "pick a move first: 1-3, or the arrows");
-        assert_eq!(
-            note_wanted("changes: send back to shape (note required)"),
-            "changes: send back to shape (note required) needs a note: say what should change in the line (I)"
-        );
+        assert_eq!(MOVE_TO, "Move To\u{2026}");
+        assert_eq!(folded_count(12), "Show All 12");
+        assert_eq!(PICK_A_MOVE, "Pick a move first");
+        assert_eq!(NOTE_WANTED, "This move needs a note");
         assert_eq!(
             not_makeable("close it", "close"),
             "close it cannot be made from here: footplate knows no move of kind close"

@@ -1258,7 +1258,7 @@ impl Footplate {
         .detach();
         // The history's filter: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter decided ( / )"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter Decided"));
         cx.subscribe_in(
             &filter,
             window,
@@ -7964,9 +7964,11 @@ yardr.dev
             to_decisions(&view, cx);
             drawn(cx, "decide taken bead-t 9")
         });
-        // The plain ask alone waits: the head's line and the badge count
-        // it, and the quiet rows have no lamp.
-        assert!(drawn(cx, "decide row lamp bead-p 3"));
+        // The plain ask alone waits, seen since it stands open: it is under
+        // the head of what waits, the badge counts it alone, and the quiet
+        // rows, which nobody has opened, have no dot.
+        assert!(drawn(cx, "decide row bead-p 3"));
+        assert!(drawn(cx, "decide waiting count"));
         assert!(drawn(cx, "decide defaulting"));
         assert!(drawn(cx, "decide row bead-d 7"));
         assert!(!drawn(cx, "decide row lamp bead-d 7"));
@@ -18247,10 +18249,10 @@ yardr.dev
                 v.set(set, cx)
             });
             let rem = settings_of(&view, cx).rem();
-            // The column's sections stand one under another, whatever the
-            // text, each word inside its row.
+            // The column's head and its rows stand one under another,
+            // whatever the text, each word inside its row.
             let first = bounds_of(cx, "decide waiting");
-            let second = bounds_of(cx, "decide aside");
+            let second = bounds_of(cx, "decide row bead-a 3");
             let count = bounds_of(cx, "decide waiting count");
             assert!(
                 first.bottom() <= second.top() + px(0.5),
@@ -18391,6 +18393,7 @@ yardr.dev
     fn without_decisions_the_chat_groups_stand(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        yard.answer("Waiting", r#"{"result": []}"#);
         cx.update(|cx| {
             bind_keys(cx);
         });
@@ -18428,8 +18431,12 @@ yardr.dev
         // the list are not said here.)
         to_decisions(&view, cx);
         cx.run_until_parked();
-        // Decide's column says what waits in its first section's line.
-        assert!(drawn(cx, "decide waiting count"));
+        // Decide's column says in one line that nothing waits, with no head
+        // over no rows and no count of none.
+        assert!(drawn(cx, "decide none"));
+        for gone in ["decide waiting", "decide parked", "decide done"] {
+            assert!(!drawn(cx, gone), "{gone}");
+        }
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
             None
@@ -50881,10 +50888,9 @@ yardr.dev
         wait(cx, "its band open", |cx| drawn(cx, "decide open bead-q"));
     }
 
-    /// An ask's row in Decide's column carries the rust lamp, and its head
-    /// stands semibold until the ask is opened; what was opened is kept in
-    /// the settings by yard, trimmed to the asks still open. A parked bead
-    /// has no lamp and is never new.
+    /// An ask's row in Decide's column carries the accent's dot until the ask
+    /// is opened; what was opened is kept in the settings by yard, trimmed to
+    /// the asks still open. A parked bead has no dot and is never new.
     #[gpui::test]
     fn an_ask_reads_new_until_it_is_opened_and_the_settings_keep_it(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -50897,7 +50903,7 @@ yardr.dev
         wait(cx, "the open ask seen", |cx| {
             drawn(cx, "decide row head bead-a 3") && drawn(cx, "decide row head bead-a 5 new")
         });
-        assert!(drawn(cx, "decide row lamp bead-a 3"));
+        assert!(!drawn(cx, "decide row lamp bead-a 3"));
         assert!(drawn(cx, "decide row lamp bead-a 5"));
         assert!(!drawn(cx, "decide row lamp bead-p"));
         assert!(drawn(cx, "decide row head bead-p"));
@@ -50914,6 +50920,7 @@ yardr.dev
         assert_eq!(seen(&view, cx), ["bead-a 3"]);
         click_on(cx, "decide row bead-a 5");
         wait(cx, "both seen", |cx| drawn(cx, "decide row head bead-a 5"));
+        assert!(!drawn(cx, "decide row lamp bead-a 5"));
         assert_eq!(seen(&view, cx), ["bead-a 3", "bead-a 5"]);
     }
 
@@ -51049,7 +51056,9 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the column", |cx| drawn(cx, "decide waiting count"));
+        wait(cx, "the column", |cx| drawn(cx, "decide parked count"));
+        // No question waits, so no head stands over none.
+        assert!(!drawn(cx, "decide waiting"));
         // No row per depot, and no pills: the column lists the cards.
         assert!(!drawn(cx, "decide depot yardr"));
         assert!(!drawn(cx, "decide pill triage"));
@@ -51596,7 +51605,7 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        assert_eq!(notice(&view, cx), "pick a move first: 1-2, or the arrows");
+        assert_eq!(notice(&view, cx), "Pick a move first");
         // A number picks, and the arrows go on from it.
         cx.simulate_keystrokes("2");
         assert_eq!(
@@ -51728,8 +51737,9 @@ yardr.dev
         }
     }
 
-    /// A move back wants a note: its button stands faint, saying so, and
-    /// neither a click nor Enter makes it until the line holds words. Then
+    /// A move back wants a note: its button says so, and neither a click nor
+    /// Enter makes it until the line holds words: a click picks it and stands
+    /// the keys in the line. Then
     /// the note goes with the move in the one call, and leaves the line.
     /// Esc leaves the line, then the pick, then the words.
     #[gpui::test]
@@ -51742,20 +51752,31 @@ yardr.dev
         open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
 
-        // The back move with no words stands disabled and takes no click
-        // (neither making the move nor setting a notice); Enter says why.
-        cx.simulate_keystrokes("2");
+        // A press on the back move with no words makes no move and sets no
+        // notice: it picks the move and draws the line it wants, with the
+        // keys in it. Enter says why no move is made.
+        assert!(!drawn(cx, "waiting note bead-p"));
         click_on(cx, "decide move bead-p 2");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         assert_eq!(notice(&view, cx), "");
+        assert!(drawn(cx, "waiting note bead-p"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-p")),
+            Some(2)
+        );
+        let in_line = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.update_in(cx, |v, window, cx| {
+                v.line.focus_handle(cx).is_focused(window)
+            })
+        };
+        assert!(in_line(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!in_line(&view, cx));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        assert_eq!(
-            notice(&view, cx),
-            "changes: send back to shape (note required) needs a note: say what should change in the line (I)"
-        );
+        assert_eq!(notice(&view, cx), "This move needs a note");
         // `i` types in the line, and the words make the move makeable.
         cx.simulate_keystrokes("i");
         cx.simulate_input("the printed fares fail the check on page 2");
@@ -52221,14 +52242,12 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        assert_eq!(notice(&view, cx), "pick a move first: 1-2, or the arrows");
+        assert_eq!(notice(&view, cx), "Pick a move first");
         cx.simulate_keystrokes("2 enter");
         cx.run_until_parked();
         assert!(drawn(cx, &cap));
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        assert!(
-            notice(&view, cx).ends_with("needs a note: say what should change in the line (I)")
-        );
+        assert_eq!(notice(&view, cx), "This move needs a note");
         // `i` types the note in the card's line, which the details draw; esc
         // leaves it and the words stay.
         cx.simulate_keystrokes("i");
@@ -52415,7 +52434,7 @@ yardr.dev
         // reader, nor of a move.
         assert_eq!(
             waiting::STAGE_HELP,
-            "this stage is moved by its people: yardr review on the yard's machine offers them its moves"
+            "This stage is moved by its people: yardr review on the yard's machine offers them its moves."
         );
         // Nothing is made by the keys or by a click on the line.
         cx.simulate_keystrokes("1 enter");
