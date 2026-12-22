@@ -37,11 +37,20 @@ Under the pointer it says how the yard is reached and how it stands, and a
 press on it (`cmd+y`) opens the switcher: a row for each yard with how much
 waits in it, its key and how it is reached. A yard that was not reached says
 why, with the button that mends it where there is one (**Sign In Again…**,
-**Pair Again…**). The arrows move, Enter opens the yard they are on, and **Add
-Yard…** is the last row. How the open yard is stands under the head only while
-there is something to say, such as `Reconnecting…` or `Stopped`, with what
-mends it at its right. Where no list stands, the pane's head starts with the
-yard.
+**Pair Again…**), which asks for what it needs over the window, where you are.
+The arrows move, Enter opens the yard they are on, and the last row, **Add
+Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). How the
+open yard is stands under the head only while there is something to say, such
+as `Reconnecting…` or `Stopped`, with what mends it at its right. Where no
+list stands, the pane's head starts with the yard.
+
+A yard that answered while the window ran and is away for a moment keeps its
+rows and the conversation or the card that is open, as they were last seen and
+with what you typed there, under `Reconnecting…`. Sending is held meanwhile,
+with why beside it, and nothing is queued. A yard that was not reached yet,
+that no longer lets this device in or that you are signed out of has a screen
+instead: it says why, with the one act that rights it filled and **Add Yard…**
+beside it.
 
 What an act came to is said once, in a notice at the window's bottom right.
 One that is done goes after six seconds, and waits while the pointer is over
@@ -62,8 +71,9 @@ Change`). On a Mac the Dock icon's menu lists the yards.
 it: the rail's, each open question put to you, the conversations, the flows,
 the other yards, and the pages of Yard and of the settings. A few letters of a
 name leave the rows that match, the arrows or `tab` walk them, and Enter or a
-press goes there. On a question it opens the card and answers nothing. `esc`,
-the key again or a press outside leaves everything as it was.
+press goes there. On a question it opens the card and answers nothing, and an
+Enter still held down there answers nothing either. `esc`, the key again or a
+press outside leaves everything as it was.
 
 **Help ▸ Keyboard Shortcuts** (`cmd+/`, or `?` where you are not typing) shows
 the keys of the view you are in beside the ones that work everywhere. A button
@@ -254,16 +264,11 @@ whole. A move made takes the bead out of the list at once and opens the next.
 While the yard is reconnecting the moves stand faint, and nothing is queued.
 What is typed stays with its bead.
 
-The details of a bead in Lines end with the same moves wherever the yard lets
-you move it, parked for you or not: the card's buttons, keys, refusals and
-note, which is the bead's wherever it is typed. A question on the bead that
-waits on you takes their place. Your open questions on it stand over its text,
-each with **Answer in Decide**, and so does the newest note a member of the
-yard's crew wrote on it, in one quiet line. A move made leaves the bead open,
-since it is the bead you are reading, and the back link still leads to where
-it was opened from. The drawer that opens beside a conversation shows the bead
-whole without the moves, since the line there is the conversation's; its
-**Open** shows the bead full width, with them.
+[The page of a bead](#a-beads-page) in Lines ends with the same moves wherever
+the yard lets you move it, parked for you or not: the card's buttons, keys,
+refusals and note, which is the bead's wherever it is typed. A question on the
+bead that waits on you takes their place. A move made leaves the page open,
+since it is the bead you are reading.
 
 A yard from before the call offers no moves there. Where the bead stands in a
 stage that people work, and no session works it, one line stands in their
@@ -550,7 +555,7 @@ two buttons at the right of its head: Context, the member's role and what it
 was started with ([A depot's line](#a-depots-line)), and Screen. Screen opens
 what that session's pane shows over the window (`SessionScreen`), as the
 terminal draws it, with Refresh, and `esc` to leave it. A bead a session works
-carries Screen too, in Arrivals and in its details. A pane taller than the
+carries Screen too, in Arrivals and on its page. A pane taller than the
 card opens at its bottom, where the agent's input line and its latest output
 are, and Refresh reads it again and returns there. A pane wider than the card
 (the card is the window's width at most) opens at its left edge and scrolls
@@ -612,7 +617,7 @@ Depots** folds the depots where nothing moves.
 
 **Overview** draws every moving flow as a track, one stop for each stage, with
 its beads on the stage they stand at. A press on a track's name opens the
-flow, on a bead its details. The quiet flows of a depot stand as a line each,
+flow, on a bead its page. The quiet flows of a depot stand as a line each,
 and **Elsewhere** says how many of its beads stand in no stage of them. The
 choice in the head narrows the panel: **All**, **Moving**, **Waiting for
 You**, **Held** and **Late**, each with its count and there only while it
@@ -634,9 +639,39 @@ for you, and opens Decide.
 A flow opens as a **List**, a **Board** or **Build**. The List has a head for
 each stage with who works it, and its beads under it; a press folds a stage,
 and the stages with no bead fold into one line. The Board has a column for
-each stage. [Build](#build) is the flow itself. A bead opens whole, with where
-it stands on its route, who works it, its notes, and a link back to where it
-was opened from.
+each stage. [Build](#build) is the flow itself.
+
+#### A bead's page
+
+A press on a bead opens its page. The head has the way back, which says under
+the pointer where the bead was opened from, the bead's id, and **Open in
+Browser** where the yard's web view answers. Under it stand the title, the
+depot and the labels, the stages of its flow with the one it is at, what the
+yard remarks of it (`waits for jo`, `late`), when it is expected (`arrives
+5h–8h`), and who works it, with **Screen** for the operator.
+
+Your open questions on the bead stand over its text, each as its card, and are
+answered there: pick an option, type words, or approve a run, with the gates
+Decide has. The page stays open. What you type on a card is kept while the
+page stands and goes with it. **Open in Decide** opens the whole card. A
+secret, a sign-in code and an identity mapping are answered in Decide alone,
+so their card has only that button. Where every question is put to others the
+page counts them (`2 open questions`).
+
+Then come the bead's text and its **Notes**, the newest first, each under who
+wrote it and when, with its files. The newest note of the yard's crew also
+stands over the text in one quiet line, where the text is long or a later note
+stands before it. The moves the yard offers you end the page ([A parked bead's
+card](#a-parked-beads-card)).
+
+`F6` and `shift+F6` go from question to question. The one with the outline
+takes a card's keys, as in [a conversation](#crew), and `esc` leaves its field
+and then the card. While no question has the keys they are the moves': a
+number or the arrows pick one, `i` types its note and Enter makes it.
+
+The drawer that opens beside a conversation shows the same bead without the
+moves, since the line there is the conversation's. Its questions open in
+Decide, and its **Open** shows the page.
 
 ### Keys
 
@@ -649,8 +684,9 @@ table says so.
 | `alt+cmd+1`–`alt+cmd+9` | opens the place at that place in the rail |
 | `cmd+[`, `cmd+]` | the view before, after, around the ends |
 | `cmd+k` | opens [Go to…](#the-menus-and-the-keys), a field that goes to any place of the window by a few letters of its name |
-| `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` adds one, `esc` or a click outside leaves |
+| `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` opens Add Yard, `esc` or a click outside leaves |
 | `cmd+1`–`cmd+9` | opens the yard at that place in the switcher, from anywhere |
+| `cmd+n` | opens [Add Yard](#adding-a-yard), from anywhere |
 | `cmd+shift+p` | opens [the Pages](#pages); `esc`, or the key again, goes back to what was open |
 | `cmd+shift+y` | opens [the Yard view](#yard) on the entry last shown and asks the yard again; `esc`, or the key again, goes back |
 | `cmd+,` | opens the [settings](#settings) on the section you chose last; `esc`, or the key again, goes back |
@@ -663,7 +699,7 @@ table says so.
 | `F10` on Linux and Windows | the window's menu |
 | `cmd+z`, `cmd+shift+z` | in a field, takes back what was typed, and does it again; elsewhere `cmd+z` takes back what the notice that stands offers to, or the last change made in Build, or on Agent Groups or Routing in the Yard view the last one made there; with none of those it opens the last question this window answered, where it can be picked again |
 | `tab`, `shift+tab` | the next, the previous row of the list; none while Build is open, which draws no list to step. In [the Yard view](#yard) they move through the page and then to the next entry |
-| `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, does what the filled button says; on a parked bead's card, or the details of one in Lines, makes the move that is picked, with the line's words as its note |
+| `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, does what the filled button says; on a parked bead's card or a bead's page, makes the move that is picked, with the line's words as its note |
 | `shift+enter` | breaks the line where the cursor is; a text wider than the box goes on in the next row, and the box grows with its rows up to a third of the window, then scrolls |
 | `up`, `down` in a text of several rows | the row above, below, in the same column; `home` and `end` are the row's |
 | `cmd+v` | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
@@ -672,17 +708,17 @@ table says so.
 | `cmd+c` | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
 | `pageup`, `pagedown` | scroll the open conversation, card or notices by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home`, `cmd+end`; also `cmd+up`, `cmd+down` on a Mac | the oldest message loaded, the newest; elsewhere, the top and the end of what is open |
-| `F6`, `shift+F6` in a conversation | the next, the previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field, `t` the number field, and `o` opens the card in Decide |
-| `1`–`9`, on a card | picks an option, or on a parked bead's card or the details of one in Lines a move |
-| `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, pick a move; they act even while words are typed, from the first row of the words up and from the last down |
+| `F6`, `shift+F6` in a conversation or on [a bead's page](#a-beads-page) | the next, the previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field, `t` the number field, and `o` opens the card in Decide |
+| `1`–`9`, on a card | picks an option, or on a parked bead's card or a bead's page a move |
+| `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's page, pick a move; they act even while words are typed, from the first row of the words up and from the last down |
 | `.`, in Decide | opens the open card's ⋯ menu; the arrows move in it and Enter takes the row they are on |
-| `i`, on a card | types words; on a secret's, the value in its field; on a weighty card without a system unlock, the ask's number first; on a parked bead's card or its details in Lines, the note for its move |
+| `i`, on a card | types words; on a secret's, the value in its field; on a weighty card without a system unlock, the ask's number first; on a parked bead's card or a bead's page, the note for its move |
 | `cmd+enter`, on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
 | `a`, on a question's card | starts a mail to who asks |
 | `x`, on a question's card | puts it aside |
 | `d`, on a question's card | declines it with words; a secret ask is declined at once, with none |
 | `e`, on a card | shows the bead whole, or folds it again |
-| `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, leaves the words for the card's keys, then the pick, then clears the words, which the notice's **Undo** has back; in the field of a secret, leaves it, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on its details in Lines: the line, the pick, then the note |
+| `esc`, on a card | leaves a decline asked for words, shuts the bead drawer where one is open, leaves the words for the card's keys, then the pick, then clears the words, which the notice's **Undo** has back; in the field of a secret, leaves it, and what was typed is gone; in the number field, leaves it and keeps the number. On a parked bead's card: the bead drawer, the line, the pick, then the note; on a bead's page: a question's field and its card, else the line, the pick, then the note |
 | `/` or `cmd+f`, in Decide | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
 | `x`, `shift+x`, on Yard Notices | marks the oldest unread notice read; marks all of them |
 | `space`, `enter`, `.`, `cmd+c`, on a row of [the Yard view](#yard) | turns it on or off; opens its Edit; opens its ⋯ menu; copies its command: each where the row has it |
@@ -703,8 +739,8 @@ And with the pointer:
 - A file dropped on the window is added to the draft; a zip drops to its
   files, a folder to the files one level deep.
 - A click on a bead's chip in a mail opens the bead in the drawer beside what
-  is open, which stays as it was; the drawer's Open shows the bead whole, and
-  `esc` shuts the drawer.
+  is open, which stays as it was; the drawer's Open shows [the bead's
+  page](#a-beads-page), and `esc` shuts the drawer.
 - A click on an image in a mail or a note shows it full size over the window;
   Save, beside the ×, writes it to your Downloads folder ([Saving an
   image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it
@@ -1688,10 +1724,10 @@ stage](#choosing-what-serves-a-stage)) or in [Build](#build).
 **Show me**, **Work with me** or **Just report**, with what the one picked
 means under it. It is saved as you pick it. **About you** is one line that
 every agent of the yard knows about you, saved with Enter or as you leave the
-field. Both hold for the next session of each agent. They are read and saved
-by the yardr on the yard's machine, so on a yard at an address, and for a
-window that is not the operator's, the page says who sets them and changes
-nothing.
+field; `esc` leaves the view and saves nothing. Both hold for the next session
+of each agent. They are read and saved by the yardr on the yard's machine, so
+on a yard at an address, and for a window that is not the operator's, the page
+says who sets them and changes nothing.
 
 **Shell cards**, for the operator while the yard answers, is whether the
 yardmaster may ask you to run a shell command on the yard's machine: you see
@@ -1740,18 +1776,21 @@ iphone`, and you can go elsewhere in the window meanwhile.
 ### Connection
 
 Where this machine reaches the yard's pages. Both are kept on this machine,
-with this yard, and saved with Enter or as you leave the field; **Use
-Default** goes back to the usual one, and `In effect:` says the address used
-where the field does not.
+with this yard, and saved with Enter or as you leave the field; `esc` leaves
+the view and saves nothing. **Use Default** goes back to the usual one, and
+`In effect:` says the address used where the field does not. An address that
+could not be kept says so under them.
 
 - **Web view** is where a note's pages open. A yard behind the edge takes its
   browser address, `https://my.yardr.dev/y/<name>/` (the edge's root is the
   account's own yard), and every link of the yard is made under it
   (`https://my.yardr.dev/y/<name>/blobs/<hash>`). It takes no query. A yard on
   this machine that sits behind the edge has a web view that wants the edge's
-  token, which a browser opening its own address does not have: its pages say
-  the web view is behind a login, and offer no Open, until the browser address
-  is saved here. A far host's login is the browser's own to pass.
+  token, which a browser opening its own address does not have: until the
+  browser address is saved here, a page in a mail or a note says that the web
+  view is behind a login and has **Set Web Address…**, which comes here, in
+  the place of its Open. So does a page of a yard with no web view set. A far
+  host's login is the browser's own to pass.
 - **Run base** is where a note's live pages run: the web view's host, unless
   another is set.
 
@@ -1809,10 +1848,11 @@ for the next start.
   [Notifications](#notifications) has.
 - **Yards**: the yards the window keeps, a row for each with its name, its
   kind, how it is reached and, where something does, what waits in it, with
-  **Open** and a ⋯ menu: Pair Again…, Sign In Again…, Rename… and Remove.
-  **Add Yard…** adds one. [A yard at an
-  address](yards.md#a-yard-at-an-address) has the ways. No row has a setting
-  of the yard: those are in the [Yard](#yard) view.
+  **Open** and a ⋯ menu: **Pair Again…**, **Sign In Again…**, **Rename…** and
+  **Remove**. The first two open [their dialog](#adding-a-yard), and a new
+  name is typed in the row itself. A yard that is not reached says why on a
+  line of its own. **Add Yard…** adds one. No row has a setting of the yard:
+  those are in the [Yard](#yard) view.
 - **Voice** and **Plugins** (below).
 
 They are kept in one file footplate writes on every change:
@@ -1823,6 +1863,40 @@ and `~/.config/footplate/settings.json` on Linux otherwise; on Windows
 `XDG_CONFIG_HOME` is ignored. Without the file, or with one footplate cannot
 read, the window is as it was before there were settings: 14 pixels, Auto. A
 change that could not be kept says so in every section, with why.
+
+### Adding a yard
+
+**Add Yard…** is the File menu's (`cmd+n`), the switcher's last row, the
+button under the yards in the settings, and one on the screen of a yard that
+is away. It opens one dialog over whatever is open, with a choice of ways:
+
+- **On This Machine** asks for a **Name** and a **Socket**, which starts as
+  this run's: change it to another home's yard socket. **Add Yard** adds it,
+  with no pairing. Windows has no such way, as it has no yard of its own.
+- **At an Address** asks for a name, the **Address** and the **Code** the
+  yard's operator reads you, and **Pair** pairs this device
+  ([A yard at an address](yards.md#a-yard-at-an-address)).
+- **Hosted** asks for a name, the edge's address, which of the account's yards
+  there, and the account's email and password. **Sign In** signs in, and the
+  dialog then asks for the pairing ([A hosted
+  yard](yards.md#a-hosted-yard)).
+
+It opens at On This Machine where this run's own yard is not in the list, and
+else at At an Address. What you type of a name or an address stays as you go
+from one way to another; a code or a password does not, and neither is kept
+once the dialog is gone. Enter does what the filled button says, and what the
+yard refuses stands under the fields. A press outside shuts nothing; `esc` and
+**Cancel** leave it. While a pairing or a sign-in is on its way Cancel reads
+**Close**: it leaves the dialog and recalls nothing, so the yard still opens
+where it comes to one, and a refusal is said in a notice.
+
+**Pair Again…** and **Pair This Device…** open the same dialog for one yard,
+with a code alone, and **Sign In Again…** with an email and a password. A
+yard that answers again while a dialog stands opens behind it, and the dialog
+keeps the keys and what is typed.
+
+A window of the one yard that `FOOTPLATE_YARD` names has no list to add to, so
+Add Yard… opens the settings' Yards, which say so.
 
 ### Voice
 
