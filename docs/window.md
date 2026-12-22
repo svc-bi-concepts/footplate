@@ -46,7 +46,8 @@ list stands, the pane's head starts with the yard.
 
 A yard that answered while the window ran and is away for a moment keeps its
 rows and the conversation or the card that is open, as they were last seen and
-with what you typed there, under `Reconnecting…`. Sending is held meanwhile,
+with what you typed there, under `Reconnecting…`. So do the pages of [People &
+Access](#yard), with an invitation you were typing. Sending is held meanwhile,
 with why beside it, and nothing is queued. A yard that was not reached yet,
 that no longer lets this device in or that you are signed out of has a screen
 instead: it says why, with the one act that rights it filled and **Add Yard…**
@@ -1203,17 +1204,19 @@ Prior Text…** and the yard's warning of a broken `## Ask`, which Build does
 not draw.
 
 The stage file's Edit opens the drawer's editor in a sheet over the Build
-pane, below the line's name: 756 pixels wide and 584 high at the most, in from
-the pane's sides. Its head names the stage and its flow, under it stand the
-file's path and, but for a plain flow of the yard's store, where its text
-comes from, and the editor's field takes the room the sheet leaves. It works
-as [in the drawer](#the-editor-the-review-and-the-gate): **Review…** shows the
-change, which scrolls in a box of its own while the weight and the buttons
-stay in view, and **Save** there passes the gate. The track and the panel stay
-under the sheet until it closes, and then the panel reads what the yard holds.
-At the window's floor the panel is a page under the head, in the place of the
-track, with a way back to the line; the sheet covers that page and fills the
-pane, which scrolls to the buttons where it is a few lines too low for them.
+pane, below the line's name, in from the pane's sides: 756 pixels wide at the
+most and 584 high, and taller where what a save reaches, a depot that was not
+read or a refusal needs the room. Its head names the stage and its flow, under
+it stand the file's path and, but for a plain flow of the yard's store, where
+its text comes from, and the editor's field takes the room the sheet leaves.
+It works as [in the drawer](#the-editor-the-review-and-the-gate): **Review…**
+shows the change, which scrolls in a box of its own while the weight and the
+buttons stay in view, and **Save** there passes the gate. The track and the
+panel stay under the sheet until it closes, and then the panel reads what the
+yard holds. At the window's floor the panel is a page under the head, in the
+place of the track, with a way back to the line; the sheet covers that page
+and fills the pane, which scrolls to the buttons where it is a few lines too
+low for them.
 
 A script's command is changed from its panel, in two steps: it is proposed
 here, and filed by mail. Edit opens the window's field in the code face in the
@@ -1552,8 +1555,8 @@ has something to show in it:
 |---|---|---|
 | **Agents** | Providers, Agent Groups, Routing | for the operator, while the yard answers |
 | | Agents & You | always |
-| **People & Access** | Teammates, Grants | for the operator, while the yard answers |
-| | Pair a Phone | for the operator on the yard's own machine, while the yard answers |
+| **People & Access** | Teammates, Grants | for the operator, while the yard answers or reconnects |
+| | Pair a Phone | for the operator on the yard's own machine, while the yard answers or reconnects |
 | **This Yard** | Connection | always |
 | | Telemetry | for the operator, on a yard that serves the switch to this window |
 | | Start at Login | on a yard of this machine, where the system has a service manager; never on Windows |
@@ -1668,12 +1671,12 @@ Groups` and the depot. **Discuss** in the sheet's head puts `About the prompt
 of the group builders (roles/builder.md), as yardr reads it:` in that line,
 with the focus.
 
-A save says what it did in a notice, and the sheet and the conversation give
-way to the page and its list. `esc` shuts a sheet with nothing typed in it and
-keeps one with text, which **Cancel** drops. With text typed you can leave the
-page or the view: the sheet stands again, with the text, when you are back.
-Opened from the group's Edit panel, it gives the panel back as it shuts, with
-what was changed there.
+A save says what it did in a notice, on whatever page you are by then, and the
+sheet and the conversation give way to the page and its list. `esc` shuts a
+sheet with nothing typed in it and keeps one with text, which **Cancel**
+drops. With text typed you can leave the page or the view: the sheet stands
+again, with the text, when you are back. Opened from the group's Edit panel,
+it gives the panel back as it shuts, with what was changed there.
 
 ### Routing
 
@@ -1881,14 +1884,16 @@ is away. It opens one dialog over whatever is open, with a choice of ways:
   dialog then asks for the pairing ([A hosted
   yard](yards.md#a-hosted-yard)).
 
-It opens at On This Machine where this run's own yard is not in the list, and
-else at At an Address. What you type of a name or an address stays as you go
-from one way to another; a code or a password does not, and neither is kept
-once the dialog is gone. Enter does what the filled button says, and what the
-yard refuses stands under the fields. A press outside shuts nothing; `esc` and
-**Cancel** leave it. While a pairing or a sign-in is on its way Cancel reads
-**Close**: it leaves the dialog and recalls nothing, so the yard still opens
-where it comes to one, and a refusal is said in a notice.
+**On This Machine** is chosen as it opens where this run's own yard is not in
+the list, and **At an Address** otherwise. What you type of a name or an
+address stays as you go from one way to another; a code or a password does
+not, and neither is kept once the dialog is gone.
+
+Enter does what the filled button says, and what the yard refuses stands under
+the fields. A press outside shuts nothing; `esc` and **Cancel** leave it.
+While a pairing or a sign-in is on its way Cancel reads **Close**: it leaves
+the dialog and recalls nothing, so the yard still opens where it comes to one,
+and a refusal is said in a notice.
 
 **Pair Again…** and **Pair This Device…** open the same dialog for one yard,
 with a code alone, and **Sign In Again…** with an email and a password. A
