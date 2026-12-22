@@ -9,6 +9,18 @@ fn hints_set(view: &Entity<Footplate>, cx: &mut VisualTestContext, on: bool) {
     cx.run_until_parked();
 }
 
+/// Waits until the pane of the fixture's view says why it cannot be drawn. A
+/// pane that changes its height asks for the view again, and says that it is
+/// drawing until the thread has refused once more.
+fn refused(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    wait(cx, "the view's refusal", |cx| {
+        drawn(cx, "line view status")
+            && view.read_with(cx, |v, _| {
+                v.panel.failure.as_deref() == Some(crate::plugins::tests::fixture_refusal())
+            })
+    });
+}
+
 /// What the button `id` says under the pointer, as the frame drawn now gave
 /// it: the kit's tooltip has no selector and the test platform reads no
 /// text back, so the window keeps what it handed the button.
@@ -1085,12 +1097,7 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
     });
     cx.run_until_parked();
     click_on(cx, "rail stops");
-    wait(cx, "the view's refusal", |cx| {
-        drawn(cx, "line view status")
-            && view.read_with(cx, |v, _| {
-                v.panel.failure.as_deref() == Some(crate::plugins::tests::fixture_refusal())
-            })
-    });
+    refused(&view, cx);
     // The bar names the views' tab on every system, and the key that draws
     // a failed view again only where this build can launch a view at all
     // (an Apple silicon Mac, a Linux with bubblewrap): elsewhere no key
@@ -1106,6 +1113,7 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
     assert_eq!(bar.size.height, px(agents::FOOT_HIGH));
 
     hints_set(&view, cx, false);
+    refused(&view, cx);
     assert!(!drawn(cx, "line view keys") && !drawn(cx, "line view key tab"));
     assert!(!drawn(cx, "line view key 0"));
     let off = bounds_of(cx, "line view status");
@@ -1169,6 +1177,7 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
     sheet_lists(&view, cx, &rows);
 
     hints_set(&view, cx, true);
+    refused(&view, cx);
     assert_eq!(bounds_of(cx, "line view status"), status);
     assert_eq!(bounds_now(cx, "line view keys"), bar);
     // Lines itself, with no plugin's view in the pane, lists none of them.
