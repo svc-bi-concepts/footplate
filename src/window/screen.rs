@@ -3,21 +3,21 @@
 //! printed — from the `SessionScreen` answer, parsed by [`crate::ansi`].
 
 use gpui::{
-    Context, DefiniteLength, Div, FocusHandle, FontStyle, FontWeight, MouseButton, Rgba,
-    SharedString, Stateful, StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, phi,
-    prelude::*, px, rgb, rgba,
+    App, Context, DefiniteLength, FocusHandle, FontStyle, FontWeight, Rgba, SharedString,
+    StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, phi, prelude::*, px, rems, rgb,
+    rgba,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 
 use super::Footplate;
-use super::metrics::IMAGE_MARGIN;
+use super::metrics::{IMAGE_MARGIN, PANE_HEAD};
 use super::motion;
-use super::ui::{Level, floating};
+use super::ui::{Level, button_plain, button_symbol, floating, in_row, tip_of, tipped};
 use crate::ansi::{self, Color, Span};
 use crate::model;
-use crate::select::{self, Tooltip};
-use crate::theme::{Look, Palette};
+use crate::select;
+use crate::theme::{Look, Palette, TYPE_TITLE};
 
 /// The screen open over the window: the session it reads, what the read
 /// has of it, and the focus to give back when it shuts.
@@ -66,32 +66,25 @@ const SCREEN_LEADING: DefiniteLength = phi();
 /// with its head and its refresh.
 const CARD_MIN: f32 = 20.;
 
-/// The control that opens `session`'s screen: link-styled "Screen" text
-/// with the hover, small wherever it stands. A click opens the screen
-/// instead of what the control stands on.
+/// The control that opens `session`'s screen from a line of words: a plain
+/// button at a row's height. A click opens the screen instead of what the
+/// control stands on.
 pub(crate) fn screen_control(
     session: String,
     id: String,
-    palette: Palette,
+    _: Palette,
     cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
-        .flex_none()
-        .text_xs()
-        .text_color(palette.link)
-        .cursor_pointer()
-        .tooltip(|window, cx| Tooltip::new(SCREEN_TIP).build(window, cx))
-        // The press takes no focus: the window holds the keys once the
-        // screen shows, and the focus goes back where the click found
-        // it when it shuts.
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(cx.listener(move |this, _, window, cx| {
+) -> Button {
+    let tip = tip_of("Show Screen", None).help(SCREEN_TIP);
+    // The kit's button takes no focus: the window holds the keys once the
+    // screen shows, and the focus goes back where the click found it when it
+    // shuts.
+    tipped(in_row(button_plain(id.clone(), "Screen")), &id, tip).on_click(cx.listener(
+        move |this, _, window, cx| {
             cx.stop_propagation();
             this.open_screen(session.clone(), window, cx);
-        }))
-        .child("Screen")
+        },
+    ))
 }
 
 /// The control that opens `session`'s screen from the conversation
@@ -109,6 +102,17 @@ pub(crate) fn screen_icon(session: String, id: String, cx: &mut Context<Footplat
         cx.stop_propagation();
         this.open_screen(session.clone(), window, cx);
     }))
+}
+
+/// A button on the screen's card, which is dark whatever the window's look:
+/// the kit draws its own in the window's.
+fn dark_button(button: Button, dark: Palette, cx: &App) -> Button {
+    button.custom(
+        ButtonCustomVariant::new(cx)
+            .foreground(dark.text.into())
+            .hover(dark.hover.into())
+            .active(dark.pressed.into()),
+    )
 }
 
 /// The triple draws as an Rgba.
@@ -286,9 +290,9 @@ impl Footplate {
     }
 
     /// The screen open over the window: the dark backdrop, the card with
-    /// the session's name, the refresh and the ×, and the screen's lines
+    /// the session's name, Refresh and Close, and the screen's lines
     /// as the terminal draws them — monospace, dark, no wrapping. A
-    /// click outside the card or on the × shuts it, as Esc does; a
+    /// click outside the card or on Close shuts it, as Esc does; a
     /// click on the card shuts nothing.
     pub(crate) fn screen_layer(
         &self,
@@ -318,7 +322,7 @@ impl Footplate {
                 // view's own style, which still has gpui's 1 rem here: the
                 // root sets its size when its element lays out, after this.
                 let em = f32::from(rem) * select::ROOT_TEXT_REM;
-                // What the card's padding (`p_4`, a rem a side) leaves of
+                // What the card's sides (`px_4`, a rem each) leave of
                 // its width is the body a row stands in, and the layout takes
                 // a row's width up to whole pixels. With it counted, a row of
                 // the estimated width fits its body to the pixel. Its edge is
@@ -453,22 +457,26 @@ impl Footplate {
                     .max_h(px(f32::from(avail.height) - 2. * margin))
                     // The terminal's own ground, not a sheet's.
                     .bg(dark.ground)
-                    .p_4()
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
+                            .flex_none()
+                            .min_h(px(PANE_HEAD))
+                            .pl_4()
+                            .pr_2()
                             .flex()
-                            .flex_row()
                             .items_center()
-                            .gap_3()
+                            .gap_1()
+                            .border_b_1()
+                            .border_color(dark.line)
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
+                                    .text_size(rems(TYPE_TITLE))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(dark.text)
                                     .debug_selector({
@@ -478,28 +486,30 @@ impl Footplate {
                                     .child(session.clone()),
                             )
                             .child(
-                                div()
-                                    .id("screen refresh")
-                                    .debug_selector(|| "screen refresh".to_string())
-                                    .flex_none()
-                                    .text_sm()
-                                    .text_color(dark.link)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| this.read_screen(cx)))
-                                    .child("Refresh"),
+                                dark_button(
+                                    button_symbol(
+                                        "screen refresh",
+                                        IconName::RefreshCw,
+                                        tip_of("Refresh", None),
+                                    ),
+                                    dark,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.read_screen(cx))),
                             )
                             .child(
-                                div()
-                                    .id("screen close")
-                                    .debug_selector(|| "screen close".to_string())
-                                    .flex_none()
-                                    .text_xl()
-                                    .text_color(dark.faint)
-                                    .cursor_pointer()
-                                    .child("×")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.shut_screen(window, cx)
-                                    })),
+                                dark_button(
+                                    button_symbol(
+                                        "screen close",
+                                        IconName::Close,
+                                        tip_of("Close", Some("Esc".into())),
+                                    ),
+                                    dark,
+                                    cx,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.shut_screen(window, cx)),
+                                ),
                             ),
                     )
                     .child(
@@ -508,11 +518,19 @@ impl Footplate {
                             .min_h_0()
                             .min_w_0()
                             .flex()
-                            .debug_selector({
-                                let session = session.clone();
-                                move || format!("screen body {session}")
-                            })
-                            .child(body),
+                            .px_4()
+                            .py_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .debug_selector({
+                                        let session = session.clone();
+                                        move || format!("screen body {session}")
+                                    })
+                                    .child(body),
+                            ),
                     ),
                 "screen card enters",
                 motion::Kind::Drop,

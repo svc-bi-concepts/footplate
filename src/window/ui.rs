@@ -815,7 +815,6 @@ impl PaneHead {
     }
 
     /// A second row, for what one row was never meant to hold.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn second(mut self, el: impl IntoElement) -> Self {
         self.second = Some(el.into_any_element());
         self

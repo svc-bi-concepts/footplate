@@ -54,11 +54,11 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
-    AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP, LIST,
-    LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y,
-    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_TWO,
-    SETTING_ROW, build_column_fits, build_pane, context_beside, drawer_fits, grown, letters_column,
-    list_cap, list_shown, pane_width, pane_width_at, rail_label,
+    AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, ContextRoom, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP,
+    LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
+    RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE,
+    ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits, grown,
+    letters_column, list_cap, list_shown, pane_width, pane_width_at, rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -5555,7 +5555,14 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether a list column stands beside the pane now. Build has the
+    /// Whether the list column gives the open context drawer its room, as the
+    /// window was at the start of this frame.
+    fn list_gives_way(&self) -> bool {
+        (self.context_room).is_some_and(|room| room != ContextRoom::Beside)
+    }
+
+    /// Whether a list column stands beside the pane now. A context drawer
+    /// with no room beside both has the list's, whatever the setting. Build has the
     /// yardmaster's conversation in its place where the window has the room
     /// for it, whatever the setting; the screen of a yard that is away and
     /// the first run of a yard that has not answered have none.
@@ -5565,7 +5572,7 @@ impl Footplate {
         match self.model.as_ref() {
             _ if place => true,
             None => false,
-            Some(_) if away => false,
+            Some(_) if away || self.list_gives_way() => false,
             Some(model) if model.building() => model.beside(),
             Some(model) => list_shown(
                 self.settings.sidebar_hidden,
@@ -8597,19 +8604,49 @@ impl Footplate {
 
     /// The window says whether it is wide enough for the yardmaster's column
     /// beside a flow in Build, whenever it draws: a resize, a yard found
-    /// again with a model that does not know yet.
-    pub(crate) fn sync_room(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let room = build_column_fits(window.viewport_size().width, f32::from(window.rem_size()));
+    /// again with a model that does not know yet. What it has for the
+    /// context drawer that stands is kept here too, for the frame. A drawer
+    /// that is a page leaves the line undrawn, and a key pressed in a field
+    /// that is not drawn goes nowhere: the window has the keys meanwhile,
+    /// and the line has them again after.
+    pub(crate) fn sync_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        self.context_room = (self.context_stands()).then(|| context_room(wide, rem));
+        let page = self.context_room == Some(ContextRoom::Page);
+        let line = self.line.focus_handle(cx);
+        if page && line.is_focused(window) {
+            self.line_waits = true;
+            window.focus(&self.focus.clone(), cx);
+        } else if !page && std::mem::take(&mut self.line_waits) && self.focus.is_focused(window) {
+            window.focus(&line, cx);
+        }
+        // Build's column gives way to a context drawer as the list does.
+        let room = build_column_fits(wide, rem) && !self.list_gives_way();
         if self.model.as_ref().is_some_and(|m| m.room() != room) {
             self.change(cx, |m| m.set_room(room));
         }
     }
 
     /// The width of the pane beside the list, or of the pane alone where the
-    /// list is hidden, in the window `window` draws.
+    /// list is hidden, in the window `window` draws, less the drawer that
+    /// stands beside it.
     pub(crate) fn pane(&self, window: &Window) -> f32 {
         let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
-        pane_width(wide, rem, self.list_stands())
+        pane_width(wide, rem, self.list_stands()) - self.drawer_beside(window)
+    }
+
+    /// What a drawer takes of the pane it stands beside: the context
+    /// drawer's width, the bead drawer's, or nothing.
+    fn drawer_beside(&self, window: &Window) -> f32 {
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        let beside = |width: f32| width.max(width / 16. * rem);
+        if self.context_stands() && context_room(wide, rem) != ContextRoom::Page {
+            beside(CONTEXT_WIDTH)
+        } else if self.drawer.is_some() && drawer_fits(wide, rem) {
+            beside(DRAWER_WIDTH)
+        } else {
+            0.
+        }
     }
 
     /// The width of a flow's pane in the window `window` draws: what the
@@ -8618,7 +8655,7 @@ impl Footplate {
     pub(crate) fn flow_pane(&self, model: &Model, window: &Window) -> f32 {
         let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
         match model.flow_view() == FlowView::Build {
-            true => build_pane(wide, rem, model.beside()),
+            true => build_pane(wide, rem, model.beside()) - self.drawer_beside(window),
             false => self.pane(window),
         }
     }
@@ -8945,16 +8982,7 @@ impl Footplate {
     /// The width of the column a conversation in the pane is read in: what
     /// the list and the drawer that stands beside it leave of the window.
     fn talk_room(&self, window: &Window) -> f32 {
-        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
-        let beside = |width: f32| width.max(width / 16. * rem);
-        let drawer = if self.context.is_some() && context_beside(wide, rem) {
-            beside(CONTEXT_WIDTH)
-        } else if self.drawer.is_some() && drawer_fits(wide, rem) {
-            beside(DRAWER_WIDTH)
-        } else {
-            0.
-        };
-        letters_column(self.pane(window) - drawer, rem)
+        letters_column(self.pane(window), f32::from(window.rem_size()))
     }
 
     pub(crate) fn talk(
@@ -9090,60 +9118,53 @@ impl Footplate {
         &self,
         model: &Model,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let bead = self.drawer.clone()?;
         let full = bead.clone();
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        let room = pane_width(wide, rem, self.list_stands());
         Some(motion::enter(
+            // A window made narrow under it leaves it less than its width: it
+            // gives that up, so that Close stays in the window.
             grown(DRAWER_WIDTH)
                 .flex_none()
+                .min_w(px(DRAWER_WIDTH.min(room)))
+                .max_w(px(room))
                 .h_full()
                 .flex()
                 .flex_col()
-                .bg(palette.side)
+                .bg(palette.ground)
                 .border_l_1()
                 .border_color(palette.line)
                 .id("drawer")
                 .debug_selector(|| "drawer".to_string())
                 .child(
-                    div()
-                        .flex_none()
-                        .p_3()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(bead.clone()),
-                        )
-                        .child(
-                            Button::new("drawer open")
-                                .outline()
-                                .label("Open")
-                                .debug_selector(|| "drawer open".to_string())
-                                .text_color(palette.text_accent)
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                    super::ui::pane_head("drawer", bead.clone(), palette).trail(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(super::ui::button_bezel("drawer open", "Open").on_click(
+                                cx.listener(move |this, _, window, cx| {
                                     this.select(Selected::Bead(full.clone()), window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("drawer close")
-                                .ghost()
-                                .small()
-                                .label("×")
-                                .debug_selector(|| "drawer close".to_string())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.drawer = None;
-                                    cx.notify();
-                                })),
-                        ),
+                                }),
+                            ))
+                            .child(
+                                super::ui::button_symbol(
+                                    "drawer close",
+                                    IconName::Close,
+                                    tip_of("Close", Some("Esc".into())),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.drawer = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
                 )
                 // The bead fills what the head and the hint leave: its pane
                 // is full height, so it stands in a wrapper that flexes.
@@ -9161,12 +9182,12 @@ impl Footplate {
                 .children(self.hints().then(|| {
                     div()
                         .flex_none()
-                        .px_3()
+                        .px(px(super::metrics::PANE_SIDE))
                         .py_2()
                         .flex()
                         .flex_row()
                         .justify_end()
-                        .text_xs()
+                        .text_size(rems(TYPE_META))
                         .child(keys_hint("keys hint drawer", cx))
                 })),
             "drawer enters",

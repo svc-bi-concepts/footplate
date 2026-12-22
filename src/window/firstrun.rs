@@ -304,7 +304,8 @@ impl Means {
                 })
             },
             #[cfg(test)]
-            web: Rc::new(|| super::pages::Engine::None),
+            // None but where a shot poses one, which no test runs under.
+            web: Rc::new(|| super::pages::shot_engine().unwrap_or(super::pages::Engine::None)),
             // A test's window keeps no frame: one that tries the keeping
             // opens the door itself.
             #[cfg(not(test))]

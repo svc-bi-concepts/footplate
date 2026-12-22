@@ -596,6 +596,12 @@ pub struct Footplate {
     /// The context drawer's own scroll: the reading pane's never moves
     /// it, and the bead drawer's neither.
     context_scroll: ScrollHandle,
+    /// Where the window has the room for the open context drawer, as each
+    /// frame finds it ([`Footplate::sync_room`]); none where none is open.
+    context_room: Option<metrics::ContextRoom>,
+    /// Whether the line had the keys as that drawer became a page, and has
+    /// them again once it is none ([`Footplate::sync_room`]).
+    line_waits: bool,
     /// The left list's own scroll: the window never moves it, but the
     /// arrivals shots stand at its end, where the arrivals row is.
     rows: ScrollHandle,
@@ -1573,6 +1579,8 @@ impl Footplate {
             drawer_scroll: ScrollHandle::new(),
             context: None,
             context_scroll: ScrollHandle::new(),
+            context_room: None,
+            line_waits: false,
             rows: ScrollHandle::new(),
             selection,
             images: HashMap::new(),
@@ -9835,7 +9843,7 @@ yardr.dev
         }
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Pages);
         let head = bounds_of(cx, "page head");
-        assert_eq!(head.size.height, px(pages::PAGE_HEAD));
+        assert_eq!(head.size.height, px(metrics::PANE_HEAD));
         assert!(bounds_of(cx, "page foot").origin.y >= at.origin.y + at.size.height);
         // No browser Open, and no help for one: the page is here. A row
         // with no host has no address to open either, and no Open ↗.
@@ -10112,11 +10120,11 @@ yardr.dev
     }
 
     /// At the window's floor the pane is at its narrowest, and the head
-    /// stays one row of its 52: the title and the line under it cut, and
-    /// the newest versions that fit stand with "older…", which opens every
+    /// stays one row: the title is cut, and
+    /// the newest versions that fit stand with "Older…", which opens every
     /// version in the foot. A wide pane holds six.
     #[gpui::test]
-    fn the_page_head_holds_in_its_52_at_the_narrowest_pane(cx: &mut TestAppContext) {
+    fn the_page_head_holds_in_one_row_at_the_narrowest_pane(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let page = fetch::sha256(PAGE_HTML);
@@ -10146,14 +10154,14 @@ yardr.dev
             let (pane, rem) = cx.update(|window, _| {
                 let rem = f32::from(window.rem_size());
                 (
-                    metrics::pane_width(window.viewport_size().width, rem, true),
+                    metrics::pane_width_at(metrics::AGENTS_LIST, window.viewport_size().width, rem),
                     rem,
                 )
             });
             let (fit, older) = pages::head_versions(pane, rem, 8, false);
             let head = bounds_of(cx, "page head");
-            assert_eq!(head.size.height, px(pages::PAGE_HEAD), "{wide}");
-            for part in ["page title", "page about", "page versions", "page older"] {
+            assert_eq!(head.size.height, px(metrics::PANE_HEAD), "{wide}");
+            for part in ["page title", "page versions", "page older"] {
                 let at = bounds_of(cx, part);
                 assert!(
                     at.origin.x >= head.origin.x
@@ -10163,6 +10171,14 @@ yardr.dev
                     "{part} at {wide}: {at:?} outside {head:?}"
                 );
             }
+            // Whom it is for stands in the foot, inside it.
+            let (about, foot) = (bounds_of(cx, "page about"), bounds_of(cx, "page foot"));
+            assert!(
+                about.top() >= foot.top()
+                    && about.bottom() <= foot.bottom()
+                    && about.right() <= foot.right(),
+                "{wide}: {about:?} outside {foot:?}"
+            );
             // The title stands left of the versions, on one line.
             let (title, buttons) = (bounds_of(cx, "page title"), bounds_of(cx, "page versions"));
             assert!(
@@ -10175,7 +10191,7 @@ yardr.dev
                 .collect();
             assert_eq!(shown, ((9 - fit)..=8).collect::<Vec<_>>(), "{wide}");
             if wide == WINDOW_MIN {
-                assert_eq!(pane, 290.);
+                assert_eq!(pane, 340.);
                 assert!(fit < pages::VERSIONS_SHOWN);
             } else {
                 assert_eq!(fit, pages::VERSIONS_SHOWN);
@@ -10429,7 +10445,7 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.page_shown()), None);
         assert_eq!(
             pages::EMPTY,
-            "No pages yet. An agent publishes one with yardr page publish."
+            "An agent publishes one with yardr page publish."
         );
     }
 
@@ -21869,8 +21885,9 @@ yardr.dev
         assert_eq!(yard.asked("Line"), vec![json!({"depot": "yardr"})]);
         wait(cx, "the stage file", |cx| drawn(cx, "context stage file"));
         for selector in [
-            "context kind",
             "context head",
+            "context title",
+            "context quiet",
             "context tab stage",
             "context tab group",
             "context tab prompt",
@@ -21983,16 +22000,25 @@ yardr.dev
         click_on(cx, "panel station yardr default new open");
         wait(cx, "the yardr drawer", |cx| drawn(cx, "context stage file"));
 
-        // At 960 the drawer stands over the pane's right, covering the
-        // track's end; at 1440 it stands beside the pane, clear of it.
+        // The pane is never covered. At 960 it has no room beside the
+        // drawer, which stands alone beside the rail with the way out of it;
+        // at 1100 the drawer has the list's room, beside the track; at 1440
+        // it stands beside the list and the pane both.
         cx.simulate_resize(gpui::size(px(960.), px(640.)));
         drawn(cx, "context drawer");
         let drawer = bounds_of(cx, "context drawer");
-        assert_eq!(drawer.origin.x, px(520.));
+        assert_eq!(drawer.origin.x, px(RAIL));
         assert_eq!(drawer.right(), px(960.));
+        assert!(!drawn(cx, "panel track yardr default"));
+        assert!(drawn(cx, "context close"));
+        cx.simulate_resize(gpui::size(px(1100.), px(800.)));
+        drawn(cx, "context drawer");
+        let drawer = bounds_of(cx, "context drawer");
+        assert_eq!(drawer.size.width, px(440.));
+        assert_eq!(drawer.right(), px(1100.));
         let track = bounds_of(cx, "panel track yardr default");
         assert!(
-            track.right() > drawer.origin.x,
+            track.right() <= drawer.origin.x,
             "the track ends at {:?}, past the drawer's {:?}",
             track.right(),
             drawer.origin.x
@@ -22076,7 +22102,7 @@ yardr.dev
                     drawn(cx, "context prime depots")
                 });
                 assert_eq!(yard.asked("Prime"), vec![json!({"crew": "yardmaster"})]);
-                assert_eq!(prime_label(&view, cx, "yardmaster"), "Prime · 4");
+                assert_eq!(prime_label(&view, cx, "yardmaster"), "Prime 4");
                 for selector in [
                     "context prime role",
                     "context prime operator",
@@ -22147,7 +22173,7 @@ yardr.dev
             });
             assert!(drawn(cx, "context prime role"));
             assert!(drawn(cx, "context prime operator"));
-            assert_eq!(prime_label(&view, cx, "assembly"), "Prime · 4");
+            assert_eq!(prime_label(&view, cx, "assembly"), "Prime 4");
             assert_eq!(
                 yard.asked("Prime")[2],
                 json!({"crew": "assembly"}),
@@ -22232,7 +22258,7 @@ yardr.dev
             });
             assert!(drawn(cx, "context prime role"));
             assert!(!drawn(cx, "context prime operator"));
-            assert_eq!(prime_label(&plain_view, cx, "yardmaster"), "Prime · 3");
+            assert_eq!(prime_label(&plain_view, cx, "yardmaster"), "Prime 3");
         }
 
         // The prime's tab stands on its own call, and not on the line's:
@@ -22258,7 +22284,7 @@ yardr.dev
             wait(cx, "the prime of a refused line", |cx| {
                 drawn(cx, "context prime depots")
             });
-            assert_eq!(prime_label(&noline_view, cx, "yardmaster"), "Prime · 4");
+            assert_eq!(prime_label(&noline_view, cx, "yardmaster"), "Prime 4");
 
             let refused = Yard::start();
             a_yard_of_jo(&refused);
@@ -22296,7 +22322,7 @@ yardr.dev
             wait(cx, "the prime after the retry", |cx| {
                 drawn(cx, "context prime depots")
             });
-            assert_eq!(prime_label(&refused_view, cx, "yardmaster"), "Prime · 4");
+            assert_eq!(prime_label(&refused_view, cx, "yardmaster"), "Prime 4");
         }
 
         // A yard at an address serves the prime to no device, down the

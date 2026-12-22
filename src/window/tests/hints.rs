@@ -1015,7 +1015,7 @@ fn a_page_s_foot_draws_no_bar_or_cap_with_hints_off_and_the_page_has_the_bar_s_h
     assert!(!drawn(cx, "page key o") && !drawn(cx, "page key x"));
     assert_eq!(
         tip_of(cx, "page asked open").as_deref(),
-        Some("Open in browser (O)")
+        Some("Open Address (O)")
     );
     assert_eq!(
         tip_of(cx, "page asked dismiss").as_deref(),

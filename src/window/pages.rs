@@ -48,35 +48,39 @@ use gpui::EntityInputHandler;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
     ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
-    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rems,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta,
+    ScrollEvent, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, IconName,
+    button::Button,
     input::{Enter, InputEvent, TextareaState},
 };
 
 use super::Footplate;
 use super::agents::key_bar_fitted;
-use super::ask::keyed_move_button;
 use super::chrome::{RAIL_AWAY, rail_tile, row_shell, tile_ink};
-use super::keys::{MAC, Row, row, spell};
-use super::metrics::{PANE_HEAD, RAIL_GLYPH, pane_width};
+use super::keys::{MAC, Row, spell};
+use super::metrics::{
+    AGENTS_LIST, LIST_INSET, PANE_SIDE, RADIUS_CARD, RAIL_GLYPH, READING_WIDTH, ROW_TWO,
+    pane_width_at,
+};
 use super::painted::PageText;
-use super::providers::{meta_line, quiet};
+use super::providers::{meta_line, when};
 use super::ui::{
-    file_glyph, key_tip, key_tipped, kit_link, set_textarea_value, textarea as kit_textarea, tip_of,
+    button_bezel, button_filled, button_plain, button_symbol, empty_state, file_glyph, group,
+    group_row, in_row, kit_link, measure, pane_head, section_label, segmented, set_textarea_value,
+    setting_note, textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row,
 };
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
-use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META};
 use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
 
-/// What an empty list says.
-pub(crate) const EMPTY: &str = "No pages yet. An agent publishes one with yardr page publish.";
+/// What the pane says under "No Pages Yet".
+pub(crate) const EMPTY: &str = "An agent publishes one with yardr page publish.";
 
 /// The help line under Open: a browser that never had the view's cookie is
 /// answered a missing page by the yard, and the address the view printed
@@ -94,58 +98,62 @@ pub(crate) const STOPPED: &str = "The page stopped.";
 /// What a version's page file says where the yard no longer has it.
 pub(crate) const PAGE_GONE: &str = "The yard no longer has this version's page.";
 
-/// The page head of a page drawn in the web view, in pixels: docs/look.md's
-/// page head, which holds the title over the line of whom it is for, and
-/// the versions at its right.
-pub(crate) const PAGE_HEAD: f32 = 52.;
-
-/// The most versions the head holds as buttons, the newest; past them
-/// "older…" opens every version in the foot.
+/// The most versions the head holds as segments, the newest; past them
+/// "Older…" opens every version in the foot.
 pub(crate) const VERSIONS_SHOWN: usize = 6;
 
-/// A version's button in the head, "older…", the gap between them, the
-/// least the title keeps beside them, and what the head's sides and its
-/// gap take, in pixels at the usual text size. The two buttons' widths are
-/// their least: a wider face than the Mac's (Linux's DejaVu Sans) grows them
-/// to their label, where a fixed width cut `v1` to `…`.
-pub(crate) const VERSION_BUTTON: f32 = 32.;
-pub(crate) const OLDER_BUTTON: f32 = 60.;
-const VERSION_GAP: f32 = 4.;
-/// What Open ↗ takes in the head, where the page's row has a host, and the
-/// head's gap before it. The button keeps its label's width, which the Mac
-/// draws wider than the test platform, so this is its most.
-pub(crate) const OPEN_BUTTON: f32 = 72.;
+/// A version's segment in the head, "Older…", what the segments' own bar
+/// takes round them, the least the title keeps beside them, and what the
+/// head's sides and its gap take, in pixels at the usual text size.
+pub(crate) const VERSION_BUTTON: f32 = 38.;
+pub(crate) const OLDER_BUTTON: f32 = 66.;
+const VERSION_BAR: f32 = 4.;
+/// What Open in Browser takes in the head, where the page's row has a host,
+/// and the head's gap before it: its most, since the button keeps its
+/// label's width.
+pub(crate) const OPEN_BUTTON: f32 = 128.;
+/// What it takes where the pane has no room for its words ([`open_worded`]).
+const OPEN_SYMBOL: f32 = 28.;
 const HEAD_GAP: f32 = 12.;
 /// The key that opens the page at its host, which the key hint bar names.
 pub(crate) const OPEN_HOST_KEY: &str = "secondary-o";
 pub(crate) const TITLE_LEAST: f32 = 96.;
-const HEAD_SIDES: f32 = 2. * 24. + 12.;
+const HEAD_SIDES: f32 = 2. * PANE_SIDE + HEAD_GAP;
 
 /// The most an opened fold of the foot takes before it scrolls: the page
 /// keeps the rest of the pane.
 const FOOT_OPEN: f32 = 220.;
 
-/// How many of a page's `count` versions the head holds as buttons in a
+/// Whether Open in Browser stands in words in the head of a pane `pane`
+/// pixels wide at the text size `rem`: where the words would leave the title
+/// and the versions too little, its glyph stands alone and says them under
+/// the pointer.
+pub(crate) fn open_worded(pane: f32, rem: f32) -> bool {
+    let least = HEAD_SIDES + TITLE_LEAST + HEAD_GAP + OPEN_BUTTON;
+    pane >= (least + VERSION_BAR + VERSION_BUTTON + OLDER_BUTTON) * rem / 16.
+}
+
+/// How many of a page's `count` versions the head holds as segments in a
 /// pane `pane` pixels wide at the text size `rem`, the newest, and whether
-/// "older…" stands after them: at most `VERSIONS_SHOWN`, and fewer where
+/// "Older…" stands after them: at most `VERSIONS_SHOWN`, and fewer where
 /// the title would keep less than `TITLE_LEAST` beside them, but never
-/// none of a page that has one. Open ↗, where it stands (`open`), takes
-/// its width first. The title and the line under it truncate in what the
-/// buttons leave, so the head stays one row in its 52.
+/// none of a page that has one. Open in Browser, where it stands (`open`),
+/// takes its width first. The title truncates in what they leave, so the
+/// head stays one row.
 pub(crate) fn head_versions(pane: f32, rem: f32, count: usize, open: bool) -> (usize, bool) {
     let scale = rem / 16.;
-    let open = match open {
-        true => HEAD_GAP + OPEN_BUTTON,
-        false => 0.,
+    let open = match (open, open_worded(pane, rem)) {
+        (true, true) => HEAD_GAP + OPEN_BUTTON,
+        (true, false) => HEAD_GAP + OPEN_SYMBOL,
+        (false, _) => 0.,
     };
     let room = pane - (HEAD_SIDES + TITLE_LEAST + open) * scale;
     let need = |n: usize, older: bool| {
-        let buttons = n as f32 * VERSION_BUTTON + n.saturating_sub(1) as f32 * VERSION_GAP;
         let older = match older {
-            true => VERSION_GAP + OLDER_BUTTON,
+            true => OLDER_BUTTON,
             false => 0.,
         };
-        (buttons + older) * scale
+        (VERSION_BAR + n as f32 * VERSION_BUTTON + older) * scale
     };
     let most = count.min(VERSIONS_SHOWN);
     (1..=most)
@@ -289,10 +297,11 @@ pub(crate) fn no_fallback(held: &Held) -> String {
 }
 
 /// The fold of the version's words and files in the foot: what it holds.
-pub(crate) fn files_words(n: usize, words: bool, files: usize) -> String {
-    match words {
-        true => format!("v{n}'s words · its files ({files})"),
-        false => format!("v{n}'s files ({files})"),
+pub(crate) fn files_words(note: bool, files: usize) -> String {
+    match (note, files) {
+        (_, 0) => "Note".to_string(),
+        (true, files) => format!("Note and Files {files}"),
+        (false, files) => format!("Files {files}"),
     }
 }
 
@@ -692,15 +701,25 @@ pub(crate) fn for_words(originator: &str) -> String {
     }
 }
 
-/// A version's line in the list of versions and under a row: its number,
-/// who published it and when.
-pub(crate) fn version_words(number: usize, author: &str, at: &str) -> String {
-    let when = model::clock(at, &chrono::Local);
-    [format!("v{number}"), author.to_string(), when]
+/// Who published a version and when.
+pub(crate) fn version_words(author: &str, at: &str) -> String {
+    [author.to_string(), when(at, &chrono::Local::now())]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// When a page was published, as its row says it in the room it has: the
+/// time today, and the day alone before (`Yesterday`, `9 Dec`). The row
+/// says the rest under the pointer, and the page's versions say it whole.
+fn since(at: &str, now: &chrono::DateTime<chrono::Local>) -> String {
+    let day = (chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&chrono::Local).date_naive());
+    match day {
+        Some(day) if day != now.date_naive() => model::decided_day(Some(day), now.date_naive()),
+        _ => model::clock_time(at, &chrono::Local),
+    }
 }
 
 /// The list as the yard last answered it.
@@ -1514,17 +1533,26 @@ impl Footplate {
     ) -> Vec<AnyElement> {
         let list = self.pages_list(palette, cx);
         vec![
-            self.column(list, palette, top, window, cx)
+            self.column_sized(AGENTS_LIST, list, palette, top, window, cx)
                 .into_any_element(),
             self.page_pane(palette, window, cx).into_any_element(),
         ]
     }
 
     /// The list column's body: a row for each page, newest first, its title
-    /// over its version's line, `shared` at its right where it is; the page
-    /// shown filled.
+    /// over who published it and when, `shared` between them where it is;
+    /// the page shown filled. A list with no pages is the pane's to say.
     fn pages_list(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let shown = self.page_shown();
+        // What stands in the rows' place starts where their words do.
+        let said = |line: Div| {
+            div()
+                .mx(px(LIST_INSET))
+                .px_3()
+                .py_2()
+                .text_size(rems(TYPE_BODY))
+                .child(line)
+        };
         let body = div()
             .id("pages rows")
             .debug_selector(|| "pages rows".to_string())
@@ -1533,63 +1561,83 @@ impl Footplate {
             .overflow_y_scroll()
             .py_1();
         let body = match &self.pages.list {
-            Listed::Asking => body.child(div().px_3().py_2().child(quiet(
+            Listed::Asking => body.child(said(words(
                 "pages asking",
-                "reading…".to_string(),
+                "Reading the pages…".to_string(),
                 palette,
             ))),
-            Listed::Failed(why) => body.child(div().px_3().py_2().child(quiet(
-                "pages failed",
-                why.clone(),
-                palette,
-            ))),
-            Listed::Rows(rows) if rows.is_empty() => body.child(div().px_3().py_2().child(quiet(
-                "pages empty",
-                EMPTY.to_string(),
-                palette,
-            ))),
-            Listed::Rows(rows) => body.children(rows.iter().map(|row| {
-                let id = row.id.clone();
-                let line = version_words(row.version as usize, &row.author, &row.published_at);
-                row_shell(
-                    format!("page row {}", row.id),
-                    shown.as_ref() == Some(&row.id),
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.open_page(id.clone(), cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .min_w_0()
-                                .overflow_hidden()
-                                .truncate()
-                                .child(row.title.clone()),
-                        )
-                        .child(meta_line(line, palette).truncate()),
-                )
-                .when(row.shared, |el| {
+            Listed::Failed(why) => body.child(said(words("pages failed", why.clone(), palette))),
+            Listed::Rows(rows) => {
+                let now = chrono::Local::now();
+                body.children(rows.iter().map(|row| {
                     let id = row.id.clone();
-                    el.child(
-                        meta_line("shared".to_string(), palette)
-                            .debug_selector(move || format!("page shared {id}"))
-                            .flex_none(),
+                    let selector = format!("page row {}", row.id);
+                    tipped_row(
+                        row_shell(selector.clone(), shown.as_ref() == Some(&row.id), palette),
+                        &selector,
+                        tip_words(row.title.clone())
+                            .help(version_words(&row.author, &row.published_at)),
                     )
-                })
-            })),
+                    .min_h(px(ROW_TWO))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_page(id.clone(), cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(rems(TYPE_LABEL))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(row.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                meta_line(row.author.clone(), palette)
+                                                    .min_w_0()
+                                                    .truncate(),
+                                            )
+                                            .when(row.shared, |el| {
+                                                let id = row.id.clone();
+                                                el.child(
+                                                    meta_line("· shared".to_string(), palette)
+                                                        .debug_selector(move || {
+                                                            format!("page shared {id}")
+                                                        })
+                                                        .flex_none(),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        meta_line(since(&row.published_at, &now), palette)
+                                            .flex_none(),
+                                    ),
+                            ),
+                    )
+                }))
+            }
         };
         div().flex_1().min_h_0().flex().flex_col().child(body)
     }
 
-    /// The page shown: its head (title, who it is for, where it came from),
-    /// the version shown's files, the list of versions, the comments and the
-    /// note box.
+    /// The page shown: its head, whom it is for and where it came from, its
+    /// versions, one of them open with its words and files, the comments and
+    /// the note box. Where the web view draws pages the page itself fills
+    /// the pane ([`Footplate::page_drawn`]).
     fn page_pane(&self, palette: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
         let engine = (self.means.web)();
         let frame = div()
@@ -1599,89 +1647,74 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col();
-        let high = match engine {
-            Engine::Proved(_) => PAGE_HEAD,
-            _ => PANE_HEAD,
-        };
-        let head = |title: String| {
+        let body = |rows: Div| {
             div()
-                .h(px(high))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_6()
-                .border_b_1()
-                .border_color(palette.line)
-                .child(
-                    div()
-                        .debug_selector(|| "page title".to_string())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(rems(TYPE_TITLE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
+                .id("page body")
+                .debug_selector(|| "page body".to_string())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(PANE_SIDE))
+                .py_5()
+                .child(measure(READING_WIDTH, false, rows))
         };
-        let body = div()
-            .id("page body")
-            .debug_selector(|| "page body".to_string())
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_6()
-            .py_5()
-            .flex()
-            .flex_col()
-            .gap_5();
         let Some(id) = self.page_shown() else {
-            return frame.child(head("Pages".to_string()));
+            return match &self.pages.list {
+                Listed::Rows(_) => frame.child(empty_state(
+                    "pages empty",
+                    file_glyph(32., palette.faint).into_any_element(),
+                    "No Pages Yet",
+                    EMPTY,
+                    None,
+                    palette,
+                )),
+                _ => frame.child(pane_head("page", "Pages", palette)),
+            };
+        };
+        let row = match &self.pages.list {
+            Listed::Rows(rows) => rows.iter().find(|row| row.id == id),
+            _ => None,
         };
         let read = match &self.pages.page {
             Some((at, read)) if at == &id => Some(read),
             _ => None,
         };
-        let page = match read {
-            Some(Read::Here(page)) => page,
-            Some(Read::Missing) => {
-                return frame.child(head(id.clone())).child(body.child(quiet(
-                    "page missing",
-                    MISSING.to_string(),
-                    palette,
-                )));
+        // Until the page is read its row says what it is called.
+        let named = (row.map(|row| row.title.clone()))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| id.clone());
+        let (selector, said) = match read {
+            Some(Read::Here(page)) => {
+                return match engine {
+                    Engine::Proved(draws) => {
+                        self.page_drawn(page, draws, frame, palette, window, cx)
+                    }
+                    engine => frame
+                        .child(pane_head("page", page_title(page), palette))
+                        .child(body(self.page_versions(page, row, &engine, palette, cx))),
+                };
             }
-            Some(Read::Failed(why)) => {
-                return frame.child(head(id.clone())).child(body.child(quiet(
-                    "page failed",
-                    why.clone(),
-                    palette,
-                )));
-            }
-            Some(Read::Asking) | None => {
-                return frame.child(head(id.clone())).child(body.child(quiet(
-                    "page asking",
-                    "reading…".to_string(),
-                    palette,
-                )));
-            }
+            Some(Read::Missing) => ("page missing", MISSING.to_string()),
+            Some(Read::Failed(why)) => ("page failed", why.clone()),
+            Some(Read::Asking) | None => ("page asking", "Reading the page…".to_string()),
         };
-        if let Engine::Proved(draws) = engine {
-            return self.page_drawn(page, draws, frame, palette, window, cx);
-        }
-        let row = match &self.pages.list {
-            Listed::Rows(rows) => rows.iter().find(|row| row.id == page.id),
-            _ => None,
-        };
+        frame
+            .child(pane_head("page", named, palette))
+            .child(body(words(selector, said, palette)))
+    }
+
+    /// Whom a page is for, whether it is shared, and the bead it came from,
+    /// which opens in the browser where the yard's web view is known: one
+    /// quiet line.
+    fn page_about(&self, page: &Bead, row: Option<&PageRow>, palette: Palette) -> Div {
         let originator = row.map(|row| row.originator.as_str()).unwrap_or_default();
-        let title = match page.title.is_empty() {
-            true => page.id.clone(),
-            false => page.title.clone(),
-        };
         let mut about = div()
+            .debug_selector(|| "page about".to_string())
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap_1()
             .text_size(rems(TYPE_META))
             .text_color(palette.faint)
             .child(
@@ -1703,6 +1736,7 @@ impl Footplate {
                     let open = self.means.open.clone();
                     about.child(
                         kit_link("page from".to_string(), page.page_from.clone())
+                            .text_size(rems(TYPE_META))
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                 }
@@ -1713,97 +1747,155 @@ impl Footplate {
                 ),
             };
         }
+        about
+    }
+
+    /// A page where no web view draws it: every version in one group, newest
+    /// first, the picked one open with its words and its files, then the
+    /// comments, oldest first, and the note box.
+    fn page_versions(
+        &self,
+        page: &Bead,
+        row: Option<&PageRow>,
+        engine: &Engine,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let all = versions(page);
-        let shown = self.version_shown(page);
-        let mut body = body.child(about);
-        // The version shown: its words, then its files: the page with Open,
-        // its images drawn, its other files with theirs.
-        if let Some((n, note)) = shown {
-            let mut files = div()
-                .debug_selector(move || format!("page version {n}"))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(match n == all.len() {
-                            true => format!("Version {n}, current"),
-                            false => format!("Version {n}"),
-                        }),
-                );
-            if !note.text.trim().is_empty() {
-                files = files.child(
-                    div()
-                        .text_size(rems(TYPE_BODY))
-                        .child(note.text.trim().to_string()),
-                );
-            }
-            for file in &note.files {
-                files = files.child(match model::is_page(file) && file.not_taken.is_empty() {
-                    true => self
-                        .page_open_row(file, &engine, self.page_host_url(&page.id), palette)
-                        .into_any_element(),
-                    false => self
-                        .picture(file, false, false, palette, cx)
-                        .into_any_element(),
-                });
-            }
-            body = body.child(files);
-        } else {
-            body = body.child(quiet(
-                "page no version",
-                "no version is published yet".to_string(),
-                palette,
-            ));
-        }
-        // Every version, newest first, any of them shown on a press.
-        if all.len() > 1 {
-            let picked = shown.map(|(n, _)| n);
-            let mut list = div().flex().flex_col().gap_0p5().child(
-                div()
-                    .text_size(rems(TYPE_LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .mb_1()
-                    .child("Versions"),
-            );
-            for (i, note) in all.iter().enumerate().rev() {
-                let n = i + 1;
-                list = list.child(
-                    row_shell(format!("page pick {n}"), picked == Some(n), palette)
-                        .mx_0()
-                        // The hand says a version can be picked: the row is
-                        // quiet text otherwise.
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
-                        .child(meta_line(version_words(n, &note.author, &note.at), palette)),
-                );
-            }
-            body = body.child(list);
-        }
-        // The comments, oldest first, then the note box.
-        let talk = div()
+        let shown = self.version_shown(page).map(|(n, _)| n);
+        let body = div()
             .flex()
             .flex_col()
-            .gap_3()
+            .child(self.page_about(page, row, palette));
+        let body = match shown {
+            None => body.child(
+                words(
+                    "page no version",
+                    "No version is published yet.".to_string(),
+                    palette,
+                )
+                .pt_4(),
+            ),
+            Some(shown) => {
+                let mut list = group("page version list", palette);
+                for (i, note) in all.iter().enumerate().rev() {
+                    let n = i + 1;
+                    list = list.child(self.version_row(
+                        n,
+                        note,
+                        n == all.len(),
+                        (all.len() > 1).then_some(shown == n),
+                        palette,
+                        cx,
+                    ));
+                    if shown == n {
+                        list = list.child(self.version_open(page, n, note, engine, palette, cx));
+                    }
+                }
+                body.child(section_label("page versions", "Versions", palette))
+                    .child(list)
+            }
+        };
+        body.child(section_label("page comments", "Comments", palette))
             .child(
                 div()
-                    .text_size(rems(TYPE_LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Comments"),
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(comment_rows(page, palette))
+                    .children(self.note_box(palette, cx)),
             )
-            .children(comment_rows(page, palette))
-            .children(self.note_box(palette, cx));
-        frame.child(head(title)).child(body.child(talk))
+    }
+
+    /// One version of a page in a group: its number, who published it and
+    /// when. A press shows it where the page has others to choose from;
+    /// `open` says whether it is the one shown.
+    fn version_row(
+        &self,
+        n: usize,
+        note: &BeadNote,
+        newest: bool,
+        open: Option<bool>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        group_row(format!("page pick {n}"), newest, palette)
+            .when_some(open, |row, open| {
+                row.hover(move |style| style.bg(palette.under_pointer(false)))
+                    .active(move |style| style.bg(palette.pressed))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
+                    .child(
+                        Icon::new(match open {
+                            true => IconName::ChevronDown,
+                            false => IconName::ChevronRight,
+                        })
+                        .size(rems(TYPE_LABEL))
+                        .flex_none()
+                        .text_color(palette.faint),
+                    )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(match open {
+                        Some(false) => FontWeight::NORMAL,
+                        _ => FontWeight::SEMIBOLD,
+                    })
+                    .child(format!("Version {n}")),
+            )
+            .child(
+                meta_line(version_words(&note.author, &note.at), palette)
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .truncate(),
+            )
+    }
+
+    /// The version shown, under its row: its words, then its files: the page
+    /// with Open in Browser, its images drawn, its other files with theirs.
+    fn version_open(
+        &self,
+        page: &Bead,
+        n: usize,
+        note: &BeadNote,
+        engine: &Engine,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut files = div()
+            .debug_selector(move || format!("page version {n}"))
+            .px_4()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .gap_3();
+        if !note.text.trim().is_empty() {
+            files = files.child(
+                div()
+                    .text_size(rems(TYPE_BODY))
+                    .child(note.text.trim().to_string()),
+            );
+        }
+        for file in &note.files {
+            files = files.child(match page_file(file) {
+                true => self
+                    .page_open_row(file, engine, self.page_host_url(&page.id), palette)
+                    .into_any_element(),
+                false => self
+                    .picture(file, false, false, palette, cx)
+                    .into_any_element(),
+            });
+        }
+        files
     }
 
     /// The page drawn in the web view (design footplate-yk75, section 3.5):
-    /// the head (title over whom it is for, `shared` and where it came
-    /// from, the versions at its right), the line of an address the page
-    /// asked to open where it asked, the page filling the pane, and the
-    /// foot: the comments and the version's words and files folded to
-    /// their counts, the note box, and the keys.
+    /// the head (the title, the versions and Open in Browser), the line of an
+    /// address the page asked to open where it asked, the page filling the
+    /// pane, and the foot: the comments and the version's words and files
+    /// folded, whom the page is for, the note box, and the keys.
     fn page_drawn(
         &self,
         page: &Bead,
@@ -1817,150 +1909,68 @@ impl Footplate {
             Listed::Rows(rows) => rows.iter().find(|row| row.id == page.id),
             _ => None,
         };
-        let originator = row.map(|row| row.originator.as_str()).unwrap_or_default();
-        let title = match page.title.is_empty() {
-            true => page.id.clone(),
-            false => page.title.clone(),
-        };
         let all = versions(page);
         let shown = self.version_shown(page);
         let picked = shown.map(|(n, _)| n);
         let rem = f32::from(window.rem_size());
-        let scale = rem / 16.;
-        // The page at its host, where its row has one: Open ↗ in the head.
+        let pane = pane_width_at(AGENTS_LIST, window.viewport_size().width, rem);
+        // The page at its host, where its row has one.
         let host = host_url(row.and_then(|row| row.host.as_deref()));
-        let (fit, older) = head_versions(
-            pane_width(window.viewport_size().width, rem, true),
-            rem,
-            all.len(),
-            host.is_some(),
-        );
-
-        // The line under the title: one line, cut where the head is narrow.
-        let mut about = div()
-            .debug_selector(|| "page about".to_string())
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_size(rems(TYPE_META))
-            .text_color(palette.faint)
-            .child(
-                // Each part keeps its width: the line is cut at its end,
-                // where the head runs out, never at its start.
-                div()
-                    .debug_selector(|| "page for".to_string())
-                    .flex_none()
-                    .child(for_words(originator)),
-            );
-        if row.is_some_and(|row| row.shared) {
-            about = about.child("·").child(div().flex_none().child("shared"));
+        let (fit, older) = head_versions(pane, rem, all.len(), host.is_some());
+        let mut head = pane_head("page", page_title(page), palette);
+        // The newest versions as segments, the shown one picked; past them
+        // "Older…", picked where the version shown is older than they. A page
+        // of one version has none to choose from.
+        if all.len() > 1 {
+            let first = all.len() + 1 - fit.min(all.len()).max(1);
+            let mut names: Vec<(String, String)> = (first..=all.len())
+                .map(|n| (format!("page version button {n}"), format!("v{n}")))
+                .collect();
+            if older {
+                names.push(("page older".into(), "Older…".into()));
+            }
+            let segments: Vec<_> = (names.iter())
+                .map(|(selector, label)| (selector.as_str(), label.as_str(), None))
+                .collect();
+            let last = segments.len() - 1;
+            let chosen = match picked {
+                Some(n) if n >= first => n - first,
+                _ => last,
+            };
+            let count = all.len();
+            head = head.trail(div().debug_selector(|| "page versions".to_string()).child(
+                segmented(
+                    "page versions bar",
+                    &segments,
+                    chosen,
+                    cx.listener(move |this, at: &usize, _, cx| match first + at {
+                        n if n <= count => this.pick_version(n, cx),
+                        _ => this.fold_versions(cx),
+                    }),
+                ),
+            ));
         }
-        if !page.page_from.is_empty() {
-            about = about.child("·").child(div().flex_none().child("from"));
-            let url = self
-                .view_base()
-                .and_then(|base| Address::parse_view(&base).ok())
-                .and_then(|view| view.bead_url(&page.page_from));
-            about = match url {
-                Some(url) => {
-                    let open = self.means.open.clone();
-                    about.child(
-                        div().flex_none().child(
-                            kit_link("page from".to_string(), page.page_from.clone())
-                                .on_click(move |_, _, cx| (open)(&url, cx)),
-                        ),
-                    )
-                }
-                None => about.child(
-                    div()
-                        .debug_selector(|| "page from".to_string())
-                        .flex_none()
-                        .child(page.page_from.clone()),
+        if let Some(url) = host {
+            let open = self.means.open.clone();
+            let button = match open_worded(pane, rem) {
+                true => tipped(
+                    button_bezel("page open host", OPEN_IN_BROWSER),
+                    "page open host",
+                    tip_of(OPEN_IN_BROWSER, Some(spell(OPEN_HOST_KEY, MAC))),
+                ),
+                false => button_symbol(
+                    "page open host",
+                    IconName::ExternalLink,
+                    tip_of(OPEN_IN_BROWSER, Some(spell(OPEN_HOST_KEY, MAC))),
                 ),
             };
-        }
-        // The newest versions as buttons, the shown one picked; past them
-        // "older…", picked where the version shown is older than they.
-        let first = all.len() + 1 - fit.min(all.len()).max(1);
-        let mut buttons = div()
-            .debug_selector(|| "page versions".to_string())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(VERSION_GAP * scale));
-        for n in (first..=all.len()).filter(|n| *n > 0) {
-            buttons = buttons.child(
-                Button::new(SharedString::from(format!("page version button {n}")))
-                    .debug_selector(move || format!("page version button {n}"))
-                    .small()
-                    .ghost()
+            head = head.trail(
+                button
                     .tab_stop(false)
-                    .min_w(px(VERSION_BUTTON * scale))
-                    .label(format!("v{n}"))
-                    .selected(picked == Some(n))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx))),
+                    .on_click(move |_, _, cx| (open)(&url, cx)),
             );
         }
-        if older {
-            let behind = picked.is_some_and(|n| n < first);
-            buttons = buttons.child(
-                Button::new("page older")
-                    .debug_selector(|| "page older".to_string())
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .min_w(px(OLDER_BUTTON * scale))
-                    .label("older…")
-                    .selected(behind || self.pages.versions_open)
-                    .on_click(cx.listener(|this, _, _, cx| this.fold_versions(cx))),
-            );
-        }
-        let open_host = host.map(|url| {
-            let open = self.means.open.clone();
-            Button::new("page open host")
-                .debug_selector(|| "page open host".to_string())
-                .small()
-                .ghost()
-                .tab_stop(false)
-                .flex_none()
-                .label("Open ↗")
-                .on_click(move |_, _, cx| (open)(&url, cx))
-        });
-        let head = div()
-            .debug_selector(|| "page head".to_string())
-            .h(px(PAGE_HEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_6()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .debug_selector(|| "page title".to_string())
-                            .min_w_0()
-                            .truncate()
-                            .text_size(rems(TYPE_TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(about),
-            )
-            .child(buttons)
-            .children(open_host);
 
-        // A button's key stands on its cap while the window draws its key
-        // hints, and under the pointer where it draws none.
         let hints = self.hints();
         // The address the page asked to open, outside the page: only a
         // press here opens it, once it has stood a second.
@@ -1973,7 +1983,7 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .px_6()
+                .px(px(PANE_SIDE))
                 .py_2()
                 .border_b_1()
                 .border_color(palette.line)
@@ -1982,69 +1992,61 @@ impl Footplate {
                     div()
                         .debug_selector(|| "page asked address".to_string())
                         .flex_1()
-                        .min_w_0()
+                        // Under this the buttons go to a line of their own,
+                        // so that the address keeps whole words.
+                        .min_w(rems(ASKED_LEAST / 16.))
                         .text_size(rems(TYPE_BODY))
                         .child(format!("This page wants to open {address}")),
                 )
                 .child(
-                    keyed_move_button(
-                        "page asked open".to_string(),
-                        "Open in browser".to_string(),
-                        "o",
-                        false,
+                    keyed(
+                        button_plain("page asked dismiss", "Dismiss"),
+                        "page asked dismiss",
+                        "Dismiss",
+                        "x",
                         hints,
-                        ready.then(|| cx.listener(|this, _, _, cx| this.open_asked(cx))),
                     )
-                    .small(),
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_asked(cx))),
                 )
                 .child(
-                    keyed_move_button(
-                        "page asked dismiss".to_string(),
-                        "Dismiss".to_string(),
-                        "x",
-                        false,
+                    keyed(
+                        button_bezel("page asked open", "Open Address"),
+                        "page asked open",
+                        "Open Address",
+                        "o",
                         hints,
-                        Some(cx.listener(|this, _, _, cx| this.dismiss_asked(cx))),
                     )
-                    .small()
-                    .ghost(),
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_asked(cx))),
                 )
         });
 
         // The page itself, or what stands in its place.
-        let file = shown.and_then(|(_, note)| {
-            note.files
-                .iter()
-                .find(|file| model::is_page(file) && file.not_taken.is_empty())
-        });
+        let file = shown.and_then(|(_, note)| note.files.iter().find(|file| page_file(file)));
         let place = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .px_6()
+            .items_start()
+            .px(px(PANE_SIDE))
             .py_5()
-            .gap_2();
+            .gap_3();
         let reload = || {
-            keyed_move_button(
-                "page reload".to_string(),
-                "Reload".to_string(),
+            keyed(
+                button_bezel("page reload", "Reload"),
+                "page reload",
+                "Reload",
                 "r",
-                false,
                 hints,
-                Some(cx.listener(|this, _, _, cx| this.reload_page(cx))),
             )
-            .small()
+            .on_click(cx.listener(|this, _, _, cx| this.reload_page(cx)))
         };
         let key = shown.and_then(|(_, note)| {
-            let file = note
-                .files
-                .iter()
-                .find(|file| model::is_page(file) && file.not_taken.is_empty())?;
             Some(ViewKey {
                 page: page.id.clone(),
                 note: note.seq,
-                hash: file.hash.clone(),
+                hash: file?.hash.clone(),
             })
         });
         let made = self.pages.web.borrow().as_ref().and_then(|live| {
@@ -2052,32 +2054,34 @@ impl Footplate {
             live.view.as_ref().err().filter(|_| here).cloned()
         });
         let body = match (file, key, &self.pages.bytes) {
-            (None, _, _) if shown.is_none() => place.child(quiet(
+            (None, _, _) if shown.is_none() => place.child(words(
                 "page no version",
-                "no version is published yet".to_string(),
+                "No version is published yet.".to_string(),
                 palette,
             )),
-            (None, _, _) => place.child(quiet(
+            (None, _, _) => place.child(words(
                 "page no page",
-                "this version has no page; its files are below".to_string(),
+                "This version has no page. Its files are below.".to_string(),
                 palette,
             )),
             (_, _, _) if self.pages.stopped => place
                 .debug_selector(|| "page stopped".to_string())
-                .items_start()
                 .child(div().text_size(rems(TYPE_BODY)).child(STOPPED))
                 .child(reload()),
             (_, _, _) if made.is_some() => place
-                .items_start()
-                .child(quiet("page web failed", made.unwrap_or_default(), palette))
+                .child(words("page web failed", made.unwrap_or_default(), palette))
                 .child(reload()),
             (Some(_), Some(key), Some((at, Bytes::Here(document)))) if at == &key.hash => {
                 self.page_web(key, document.clone(), draws, palette)
             }
             (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
-                place.child(quiet("page bytes failed", why.clone(), palette))
+                place.child(words("page bytes failed", why.clone(), palette))
             }
-            _ => place.child(quiet("page reading", "reading…".to_string(), palette)),
+            _ => place.child(words(
+                "page reading",
+                "Reading the page…".to_string(),
+                palette,
+            )),
         };
 
         // The toast stands clear of the foot, but where the page is a view
@@ -2086,7 +2090,7 @@ impl Footplate {
         let native = !self.pages.hidden
             && (self.pages.web.borrow().as_ref())
                 .is_some_and(|live| live.view.as_ref().is_ok_and(|view| !view.painted()));
-        let foot = self.page_foot(page, shown, palette, cx);
+        let foot = self.page_foot(page, row, shown, palette, cx);
         let foot = match native {
             true => foot,
             false => self.foot_clear(foot),
@@ -2222,12 +2226,14 @@ impl Footplate {
     }
 
     /// The foot of a page drawn in the web view: what its folds open, over
-    /// the folds (the comments, and the version's words and files, each to
-    /// its count), the note box, and the keys that act on the page now.
-    /// An opened fold pushes the page up, never over it.
+    /// the folds (the comments with their count, and the version's words and
+    /// files), whom the page is for at their right, the note box, and the
+    /// keys that act on the page now. An opened fold pushes the page up,
+    /// never over it.
     fn page_foot(
         &self,
         page: &Bead,
+        row: Option<&PageRow>,
         shown: Option<(usize, &BeadNote)>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -2235,19 +2241,17 @@ impl Footplate {
         let all = versions(page);
         let said = comment_rows(page, palette);
         let count = said.len();
-        let (n, words, files) = match shown {
-            Some((n, note)) => {
-                let files: Vec<BlobRef> = note
-                    .files
-                    .iter()
-                    .filter(|file| !(model::is_page(file) && file.not_taken.is_empty()))
+        let (note, files) = match shown {
+            Some((_, note)) => {
+                let files: Vec<BlobRef> = (note.files.iter())
+                    .filter(|file| !page_file(file))
                     .cloned()
                     .collect();
-                (n, note.text.trim().to_string(), files)
+                (note.text.trim().to_string(), files)
             }
-            None => (0, String::new(), Vec::new()),
+            None => (String::new(), Vec::new()),
         };
-        let has_files = n > 0 && (!words.is_empty() || !files.is_empty());
+        let has_files = !note.is_empty() || !files.is_empty();
         let opened = |id: &'static str| {
             div()
                 .id(id)
@@ -2260,19 +2264,25 @@ impl Footplate {
         };
         let mut open = Vec::new();
         if self.pages.versions_open && all.len() > 1 {
-            let mut list = opened("page versions open").gap_0p5();
+            let at = shown.map(|(at, _)| at);
+            let mut list = opened("page versions open").gap_0();
             for (i, note) in all.iter().enumerate().rev() {
                 let n = i + 1;
                 list = list.child(
-                    row_shell(
-                        format!("page pick {n}"),
-                        shown.map(|(at, _)| at) == Some(n),
-                        palette,
-                    )
-                    .mx_0()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
-                    .child(meta_line(version_words(n, &note.author, &note.at), palette)),
+                    row_shell(format!("page pick {n}"), at == Some(n), palette)
+                        .mx_0()
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(TYPE_LABEL))
+                                .child(format!("Version {n}")),
+                        )
+                        .child(
+                            meta_line(version_words(&note.author, &note.at), palette)
+                                .min_w_0()
+                                .truncate(),
+                        ),
                 );
             }
             open.push(list);
@@ -2282,55 +2292,47 @@ impl Footplate {
         }
         if self.pages.files_open && has_files {
             let mut list = opened("page files open").gap_2();
-            if !words.is_empty() {
-                list = list.child(div().text_size(rems(TYPE_BODY)).child(words.clone()));
+            if !note.is_empty() {
+                list = list.child(div().text_size(rems(TYPE_BODY)).child(note.clone()));
             }
             for file in &files {
                 list = list.child(self.picture(file, false, false, palette, cx));
             }
             open.push(list);
         }
-        // A fold's key stands on its cap while the window draws its key
-        // hints; where it draws none the fold says it under the pointer,
-        // after `what` it folds.
         let hints = self.hints();
-        let fold = |id: &'static str, label: String, what: &str, key: &str, open: bool| {
-            let key = spell(key, MAC);
-            let mark = match open {
-                true => "▴",
-                false => "▾",
-            };
-            let button = Button::new(id)
-                .debug_selector(move || id.to_string())
-                .small()
-                .ghost()
-                .tab_stop(false)
-                .label(format!("{label} {mark}"));
-            match hints {
-                true => button.child(gpui_kit::component::kbd::Kbd::label(key)),
-                false => key_tipped(button, id, key_tip(what, &key)),
-            }
+        let fold = |id: &'static str, label: String, what: &'static str, key: &str, open: bool| {
+            keyed(button_plain(id, label), id, what, key, hints).icon(match open {
+                true => IconName::ChevronDown,
+                false => IconName::ChevronRight,
+            })
         };
         let folds = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_1()
+            // A plain button's words, not its room, start where the pane's do.
+            .ml(px(-12.))
             .child(
                 fold(
                     "page comments",
-                    format!("Comments ({count})"),
+                    match count {
+                        0 => "Comments".to_string(),
+                        count => format!("Comments {count}"),
+                    },
                     "Comments",
                     "c",
-                    self.pages.comments_open,
+                    self.pages.comments_open && count > 0,
                 )
+                .disabled(count == 0)
                 .on_click(cx.listener(|this, _, _, cx| this.fold_comments(cx))),
             )
             .when(has_files, |el| {
                 el.child(
                     fold(
                         "page files",
-                        files_words(n, !words.is_empty(), files.len()),
+                        files_words(!note.is_empty(), files.len()),
                         "Files",
                         "f",
                         self.pages.files_open,
@@ -2340,21 +2342,21 @@ impl Footplate {
             });
         let mut keys: Vec<Row> = Vec::new();
         if self.page_host_url(&page.id).is_some() {
-            keys.push(row(OPEN_HOST_KEY, "open host", MAC));
+            keys.push(super::keys::row(OPEN_HOST_KEY, "open host", MAC));
         }
         if all.len() > 1 {
-            keys.push(row("[ ]", "version", MAC));
+            keys.push(super::keys::row("[ ]", "version", MAC));
         }
-        keys.push(row("c", "comments", MAC));
+        keys.push(super::keys::row("c", "comments", MAC));
         if has_files {
-            keys.push(row("f", "files", MAC));
+            keys.push(super::keys::row("f", "files", MAC));
         }
         if self.pages.asked.is_some() {
-            keys.push(row("o", "open in browser", MAC));
-            keys.push(row("x", "dismiss", MAC));
+            keys.push(super::keys::row("o", "open address", MAC));
+            keys.push(super::keys::row("x", "dismiss", MAC));
         }
         if self.pages.stopped {
-            keys.push(row("r", "reload", MAC));
+            keys.push(super::keys::row("r", "reload", MAC));
         }
         div()
             .debug_selector(|| "page foot".to_string())
@@ -2368,10 +2370,22 @@ impl Footplate {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .px_6()
-                    .py_2()
+                    .px(px(PANE_SIDE))
+                    .pt_2()
+                    .pb_3()
                     .children(open)
-                    .child(folds)
+                    // Whom the page is for stands at the folds' right, and on
+                    // a line of its own where the pane has no room beside.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x_3()
+                            .child(folds)
+                            .child(self.page_about(page, row, palette).flex_none().max_w_full()),
+                    )
                     .children(self.note_box(palette, cx)),
             )
             // The key hint bar, while the window draws its key hints:
@@ -2379,11 +2393,14 @@ impl Footplate {
             .children(hints.then(|| key_bar_fitted("page", &keys, palette)))
     }
 
-    /// The note box under a page, with Comment, and what the yard said of
-    /// the last comment that did not go.
+    /// The note box under a page: one frame round the field and Comment, as
+    /// the composer's, and under it what the yard said of the last comment
+    /// that did not go. Comment is filled once there is something to send.
     fn note_box(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let field = self.pages.comment.as_ref()?;
         let typed = !field.read(cx).value().trim().is_empty();
+        let ready = typed && !self.pages.sending;
+        let focus = field.focus_handle(cx);
         Some(
             div()
                 .flex()
@@ -2394,6 +2411,16 @@ impl Footplate {
                         .flex()
                         .items_end()
                         .gap_2()
+                        .p_1()
+                        .rounded(px(RADIUS_CARD))
+                        .border_1()
+                        .border_color(palette.line)
+                        .bg(palette.raised)
+                        // A press anywhere in the frame is for the field.
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.focus(&focus, cx);
+                            window.prevent_default();
+                        })
                         .child(
                             div()
                                 .debug_selector(|| "page comment box".to_string())
@@ -2405,39 +2432,45 @@ impl Footplate {
                                 // `Enter` after `PressEnter`: eaten here, so no
                                 // line break is typed.
                                 .on_action(|_: &Enter, _, _| {})
-                                .child(kit_textarea(field)),
+                                // The kit's field keeps its words high of
+                                // its middle: down to the button's own line.
+                                .relative()
+                                .top(px(3.))
+                                .child(kit_textarea(field).appearance(false)),
                         )
                         .child(
-                            Button::new("page comment send")
-                                .debug_selector(|| "page comment send".to_string())
-                                .small()
-                                .tab_stop(false)
-                                .primary()
-                                .label("Comment")
-                                .disabled(!typed || self.pages.sending)
-                                .on_click(cx.listener(|this, _, _, cx| this.send_comment(cx))),
+                            match ready {
+                                true => button_filled("page comment send", "Comment"),
+                                false => {
+                                    button_plain("page comment send", "Comment").disabled(true)
+                                }
+                            }
+                            .tab_stop(false)
+                            .on_click(cx.listener(|this, _, _, cx| this.send_comment(cx))),
                         ),
                 )
                 .children(
-                    (self.pages.said.clone()).map(|why| quiet("page comment said", why, palette)),
+                    (self.pages.said.clone()).map(|why| words("page comment said", why, palette)),
                 ),
         )
     }
 
-    /// The version's page: its size, and Open, which hands the browser the
-    /// inert page on the web view where the view acts as the window's own
-    /// user. Anywhere else Open stands disabled, with the line that says
-    /// how it would open; where it opens, the help line under it says what
-    /// a browser without the view's cookie needs. While the view is asked
-    /// Open stands disabled with no line.
+    /// The version's page: its name and size, and Open in Browser, which
+    /// hands the browser the inert page on the web view where the view acts
+    /// as the window's own user. Anywhere else the button stands disabled,
+    /// with the line that says how it would open; where it opens, the help
+    /// line under it says what a browser without the view's cookie needs.
+    /// While the view is asked it stands disabled with no line, and where the
+    /// yard has no web view set, Set Web Address… stands under the line.
     ///
     /// Where the system's web view is held back (a Mac's or Windows'
     /// build not proved, Linux's WPE missing, old, unsandboxed or not
-    /// proved) the sentence that says so stands over it; for a window not the operator's that sentence stands
-    /// alone, since such a window has no way to the page in a browser.
+    /// proved) the sentence that says so stands under it; for a window not
+    /// the operator's that sentence stands alone, since such a window has no
+    /// way to the page in a browser.
     ///
-    /// Where the page's row has a host (`host`, its address), Open goes
-    /// there, with neither line nor sentence: the view is not needed.
+    /// Where the page's row has a host (`host`, its address), Open in Browser
+    /// goes there, with neither line nor sentence: the view is not needed.
     fn page_open_row(
         &self,
         file: &BlobRef,
@@ -2446,96 +2479,128 @@ impl Footplate {
         palette: Palette,
     ) -> Div {
         let hash = file.hash.clone();
+        let named = |id: &str| format!("{id} {hash}");
         let build = match engine {
             Engine::Held(held) if host.is_none() => Some(held),
             _ => None,
         };
+        let row = div()
+            .debug_selector({
+                let selector = named("page file");
+                move || selector.clone()
+            })
+            .flex()
+            .flex_col()
+            .gap_1();
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
         if let Some(build) = build.filter(|_| !operator) {
-            return div()
-                .debug_selector({
-                    let hash = hash.clone();
-                    move || format!("page file {hash}")
-                })
-                .child(
-                    div()
-                        .debug_selector(move || format!("page no fallback {hash}"))
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.faint)
-                        .child(no_fallback(build)),
-                );
+            return row.child(setting_note(
+                &named("page no fallback"),
+                no_fallback(build),
+                palette,
+            ));
         }
         let gate = match host {
             Some(_) => None,
             None => self.page_gate(),
         };
+        let unset = host.is_none() && self.view_base().is_none();
         let url = host.or_else(|| self.page_open_url(&hash));
         let open = self.means.open.clone();
         let line = match &gate {
-            Some(Ok(())) => Some(FIRST_TIME.to_string()),
-            Some(Err(why)) => Some(why.clone()),
+            Some(Ok(())) => Some((named("page first time"), FIRST_TIME.to_string())),
+            Some(Err(why)) => Some((named("page held"), why.clone())),
             None => None,
         };
-        let size = match file.name.is_empty() {
-            true => format!("page, {}", model::size(file.bytes)),
-            false => format!("{}, {}", file.name, model::size(file.bytes)),
+        let name = match file.name.is_empty() {
+            true => "Page".to_string(),
+            false => file.name.clone(),
         };
-        div()
-            .debug_selector({
-                let hash = hash.clone();
-                move || format!("page file {hash}")
-            })
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(build.map(|build| {
-                let hash = hash.clone();
-                div()
-                    .debug_selector(move || format!("page held back {hash}"))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .child(held_back(build))
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_BODY))
-                            .text_color(palette.faint)
-                            .child(size),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("page open {hash}")))
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("page open {hash}")
-                            })
-                            .small()
-                            .tab_stop(false)
-                            .outline()
-                            .label("Open")
-                            .disabled(url.is_none())
-                            .on_click(move |_, _, cx| {
-                                if let Some(url) = &url {
-                                    (open)(url, cx)
-                                }
-                            }),
-                    ),
-            )
-            .children(line.map(|line| {
-                let held = gate.as_ref().is_some_and(Result::is_err);
-                meta_line(line, palette).debug_selector(move || match held {
-                    true => format!("page held {hash}"),
-                    false => format!("page first time {hash}"),
-                })
-            }))
+        row.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(TYPE_BODY))
+                                .child(name),
+                        )
+                        .child(meta_line(model::size(file.bytes), palette).flex_none()),
+                )
+                .child(
+                    button_bezel(named("page open"), OPEN_IN_BROWSER)
+                        .tab_stop(false)
+                        .disabled(url.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(url) = &url {
+                                (open)(url, cx)
+                            }
+                        }),
+                ),
+        )
+        .children(
+            build.map(|build| setting_note(&named("page held back"), held_back(build), palette)),
+        )
+        .children(line.map(|(selector, line)| setting_note(&selector, line, palette)))
+        .when(unset, |el| {
+            el.child(div().ml(px(-12.)).child(
+                in_row(button_plain(named("page set address"), "Set Web Address…")).on_click(
+                    |_, window, cx| window.dispatch_action(Box::new(super::OpenConnection), cx),
+                ),
+            ))
+        })
     }
 }
 
-/// A page's comments, oldest first: who and when over the words.
+/// What opens a page in the system's browser.
+const OPEN_IN_BROWSER: &str = "Open in Browser";
+
+/// The least an asked address keeps beside its two buttons, in pixels at the
+/// usual text size; under it they go to a line of their own.
+const ASKED_LEAST: f32 = 260.;
+
+/// `button` with its key: on a cap beside its words while the window draws
+/// its key hints, and under the pointer after `what` it does where it draws
+/// none. It takes no Tab, as nothing of the page's own does.
+fn keyed(button: Button, id: &str, what: &'static str, key: &str, hints: bool) -> Button {
+    let key = spell(key, MAC);
+    let button = button.tab_stop(false);
+    match hints {
+        true => button.child(gpui_kit::component::kbd::Kbd::label(key)),
+        false => tipped(button, id, tip_of(what, Some(key))),
+    }
+}
+
+/// What the pane says where it has nothing else to show, or what the yard
+/// answered: quiet, whole, at the size of what is read.
+fn words(selector: &str, words: String, palette: Palette) -> Div {
+    setting_note(selector, words, palette)
+}
+
+/// What a page is called: its title, or its id where it has none.
+fn page_title(page: &Bead) -> String {
+    match page.title.is_empty() {
+        true => page.id.clone(),
+        false => page.title.clone(),
+    }
+}
+
+/// Whether a version's file is its page, which the yard has.
+fn page_file(file: &BlobRef) -> bool {
+    model::is_page(file) && file.not_taken.is_empty()
+}
+
 /// Passes the pointer and the wheel to a painted page, in its element's own
 /// pixels: a move or the wheel over it (no layer over it, its hitbox
 /// hovered), a press in it, which gives its element the keys, and the moves
@@ -2656,16 +2721,13 @@ fn button_modifiers(buttons: &[u32]) -> u32 {
     })
 }
 
+/// A page's comments, oldest first: who and when over the words.
 fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
     comments(page)
         .into_iter()
         .map(|note| {
             let seq = note.seq;
-            let who = [note.author.clone(), model::clock(&note.at, &chrono::Local)]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
+            let who = version_words(&note.author, &note.at);
             div()
                 .debug_selector(move || format!("page comment {seq}"))
                 .flex()
@@ -2685,7 +2747,7 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 /// system: the build being checked, or a check that could not run because
 /// `/dev/net/tun` is not open. None for any other shot. A debug build's
 /// alone.
-#[cfg(all(debug_assertions, not(test)))]
+#[cfg(debug_assertions)]
 pub(crate) fn shot_engine() -> Option<Engine> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
@@ -3039,31 +3101,46 @@ mod tests {
 
     #[test]
     fn the_head_holds_the_newest_versions_that_fit() {
-        // The narrowest pane, at the window's floor and the usual text.
-        assert_eq!(head_versions(290., 16., 8, false), (2, true));
-        assert_eq!(head_versions(290., 16., 2, false), (2, false));
-        // A wide pane holds six, and "older…" past them.
+        // The narrowest pane, at the window's floor and the usual text: the
+        // list beside it is the narrow one.
+        assert_eq!(head_versions(340., 16., 8, false), (3, true));
+        assert_eq!(head_versions(340., 16., 3, false), (3, false));
+        // A wide pane holds six, and "Older…" past them.
         assert_eq!(head_versions(996., 16., 8, false), (6, true));
         assert_eq!(head_versions(996., 16., 6, false), (6, false));
         assert_eq!(head_versions(996., 16., 3, false), (3, false));
         // Larger text takes more of the pane; never none of a page with one.
-        assert_eq!(head_versions(290., 24., 8, false), (1, true));
+        assert_eq!(head_versions(340., 24., 8, false), (1, true));
         assert_eq!(head_versions(120., 16., 8, false), (1, true));
         assert_eq!(head_versions(996., 16., 0, false), (0, false));
-        // Open ↗ takes its width first: at the floor the title keeps less
-        // than its least before the versions go to none.
-        assert_eq!(head_versions(290., 16., 8, true), (1, true));
+        // Open in Browser takes its width first, in words where the pane has
+        // the room for them and as its glyph alone where it has not.
+        assert!(!open_worded(340., 16.) && open_worded(480., 16.));
+        assert!(open_worded(996., 16.) && !open_worded(480., 20.));
+        assert_eq!(head_versions(340., 16., 8, true), (1, true));
         assert_eq!(head_versions(996., 16., 8, true), (6, true));
-        assert_eq!(head_versions(480., 16., 8, true), (5, true));
+        assert_eq!(head_versions(480., 16., 8, true), (3, true));
         assert_eq!(head_versions(480., 16., 8, false), (6, true));
-        assert_eq!(files_words(3, true, 2), "v3's words · its files (2)");
-        assert_eq!(files_words(1, false, 0), "v1's files (0)");
+        // A fold says no count of nothing.
+        assert_eq!(files_words(true, 2), "Note and Files 2");
+        assert_eq!(files_words(false, 3), "Files 3");
+        assert_eq!(files_words(true, 0), "Note");
     }
 
     #[test]
     fn a_page_s_head_says_whom_it_is_for() {
         assert_eq!(for_words("jo"), "for jo");
         assert_eq!(for_words(""), "for the yard's operator");
-        assert_eq!(version_words(2, "yardmaster", ""), "v2 · yardmaster");
+        assert_eq!(version_words("yardmaster", ""), "yardmaster");
+        // Its row has the room of a day or a time, never both.
+        let now = chrono::Local::now();
+        let ago = |hours| (now - chrono::Duration::hours(hours)).to_rfc3339();
+        assert_eq!(
+            since(&now.to_rfc3339(), &now),
+            now.format("%H:%M").to_string()
+        );
+        assert_eq!(since(&ago(24), &now), "Yesterday");
+        assert!(!since(&ago(24 * 9), &now).contains(':'));
+        assert_eq!(since("", &now), "");
     }
 }

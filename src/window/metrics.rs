@@ -638,16 +638,39 @@ pub(crate) const DRAWER_WIDTH: f32 = 320.;
 /// and a prompt's beside the pane.
 pub(crate) const CONTEXT_WIDTH: f32 = 440.;
 
-/// Whether the window `window` pixels wide holds a context drawer
-/// beside the reading pane: the pane keeps at least the drawer's own
-/// width past it, as with the bead drawer. Where it does not, the
-/// drawer stands over the pane's right instead: at 960 the pane is 544
-/// and the drawer stands over it, at 1440 it stands beside it. `rem`
-/// is the window's rem in pixels.
-pub(crate) fn context_beside(window: Pixels, rem: f32) -> bool {
+/// The least a pane keeps beside a context drawer, in pixels at the usual
+/// text size: under it what the drawer explains can no longer be read.
+pub(crate) const CONTEXT_PANE_LEAST: f32 = 480.;
+
+/// Where a context drawer stands in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContextRoom {
+    /// Beside the list and the pane, which keep their room.
+    Beside,
+    /// Beside the pane, in the room the list column gives way for.
+    OverList,
+    /// Alone beside the rail, as a page: the list and the pane both give
+    /// way.
+    Page,
+}
+
+/// Where the window `window` pixels wide has the room for a context drawer
+/// at `rem` pixels to the rem: a pane beside it never keeps less than
+/// [`CONTEXT_PANE_LEAST`], grown with the text, and nothing is ever drawn
+/// over it. At the usual text it stands beside the list from 1272 and
+/// beside the pane alone from 984.
+pub(crate) fn context_room(window: Pixels, rem: f32) -> ContextRoom {
     let drawer = CONTEXT_WIDTH.max(CONTEXT_WIDTH / 16. * rem);
-    let list = (LIST * rem / 16.).min((f32::from(window) - RAIL - 290. * rem / 16.).max(0.));
-    f32::from(window) - RAIL - list - drawer >= drawer
+    let list = (LIST * rem / 16.).min(list_cap(window, rem).max(0.));
+    let least = CONTEXT_PANE_LEAST * rem / 16.;
+    let pane = f32::from(window) - RAIL - drawer;
+    if pane - list >= least {
+        ContextRoom::Beside
+    } else if pane >= least {
+        ContextRoom::OverList
+    } else {
+        ContextRoom::Page
+    }
 }
 
 /// Whether the window `window` pixels wide holds the bead drawer beside
@@ -990,10 +1013,43 @@ mod tests {
     }
 
     #[test]
-    fn a_context_drawer_stands_beside_a_wide_pane_and_over_a_narrow_one() {
-        assert!(context_beside(px(1440.), 16.));
-        assert!(!context_beside(px(960.), 16.));
-        assert!(!context_beside(px(624.), 16.));
+    fn a_drawer_leaves_the_pane_its_room() {
+        use ContextRoom::{Beside, OverList, Page};
+        // Each edge at the usual text, and both of the window's own sizes.
+        for (wide, room) in [
+            (1440., Beside),
+            (1272., Beside),
+            (1271., OverList),
+            (984., OverList),
+            (983., Page),
+            (960., Page),
+            (WINDOW_MIN, Page),
+        ] {
+            assert_eq!(context_room(px(wide), 16.), room, "{wide}");
+        }
+        // Larger text asks for more room, and smaller gives the drawer none
+        // of its own back.
+        assert_eq!(context_room(px(1440.), 20.), OverList);
+        assert_eq!(context_room(px(1272.), 24.), Page);
+        assert_eq!(context_room(px(984.), 14.), OverList);
+        // Whatever the window and the text, a pane that stands keeps its
+        // least beside the drawer.
+        for rem in [12., 14., 16., 18., 20., 23.] {
+            for wide in (600..2000).step_by(7) {
+                let wide = wide as f32;
+                let drawer = CONTEXT_WIDTH.max(CONTEXT_WIDTH / 16. * rem);
+                let list = match context_room(px(wide), rem) {
+                    Beside => true,
+                    OverList => false,
+                    Page => continue,
+                };
+                let left = pane_width(px(wide), rem, list) - drawer;
+                assert!(
+                    left >= CONTEXT_PANE_LEAST * rem / 16. - 0.01,
+                    "{wide} at {rem}: {left}"
+                );
+            }
+        }
     }
 
     #[test]

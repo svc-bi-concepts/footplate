@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use super::commands::{self, Id};
 use super::keys::{MAC, spell};
 use super::metrics::{HEAD_INSET, ROW_ONE};
-use super::ui::{Tip, button_bezel, button_filled, key_tip, key_tipped, tipped};
+use super::ui::{Tip, button_bezel, button_filled, tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
 use crate::model::{self, CardKind, DecidedDetail, DecisionAsk, NoticeAct, Show};
@@ -885,52 +885,6 @@ pub(crate) fn pins_aside(pane: f32) -> bool {
     pane >= ASIDE_LEAST
 }
 
-/// One move of an open card's row: its label with its key on a chip
-/// beside it, where it is given one. Filled is the card's one fill
-/// (Approve, Answer); the rest are outlined. Without a click it stands
-/// disabled and takes none, as a held or waited card's moves do. A move
-/// the window draws is [`keyed_move_button`]'s, which gives the key its
-/// chip or its place under the pointer.
-pub(crate) fn move_button(
-    id: String,
-    label: String,
-    key: Option<String>,
-    filled: bool,
-    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Button {
-    let enabled = click.is_some();
-    card_kit_button(id, enabled)
-        .map(|el| if filled { el.primary() } else { el.outline() })
-        .label(label)
-        .children(key.map(Kbd::label))
-        .when_some(click, |el, click| el.on_click(click))
-}
-
-/// [`move_button`] with its key where the window shows keys now: on its
-/// chip while it draws its key hints (`hints`, `Footplate::hints`), and
-/// where it draws none under the pointer, the move's words and then the
-/// key as the chip spelled it, so that the button is its words and the
-/// key is one hover away. `key` is written as its binding writes it.
-pub(crate) fn keyed_move_button(
-    id: String,
-    label: String,
-    key: &str,
-    filled: bool,
-    hints: bool,
-    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Button {
-    let key = spell(key, MAC);
-    if hints {
-        return move_button(id, label, Some(key), filled, click);
-    }
-    let tip = key_tip(&label, &key);
-    key_tipped(
-        move_button(id.clone(), label, None, filled, click),
-        &id,
-        tip,
-    )
-}
-
 /// What Decline says under the pointer: its key, and on a card that is no
 /// run ask's that declining is no pick.
 pub(crate) fn decline_tip(run: bool) -> Tip {
@@ -944,8 +898,8 @@ pub(crate) fn decline_tip(run: bool) -> Tip {
 /// A parked bead's move in Decide's answer row, as the held frame draws
 /// it: its key on a chip first, its label, then the small words of what it
 /// does (`1 Accept to the backlog`). Filled is the row's one fill; without
-/// a click it stands disabled, as `move_button`'s do. With no key it has
-/// no chip, and its caller says the key under the pointer
+/// a click it stands disabled, as a held or waited card's moves do. With no
+/// key it has no chip, and its caller says the key under the pointer
 /// (`ui::key_tipped`).
 pub(crate) fn answer_move_button(
     id: String,

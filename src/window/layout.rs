@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*, px, rem
 
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
 use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
-use super::metrics::{CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
+use super::metrics::{CONTROL_H, ContextRoom, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
 use super::ui::{button_plain, tip_of, tipped};
 use super::yard::YardEntry;
 use super::{Footplate, line_view, pages};
@@ -369,7 +369,10 @@ impl Footplate {
     }
 
     /// The window as it usually stands: the list, what is open in it, and at
-    /// its right the bead drawer or the context drawer where one is open.
+    /// its right the bead drawer or the context drawer where one is open. The
+    /// context drawer is never drawn over the pane: where the window has no
+    /// room for the three the list gives way, and under that the pane too
+    /// ([`super::metrics::context_room`]).
     pub(crate) fn main_place(
         &self,
         model: &Model,
@@ -390,6 +393,13 @@ impl Footplate {
             let pieces = super::ui::gallery(palette).into_any_element();
             return list.into_iter().chain([pieces]).collect();
         }
+        // A context drawer with no room beside the pane is a page of its own.
+        let context = self
+            .context_drawer(model, palette, cx)
+            .map(IntoElement::into_any_element);
+        if self.context_room == Some(ContextRoom::Page) && context.is_some() {
+            return [rail].into_iter().chain(context).collect();
+        }
         let talk = self.talk(model, palette, window, cx).into_any_element();
         let talk = match stands || self.pane_names_yard(model) {
             true => talk,
@@ -399,10 +409,7 @@ impl Footplate {
             }
         };
         let bead = self
-            .talk_drawer(model, palette, cx)
-            .map(IntoElement::into_any_element);
-        let context = self
-            .context_drawer(model, palette, window, cx)
+            .talk_drawer(model, palette, window, cx)
             .map(IntoElement::into_any_element);
         [rail]
             .into_iter()
