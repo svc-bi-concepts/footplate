@@ -1544,3 +1544,39 @@ fn an_unlock_passed_late_runs_nothing_that_is_being_declined(cx: &mut TestAppCon
     passed(&view, cx);
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }
+
+/// Decline… on a command asks again for the words that a decline was left
+/// with: they stand in its field, and nothing goes until Return. The same on
+/// one that was put aside.
+#[cfg(unix)]
+#[gpui::test]
+fn a_command_is_not_declined_with_words_out_of_view(cx: &mut TestAppContext) {
+    for aside in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = match aside {
+            true => on_a_run_put_aside(&yard, &file, cx),
+            false => opened_on_a_run_ask(&yard, &file, cx),
+        };
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.simulate_keystrokes("d");
+        cx.simulate_input("half a rea");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "words bead-s 7"), "aside: {aside}");
+
+        click_on(cx, "decline bead-s 7");
+        cx.run_until_parked();
+        assert!(yard.asked("DeclineAsk").is_empty(), "aside: {aside}");
+        assert!(drawn(cx, "words bead-s 7") && line_focused(&view, cx));
+        assert_eq!(typed(&view, cx), "half a rea");
+
+        // The words are in view now, and go as Return sends them.
+        cx.simulate_input("son");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the decline", |_| !yard.asked("DeclineAsk").is_empty());
+        assert_eq!(yard.asked("DeclineAsk")[0]["words"], json!("half a reason"));
+        assert_eq!(yard.asked("DeclineAsk").len(), 1);
+    }
+}

@@ -3112,8 +3112,8 @@ impl Footplate {
     }
 
     /// Decline asks for words and sends them: not a pick and not
-    /// "you decide". With words already typed they go at once; else the
-    /// next Enter sends what is typed, and esc leaves it.
+    /// "you decide". With words already typed, and in view, they go at once;
+    /// else the next Enter sends what is typed, and esc leaves it.
     pub(crate) fn decline(&mut self, _: &Decline, window: &mut Window, cx: &mut Context<Self>) {
         self.decline_now(window, cx);
     }
@@ -3150,8 +3150,12 @@ impl Footplate {
             self.forget_secret(cx);
             return self.send_decline(bead, ask, String::new(), cx);
         }
+        // Words in view go at once. A command's card draws its field for a
+        // decline alone: what was typed there before is shown again first,
+        // since nothing on the card says that it is kept.
         let words = self.line.read(cx).value().trim().to_string();
-        if !words.is_empty() {
+        let seen = !self.run_card() || self.declines(&bead, ask);
+        if !words.is_empty() && seen {
             return self.send_decline(bead, ask, words, cx);
         }
         self.declining = Some((bead, ask));
