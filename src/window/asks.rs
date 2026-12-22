@@ -1108,14 +1108,17 @@ impl Footplate {
         send: impl FnOnce(&mut Self, u64, &mut Context<Self>) + 'static,
         cancel: impl FnOnce(&mut Self, u64, &mut Context<Self>) + 'static,
     ) {
+        let held = self.test_prompt.take();
         // A test fixed the gate: answered at once, with no prompt.
-        if let Some(passed) = self.unlock_answer() {
+        if held.is_none()
+            && let Some(passed) = self.unlock_answer()
+        {
             return match passed {
                 true => send(self, session, cx),
                 false => cancel(self, session, cx),
             };
         }
-        let asked = unlock::evaluate(&reason);
+        let asked = held.unwrap_or_else(|| unlock::evaluate(&reason));
         cx.spawn(async move |this, cx| {
             let passed = asked.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| match passed {
@@ -1195,6 +1198,11 @@ impl Footplate {
             .collect();
         self.shown(cx);
         let session = self.session;
+        // Given now, after a decline of it that did not go: that is left. A
+        // secret's card asks for no words and has nothing else to leave it by.
+        if let Some(model) = self.model.as_mut() {
+            model.leave_decline(&bead, ask);
+        }
         match self.card_approval(&bead, ask) {
             // Nowhere: the card shows where to give instead, and offers
             // no control. What was typed is kept, as what was typed since.
@@ -1478,11 +1486,15 @@ impl Footplate {
     /// Whether what the system unlock was asked for is wanted no more: with
     /// its prompt standing the person began to decline the ask, another write
     /// of it went, or it was dealt with, where it was `open` at the press.
+    /// The yard of the following `session` says so, whichever card or yard
+    /// the window shows by now, and one that is followed no more is asked for
+    /// nothing.
     fn turned_from(&mut self, session: u64, bead: &str, ask: u64, open: bool) -> bool {
-        (session == self.session && self.declines(bead, ask))
-            || self.model_in(session).is_some_and(|m| {
-                m.sending(bead, ask).is_some() || (open && !m.listed_open(bead, ask))
-            })
+        self.model_in(session).is_none_or(|m| {
+            m.decline_begun(bead, ask)
+                || m.sending(bead, ask).is_some()
+                || (open && !m.listed_open(bead, ask))
+        })
     }
 
     /// Whether the open yard asks the person for the ask still, or has it put
@@ -2514,7 +2526,7 @@ impl Footplate {
                     reason,
                     cx,
                     move |this, session, cx| {
-                        // The words wait in the line, for the decline.
+                        // The words wait with the ask, for the decline.
                         if this.turned_from(session, &bead, ask, open) {
                             return;
                         }

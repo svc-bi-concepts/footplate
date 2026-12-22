@@ -4,6 +4,32 @@
 
 use super::*;
 
+/// What the edge says where the yard could not be reached: none of it is the
+/// yard's word.
+const AWAY: &str = r#"{"error": {"code": "away", "message": "the yard is away"}}"#;
+
+/// Holds the next prompt of the system's unlock, which stands until it is
+/// answered with what this returns.
+fn unlock_stands(
+    view: &Entity<Footplate>,
+    cx: &mut VisualTestContext,
+) -> async_channel::Sender<bool> {
+    let (answer, prompt) = async_channel::bounded(1);
+    view.update(cx, |v, cx| {
+        v.test_unlock = Some((true, false));
+        v.test_prompt = Some(prompt);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    answer
+}
+
+/// The person passes the prompt that stands.
+fn passes(prompt: &async_channel::Sender<bool>, cx: &mut VisualTestContext) {
+    prompt.try_send(true).unwrap();
+    cx.run_until_parked();
+}
+
 /// Declines the open card in the words `said`, without sending them.
 fn begins(view: &Entity<Footplate>, said: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
@@ -145,4 +171,128 @@ fn focus_the_line(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| {
         window.focus(&v.line.focus_handle(cx), cx)
     });
+}
+
+/// The system's unlock for a command stands while the person declines it and
+/// goes on to another card, or another yard: passed there it runs nothing, and
+/// the command's card has the decline and its words when it is open again.
+#[gpui::test]
+fn an_unlock_passed_elsewhere_runs_nothing_that_is_being_declined(cx: &mut TestAppContext) {
+    for yard in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        a_command_and_questions(&near, &second);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        to_card(&view, "bead-s", cx);
+        let prompt = unlock_stands(&view, cx);
+        view.update(cx, |v, cx| v.approve(cx));
+        assert!(view.read_with(cx, |v, _| v.approving.is_some()));
+        begins(&view, "not this week", cx);
+        there_and_back(yard, &view, "bead-s", cx, |cx| passes(&prompt, cx));
+        assert!(near.asked("ApproveAsk").is_empty(), "another yard: {yard}");
+        assert!(asks_why(&view, "not this week", cx), "another yard: {yard}");
+        assert!(drawn(cx, "send decline bead-s 7") && !drawn(cx, "approve bead-s 7"));
+        view.read_with(cx, |v, _| assert!(v.approving.is_none()));
+
+        // Left with Esc and approved anew, it runs.
+        focus_the_line(&view, cx);
+        cx.simulate_keystrokes("escape");
+        let prompt = unlock_stands(&view, cx);
+        view.update(cx, |v, cx| v.approve(cx));
+        passes(&prompt, cx);
+        wait(cx, "the approval", |_| !near.asked("ApproveAsk").is_empty());
+        assert!(near.asked("DeclineAsk").is_empty());
+    }
+}
+
+/// Nor where the decline was sent and could not reach the yard while another
+/// card was open: the command is being declined still.
+#[gpui::test]
+fn an_unlock_runs_nothing_whose_decline_did_not_go(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_command_and_questions(&near, &second);
+    let told = Told::new();
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+    near.answer("DeclineAsk", AWAY);
+    to_card(&view, "bead-s", cx);
+    let prompt = unlock_stands(&view, cx);
+    view.update(cx, |v, cx| v.approve(cx));
+    begins(&view, "not this week", cx);
+    // Its answer is heard with another card open: no turn is between the keys.
+    cx.simulate_keystrokes("enter up");
+    assert_ne!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-s".into()))
+    );
+    wait(cx, "why it did not go", |cx| {
+        notice(&view, cx).starts_with("not declined")
+    });
+    passes(&prompt, cx);
+    assert!(near.asked("ApproveAsk").is_empty());
+    assert_eq!(near.asked("DeclineAsk").len(), 1);
+    to_card(&view, "bead-s", cx);
+    assert!(asks_why(&view, "not this week", cx));
+}
+
+/// A pick that waits for the unlock is no answer once its ask is being
+/// declined, with another of its bead's cards open too: its words are the
+/// decline's.
+#[gpui::test]
+fn an_unlock_passed_late_picks_nothing_that_is_being_declined(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_mapping_ask(&yard, &file, cx);
+    let prompt = unlock_stands(&view, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("1 enter");
+    cx.run_until_parked();
+    begins(&view, "I do not know them", cx);
+    view.update(cx, |v, cx| v.select_ask("bead-s".into(), 8, cx));
+    passes(&prompt, cx);
+    assert!(yard.asked("AnswerAsk").is_empty());
+    view.update(cx, |v, cx| v.select_ask("bead-s".into(), 7, cx));
+    cx.run_until_parked();
+    assert!(asks_why(&view, "I do not know them", cx));
+    // A pick leaves the decline, as it does on any question, and goes.
+    let prompt = unlock_stands(&view, cx);
+    view.update(cx, |v, cx| v.pick(1, cx));
+    assert!(!placeholder(&view, cx).starts_with("Why decline?"));
+    focus_the_line(&view, cx);
+    cx.simulate_keystrokes("enter");
+    passes(&prompt, cx);
+    wait(cx, "the pick", |_| !yard.asked("AnswerAsk").is_empty());
+}
+
+/// A secret asks for no words: a decline of it that did not go leaves its
+/// field, and the unlock that stood gives nothing by being passed late. Given
+/// anew, it is given.
+#[gpui::test]
+fn an_unlock_passed_late_gives_nothing_that_was_declined(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_weighty_secret_ask(&yard, &file, cx);
+    yard.answer("DeclineAsk", AWAY);
+    yard.answer("GiveSecret", r#"{"result": {"given": ["BOOKS_TOKEN"]}}"#);
+    let prompt = unlock_stands(&view, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input(VALUE);
+    click_on(cx, "give bead-s 7");
+    click_on(cx, "decline bead-s 7");
+    wait(cx, "why it did not go", |cx| {
+        notice(&view, cx).starts_with("not declined")
+    });
+    passes(&prompt, cx);
+    assert!(yard.asked("GiveSecret").is_empty());
+    assert!(drawn(cx, "give bead-s 7") && !drawn(cx, "send decline bead-s 7"));
+
+    let prompt = unlock_stands(&view, cx);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input(VALUE);
+    click_on(cx, "give bead-s 7");
+    passes(&prompt, cx);
+    wait(cx, "the value", |_| !yard.asked("GiveSecret").is_empty());
 }

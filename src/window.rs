@@ -917,6 +917,10 @@ pub struct Footplate {
     /// start with no gate, so a weighty card never prompts the person
     /// running them; the window reads the system's where this is none.
     test_unlock: Option<(bool, bool)>,
+    /// The next prompt of that unlock where a test holds it: it stands until
+    /// the test answers it, as the system's does until the person passes it,
+    /// and the window goes on meanwhile.
+    test_prompt: Option<async_channel::Receiver<bool>>,
     /// The run asks this yard took no approval of from this window, having
     /// no such call for it: their cards say where to approve instead.
     approve_elsewhere: HashSet<(String, u64)>,
@@ -1831,6 +1835,7 @@ impl Footplate {
             device_name,
             pairing_opening: false,
             pairing_ending: false,
+            test_prompt: None,
             test_unlock: match cfg!(test) {
                 true => Some((false, false)),
                 false => None,
