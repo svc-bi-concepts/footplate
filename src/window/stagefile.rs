@@ -794,6 +794,14 @@ impl Footplate {
             .is_some_and(|flow| model::line_stage_source(flow).copies_first())
     }
 
+    /// Whether Save of a stage file waits: the line is being read again, and
+    /// whether the save copies the depot's repository flows first goes by the
+    /// flow as the yard has it now.
+    fn stage_save_waits(&self, edit: &StageEdit) -> bool {
+        edit.at.stage().is_some()
+            && (self.model.as_ref()).is_some_and(|m| m.line_stale() && m.line_notice().is_none())
+    }
+
     /// Whether a save over `at` copies the depot's repository flows first:
     /// a stage file's does where its flow is a repository's, a prompt's
     /// never does, since a prompt is the yard's own whatever flow reads it.
@@ -1188,6 +1196,7 @@ impl Footplate {
             || edit.sending
             || edit.refresh_after_copy
             || self.stage_edit_moved(edit)
+            || self.stage_save_waits(edit)
             || !sendable(&edit.over_text, &proposed)
         {
             return;
@@ -1771,17 +1780,31 @@ impl Footplate {
         copied: &CopiedFlows,
         cx: &mut Context<Self>,
     ) -> Option<StageAt> {
-        // An editor over the flow the person stood on, or over another
-        // repository flow of the depot by what the line reads of it now
-        // (before the line is read again), follows it to its copy.
+        // An editor over the flow the person stood on, or over another flow
+        // of the depot that the line does not read as the yard's own, follows
+        // it to its copy. The yard tells of each flow it copied before it
+        // answers, so the line may have been read again already, without the
+        // old name.
+        let own = |edit: &StageAt| {
+            (self
+                .model
+                .as_ref()
+                .and_then(|m| m.line_read_for(&edit.depot)))
+            .is_some_and(|line| {
+                line.flows.iter().any(|flow| {
+                    flow.name == edit.flow
+                        && flow.flow_type == edit.flow_type
+                        && !model::line_stage_source(flow).copies_first()
+                })
+            })
+        };
         let editing = self
             .stage_edit
             .as_ref()
             .and_then(|edit| edit.at.stage().cloned())
             .filter(|edit| {
                 edit.depot == at.depot
-                    && ((edit.flow == at.flow && edit.flow_type == at.flow_type)
-                        || self.stage_copies_first(edit))
+                    && ((edit.flow == at.flow && edit.flow_type == at.flow_type) || !own(edit))
             });
         for made in &copied.flows {
             let held = FlowCopied {
@@ -2512,6 +2535,7 @@ impl Footplate {
                 );
             }
             StageStep::Review => {
+                let enabled = enabled && !self.stage_save_waits(edit);
                 let copies = self.edit_copies_first(at);
                 let restores = !proposed.is_empty()
                     && at

@@ -466,3 +466,98 @@ fn a_stage_file_saved_from_build_says_so_in_its_panel(cx: &mut TestAppContext) {
     wait(cx, "the line once more", |cx| drawn(cx, saved));
     assert!(drawn(cx, restore));
 }
+
+/// A stage file's save waits while the line is read again: what it sends goes
+/// by whether the flow is a repository's still, so its copy is never left out.
+#[gpui::test]
+fn a_save_waits_for_the_line_that_says_what_it_copies(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
+    click_on(cx, "build stage new");
+    wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+    click_on(cx, "build read stagefile edit");
+    wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+    stage_type(&view, cx, "Build it, then test it.\n");
+    let editor = "build stagefile new editor";
+    click_on(cx, &format!("{editor} save"));
+    let copies = format!("{editor} review copies");
+    wait(cx, "the review", |cx| drawn(cx, &copies));
+    unlock_as(&view, cx, true, true);
+    view.update(cx, |v, cx| {
+        assert_eq!(v.model.as_mut().unwrap().reread_line("yardr").len(), 1);
+        cx.notify();
+    });
+    click_on(cx, &format!("{editor} confirm"));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    wait(cx, "the line read", |cx| {
+        view.read_with(cx, |v, _| !v.line_stale())
+    });
+    assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+    assert_eq!(
+        stage_typed(&view, cx).as_deref(),
+        Some("Build it, then test it.\n")
+    );
+    assert!(drawn(cx, &copies));
+    click_on(cx, &format!("{editor} confirm"));
+    wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
+    assert_eq!(yard.asked("CopyRepoFlows").len(), 1);
+}
+
+/// An editor over one repository flow follows it to its copy where the copy
+/// was asked for from another, and where the line was read again before the
+/// yard's answer, as its word of each flow it copied has it be.
+#[gpui::test]
+fn an_editor_follows_its_flow_to_a_copy_already_read(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let mut line = panel_line(&numbered("the check", 12));
+    let flows = line["result"]["flows"].as_array_mut().unwrap();
+    let mut chores = flows[1].clone();
+    chores["name"] = json!("chores");
+    chores["type"] = json!("chore");
+    flows.push(chores);
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
+    unlock_as(&view, cx, true, true);
+    view.update_in(cx, |v, window, cx| {
+        let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+        let of = |flow: usize| stagefile::StageAt::of("yardr", &line.flows[flow], "new");
+        let (repo, chores) = (of(1), of(2));
+        let file = line.flows[2].stages[0].stage_file.clone();
+        v.edit_stage_file(chores, file.as_ref(), false, window, cx);
+        v.ask_copy_flow(repo, window, cx);
+    });
+    stage_type(&view, cx, "Tidy it.\n");
+    for (at, name) in [(1, "yardr.repo"), (2, "chores.local")] {
+        line["result"]["flows"][at]["name"] = json!(name);
+        line["result"]["flows"][at]["source"] = json!("store");
+    }
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    wait(cx, "the copies read", |cx| {
+        view.read_with(cx, |v, _| !v.line_stale())
+    });
+    let copied = |kind: &str, flow: &str| {
+        json!({"type": kind, "from": "", "flow": flow, "stage_files": 1,
+               "replaced": false, "back": ""})
+    };
+    let made = json!({"depot": "yardr",
+        "flows": [copied("", "yardr.repo"), copied("chore", "chores.local")]});
+    yard.answer("CopyRepoFlows", &json!({ "result": made }).to_string());
+    view.update(cx, |v, cx| v.confirm_copy_flow(cx));
+    wait(cx, "the copy", |cx| {
+        view.read_with(cx, |v, _| v.stage_copy.is_none() && !v.line_stale())
+    });
+    view.read_with(cx, |v, _| {
+        let edit = v.stage_edit.as_ref().unwrap();
+        assert_eq!(edit.at.stage().unwrap().flow, "chores.local");
+    });
+    assert_eq!(stage_typed(&view, cx).as_deref(), Some("Tidy it.\n"));
+}
