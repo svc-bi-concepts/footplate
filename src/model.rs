@@ -2797,6 +2797,8 @@ pub struct Model {
     /// view. The grants pane says so, and no notice is raised. Grants
     /// read again clear it, as ones read at the start never set it.
     grants_too_old: bool,
+    /// Why the last read of the grants did not go.
+    grants_unread: Option<String>,
     /// Every teammate of the yard, as read: empty where the window is
     /// not the operator's, which reads none.
     teammates: Vec<Teammate>,
@@ -3212,6 +3214,7 @@ impl Model {
             operator: state.operator,
             grants: state.grants,
             grants_too_old: state.grants_too_old,
+            grants_unread: state.grants_notice,
             teammates: state.teammates,
             teammates_too_old: state.teammates_too_old,
             near: state.near,
@@ -5345,7 +5348,15 @@ impl Model {
     pub fn grants(&mut self, grants: Vec<SourceGrant>) {
         self.grants = grants;
         self.grants_too_old = false;
+        self.grants_unread = None;
         self.grants_on_the_yard = false;
+    }
+
+    /// Why the last read of the grants did not go, where it did not: with no
+    /// row of an earlier one the grants pane says so, and not that no agent
+    /// may call a source.
+    pub fn grants_unread(&self) -> Option<&str> {
+        self.grants_unread.as_deref()
     }
 
     /// Whether the yard has no SourceGrants call: one from before the
@@ -5375,8 +5386,9 @@ impl Model {
     /// is raised. A yard that says the request came down the link has
     /// none to give this window: the pane says they are read on its
     /// machine, again with no notice. Anything else is said as a notice,
-    /// as ever.
+    /// as ever, and in the pane while it has no row to show.
     pub fn grants_failed(&mut self, err: &api::Error) {
+        self.grants_unread = None;
         match grants_too_old(err) {
             true => {
                 self.grants.clear();
@@ -5387,7 +5399,9 @@ impl Model {
                 self.grants_on_the_yard = true;
             }
             false => {
-                self.notice = Notice::fault(format!("the grants could not be read: {err}"));
+                let why = format!("the grants could not be read: {err}");
+                self.grants_unread = Some(why.clone());
+                self.notice = Notice::fault(why);
             }
         }
     }
@@ -11710,6 +11724,7 @@ impl Model {
                 self.operator = e.text("value").to_string();
                 self.grants.clear();
                 self.grants_too_old = false;
+                self.grants_unread = None;
                 self.teammates.clear();
                 self.teammates_too_old = false;
                 self.pairing = None;
@@ -25208,12 +25223,20 @@ mod tests {
             m.grants_failed(&err);
             assert!(!m.grants_too_old());
             assert!(!m.grants_on_the_yard());
-            assert_eq!(
-                m.notice.text,
-                format!("the grants could not be read: {err}")
-            );
+            let why = format!("the grants could not be read: {err}");
+            assert_eq!(m.notice.text, why);
+            // With no grant read the pane has it too: an empty list would
+            // say that no agent may call a source.
+            assert_eq!(m.grants_unread(), Some(why.as_str()));
             m.notice.text.clear();
         }
+        // What the pane says of a yard too old or read elsewhere stands
+        // alone, and grants read again clear it all.
+        m.grants_failed(&link);
+        assert_eq!(m.grants_unread(), None);
+        m.grants_failed(&refused("the grants are closed"));
+        m.grants(Vec::new());
+        assert_eq!(m.grants_unread(), None);
     }
 
     /// A yard from before the teammates view has no Teammates call: its

@@ -243,8 +243,8 @@ fn heads<const N: usize>(
     ui::group_heads(cells, palette)
 }
 
-/// What a pane says in a page's place: that the yard is too old for it, or
-/// that it is read elsewhere.
+/// What a pane says in a page's place: that the yard is too old for it, that
+/// it is read elsewhere, or why it could not be read.
 fn in_its_place(selector: &'static str, words: &str, palette: Palette) -> Div {
     ui::measure(
         FORM_WIDTH,
@@ -439,6 +439,16 @@ impl Footplate {
             .into_iter()
             .flat_map(|grant| grant.calls.iter().map(move |call| (grant, call)))
             .collect();
+        // An unread list is no empty one: that no agent may call a source is
+        // said only where the yard said so.
+        if calls.is_empty()
+            && let Some(why) = model.grants_unread()
+        {
+            return self.access_pane(
+                head,
+                body.child(in_its_place("grants unread", why, palette)),
+            );
+        }
         if calls.is_empty() {
             return self.access_pane(
                 head,

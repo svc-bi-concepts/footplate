@@ -401,3 +401,48 @@ fn a_teammate_s_status_has_the_row_s_width_in_a_small_window(cx: &mut TestAppCon
         assert_eq!(state.top() >= remove.bottom(), under, "{wide}");
     }
 }
+
+/// Grants that could not be read are said to be unread, in the page's place
+/// and with why: never that no agent may call a source, which the page says
+/// only of a list the yard gave. It is read again by itself, and rows once
+/// read stay while a later read fails.
+#[gpui::test]
+fn grants_that_could_not_be_read_are_not_none(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer_nothing("SourceGrants");
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let unread = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let why = v.model.as_ref().unwrap().grants_unread();
+            why.map(str::to_string)
+        })
+    };
+    // Said as the yard was first read, before the page asks again.
+    assert!(unread(cx).is_some_and(|why| why.starts_with("the grants could not be read: ")));
+    to_people(&view, cx);
+    click_on(cx, "row grants");
+    cx.run_until_parked();
+    assert!(drawn(cx, "grants unread") && !drawn(cx, "grants empty"));
+
+    let one = json!({"result": [{"source": "telegram", "group": "builders",
+        "calls": ["read"], "at": "2026-10-12T10:15:00Z", "by": "jo"}]});
+    yard.answer("SourceGrants", &one.to_string());
+    cx.executor().advance_clock(session::RETRY + session::RETRY);
+    wait(cx, "the grants read by themselves", |cx| {
+        drawn(cx, "grants row telegram read")
+    });
+    assert!(!drawn(cx, "grants unread"));
+    assert_eq!(unread(cx), None);
+
+    yard.answer_nothing("SourceGrants");
+    yard.emit(r#"{"seq": 21, "kind": "source_granted", "actor": "jo", "data": {}}"#);
+    wait(cx, "the failed read", |cx| unread(cx).is_some());
+    assert!(drawn(cx, "grants row telegram read") && !drawn(cx, "grants unread"));
+
+    // A list the yard gave with nothing in it is what says that none is.
+    yard.answer("SourceGrants", r#"{"result": []}"#);
+    cx.executor().advance_clock(session::RETRY + session::RETRY);
+    wait(cx, "the empty list", |cx| drawn(cx, "grants empty"));
+    assert!(!drawn(cx, "grants unread"));
+}

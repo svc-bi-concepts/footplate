@@ -1719,7 +1719,7 @@ impl Footplate {
                 let parked_notice = state.parked_notice.take();
                 let arrivals_notice = state.arrivals_notice.take();
                 let flows_notice = state.flows_notice.take();
-                let grants_notice = state.grants_notice.take();
+                let grants_notice = state.grants_notice.clone();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
                 let (mut model, mut effects) = match held.model.as_ref() {
@@ -1821,7 +1821,7 @@ impl Footplate {
                 let parked_notice = state.parked_notice.take();
                 let arrivals_notice = state.arrivals_notice.take();
                 let flows_notice = state.flows_notice.take();
-                let grants_notice = state.grants_notice.take();
+                let grants_notice = state.grants_notice.clone();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
                 // The row the line is typed in, which beside Build is the
