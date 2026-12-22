@@ -571,10 +571,12 @@ buttons), `toast-answered` (the core question with the answer to another one
 just given, and Change… in the toast), `toast-undo` (the core question with
 the words typed on it cleared by Esc, and Undo in the toast), `toast-moved`
 (the triage queue once a bead of it was moved: the move and the bead in the
-toast, with Show), `decide-ask-long` (the core question with its context told
-four times, its foot below the fold: the pinned answer row and the next card's
-line), `decide-several` (an ask that takes several open, four findings and
-"You decide", the first and the third recommended and ticked),
+toast, with Show), `toast-kept` (a question no longer put aside, its card
+read-only with the words typed on it under "Not sent", and the toast that says
+they are kept, with Show), `decide-ask-long` (the core question with its
+context told four times, its foot below the fold: the pinned answer row and
+the next card's line), `decide-several` (an ask that takes several open, four
+findings and "You decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
 `decide-aside` (a question put aside until tomorrow, opened from Put Aside:
 its options, the recommendation chosen, "Put aside until" under the question,
