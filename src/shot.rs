@@ -3274,7 +3274,16 @@ fn populate(yard: &Yard, state: &str) {
                 if state == "agents-groups" {
                     let usage: serde_json::Value =
                         serde_json::from_str(&usage_status_shot(true)).unwrap();
-                    status["result"]["limits"] = usage["result"]["limits"].clone();
+                    // This status names no kind, by which the machine's own
+                    // load is told from a provider's: it is left out here.
+                    let limits: Vec<serde_json::Value> = usage["result"]["limits"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|limits| limits["source"] != "machine")
+                        .cloned()
+                        .collect();
+                    status["result"]["limits"] = json!(limits);
                 }
                 yard.answer("ProviderStatus", &status.to_string());
             } else if state.starts_with("agents") {
