@@ -2020,7 +2020,7 @@ impl Render for Footplate {
             }
             (Some(why), _) => match &self.first_run {
                 Some(_) => self.first_run_place(None, palette, top, window, cx),
-                None => self.away_place(why, palette, top, cx),
+                None => self.away_place(why, palette, top, window, cx),
             },
             (None, Some(model)) if self.switch_question.is_some() => {
                 self.stop_place(model, palette, top, window, cx)

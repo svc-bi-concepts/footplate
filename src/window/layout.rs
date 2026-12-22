@@ -28,10 +28,12 @@ impl Footplate {
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The question before stopping stands where the Yard view's pane
-            // is, from whose list it is asked: the view's keys act on no band
-            // that is out of view.
-            _ if self.switch_question.is_some() && self.agents_shown() => CONTEXT,
+            // The question before stopping stands in the place of whatever
+            // showed, a sheet too, whose keys are not for what is not in view:
+            // it is answered with a click, or left with esc.
+            _ if self.switch_question.is_some() && (self.down.is_none() || self.agents_shown()) => {
+                CONTEXT
+            }
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -106,9 +108,6 @@ impl Footplate {
             }
             // Nor are they for the first run, whose fields take names.
             _ if self.first_run.is_some() => CONTEXT,
-            // Nor for the question before stopping, which stands where
-            // the card is: it is answered with a click, or left with esc.
-            _ if self.switch_question.is_some() => CONTEXT,
             // A yard that is away has no card in view either, and what is
             // typed there is a yard's name or a code: `e` and `d` are
             // letters of it, and Enter is the field's. One that is
@@ -264,6 +263,7 @@ impl Footplate {
         why: &str,
         palette: Palette,
         top: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
@@ -273,7 +273,15 @@ impl Footplate {
             .flex()
             .child(self.away(why, palette, cx));
         let screen = self.under_yard_head("list band", screen, top, palette, cx);
-        vec![rail, screen]
+        // The line keeps the focus it had, or starts with, and is not drawn
+        // here: something has to stand for it, or nothing in the window hears
+        // a key or a menu's command, Start Yard among them.
+        let line = self.line.focus_handle(cx);
+        let held = (line.is_focused(window)).then(|| {
+            let held = div().absolute().size_0().track_focus(&line);
+            held.into_any_element()
+        });
+        [rail, screen].into_iter().chain(held).collect()
     }
 
     /// The first run stands where a conversation will be: beside the rows

@@ -524,3 +524,86 @@ fn the_edit_menu_reaches_the_field(cx: &mut TestAppContext) {
     // The first bar is set before there is a window, and names no yard.
     assert!(!commands::menu_bar(&Bar::first(true)).is_empty());
 }
+
+/// The question before a yard is stopped, asked from the menu over the Yard
+/// view, takes the view's place: no key and no row of the band walked to
+/// under it acts, and esc leaves the question alone.
+#[cfg(unix)]
+#[gpui::test]
+fn no_band_is_acted_on_under_the_stop_question(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    cx.simulate_keystrokes("tab");
+    assert!(can(&view, cx, Id::BandToggle));
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    standin::answers(&program, "down", 1, &standin::down_confirm());
+    view.update(cx, |v, cx| {
+        v.means = means;
+        v.refresh_switch(cx);
+    });
+    wait(cx, "that the yard can be stopped", |cx| {
+        can(&view, cx, Id::StopYard)
+    });
+    run(&view, cx, Id::StopYard);
+    wait(cx, "the question", |cx| {
+        view.read_with(cx, |v, _| v.switch_question.is_some()) && drawn(cx, "stop question")
+    });
+    for id in [Id::BandToggle, Id::BandEdit, Id::YardNewRoute, Id::StopYard] {
+        assert!(!can(&view, cx, id), "{id:?} under the question");
+    }
+    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("enter");
+    assert!(view.read_with(cx, |v, _| v.agents_editing.is_none()));
+    assert!(yard.asked("PutGroupSettings").is_empty());
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.switch_question.is_none() && v.agents_shown()));
+    assert!(can(&view, cx, Id::BandToggle));
+}
+
+/// Start Yard stands on the screen of a yard that is stopped as footplate
+/// starts, with nothing pressed yet: the line has the focus and is not drawn.
+#[cfg(unix)]
+#[gpui::test]
+fn start_yard_stands_on_the_away_screen(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("second/yard.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    Settings {
+        yards: vec![settings::Yard::near("second", socket.to_str().unwrap())],
+        open: "second".to_string(),
+        ..Settings::default()
+    }
+    .write(&file)
+    .unwrap();
+    let env = Env {
+        socket: dir.path().join("yard.sock"),
+        ..Env::default()
+    };
+    let (view, cx) = opened_at(env, &file, cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(false, false));
+    standin::answers(&program, "up", 0, &json!({"up": true, "parts": []}));
+    view.update(cx, |v, cx| {
+        v.means = means;
+        v.refresh_switch(cx);
+    });
+    wait(cx, "that the yard can be started", |cx| {
+        can(&view, cx, Id::StartYard)
+    });
+    assert!(cx.update(|window, cx| view.read(cx).line.focus_handle(cx).is_focused(window)));
+    assert_eq!(stands(&view, cx, Id::StartYard), (true, true));
+    assert_eq!(stands(&view, cx, Id::StopYard), (false, false));
+    cx.dispatch_action(StartYard);
+    wait(cx, "up run", |_| {
+        (standin::calls(&program).iter()).any(|call| call.starts_with("[up]"))
+    });
+}

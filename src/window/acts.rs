@@ -260,7 +260,9 @@ impl Footplate {
             }
             // One that is being written keeps its words.
             Id::YardNewRoute => {
-                self.agents_route_editing.is_none() && self.can_in(Id::OpenRouting, "", window, cx)
+                !self.covered()
+                    && self.agents_route_editing.is_none()
+                    && self.can_in(Id::OpenRouting, "", window, cx)
             }
             Id::BandToggle => self.band_switches(),
             Id::BandEdit => self.band_edits(),
