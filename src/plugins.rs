@@ -1163,7 +1163,13 @@ pub(crate) mod tests {
         assert!(stage._dir.path().join("render").exists());
         let path = stage._dir.keep();
         drop(stage._lease);
-        reclaim(root.path()).unwrap();
+        // A child that another test is just starting may hold the lease a
+        // moment longer (`LOCK_WAIT`); the next launch then reclaims it.
+        let start = Instant::now();
+        while path.exists() && start.elapsed() < LOCK_WAIT {
+            reclaim(root.path()).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!path.exists());
     }
     #[test]
