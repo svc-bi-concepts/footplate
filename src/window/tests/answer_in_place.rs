@@ -335,6 +335,49 @@ fn a_page_s_card_answered_elsewhere_says_where_its_words_are(cx: &mut TestAppCon
     assert_eq!(typed(&view, cx), "keep these");
 }
 
+/// The answer given on a card in the page or in a letter got no reply, and the
+/// question was answered with another option meanwhile: the notice says where
+/// the words of the one that did not count are, as for a card of Decide.
+#[gpui::test]
+fn an_answer_in_place_that_did_not_count_says_where_its_words_are(cx: &mut TestAppContext) {
+    for letter in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = match letter {
+            false => page_of(&yard, &[queued(4)], "bead-a", cx),
+            true => {
+                a_yard_of_jo(&yard);
+                yard.answer("UserAsks", &queue(&[queued(4)]));
+                yard.answer("Bead", &bead_three());
+                let mail = "after ask 2 comes ask 4";
+                mails(&yard, &[mail]);
+                let (view, cx) = opened(&yard, &[mail], cx);
+                wait(cx, "the card", |cx| drawn(cx, "words bead-a 4"));
+                cx.simulate_input("a letter begun");
+                (view, cx)
+            }
+        };
+        click_on(cx, "words bead-a 4");
+        cx.simulate_input("not on Friday");
+        click_on(cx, "pick bead-a 4 2");
+        let mut answered = queued(4);
+        (answered["state"], answered["option"]) = (json!("answered"), json!(1));
+        let after = json!({"result": {"open": [], "decided": [answered]}});
+        serves_open_asks(&yard, &after.to_string());
+        yard.answer_nothing("AnswerAsk");
+        click_on(cx, "send bead-a 4");
+        wait(cx, "the notice", |cx| {
+            notice(&view, cx).contains("kept with it")
+        });
+        assert!(!drawn(cx, "inline card bead-a 4"), "letter: {letter}");
+        let line = if letter { "a letter begun" } else { "" };
+        assert_eq!(typed(&view, cx), line);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.ask_words[&("bead-a".to_string(), 4)], "not on Friday")
+        });
+        assert_eq!(yard.asked("AnswerAsk").len(), 1);
+    }
+}
+
 /// A move that needs a note, pressed on a page taller than its window, has
 /// the line it is typed in brought into view.
 #[gpui::test]

@@ -995,6 +995,111 @@ fn a_note_goes_with_no_move_of_a_stage_somebody_moved_the_bead_to(cx: &mut TestA
     }
 }
 
+/// The person's own move got no reply and was made all the same: the bead
+/// stands in its next stage with the note still in the line, and Return, made
+/// again, does not send it with the one move of that stage.
+#[gpui::test]
+fn a_move_whose_reply_was_lost_does_not_become_the_next(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the parked bead", |cx| drawn(cx, "decide row bead-q"));
+    click_on(cx, "decide row bead-q");
+    wait(cx, "its move", |cx| drawn(cx, "decide move bead-q 1"));
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("the fares are checked");
+    let mut board: Value = serde_json::from_str(&parked_board()).unwrap();
+    let row = &mut board["result"][1];
+    (row["stage"], row["revision"]) = (json!("build"), json!("rev-q2"));
+    row["actions"] = json!([{"kind": "advance", "label": "Close it", "to": "closed"}]);
+    yard.answer("Waiting", &board.to_string());
+    yard.answer_nothing("MoveBead");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "what became of it", |cx| {
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let detail = model.waiting_detail("bead-q", &chrono::Utc::now());
+            detail.is_some_and(|d| d.line.contains("build")) && v.moving.is_empty()
+        })
+    });
+    assert_eq!(typed(&view, cx), "the fares are checked");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(yard.asked("MoveBead").len(), 1);
+    assert_eq!(notice(&view, cx), super::super::waiting::PICK_A_MOVE);
+}
+
+/// The same by every way to the moves: on the bead's own page, with the yard
+/// lost and found, and with another yard shown meanwhile. The note is in the
+/// line again, and Return sends it with no move of the new stage.
+#[gpui::test]
+fn a_note_waits_for_its_own_move_by_every_way_back_to_it(cx: &mut TestAppContext) {
+    for way in ["page", "lost", "another yard"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (near, second) = (Yard::start(), Yard::start());
+        a_yard_with_parked_beads(&near);
+        a_second_yard_of_jo(&second);
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+        to_decisions(&view, cx);
+        wait(cx, "the parked bead", |cx| drawn(cx, "decide row bead-p"));
+        click_on(cx, "decide row bead-p");
+        wait(cx, "its moves", |cx| drawn(cx, "decide move bead-p 2"));
+        if way == "page" {
+            let page = Selected::Bead("bead-p".into());
+            view.update_in(cx, |v, window, cx| v.select(page, window, cx));
+            wait(cx, "its page", |cx| drawn(cx, "waiting move bead-p 2"));
+        }
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input("the fares are missing");
+        let mut board: Value = serde_json::from_str(&parked_board()).unwrap();
+        let row = &mut board["result"][0];
+        (row["stage"], row["revision"]) = (json!("draft"), json!("rev-p2"));
+        row["actions"] = json!([{"kind": "advance", "label": "Close it", "to": "closed"}]);
+        near.answer("Waiting", &board.to_string());
+        match way {
+            "page" => view.update(cx, |v, cx| v.run(vec![Effect::Waiting], cx)),
+            "lost" => {
+                let state = session::load(&near.client(), "jo").unwrap();
+                view.update(cx, |v, cx| {
+                    v.down = Some("away".into());
+                    v.told(Update::Up(Box::new(state)), cx);
+                });
+            }
+            _ => {
+                view.update(cx, |v, cx| {
+                    v.show("second home", true, cx);
+                    let session = v.held["this machine"].session;
+                    v.run_in(session, vec![Effect::Waiting], cx);
+                });
+                wait(cx, "the new stage there", |cx| {
+                    view.read_with(cx, |v, _| {
+                        let held = v.held["this machine"].model.as_ref().unwrap();
+                        let detail = held.waiting_detail("bead-p", &chrono::Utc::now());
+                        detail.unwrap().moves.len() == 1
+                    })
+                });
+                assert_eq!(typed(&view, cx), "");
+                view.update(cx, |v, cx| v.show("this machine", true, cx));
+            }
+        }
+        wait(cx, "the new stage", |cx| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let detail = model.waiting_detail("bead-p", &chrono::Utc::now());
+                detail.unwrap().moves.len() == 1
+            })
+        });
+        assert_eq!(typed(&view, cx), "the fares are missing", "{way}");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(near.asked("MoveBead").is_empty(), "{way}");
+        assert_eq!(notice(&view, cx), super::super::waiting::PICK_A_MOVE);
+    }
+}
+
 /// The note of a bead's page can be kept and not in the line, while its moves
 /// are read: left so, it is still a note for the move it was written for.
 #[gpui::test]
@@ -1472,7 +1577,7 @@ fn words_of_an_answer_that_was_not_the_one_taken_are_told_of(cx: &mut TestAppCon
 /// that got no reply before the yard was left.
 #[gpui::test]
 fn words_on_a_question_answered_while_another_yard_showed_are_told_of(cx: &mut TestAppContext) {
-    for (page, sent) in [(false, false), (true, false), (false, true)] {
+    for (page, sent) in [(false, false), (true, false), (false, true), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let (near, second) = (Yard::start(), Yard::start());
         one_question_each(&near, None);
@@ -1493,7 +1598,10 @@ fn words_on_a_question_answered_while_another_yard_showed_are_told_of(cx: &mut T
             false => cx.simulate_keystrokes("1 i"),
         }
         cx.simulate_input("not before May");
-        if sent {
+        if sent && page {
+            click_on(cx, "pick bead-b 9 1");
+            view.update(cx, |v, cx| v.answer_inline("bead-b".into(), 9, cx));
+        } else if sent {
             view.update_in(cx, |v, window, cx| v.decide(window, cx));
         }
         view.update(cx, |v, cx| v.show("second home", true, cx));
