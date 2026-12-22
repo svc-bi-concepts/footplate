@@ -2033,6 +2033,52 @@ fn a_pick_that_did_not_reach_the_yard_is_the_pick_still(cx: &mut TestAppContext)
     }
 }
 
+/// The answer to a pick is lost, and the queue says that the yard took it: its
+/// card stands answered with that pick, and offers it to nobody as another.
+#[gpui::test]
+fn a_pick_the_yard_took_after_all_is_let_go_of(cx: &mut TestAppContext) {
+    for several in [false, true] {
+        let yard = Yard::start();
+        let (view, cx) = on_a_default(&yard, several, cx);
+        cx.simulate_keystrokes("2 i");
+        cx.simulate_input("the old ones");
+        let answer = match several {
+            true => json!({"state": "answered", "option": 1, "picks": [1, 2],
+                "words": "the old ones", "several": true}),
+            false => json!({"state": "answered", "option": 2, "words": "the old ones"}),
+        };
+        let mut dealt = json!({"bead": "bead-d", "bead_title": "The links", "topic": "",
+            "ask": 7, "question": "Move the links now?", "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z"});
+        for (name, value) in answer.as_object().unwrap() {
+            dealt[name] = value.clone();
+        }
+        let queue = json!({"result": {"open": [], "decided": [dealt]}});
+        yard.answer("UserAsks", &queue.to_string());
+        let bead = json!({"result": {"id": "bead-d", "title": "The links", "body": "",
+            "stage": "decide", "labels": [], "notes": [], "asks": [default_ask(7, answer)]}});
+        yard.answer("Bead", &bead.to_string());
+        yard.answer_nothing("AnswerAsk");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "that the yard took it", |cx| {
+            sending_of(&view, cx, "bead-d", 7).is_none() && decided_in_queue(&view, cx, "bead-d", 7)
+        });
+        open_decided(&view, cx, "bead-d", 7);
+        wait(cx, "its card", |cx| {
+            decided_detail_of(&view, cx, "bead-d", 7).state == "answered"
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert!(!model.choice_made("bead-d", 7), "several: {several}");
+        });
+        assert!(!drawn(cx, "send bead-d 7"), "several: {several}");
+        assert_eq!(typed(&view, cx), "");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("AnswerAsk").len(), 1, "several: {several}");
+    }
+}
+
 /// Decline… on a command asks again for the words that a decline was left
 /// with: they stand in its field, and nothing goes until Return. The same on
 /// one that was put aside.

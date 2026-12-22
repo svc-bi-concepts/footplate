@@ -8563,8 +8563,13 @@ impl Model {
     }
 
     /// The yard took the write of `at`: the wait is over, and the window is
-    /// to take back out what it kept of it.
+    /// to take back out what it kept of it. What was picked is let go of, as
+    /// where the call was answered, or the card would offer the answer it has
+    /// as a change of it.
     fn took(&mut self, at: &(String, u64), write: Write) {
+        if matches!(write, Write::Answer { .. } | Write::Decline) {
+            self.drop_picks(at);
+        }
         let words = self
             .sending
             .remove(at)
