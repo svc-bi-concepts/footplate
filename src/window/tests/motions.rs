@@ -217,3 +217,61 @@ fn a_question_has_a_body_between_its_words_and_its_buttons(cx: &mut TestAppConte
     assert!(body.top() > asked.top() + px(16.), "{body:?} in {asked:?}");
     assert!(close.top() >= body.bottom() && close.bottom() < asked.bottom());
 }
+
+/// A panel's foot holds as many words as the yard sent: past what the
+/// window has room for they scroll, all of them there, and what saves and
+/// what cancels stay in view.
+#[gpui::test]
+fn a_long_refusal_scrolls_and_leaves_the_buttons_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_groups(&yard, cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(px(1280.), px(418.)));
+    open_edit(cx);
+    let words = "the harness said no and said why ".repeat(80);
+    view.update(cx, |v, cx| {
+        v.agents_editing.as_mut().unwrap().said = Some((words, true));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    frame_after(cx, 16);
+    let (panel, said) = (bounds_of(cx, PANEL), bounds_of(cx, "agents edit said"));
+    assert!(said.size.height > panel.size.height, "the words fit");
+    assert!(panel.top() >= px(0.) && panel.bottom() <= px(418.));
+    for control in ["agents edit save", "agents edit cancel"] {
+        let at = bounds_of(cx, control);
+        assert!(at.bottom() < panel.bottom(), "{control} {at:?} {panel:?}");
+    }
+    // The settings keep a part of the panel, and the words begin in it.
+    assert!(said.top() > bounds_of(cx, "agents edit model").bottom());
+    assert!(said.top() < panel.bottom());
+}
+
+/// A screen comes down over the ground that darkens under it: the ground
+/// covers the window from the first frame, and Esc shuts it in that frame.
+#[gpui::test]
+fn a_screen_drops_in_over_a_ground_that_stands(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer(
+        "SessionScreen",
+        &json!({"result": {"screen": "yardmaster\n> "}}).to_string(),
+    );
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let window = cx.update(|window, _| window.viewport_size());
+    click_on(cx, "talk screen yardmaster");
+    let first = bounds_of(cx, "screen card yardmaster");
+    assert_eq!(bounds_of(cx, "screen overlay").size, window);
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "screen overlay"), "Esc waited for the card");
+
+    click_on(cx, "talk screen yardmaster");
+    wait(cx, "the screen", |cx| screen_of(&view, cx) == "2 lines");
+    let before = bounds_of(cx, "screen card yardmaster");
+    assert_eq!(before.left(), first.left());
+    assert!(frame_after(cx, STANDARD_MS + 1) > 0);
+    let stands = bounds_of(cx, "screen card yardmaster");
+    assert_eq!(stands.top() - before.top(), px(8.));
+    assert_eq!(bounds_of(cx, "screen overlay").size, window);
+}

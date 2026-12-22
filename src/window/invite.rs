@@ -480,6 +480,7 @@ impl Footplate {
             .disabled(!typed || draft.filing)
             .loading(draft.filing)
             .on_click(cx.listener(|this, _, _, cx| this.review_invite(cx)));
+        let hang = self.panel_spots.hang(INVITE_SPOT, EDIT_TALL);
         let foot = div()
             .flex_none()
             .flex()
@@ -491,7 +492,11 @@ impl Footplate {
             .border_color(palette.line)
             .children(draft.not_filed.clone().map(|words| {
                 div()
+                    .id("not filed")
                     .debug_selector(|| "teammates invite not filed".to_string())
+                    .flex_none()
+                    .max_h(hang.most.height * 0.5)
+                    .overflow_y_scroll()
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(words)
@@ -519,7 +524,6 @@ impl Footplate {
             )
             .child(lines.id("lines").min_h_0().overflow_y_scroll())
             .child(foot);
-        let hang = self.panel_spots.hang(INVITE_SPOT, EDIT_TALL);
         popped(el, "teammates invite panel", hang, palette, cx)
     }
 }

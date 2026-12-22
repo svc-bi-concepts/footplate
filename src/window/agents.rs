@@ -3557,6 +3557,7 @@ pub(crate) fn edit_shell(
             })
             .child(words)
     });
+    let told = changes.len() > 0 || said.is_some();
     let (save_act, cancel_act) = (shell.save, shell.cancel);
     let save = ui::button_filled("agents edit save", "Save")
         .disabled(!shell.can_save)
@@ -3573,8 +3574,21 @@ pub(crate) fn edit_shell(
         .py_2p5()
         .border_t_1()
         .border_color(palette.line)
-        .children(changes)
-        .children(said)
+        .children(told.then(|| {
+            // As many words as the yard sent: past half of the panel's
+            // room they scroll, and what saves and what cancels stay in
+            // view, as the weight line does.
+            div()
+                .id("told")
+                .flex_none()
+                .max_h(shell.hang.most.height * 0.5)
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .children(changes)
+                .children(said)
+        }))
         .children(weight)
         .child(
             div()
