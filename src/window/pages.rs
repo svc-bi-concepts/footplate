@@ -1196,7 +1196,7 @@ impl Footplate {
             || self.screen_open.is_some()
             || self.show_keys
             || self.about.is_some()
-            || self.feedback.is_some()
+            || self.form_over()
             || self.providers_menu.is_some()
             || self.open_menu.is_some()
             || self.usage_shown()

@@ -736,9 +736,10 @@ impl Footplate {
     /// with itself.
     pub(crate) fn card(&self) -> Option<(String, u64)> {
         // The settings and the Agents view stand where the card does,
-        // and the Feedback form over it: its keys are not for a card that
-        // is not in view, and the arrows in the form's rows are the form's.
-        if self.sheet_open() || self.feedback.is_some() {
+        // and the Feedback form or what is asked for a yard over it: its keys
+        // are not for a card that is not in view, and the arrows in the
+        // form's rows are the form's.
+        if self.sheet_open() || self.form_over() {
             return None;
         }
         self.open_ask()
@@ -1147,7 +1148,7 @@ impl Footplate {
     fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
         if self.sheet_open()
-            || self.feedback.is_some()
+            || self.form_over()
             || self.approve_elsewhere.contains(&at)
             || self.approving.is_some()
             || self.write_sending(&bead, ask).is_some()
@@ -2982,7 +2983,7 @@ impl Footplate {
     /// Always read the pressed card's own words, never the mail draft.
     pub(crate) fn answer_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         if self.sheet_open()
-            || self.feedback.is_some()
+            || self.form_over()
             || self.reconnecting()
             || self.write_sending(&bead, ask).is_some()
         {

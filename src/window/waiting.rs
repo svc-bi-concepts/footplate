@@ -103,10 +103,10 @@ pub(crate) const NOTE_WANTED: &str = "This move needs a note";
 impl Footplate {
     /// The bead whose moves are in view: a parked bead's card, or the Lines
     /// details of a bead whose moves `BeadMoves` serves. The settings and
-    /// the Agents view stand where the card does, the Feedback form
-    /// stands over it, and the keys are not for moves that are not in view.
+    /// the Agents view stand where the card does, the Feedback form or what is
+    /// asked for a yard stands over it, and the keys are not for moves that are not in view.
     pub(crate) fn waiting_card(&self) -> Option<String> {
-        if self.sheet_open() || self.feedback.is_some() {
+        if self.sheet_open() || self.form_over() {
             return None;
         }
         let model = self.model.as_ref()?;

@@ -148,7 +148,7 @@ fn a_pairing_that_is_away_is_left_and_not_recalled(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.pairing));
     view.update(cx, |v, cx| {
         v.pairing = false;
-        v.yard_refused("The code is spent.".to_string(), cx);
+        v.yard_came_to(model::Notice::fault("The code is spent.".to_string()), cx);
     });
     assert_eq!(notice(&view, cx), "The code is spent.");
 }
@@ -223,4 +223,117 @@ fn the_key_is_the_page_s_in_a_drawn_page() {
     };
     assert_eq!(of(None), [NewYard.name(); 2]);
     assert_eq!(of(Some(keys::PAGE_WEB_CONTEXT)), [gpui::NoAction.name(); 2]);
+}
+
+/// Over a card, the dialog has every key: none picks, approves or declines
+/// what stands under it, and the switcher's list does not open under it.
+#[gpui::test]
+fn no_key_reaches_the_card_under_the_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let near = Yard::start();
+    a_yard_of_jo(&near);
+    near.answer("UserAsks", &asks_three());
+    near.answer("Bead", &bead_three());
+    let file = dir.path().join("settings.json");
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    wait(cx, "the decision", |cx| {
+        to_decisions(&view, cx);
+        view.read_with(cx, |v, _| v.card().is_some())
+    });
+    wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
+    let chosen = chosen_of(&view, cx, "bead-a", 3);
+    cx.simulate_keystrokes("secondary-n");
+    cx.simulate_input("2dx?");
+    assert_eq!(value(&view, cx, |v| v.yard_name.clone()), "2dx?");
+    assert!(view.read_with(cx, |v, _| v.card().is_none() && v.waiting_card().is_none()));
+    cx.simulate_keystrokes("secondary-enter secondary-y");
+    assert_eq!(switching(&view, cx), None);
+    assert!(drawn(cx, "yard form"));
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), chosen);
+    assert!(near.asked("AnswerAsk").is_empty() && near.asked("DeclineAsk").is_empty());
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.card().is_some()));
+    cx.simulate_keystrokes("2");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+}
+
+/// Asked for from a yard's ⋯ menu, which had the keys, the dialog gives them
+/// back to the settings: the next Esc leaves those.
+#[gpui::test]
+fn pairing_from_a_yard_s_menu_gives_the_keys_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let near = Yard::start();
+    a_yard_of_jo(&near);
+    let far = Yard::start_tcp();
+    a_far_yard_of_jo(&far);
+    let file = dir.path().join("settings.json");
+    Settings::default()
+        .with_yard(
+            None,
+            settings::Yard::far("far", far.address(), "yard-far.token"),
+            Some(&file),
+        )
+        .unwrap()
+        .write(&file)
+        .unwrap();
+    yard::keep_token(&dir.path().join("yard-far.token"), crate::fake::TOKEN).unwrap();
+    let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
+    wait(cx, "this machine's yard", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    click_on(cx, "yard menu far");
+    click_on(cx, "yard again far");
+    assert_eq!(asked(&view, cx), Some(Adding::Again("far".into())));
+    cx.simulate_input("K7");
+    assert_eq!(value(&view, cx, |v| v.code.clone()), "K7");
+    // Tab stays among what the dialog holds.
+    cx.simulate_keystrokes("tab shift-tab");
+    cx.simulate_input("QM");
+    assert_eq!(value(&view, cx, |v| v.code.clone()), "K7QM");
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "yard form") && settings_open(&view, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&view, cx));
+    cx.simulate_input("hi");
+    assert_eq!(typed(&view, cx), "hi");
+}
+
+/// About stands over the dialog and shuts to it, with what is typed.
+#[gpui::test]
+fn about_shuts_to_the_dialog_it_stood_over(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_near, view, cx) = at_a_yard(dir.path(), cx);
+    cx.simulate_keystrokes("secondary-n");
+    cx.simulate_input("fa");
+    cx.dispatch_action(OpenAbout);
+    assert!(view.read_with(cx, |v, _| v.about.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.about.is_none()));
+    assert!(drawn(cx, "yard form"));
+    cx.simulate_input("r");
+    assert_eq!(value(&view, cx, |v| v.yard_name.clone()), "far");
+}
+
+/// A yard that is away has no toast, so what a pairing came to after its
+/// fields were left is said on its screen.
+#[gpui::test]
+fn the_away_screen_says_what_a_pairing_came_to(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = no_yard(dir.path(), cx);
+    add_way(cx, "far");
+    view.update(cx, |v, cx| {
+        v.pairing = true;
+        cx.notify();
+    });
+    click_on(cx, "yard cancel");
+    assert!(!drawn(cx, "yard said"));
+    view.update(cx, |v, cx| {
+        v.pairing = false;
+        v.yard_came_to(model::Notice::fault("The code is spent.".to_string()), cx);
+    });
+    let (said, acts) = (bounds_of(cx, "yard said"), bounds_of(cx, "way add"));
+    assert!(said.bottom() <= acts.top(), "{said:?} {acts:?}");
+    assert!(view.read_with(cx, |v, _| v.late.is_none()));
 }

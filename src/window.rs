@@ -9969,6 +9969,12 @@ yardr.dev
         view.update(cx, |v, cx| v.toggle_keys(cx));
         cx.run_until_parked();
         assert!(!seen.hidden.get());
+        view.update_in(cx, |v, window, cx| v.open_add_yard(window, cx));
+        cx.run_until_parked();
+        assert!(seen.hidden.get());
+        view.update_in(cx, |v, window, cx| v.leave_adding(window, cx));
+        cx.run_until_parked();
+        assert!(!seen.hidden.get());
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         cx.run_until_parked();
         assert!(seen.hidden.get());
@@ -37508,9 +37514,13 @@ yardr.dev
         });
     }
 
-    /// What came of the last change to the yards.
+    /// What came of the last change to the yards, or what the window says over
+    /// itself where nothing is said of one.
     fn yard_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, _| v.yard_said.clone().unwrap_or_default())
+        view.read_with(cx, |v, _| {
+            let over = v.model.as_ref().map(|m| m.notice.text.clone());
+            v.yard_said.clone().or(over).unwrap_or_default()
+        })
     }
 
     /// The message of a pairing that ended and the yards list's row of the
@@ -38129,6 +38139,8 @@ yardr.dev
         wait(cx, "the yard again", |cx| {
             texts(&view, cx) == ["From afar."]
         });
+        // No settings show what it came to, so the window says it.
+        assert!(notice(&view, cx).starts_with("Paired: this is the device laptop of jo"));
         let second = far.devices()[1].clone();
         assert_ne!(second, first);
         assert_eq!(yard::read_token(&token).unwrap(), second);
@@ -41114,6 +41126,10 @@ yardr.dev
             texts(&view, cx) == ["From afar."] && view.read_with(cx, |v, _| v.down.is_none())
         });
         assert!(yard_said(&view, cx).starts_with(&format!("Signed in as {KRATOS_EMAIL}.")));
+        // No settings show it here, so the window says it, and the yard's
+        // screen does not once it is away again.
+        assert_eq!(notice(&view, cx), format!("Signed in as {KRATOS_EMAIL}."));
+        assert_eq!(view.read_with(cx, |v, _| v.yard_said.clone()), None);
         let renewed = yard::read_session(&session).unwrap();
         assert_ne!(renewed, SESSION);
         assert!(renewed.starts_with("kratos-test-session-"), "{renewed}");

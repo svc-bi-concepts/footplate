@@ -12,6 +12,7 @@ use gpui::{
 use gpui_kit::component::{Icon, IconName, Sizable as _, button::Button};
 
 use super::Footplate;
+use super::add_yard::in_dialog;
 use super::agents::{
     MenuAct, MenuEntry, dots_control, kit_hang, kit_hang_aligned, menu_frame_through,
     menu_on_right_press,
@@ -118,7 +119,8 @@ impl Footplate {
             };
             return window.focus(&focus, cx);
         }
-        if self.env.yard.is_some() {
+        // Nor does the list open under what is asked for a yard.
+        if self.env.yard.is_some() || in_dialog(self.adding.as_ref()) {
             return;
         }
         let yards = &self.settings.yards;
@@ -700,7 +702,7 @@ impl Footplate {
         self.telemetry_copied = None;
     }
     /// The device of the yard called `name` is to be paired again: the
-    /// settings, with a code to type for that yard's address. From where a
+    /// dialog, with a code to type for that yard's address. From where a
     /// yard said this device is not let in, it is the open one.
     pub(crate) fn pair_again(
         &mut self,
@@ -731,7 +733,7 @@ impl Footplate {
         self.pair_again(Some(name.to_string()), window, cx);
     }
     /// The hosted yard called `name` is to be signed in again: the
-    /// settings, with the Kratos account's email and password to type for
+    /// dialog, with the Kratos account's email and password to type for
     /// that yard's address. From where the edge no longer knows the
     /// session, it is the open one. The email stands filled where the yard
     /// names its account.
@@ -1052,7 +1054,6 @@ impl Footplate {
                     Ok(said) => {
                         // The code is used up.
                         set_input_value(this.handle, &this.code, String::new(), cx);
-                        this.yard_said = Some(said);
                         this.shut_adding(cx);
                         // Pairing took place in the captured yard, but
                         // ordinary settings (size, look, notifications)
@@ -1113,13 +1114,14 @@ impl Footplate {
                                 _ => None,
                             };
                             this.reopen_anew(again, cx);
+                            this.yard_came_to(model::Notice::done(said), cx);
                         } else {
-                            this.yard_said = Some(
+                            this.yard_came_to(model::Notice::fault(
                                 "The yard paired this device, but its settings entry is no longer there. Add it again or remove the device at the yard: yardr user device rm <user> <device>".to_string(),
-                            );
+                            ), cx);
                         }
                     }
-                    Err(why) => this.yard_refused(why, cx),
+                    Err(why) => this.yard_came_to(model::Notice::fault(why), cx),
                 }
             })
             .ok();
@@ -1251,7 +1253,7 @@ impl Footplate {
                 let (account, handle) = match answer {
                     Ok(signed) => signed,
                     Err(why) => {
-                        this.yard_refused(why, cx);
+                        this.yard_came_to(model::Notice::fault(why), cx);
                         return;
                     }
                 };
@@ -1295,16 +1297,16 @@ impl Footplate {
                                         });
                                     });
                                 }
-                                this.yard_said = Some(format!(
+                                this.yard_came_to(model::Notice::done(format!(
                                     "Signed in as {account}: now pair this device with the full QR from the yard's own screen."
-                                ));
+                                )), cx);
                             }
                             None => {
-                                this.yard_said = Some(
+                                this.shut_adding(cx);
+                                this.yard_came_to(model::Notice::fault(
                                     "Signed in, but its settings entry is no longer there. Add the yard again."
                                         .to_string(),
-                                );
-                                this.shut_adding(cx);
+                                ), cx);
                             }
                         }
                     }
@@ -1327,18 +1329,19 @@ impl Footplate {
                             });
                         match next {
                             Some(settings) => {
-                                this.yard_said = Some(format!("Signed in as {account}."));
                                 this.shut_adding(cx);
                                 this.set(settings, cx);
                                 // The session it was opened with is not
                                 // the edge's any more: the yard is opened
                                 // with the new one.
                                 this.reopen_anew(Some(name), cx);
+                                let said = format!("Signed in as {account}.");
+                                this.yard_came_to(model::Notice::done(said), cx);
                             }
                             None => {
-                                this.yard_said = Some(format!(
+                                this.yard_came_to(model::Notice::fault(format!(
                                     "Signed in, but the yard {name} is no longer a hosted yard of the list. Add it again."
-                                ));
+                                )), cx);
                             }
                         }
                     }
@@ -1481,7 +1484,7 @@ impl Footplate {
             acts = acts.child(
                 in_row(button_bezel(
                     format!("yard pair this {name}"),
-                    "Pair This Device",
+                    "Pair This Device\u{2026}",
                 ))
                 .on_click(cx.listener({
                     let name = name.clone();
@@ -2401,6 +2404,11 @@ impl Footplate {
                 self.away_details_body(why, place, palette)
             }));
 
+        // What came of the last pairing, sign-in or yard that went, once
+        // nothing is asked for any more: no toast stands without a yard.
+        let said = (self.yard_said.as_ref())
+            .filter(|_| self.adding.is_none())
+            .map(|said| self.yard_told(said, palette));
         let acts = (!looking).then(|| self.away_acts(about, status.fix, alone, cx));
 
         // Centred by its margins, which let go where the window is too low for
@@ -2414,6 +2422,7 @@ impl Footplate {
                 .flex_col()
                 .gap_5()
                 .child(words)
+                .children(said)
                 .children(acts),
         )
         .my_auto()
@@ -2484,8 +2493,8 @@ impl Footplate {
     }
 
     /// The buttons that right the yard that is away: first the one that
-    /// answers how it stands, filled, then pairing and signing in again where either may help. A yard at an
-    /// address can have the device paired again, which is what helps when it
+    /// answers how it stands, filled, then pairing and signing in again where
+    /// either may help. A yard at an address can have the device paired again, which is what helps when it
     /// no longer knows it; where the session is what is out that helps
     /// nothing, and is not offered. A hosted yard can be signed in to again.
     /// The one the environment names (`alone`) is signed in to nowhere, and

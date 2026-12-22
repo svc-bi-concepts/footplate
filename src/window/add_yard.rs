@@ -20,6 +20,7 @@ use super::ui::{
     MarkShape, button_bezel, button_filled, button_plain, input as kit_input, segmented,
     setting_note, status_mark,
 };
+use crate::model::Notice;
 use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
@@ -87,7 +88,7 @@ impl Footplate {
             self.pick_section(Section::Yards, cx);
             return;
         }
-        if in_dialog(self.adding.as_ref()) || self.feedback.is_some() {
+        if self.form_over() {
             return;
         }
         self.about = None;
@@ -160,15 +161,27 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Why a pairing or a sign-in came to nothing: said at its fields, or
-    /// over the window where they were left meanwhile (the settings' yards
-    /// say it themselves).
-    pub(crate) fn yard_refused(&mut self, why: String, cx: &mut Context<Self>) {
+    /// Whether the dialog stands, or the Feedback form: a sheet that takes
+    /// the keys, so that none of them is for what stands under it.
+    pub(crate) fn form_over(&self) -> bool {
+        self.feedback.is_some() || in_dialog(self.adding.as_ref())
+    }
+
+    /// What a pairing, a sign-in or a yard's going came to: said at the
+    /// fields, in the settings' yards or, for a fault, on the screen of a
+    /// yard that is away; where none of them is in view, over the window. An
+    /// answer that opens a yard is told after that, since what is said over
+    /// the window is the open yard's.
+    pub(crate) fn yard_came_to(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let settings = self.settings_open && self.settings.section == Section::Yards;
-        if self.adding.is_none() && !settings {
-            self.notice(why.clone(), cx);
+        let away = self.down.is_some()
+            && !self.reconnecting()
+            && !self.sheet_open()
+            && self.first_run.is_none();
+        self.yard_said = Some(notice.text.clone());
+        if !in_dialog(self.adding.as_ref()) && !settings && !(away && notice.fault) {
+            self.say_in(self.session, notice, cx);
         }
-        self.yard_said = Some(why);
         cx.notify();
     }
 
@@ -178,13 +191,24 @@ impl Footplate {
     pub(crate) fn sync_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !in_dialog(self.adding.as_ref()) {
             if let Some(back) = self.adding_back.take() {
-                window.focus(&back, cx);
+                // What had the keys may be gone since, as the menu is that
+                // the dialog was asked for from: the window has them then.
+                let there =
+                    back == self.line.focus_handle(cx) || self.focus.contains(&back, window);
+                window.focus(if there { &back } else { &self.focus }, cx);
+            }
+            return;
+        }
+        // About stands in the dialog's place, and no field is drawn under it:
+        // the window has the keys, so that Esc shuts it.
+        if self.about.is_some() {
+            if !self.focus.is_focused(window) {
+                window.focus(&self.focus, cx);
             }
             return;
         }
         let under = [self.focus.clone(), self.line.focus_handle(cx)];
-        if self.about.is_none()
-            && self.feedback.is_none()
+        if self.feedback.is_none()
             && (window.focused(cx).is_none() || under.iter().any(|at| at.is_focused(window)))
             && let Some((_, field)) = self
                 .yard_form()

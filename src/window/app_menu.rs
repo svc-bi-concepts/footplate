@@ -212,7 +212,7 @@ impl Footplate {
         if self.app_menu.is_open() {
             return self.shut_app_menu(window, cx);
         }
-        let waits = self.show_keys || self.about.is_some() || self.feedback.is_some();
+        let waits = self.show_keys || self.about.is_some() || self.form_over();
         if waits || self.means.apple {
             return;
         }

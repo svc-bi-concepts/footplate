@@ -2547,6 +2547,9 @@ impl Footplate {
                     // The yard was opened: the line has what was typed in
                     // the row that is open, before the yard was left.
                     if let (Some(model), Some(late)) = (self.model.as_mut(), self.late.take()) {
+                        // Said over the window now, and not again on the
+                        // yard's screen the next time it is away.
+                        self.yard_said.take_if(|said| *said == late.text);
                         model.notice = late;
                     }
                     let to = self.model.as_ref().and_then(|m| m.selected().cloned());
@@ -7288,7 +7291,6 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         self.shut_menu();
-        self.yard_said = Some(said);
         if matches!(&self.adding, Some(Adding::Again(at) | Adding::SignInAgain(at) | Adding::Rename(at)) if at == name)
         {
             self.shut_adding(cx);
@@ -7297,6 +7299,7 @@ impl Footplate {
         // It is followed no longer, and where it was the open one another
         // is shown.
         self.reopen(cx);
+        self.yard_came_to(model::Notice::fault(said), cx);
         // The last yard removed leaves this machine's, which may be the
         // one that was to go: then it is still there, with what is its.
         if self.settings.yard(name).is_none() {
