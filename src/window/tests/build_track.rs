@@ -545,6 +545,61 @@ fn a_refused_rename_keeps_what_was_typed(cx: &mut TestAppContext) {
     );
 }
 
+/// An Undo of a rename that puts the flow back and not its route says that it
+/// failed and how far it went, and Build shows the stage by its old name, with
+/// its panel.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn an_undo_of_a_name_left_half_way_shows_what_the_yard_has(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    takes_renames(&program);
+    click_on(cx, "build rename");
+    wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+    cx.simulate_input("checks");
+    let as_it_was = panel_line(&numbered("the check", 12)).to_string();
+    let named = review_named("checks").to_string();
+    yard.answer_for("Line", "depot", "yardr", &named);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the new name", |cx| {
+        drawn(cx, "build stage checks")
+            && drawn(cx, "toast undo deletion")
+            && view.read_with(cx, |v, _| !v.line_held())
+    });
+
+    standin::answers(
+        &program,
+        "route-add",
+        1,
+        &json!({"error": "the yard is busy"}),
+    );
+    // Asked right before the write, the yard has the new name still.
+    yard.answer_once_status("Line", 200, &named);
+    yard.answer_for("Line", "depot", "yardr", &as_it_was);
+    let asked = yard.asked("Line").len();
+    click_on(cx, "toast undo deletion");
+    wait(cx, "the refusal", |cx| {
+        told(&view, cx).starts_with("Undo failed")
+    });
+    assert_eq!(
+        told(&view, cx),
+        "Undo failed: The flow is back, but a route could not be put back: the yard is busy."
+    );
+    wait(cx, "the old name", |cx| {
+        drawn(cx, "build stage review") && view.read_with(cx, |v, _| !v.line_held())
+    });
+    assert_eq!(yard.asked("Line").len(), asked + 2);
+    assert!(!drawn(cx, "build stage checks"));
+    assert!(drawn(cx, "build panel name"), "the panel stays");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.build_pick.as_ref().unwrap().stage, "review");
+    });
+}
+
 /// A new stage the yard refuses stays in its form as it was typed, with what
 /// the yard said. Where its group was made first the form has that group from
 /// then on, so that Add again makes no second one.

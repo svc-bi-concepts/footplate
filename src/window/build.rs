@@ -178,6 +178,20 @@ impl Footplate {
         }
     }
 
+    /// Undo of a rename takes the panel back to the old name, once the line
+    /// has it. One pressed before the new name was read leaves the panel
+    /// where it stands.
+    fn build_pick_back(&mut self, edit: &model::FlowRestore) {
+        let Some(renamed) = &edit.renamed else {
+            return;
+        };
+        self.build_pick_to = (self.build_pick.clone())
+            .filter(|pick| {
+                pick.depot == edit.depot && pick.flow == edit.flow && pick.stage == edit.stage
+            })
+            .map(|pick| (pick, renamed.from.clone()));
+    }
+
     /// After each read of a depot's line: a question before a stage is
     /// deleted, or the field of its name, goes with a stage that is gone from
     /// its flow, and a new stage's form with its flow, since none of them is
@@ -559,6 +573,10 @@ impl Footplate {
         yardr.actor = Some(model.me().to_string());
         self.line_filing = true;
         self.build_undo = None;
+        // The yard tells of the flow before its routes are back.
+        if undo {
+            self.build_pick_back(&edit);
+        }
         cx.notify();
         let session = self.session;
         let added = edit.added.clone();
@@ -591,22 +609,9 @@ impl Footplate {
                     this.line_filing = false;
                     this.build_undo = (result.is_ok() && !undo)
                         .then(|| model::Undo::Flow(Box::new(edit.clone())));
-                    // Undo of a rename takes the panel back to the old name,
-                    // once the line has it. One pressed before the new name
-                    // was read leaves the panel where it stands.
-                    if result.is_ok()
-                        && undo
-                        && let Some(renamed) = &edit.renamed
-                    {
-                        this.build_pick_to = this
-                            .build_pick
-                            .clone()
-                            .filter(|pick| {
-                                pick.depot == edit.depot
-                                    && pick.flow == edit.flow
-                                    && pick.stage == edit.stage
-                            })
-                            .map(|pick| (pick, renamed.from.clone()));
+                    // One that went half way has put the flow back.
+                    if undo {
+                        this.build_pick_back(&edit);
                     }
                     if result.is_ok()
                         && !undo
@@ -649,7 +654,7 @@ impl Footplate {
                             effects.extend(m.reread_groups());
                             effects
                         });
-                        let action = if edit.added.is_some() {
+                        let action = if edit.added.is_some() || undo && edit.renamed.is_some() {
                             "Undo failed"
                         } else if undo {
                             "Not restored"
