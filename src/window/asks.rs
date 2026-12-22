@@ -7063,10 +7063,13 @@ impl Footplate {
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() => None,
-                // An ask that takes several changes to the boxes ticked
-                // again, by their numbers; none ticked draws no button, as
-                // a plain card's with nothing chosen.
-                (None, _) if detail.several => (!detail.ticked.is_empty()).then(|| {
+                // An ask that takes several changes to the boxes ticked now,
+                // by their numbers; none ticked, or the ones it was answered
+                // with left as they are, draws no button, as a plain card's
+                // with nothing chosen.
+                (None, _) if detail.several => (!detail.ticked.is_empty()
+                    && (detail.answerable || model.choice_made(bead, ask)))
+                .then(|| {
                     (
                         format!("send {bead} {ask}"),
                         change(several_label(&detail.ticked)),

@@ -1609,3 +1609,70 @@ fn the_words_field_promises_a_note_only_where_words_alone_are_one(cx: &mut TestA
     );
     assert!(yard.asked("AnswerAsk").is_empty());
 }
+
+/// The window on ask 68 of bead-s, which takes several, answered with its
+/// first and third options: its card open and read.
+fn on_a_several_answered<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    let decided = json!({
+        "bead": "bead-s", "bead_title": "Fix the review's findings", "ask": 68,
+        "question": "Which of the findings get fixed in this change?",
+        "asker": "yardmaster", "since": "2026-10-10T10:00:00Z", "state": "answered",
+        "answered_at": "2026-10-10T11:00:00Z", "by": "jo", "option": 1,
+        "option_label": "The race in the queue", "picks": [1, 3],
+        "pick_labels": ["The race in the queue", "The slow test"]
+    });
+    let queue = json!({"result": {"open": [], "decided": [decided]}});
+    yard.answer("UserAsks", &queue.to_string());
+    let mut ask = several_ask();
+    (ask["state"], ask["option"], ask["picks"]) = (json!("answered"), json!(1), json!([1, 3]));
+    let bead = json!({"result": {"id": "bead-s", "title": "Fix the review's findings",
+        "body": "", "stage": "decide", "labels": [], "notes": [], "asks": [ask]}});
+    yard.answer("Bead", &bead.to_string());
+    yard.answer("AnswerAsk", "{}");
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    to_decisions(&view, cx);
+    wait(cx, "the history", |cx| {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(|m| m.decided_count() == 1)
+        })
+    });
+    open_decided(&view, cx, "bead-s", 68);
+    wait(cx, "the card", |cx| drawn(cx, "tick bead-s 68 4"));
+    (view, cx)
+}
+
+/// An answer of several picks that is changed starts from them: one more box
+/// goes with those that stand, and nothing goes, by a button or Return, until
+/// a box is changed.
+#[gpui::test]
+fn one_more_pick_is_added_to_an_answer_of_several(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_several_answered(&yard, cx);
+    let ticked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        decided_detail_of(view, cx, "bead-s", 68).ticked
+    };
+    assert_eq!(ticked(&view, cx), [1, 3]);
+    assert!(!drawn(cx, "send bead-s 68"));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(yard.asked("AnswerAsk").is_empty());
+
+    click_on(cx, "tick bead-s 68 4");
+    assert_eq!(ticked(&view, cx), [1, 3, 4]);
+    assert!(drawn(cx, "send bead-s 68"));
+    // Esc leaves the change, and the answer stands as it was.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ticked(&view, cx), [1, 3]);
+    assert!(!drawn(cx, "send bead-s 68"));
+
+    cx.simulate_keystrokes("4 enter");
+    wait(cx, "the changed answer", |_| {
+        yard.asked("AnswerAsk")
+            == [json!({"bead": "bead-s", "ask": 68, "picks": [1, 3, 4], "actor": "jo"})]
+    });
+}

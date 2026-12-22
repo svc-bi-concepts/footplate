@@ -7762,8 +7762,8 @@ impl Model {
 
     /// The boxes ticked on an ask that takes several, in card order: as
     /// the person left them, else every recommended option of an open ask
-    /// and none of a decided one, which takes only a new pick. None on any
-    /// other ask.
+    /// and what a decided one was answered with, so that a pick is added to
+    /// the ones that stand. None on any other ask.
     pub fn ticks(&self, bead: &str, ask: u64) -> Vec<u64> {
         let Some(full) = self.bead_ask(bead, ask).filter(|full| full.several) else {
             return Vec::new();
@@ -7771,10 +7771,10 @@ impl Model {
         if let Some(ticks) = self.ticked.get(&(bead.to_string(), ask)) {
             return ticks.clone();
         }
-        if self.decided.iter().any(|a| a.bead == bead && a.ask == ask) {
-            return Vec::new();
+        match self.decided.iter().find(|a| a.bead == bead && a.ask == ask) {
+            Some(a) => decided_picks(a),
+            None => recommended(full),
         }
-        recommended(full)
     }
 
     /// Moves the chosen option with the arrows, around the ends: down from
@@ -7918,11 +7918,13 @@ impl Model {
         }
         // An ask that takes several answers with its boxes: two or more go
         // as picks, one as any pick does, and none leaves the words alone
-        // as a note, as on an ask with nothing recommended.
+        // as a note, as on an ask with nothing recommended. One dealt with
+        // sends nothing until a box is changed.
         if full.several {
             let ticks = self.ticks(bead, ask);
             let dealt = self.dealt(bead, ask);
             return match ticks.as_slice() {
+                _ if dealt && !self.choice_made(bead, ask) => None,
                 [] if dealt => None,
                 [] => (!words.is_empty()).then_some(AnswerAction::Note { words }),
                 [option] => Some(AnswerAction::Answer {
@@ -35347,19 +35349,33 @@ mod tests {
             decided_all(&m)[0].outcome,
             "approved 1 · The race in the queue, 3 · The slow test"
         );
-        // A decided one takes only a new pick: no box stands ticked, and
+        // A decided one stands with the picks it was answered with, and
         // Enter alone sends nothing.
-        assert_eq!(detail.ticked, Vec::<u64>::new());
+        assert_eq!(detail.ticked, [1, 3]);
         assert_eq!(m.answer_action("yardr-n8ta", 3, "second thoughts"), None);
-        m.choose("yardr-n8ta", 3, 2);
+        // One more box is added to them, and one unticked taken from them.
         m.choose("yardr-n8ta", 3, 4);
         assert_eq!(
             m.answer_action("yardr-n8ta", 3, ""),
             Some(AnswerAction::Picks {
-                picks: vec![2, 4],
+                picks: vec![1, 3, 4],
                 words: String::new()
             })
         );
+        m.choose("yardr-n8ta", 3, 1);
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![3, 4],
+                words: String::new()
+            })
+        );
+        // Leaving it stands them again, and none ticked sends nothing.
+        m.clear_choice("yardr-n8ta", 3);
+        assert_eq!(m.ticks("yardr-n8ta", 3), [1, 3]);
+        m.choose("yardr-n8ta", 3, 1);
+        m.choose("yardr-n8ta", 3, 3);
+        assert_eq!(m.answer_action("yardr-n8ta", 3, "neither"), None);
     }
 
     #[test]
