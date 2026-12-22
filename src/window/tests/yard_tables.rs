@@ -116,6 +116,9 @@ fn a_press_chooses_a_group_and_two_open_its_editor(cx: &mut TestAppContext) {
     press_at(cx, at, 2);
     assert_eq!(editing(&view, cx).as_deref(), Some("workers"));
     assert!(drawn(cx, "agents group workers edit"));
+    // A third quick press leaves what the second opened.
+    press_at(cx, at, 3);
+    assert_eq!(editing(&view, cx).as_deref(), Some("workers"));
     assert!(yard.asked("PutGroupSettings").is_empty());
 }
 
@@ -183,6 +186,13 @@ fn tab_goes_round_the_editor_s_own_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_editor_leads_to_the_prompt_s(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();
+    yard.answer("Flows", &stage_file_flows());
+    yard.answer_for(
+        "Line",
+        "depot",
+        "yardr",
+        &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+    );
     let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
     click_on(cx, "agents group gpt-reviewers menu");
     click_on(cx, "agents group gpt-reviewers menu edit");
@@ -199,9 +209,10 @@ fn the_editor_leads_to_the_prompt_s(cx: &mut TestAppContext) {
     assert!(button.right() <= panel.right() && button.size.height <= px(24.));
     click_on(cx, "agents edit prompt text");
     assert_eq!(editing(&view, cx), None);
-    assert!(view.read_with(cx, |v, _| {
-        v.group_prompt_shown() || !v.model.as_ref().unwrap().notice.text.is_empty()
-    }));
+    wait(cx, "the prompt's editor", |cx| {
+        drawn(cx, "agents prompt editor")
+    });
+    assert!(drawn(cx, "agents prompt column"));
     assert!(yard.asked("PutGroupSettings").is_empty());
 }
 
@@ -247,6 +258,23 @@ fn a_saved_group_is_taken_back_from_its_toast(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-z");
     cx.run_until_parked();
     assert_eq!(yard.asked("PutGroupSettings").len(), 4, "taken back once");
+
+    // Pressed from another view, a refusal is said where the person is, in
+    // the yard's words.
+    save(cx);
+    click_on(cx, "rail chat");
+    yard.answer_once_status(
+        "PutGroupSettings",
+        200,
+        &json!({"error": {"code": "error", "message": "not now"}}).to_string(),
+    );
+    click_on(cx, "toast undo group");
+    wait(cx, "the refusal", |cx| {
+        view.read_with(cx, |v, _| {
+            let notice = &v.model.as_ref().unwrap().notice;
+            notice.fault && notice.text == "builders was not put back: not now"
+        })
+    });
 }
 
 /// A group the yard would not change says under its name where it stands,
@@ -294,6 +322,12 @@ fn a_refused_switch_says_where_the_group_stands(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_group_s_row_has_more_lines_in_a_narrow_pane(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();
+    // A file with a longer name than its cell ends inside the row.
+    let mut groups: Value = serde_json::from_str(&groups_answer()).unwrap();
+    for group in groups["result"].as_array_mut().unwrap() {
+        group["config"]["prompt"] = json!("roles/reviewer-of-every-security-change.md");
+    }
+    yard.answer("Groups", &groups.to_string());
     let (_, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
     let part = |name: &str| format!("agents group builders {name}");
     assert_eq!(
@@ -370,6 +404,8 @@ fn a_walk_brings_the_group_in_view(cx: &mut TestAppContext) {
         let name = format!("g{n}");
         assert!(within(cx, &name), "{name} is out of view");
     }
+    // The first comes with the columns' heads over it.
+    assert_eq!(offset(cx), px(0.));
 }
 
 /// A yard with no agent group and no crew says so in the middle of the page;
@@ -381,6 +417,16 @@ fn a_yard_with_no_group_says_so(cx: &mut TestAppContext) {
     let (_, cx) = on_the_page(&yard, "groups", "agents groups none", cx);
     assert!(drawn(cx, "agents crew"));
     assert!(!drawn(cx, "agents groups") && !drawn(cx, "agents quiet"));
+    // The crew's table has the columns' heads then, which stand over the
+    // groups where there are any.
+    let (table, first) = (
+        bounds_of(cx, "agents crew rows"),
+        bounds_of(cx, "agents crew yardmaster"),
+    );
+    assert!(
+        first.top() - table.top() > px(16.),
+        "{first:?} in {table:?}"
+    );
     let (line, crew) = (
         bounds_of(cx, "agents groups none"),
         bounds_of(cx, "agents crew"),

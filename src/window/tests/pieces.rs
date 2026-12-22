@@ -485,7 +485,7 @@ fn an_entry_s_count_line_is_whole(cx: &mut TestAppContext) {
     assert!(high < 2. * 11. * select::LEADING - 1., "{high}");
     assert_eq!(
         ui::key_tip_given("agents entry routing").as_deref(),
-        Some("12 routes")
+        Some("12 default routes")
     );
     assert_eq!(ui::key_tip_given("agents entry connection"), None);
 }

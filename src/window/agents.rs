@@ -215,7 +215,7 @@ pub(crate) fn groups_count(groups: usize, paused: usize) -> Option<String> {
 /// The line under the Routing entry's name: the yard's own routes, the ones
 /// every depot without its own follows. None where it has none.
 pub(crate) fn routes_count(routes: usize) -> Option<String> {
-    (routes > 0).then(|| counted(routes, "route", "routes"))
+    (routes > 0).then(|| counted(routes, "default route", "default routes"))
 }
 
 /// Two parts of a count line in one, where there are two.
@@ -1330,6 +1330,10 @@ pub(crate) const CELL_GAP: f32 = 0.75;
 pub(crate) const MARK_BOX: f32 = ROW_LAMP / 16.;
 pub(crate) const MARK_ROOM: f32 = MARK_BOX + CELL_GAP;
 
+/// The line of the words beside a name, in rems: it has as much under its
+/// baseline as the name's 1.25 has, at the two sizes.
+const UNDER_BESIDE: f32 = 1.25 - 0.7 * (TYPE_LABEL - TYPE_META);
+
 /// An agent group or a crew member as a row of its page.
 struct GroupRow<'a> {
     /// What the row's debug selectors stand under.
@@ -1374,6 +1378,7 @@ fn group_row_drawn(
         .text_size(rems(TYPE_LABEL))
         .line_height(rems(1.25))
         .child(row.name.to_string());
+    let one = matches!(layout, GroupLayout::Line(_));
     let under = row.under.map(|(words, fault)| {
         let selector = format!("{selector} under");
         div()
@@ -1381,14 +1386,18 @@ fn group_row_drawn(
             .flex_none()
             .whitespace_nowrap()
             .text_size(rems(TYPE_META))
-            .line_height(rems(1.))
+            // Beside the name it stands on the name's baseline: gpui sets the
+            // two by their boxes, whose feet are the same way under them.
+            .line_height(rems(match one {
+                true => 1.,
+                false => UNDER_BESIDE,
+            }))
             .text_color(match fault {
                 true => palette.warn,
                 false => palette.faint,
             })
             .child(words)
     });
-    let one = matches!(layout, GroupLayout::Line(_));
     let whole = row.name.to_string();
     let name_cell = div()
         .id(SharedString::from(name_selector.clone()))
@@ -1413,7 +1422,7 @@ fn group_row_drawn(
                 .flex()
                 .map(|el| match one {
                     true => el.flex_1().flex_col(),
-                    false => el.items_baseline().gap_2(),
+                    false => el.items_end().gap_2(),
                 })
                 .child(name)
                 .children(under),
@@ -1520,9 +1529,11 @@ fn field_cell(
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector)
-        .flex_none()
-        .max_w_full()
-        .when_some(width, |el, width| el.w(rems(width)))
+        .map(|el| match width {
+            Some(width) => el.flex_none().w(rems(width)),
+            // The rest of its line, and no more.
+            None => el.flex_1().min_w_0(),
+        })
         .child(
             div()
                 .debug_selector(move || value_selector)
@@ -2399,6 +2410,13 @@ impl Footplate {
                 }
                 if let Err(err) = answered {
                     let (words, refused) = save_failed_words(&err);
+                    // The toast's Undo can be pressed from any view: where
+                    // the group's row is not drawn, the refusal is said there.
+                    if !this.agent_groups_shown() {
+                        let said = format!("{group} was not put back: {words}");
+                        this.notice_in(session, said, cx);
+                    }
+                    this.agents_group_scroll_to = Some(group.clone());
                     this.agents_undo_failed = Some((group, words));
                     if !refused {
                         this.change_in(session, cx, Model::reread_groups);
@@ -2466,7 +2484,7 @@ impl Footplate {
                 });
                 if let Some(model) = self.model.as_mut() {
                     model.notice =
-                        Notice::done("builders saved.".into()).with(NoticeAct::Undo(Undo::Group));
+                        Notice::done("builders saved".into()).with(NoticeAct::Undo(Undo::Group));
                 }
                 return;
             }
@@ -2872,9 +2890,9 @@ impl Footplate {
                         pulled: self.providers_pulled.as_ref(),
                         focused: self.agents_band.as_deref(),
                     },
-                    |key, cx| {
+                    |key, first, cx| {
                         (self.agents_group_scroll_to.as_deref() == Some(key)).then(|| {
-                            self.brought_in_view(&self.agents_providers_scroll, cx)
+                            self.brought_in_view(&self.agents_providers_scroll, first, cx)
                                 .into_any_element()
                         })
                     },
@@ -3335,12 +3353,16 @@ impl Footplate {
                 )
                 .when(
                     self.agents_group_scroll_to.as_deref() == Some(name.as_str()),
-                    |row| row.child(self.brought_in_view(&self.agents_groups_scroll, cx)),
+                    |row| {
+                        row.child(self.brought_in_view(&self.agents_groups_scroll, place == 0, cx))
+                    },
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     match event.click_count() {
+                        1 => this.press_row(&name, cx),
                         2 => this.edit_group(&name, cx),
-                        _ => this.press_row(&name, cx),
+                        // The rest of a quick run is not a press of its own.
+                        _ => {}
                     }
                 }));
                 menu_on_right_press(row, key, cx).into_any_element()
@@ -3355,6 +3377,7 @@ impl Footplate {
         }
         if !crew.is_empty() {
             let count = crew.len();
+            let (headed, line) = (groups.is_empty(), matches!(layout, GroupLayout::Line(_)));
             body = body
                 .child(
                     div()
@@ -3362,27 +3385,31 @@ impl Footplate {
                         .flex_none()
                         .child(ui::section_label("agents-crew", CREW, palette)),
                 )
-                .child(page_group("agents crew rows", palette).children(
-                    crew.into_iter().enumerate().map(|(place, used)| {
-                        group_row_drawn(
-                            GroupRow {
-                                selector: format!("agents crew {}", used.name),
-                                name: used.name,
-                                mark: Lamp::Ok,
-                                under: None,
-                                quiet: false,
-                                fields: crew_fields(&used),
-                                end: end_room(),
-                                takes: false,
-                                state: RowState::Rest,
-                                ends: (place == 0, place + 1 == count),
-                            },
-                            layout,
-                            mono.as_ref(),
-                            palette,
-                        )
-                    }),
-                ));
+                .child(
+                    page_group("agents crew rows", palette)
+                        // Said once on the page: over the groups where there
+                        // are any.
+                        .children(group_heads_drawn(layout, palette).filter(|_| headed))
+                        .children(crew.into_iter().enumerate().map(|(place, used)| {
+                            group_row_drawn(
+                                GroupRow {
+                                    selector: format!("agents crew {}", used.name),
+                                    name: used.name,
+                                    mark: Lamp::Ok,
+                                    under: None,
+                                    quiet: false,
+                                    fields: crew_fields(&used),
+                                    end: end_room(),
+                                    takes: false,
+                                    state: RowState::Rest,
+                                    ends: (place == 0 && !(headed && line), place + 1 == count),
+                                },
+                                layout,
+                                mono.as_ref(),
+                                palette,
+                            )
+                        })),
+                );
         }
         body
     }
@@ -3396,10 +3423,12 @@ impl Footplate {
 
     /// What stands in the row asked for (`show_group`, a walk) for the frame
     /// it is first drawn in: it moves its page's `scroll` by as little as
-    /// brings the row in view, and is then done.
+    /// brings the row in view, and is then done. The `first` one comes with
+    /// what stands over it, the columns' heads.
     fn brought_in_view(
         &self,
         scroll: &ScrollHandle,
+        first: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let scroll = scroll.clone();
@@ -3411,9 +3440,13 @@ impl Footplate {
                     (row.top().into(), row.bottom().into()),
                     (room.top().into(), room.bottom().into()),
                 );
-                if by != 0. {
-                    let at = scroll.offset();
-                    scroll.set_offset(gpui::point(at.x, at.y + px(by)));
+                let at = scroll.offset();
+                let to = match first {
+                    true => px(0.),
+                    false => at.y + px(by),
+                };
+                if to != at.y {
+                    scroll.set_offset(gpui::point(at.x, to));
                     window.request_animation_frame();
                 }
                 cx.defer(move |cx| {
@@ -3735,7 +3768,12 @@ pub(crate) fn edit_shell(
         .flex()
         .flex_col()
         .text_color(palette.faint)
-        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+        .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            // Two quick presses on a row open its panel: a third is the end
+            // of that run and no press outside.
+            if event.click_count > 2 {
+                return;
+            }
             // A press outside the panel shuts its open list first, which
             // the list's own press outside does (look.md: innermost first),
             // and the panel stays. The list floats past the panel's edge,
@@ -4141,7 +4179,8 @@ pub(crate) fn form(el: Div) -> Div {
 /// the form too, which are passed over.
 pub(crate) fn step_form(ahead: bool, window: &mut Window, cx: &mut App) {
     // No window has as many controls as this: a form without one, or one not
-    // drawn yet, ends the search.
+    // drawn yet, ends the search, and the keys are where they were.
+    let was = window.focused(cx);
     for _ in 0..500 {
         match ahead {
             true => window.focus_next(cx),
@@ -4151,6 +4190,9 @@ pub(crate) fn step_form(ahead: bool, window: &mut Window, cx: &mut App) {
         if inside.iter().any(|at| at.contains(FORM_CONTEXT)) {
             return;
         }
+    }
+    if let Some(was) = was {
+        window.focus(&was, cx);
     }
 }
 
@@ -5117,12 +5159,14 @@ impl Footplate {
         let row = row
             .when(
                 self.agents_group_scroll_to.as_deref() == Some(id.as_str()),
-                |row| row.child(self.brought_in_view(&self.agents_routes_scroll, cx)),
+                |row| row.child(self.brought_in_view(&self.agents_routes_scroll, place == 0, cx)),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 match event.click_count() {
+                    1 => this.press_row(&id, cx),
                     2 => this.edit_route(&id, window, cx),
-                    _ => this.press_row(&id, cx),
+                    // The rest of a quick run is not a press of its own.
+                    _ => {}
                 }
             }));
         menu_on_right_press(row, key, cx).into_any_element()
@@ -5355,8 +5399,8 @@ mod tests {
         assert_eq!(words(providers_count(0, 1)), "1 needs you");
         assert_eq!(words(groups_count(1, 0)), "1 group");
         assert_eq!(words(groups_count(12, 2)), "12 groups, 2 paused");
-        assert_eq!(words(routes_count(1)), "1 route");
-        assert_eq!(words(routes_count(13)), "13 routes");
+        assert_eq!(words(routes_count(1)), "1 default route");
+        assert_eq!(words(routes_count(13)), "13 default routes");
         // Nothing to count is not said: the entry's page says it.
         assert_eq!(providers_count(0, 0), None);
         assert_eq!(groups_count(0, 0), None);

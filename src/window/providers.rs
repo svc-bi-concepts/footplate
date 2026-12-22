@@ -2292,7 +2292,7 @@ pub(crate) fn providers_available(
     status: Option<&ProviderStatus>,
     layout: LedgerLayout,
     page: PageActs<'_>,
-    scroll: impl Fn(&str, &mut Context<Footplate>) -> Option<AnyElement>,
+    scroll: impl Fn(&str, bool, &mut Context<Footplate>) -> Option<AnyElement>,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Stateful<Div> {
@@ -2485,7 +2485,7 @@ pub(crate) fn providers_available(
                 (name.into_any_element(), cells, end.into_any_element()),
                 row_lines(row, cause, out, palette, cx),
                 layout,
-                band.and_then(|band| scroll(&band.key, cx)),
+                band.and_then(|band| scroll(&band.key, place == 0, cx)),
                 palette,
                 cx,
             ));
@@ -2583,7 +2583,7 @@ pub(crate) fn providers_available(
                 ),
                 lines.into_iter().collect(),
                 layout,
-                band.and_then(|band| scroll(&band.key, cx)),
+                band.and_then(|band| scroll(&band.key, place == 0 && rows.is_empty(), cx)),
                 palette,
                 cx,
             ));
