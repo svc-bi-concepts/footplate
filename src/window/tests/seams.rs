@@ -558,9 +558,10 @@ fn another_yard_s_decide_opens_on_what_waits_with_its_keys(cx: &mut TestAppConte
         texts(&view, cx) == ["Shall I land it?"]
     });
     let picks = |cx: &mut VisualTestContext, pick: &str, n: u64| {
-        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+        cx.run_until_parked();
         cx.simulate_keystrokes(pick);
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), n);
+        assert_eq!(typed(&view, cx), "");
     };
     // The second yard is left in its Decide.
     to_second(&view, cx);
@@ -609,6 +610,31 @@ fn another_yard_s_decide_opens_on_what_waits_with_its_keys(cx: &mut TestAppConte
     cx.simulate_keystrokes("n");
     wait(cx, "the form", |cx| drawn(cx, "teammates invite panel"));
     assert_eq!(name(cx), "");
+}
+
+/// A window that opens on Decide has its card's keys, as one that comes to it
+/// from another place: a number picks, and is no word of a note.
+#[gpui::test]
+fn a_window_that_opens_on_decide_has_its_card_s_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", &asks_three());
+    yard.answer("Bead", &bead_three());
+    let file = dir.path().join("footplate/settings.json");
+    Settings::default()
+        .with_mode(crate::settings::HERE, Mode::Decisions)
+        .write(&file)
+        .unwrap();
+    let (view, cx) = opened_at(env_on(&yard, &file), &file, cx);
+    wait(cx, "the card", |cx| {
+        open_row(&view, cx).is_some() && has_bead(&view, cx, "bead-a")
+    });
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert!(window_has_keys(&view, cx));
+    cx.simulate_keystrokes("2");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+    assert_eq!(typed(&view, cx), "");
 }
 
 /// A yard that is away when it is chosen is typed to as soon as it answers:

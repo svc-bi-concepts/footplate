@@ -1440,8 +1440,8 @@ impl Footplate {
         self.drawer = None;
         self.context = None;
         // So do a session's screen, which would ask the next yard for a
-        // session of that name, and a picture. The keys are the line's of
-        // the yard shown next, and not of what they were opened from.
+        // session of that name, and a picture. The keys go by the row of the
+        // yard shown next, and not back to what they were opened from.
         self.screen_open = None;
         self.image_open = None;
         self.picture_menu = None;
@@ -2574,6 +2574,7 @@ impl Footplate {
                     }
                     let to = self.model.as_ref().and_then(|m| m.selected().cloned());
                     self.typed_back(to.as_ref(), None, cx);
+                    self.focus_first_row(cx);
                 }
                 // A yard just opened had no row open, so `turned` puts back
                 // what is kept as well: it was taken above, and the line
@@ -5454,12 +5455,29 @@ impl Footplate {
 
     /// What is typed goes to a conversation. Elsewhere the window holds
     /// the keys, and `x` marks a notice read.
-    fn focus_row(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_row(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
         window.focus(&focus, cx);
+    }
+
+    /// The line had the keys until the yard answered for the first time: they
+    /// go by the row it opened on. What else has them by then, the settings'
+    /// field or a dialog's, keeps them. Afterwards, since what the yard said
+    /// comes with no window at hand.
+    fn focus_first_row(&self, cx: &mut Context<Self>) {
+        let (this, handle) = (cx.weak_entity(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.line.focus_handle(cx).is_focused(window) {
+                        this.focus_row(window, cx);
+                    }
+                })
+            });
+        });
     }
 
     /// Opens what an ask or bead id in mail names: an open ask's card in

@@ -164,9 +164,11 @@ impl Footplate {
     }
     /// Shows the yard called `name` in place of the open one, as it stands:
     /// it was followed all along. It is the one to open at the next start.
-    /// The line has the focus, as when the window starts. The yard that is
-    /// open already stays as it is, unless it could not be opened: that is
-    /// tried again.
+    /// The keys are as on a row that is opened: the line's in a conversation,
+    /// and elsewhere the window's, so that a number picks on a card. Until a
+    /// yard has answered they are the line's, as when the window starts. The
+    /// yard that is open already stays as it is, unless it could not be
+    /// opened: that is tried again.
     pub(crate) fn switch_to(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = None;
         self.shut_menu();
@@ -175,11 +177,13 @@ impl Footplate {
             return;
         }
         window.focus(&self.line.focus_handle(cx), cx);
-        if name == self.yard && self.client.is_some() {
-            return;
+        if name != self.yard || self.client.is_none() {
+            self.set(self.settings.clone().opening(name), cx);
+            self.reopen(cx);
         }
-        self.set(self.settings.clone().opening(name), cx);
-        self.reopen(cx);
+        if self.model.is_some() {
+            self.focus_row(window, cx);
+        }
     }
     /// What the status row at the list's head is for the open yard: its
     /// state with Start/Stop, or none.
