@@ -1439,6 +1439,16 @@ impl Footplate {
         self.react_hover = None;
         self.drawer = None;
         self.context = None;
+        // So do a session's screen, which would ask the next yard for a
+        // session of that name, and a picture. The keys are the line's of
+        // the yard shown next, and not of what they were opened from.
+        self.screen_open = None;
+        self.image_open = None;
+        self.picture_menu = None;
+        // Its Decide opens on what waits, and not on the list this one was
+        // left on.
+        self.decide_section = super::decide::DecideSection::Waiting;
+        self.decide_parked_all = false;
         let words = std::mem::take(&mut self.ask_words);
         if !words.is_empty() {
             self.kept_words.insert(self.yard.clone(), words);

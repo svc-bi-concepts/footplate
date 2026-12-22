@@ -241,6 +241,36 @@ fn go_to_opens_after_list_is_chosen_from_build_s_form(cx: &mut TestAppContext) {
     assert!(drawn(cx, "go to"));
 }
 
+/// Another yard's key over a session's screen: the screen is the yard's that
+/// is left, and goes with it. The yard shown has its line, with the keys.
+#[gpui::test]
+fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    near.answer(
+        "SessionScreen",
+        &json!({"result": {"screen": "yardmaster"}}).to_string(),
+    );
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    wait(cx, "the screen's button", |cx| {
+        drawn(cx, "talk screen yardmaster")
+    });
+    click_on(cx, "talk screen yardmaster");
+    wait(cx, "the screen", |cx| drawn(cx, "screen overlay"));
+    to_second(&view, cx);
+    assert!(!drawn(cx, "screen overlay"));
+    assert!(line_focused(&view, cx));
+    assert!(second.asked("SessionScreen").is_empty());
+    // It does not come back over the first yard either.
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard again", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    assert!(!drawn(cx, "screen overlay"));
+}
+
 /// A yard that is away when it is chosen is typed to as soon as it answers:
 /// the line has the keys then, though it was not drawn while the yard was
 /// away.
@@ -290,6 +320,14 @@ fn a_yard_chosen_while_it_is_away_is_typed_to_when_it_answers(cx: &mut TestAppCo
 fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| view.read(cx).focus.is_focused(window))
+}
+
+/// Shows the second yard at its key, once its conversation is there.
+fn to_second(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("secondary-2");
+    wait(cx, "the second home's yard", |cx| {
+        texts(view, cx) == ["From the second home."]
+    });
 }
 
 /// Has the window reach the local operator's yardr at `program`.
