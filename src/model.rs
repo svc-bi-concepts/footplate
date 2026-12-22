@@ -4428,8 +4428,9 @@ impl Model {
         }
     }
 
-    /// The card of `bead` is left with no note on it: it is read anew when it
-    /// is opened again, and the one move its stage offers then stands picked.
+    /// The card of `bead` is left with no note on it, or its move is made: it
+    /// is read anew when it is opened again, and the one move its stage offers
+    /// then stands picked.
     pub fn forget_move(&mut self, bead: &str) {
         self.moves_stood.remove(bead);
     }
@@ -4509,7 +4510,7 @@ impl Model {
         match self.bead_moves {
             Some(_) => self.seat_move(bead),
             None => {
-                self.drop_pick(bead);
+                self.clear_move(bead);
             }
         }
     }
@@ -4525,6 +4526,7 @@ impl Model {
             self.bead_moves = None;
             self.bead_moves_too_old = true;
             self.clear_move(bead);
+            self.forget_move(bead);
         } else {
             self.notice = Notice::fault(format!("the bead's moves could not be read: {err}"));
         }
@@ -4707,14 +4709,9 @@ impl Model {
     }
 
     /// Leaves the pick of the bead's move. Whether there was one: a
-    /// lone move stands picked all the same.
+    /// lone move stands picked all the same, but for one that the bead was
+    /// moved on to, which no Esc picks ([`Model::picked_move`]).
     pub fn clear_move(&mut self, bead: &str) -> bool {
-        self.moves_stood.remove(bead);
-        self.drop_pick(bead)
-    }
-
-    /// The pick of the bead's move names nothing now. Whether there was one.
-    fn drop_pick(&mut self, bead: &str) -> bool {
         self.moves_picked.remove(bead);
         self.chosen.remove(&(bead.to_string(), 0)).is_some()
     }
@@ -4742,6 +4739,7 @@ impl Model {
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
         // Made, it is picked no longer, on a page that was left meanwhile too.
         self.clear_move(bead);
+        self.forget_move(bead);
         if parked_at.is_none() && !had_bead_moves {
             return Vec::new();
         }
@@ -33136,11 +33134,11 @@ mod tests {
                 m.waiting(moved_on());
                 assert_eq!(to(&m).is_none(), noted);
             }
-            // Esc has taken what was written for the other move away.
+            // Esc picks nothing: the note it takes away can come back.
             let mut m = card();
             m.waiting(moved_on());
-            m.clear_move("yd-triage");
-            assert_eq!(to(&m).as_deref(), Some("closed"));
+            assert!(!m.clear_move("yd-triage"));
+            assert_eq!(to(&m), None);
         }
     }
 

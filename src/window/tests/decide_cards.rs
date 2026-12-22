@@ -975,8 +975,21 @@ fn a_note_goes_with_no_move_of_a_stage_somebody_moved_the_bead_to(cx: &mut TestA
         assert!(yard.asked("MoveBead").is_empty(), "left: {left}");
         assert_eq!(notice(&view, cx), super::super::waiting::PICK_A_MOVE);
         assert_eq!(typed(&view, cx), "the fares are missing");
+        // Esc, which takes the note away, picks no move, and the note it
+        // gives back goes with none.
+        cx.simulate_keystrokes("escape escape");
+        assert_eq!(typed(&view, cx), "");
+        let undone = view.update_in(cx, |v, window, cx| {
+            v.press_notice_act(window, cx);
+            v.line.read(cx).value().to_string()
+        });
+        assert_eq!(undone, "the fares are missing");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(yard.asked("MoveBead").is_empty(), "left: {left}");
+        assert_eq!(notice(&view, cx), super::super::waiting::PICK_A_MOVE);
 
-        cx.simulate_keystrokes("escape 1 enter");
+        cx.simulate_keystrokes("1 enter");
         wait(cx, "the move", |_| !yard.asked("MoveBead").is_empty());
         assert_eq!(yard.asked("MoveBead")[0]["revision"], json!("rev-p2"));
     }
