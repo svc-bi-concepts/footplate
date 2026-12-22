@@ -6222,6 +6222,9 @@ impl Footplate {
         self.react_hover = None;
         self.drawer = None;
         self.shut_context(cx);
+        // The question before stopping hangs from the Yard view: where
+        // another view is asked for it goes, and the yard runs on.
+        self.switch_question = None;
         // A card under a sheet is not in view, and neither is its field:
         // nothing typed of a secret waits there.
         self.forget_secret(cx);
@@ -6242,6 +6245,8 @@ impl Footplate {
         self.settings_open = false;
         self.agents_open = false;
         self.pages.open = false;
+        // It hangs from the Yard view, and goes with it.
+        self.switch_question = None;
     }
 
     /// Shows the settings where the conversation is, or what was open
@@ -6881,20 +6886,7 @@ impl Footplate {
         if self.switch_busy.is_some() || self.switch_question.is_some() {
             return;
         }
-        let (handle, this) = (self.handle, cx.entity());
-        // Afterwards: the window is not to be had while the key or click
-        // that asked is still on its way.
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    if !this.agents_shown() || this.settings_open {
-                        this.agents_open = false;
-                        this.toggle_agents(window, cx);
-                    }
-                    window.focus(&this.focus, cx);
-                })
-            });
-        });
+        self.at_stop(cx, |_, _| {});
         self.switch_busy = Some(SwitchBusy::Asking);
         cx.notify();
         let opening = self.opening;
@@ -6910,12 +6902,10 @@ impl Footplate {
                 this.switch_busy = None;
                 match down {
                     Ok(down) if down.confirm => {
-                        // The question takes the conversation's place: no
-                        // letter is drawn under it, and the pointer that
-                        // leaves one is told of no leave. The mark goes
-                        // with it, as with the settings, and its emoji's.
-                        this.react_hover = None;
-                        this.switch_question = Some(down);
+                        // The person may have gone elsewhere while yardr was
+                        // asked: the view its Stop is in opens again under
+                        // the question.
+                        this.at_stop(cx, move |this, _| this.switch_question = Some(down));
                     }
                     Ok(down) => {
                         let troubles = down.troubles();
@@ -6931,6 +6921,34 @@ impl Footplate {
             .ok();
         })
         .detach();
+    }
+
+    /// Opens the Yard view, where it does not show, with the keys in the
+    /// window, and does `then` there: what stands at the view's Stop.
+    fn at_stop(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let (handle, this, opening) = (self.handle, cx.entity(), self.opening);
+        // Afterwards: the window is not to be had while the key or click
+        // that asked is still on its way.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.opening != opening {
+                        return;
+                    }
+                    if !this.agents_shown() || this.settings_open {
+                        this.agents_open = false;
+                        this.toggle_agents(window, cx);
+                    }
+                    window.focus(&this.focus, cx);
+                    then(this, cx);
+                    cx.notify();
+                })
+            });
+        });
     }
 
     /// "Stop them": `down` again, with the flag. The turn each agent is

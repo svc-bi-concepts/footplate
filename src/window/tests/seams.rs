@@ -499,6 +499,73 @@ fn a_yard_chosen_while_it_is_away_is_typed_to_when_it_answers(cx: &mut TestAppCo
     assert_eq!(typed(&view, cx), "Hello");
 }
 
+/// "Stop the yard?" hangs from the Yard view and goes with it: the settings,
+/// the Pages and another mode show at their keys, and the yard runs on. Its
+/// answer from yardr that comes after the person has gone elsewhere opens the
+/// view again under it, with the keys in the window.
+#[cfg(unix)]
+#[gpui::test]
+fn the_question_before_stopping_goes_with_the_yard_view(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    standin::answers(&program, "down", 1, &standin::down_confirm());
+    view.update(cx, |v, _| v.means = means);
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    wait(cx, "the running yard read", |cx| {
+        settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+    });
+    let asked = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.stop_yard(cx));
+        wait(cx, "the question", |cx| {
+            settled(&view, cx) && drawn(cx, "stop question")
+        });
+    };
+    let gone = |cx: &mut VisualTestContext| {
+        assert!(!drawn(cx, "stop question"));
+        view.read_with(cx, |v, _| {
+            assert!(v.switch_question.is_none());
+            assert!(!v.agents_shown());
+        });
+    };
+    asked(cx);
+    cx.simulate_keystrokes("secondary-,");
+    gone(cx);
+    assert!(drawn(cx, "settings pane"));
+    asked(cx);
+    cx.simulate_keystrokes("secondary-shift-p");
+    gone(cx);
+    assert!(view.read_with(cx, |v, _| v.pages_shown()));
+    asked(cx);
+    cx.simulate_keystrokes("secondary-]");
+    gone(cx);
+    assert_eq!(rail_mode(&view, cx), Mode::Decisions);
+    let downs = (standin::calls(&program).iter())
+        .filter(|call| call.starts_with("[down]"))
+        .count();
+    assert_eq!(downs, 3);
+
+    // To Crew, with the keys in the line, while yardr is being asked.
+    view.update(cx, |v, cx| v.stop_yard(cx));
+    view.update_in(cx, |v, window, cx| {
+        v.set_mode(Mode::Chat, window, cx);
+        window.focus(&v.line.focus_handle(cx), cx);
+    });
+    wait(cx, "the question", |cx| {
+        settled(&view, cx) && drawn(cx, "stop question")
+    });
+    assert!(view.read_with(cx, |v, _| v.agents_shown()));
+    assert!(window_has_keys(&view, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "stop question"));
+}
+
 /// Whether the window itself has the keys, and no field or line of it.
 fn window_has_keys(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
