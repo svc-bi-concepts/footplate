@@ -28,10 +28,11 @@ use super::agents::{
     BAND_GAP, CAPTION, CAPTION_LINE, GROUP_FACE, NAME_LINE, Tone, VALUE_LINE, band_shell,
     failed_edge, name_column,
 };
+use super::keys::{MAC, spell};
 use super::metrics::{AGENTS_LIST, BUILD_COLUMN, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
 use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
 use super::state::SwitchFor;
-use super::ui::{input as kit_input, kit_link};
+use super::ui::{input as kit_input, key_tip, kit_link};
 use crate::api::{Address, Reach};
 use crate::model::{self, Effect, Model};
 use crate::select::{self, Tooltip};
@@ -513,7 +514,7 @@ pub(crate) fn address_thing(
         Button::new(SharedString::from(format!("{key} save")))
             .outline()
             .small()
-            .label("save (enter)")
+            .label(key_tip("save", &spell("enter", MAC)))
             .debug_selector(move || format!("{key} save"))
             .on_click(save)
             .into_any_element(),
@@ -835,7 +836,7 @@ impl Footplate {
                     Button::new("agents save")
                         .outline()
                         .small()
-                        .label("save (enter)")
+                        .label(key_tip("save", &spell("enter", MAC)))
                         .debug_selector(|| "agents save".to_string())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.save_operator(cx)))

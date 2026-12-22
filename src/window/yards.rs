@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::{MenuAct, MenuEntry, Tone, kit_hang, menu_frame_through};
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
-use super::keys::SECONDARY;
+use super::keys::{self, MAC, spell};
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
 use super::providers::Lamp;
@@ -24,7 +24,7 @@ use super::state::{
     Adding, Away, Counts, LoginDid, OperatorBusy, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{keys_hint, kit_link, set_input_value};
+use super::ui::{key_tip, keys_hint, kit_link, set_input_value};
 use super::yard::{LOGIN, Thing};
 use crate::api::{self, Address, Client};
 use crate::e2e;
@@ -1377,8 +1377,10 @@ impl Footplate {
         let mut yard = setting(
             "yards".to_string(),
             format!(
-                "the window shows {} · {SECONDARY}+y lists them · {SECONDARY}+1 to 9 opens one",
-                self.which_yard()
+                "the window shows {} · {} lists them · {} to 9 opens one",
+                self.which_yard(),
+                spell("secondary-y", MAC),
+                spell("secondary-1", MAC)
             ),
         )
         .child(
@@ -2062,10 +2064,11 @@ impl Footplate {
                     el.debug_selector(|| "switch hint".to_string()).child(
                         // No grow: the hints stand left, as ever, and only
                         // give way where the list is narrower than them.
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child("↑↓ move · ↵ open · esc close ·"),
+                        div().min_w_0().truncate().child(format!(
+                            "↑↓ move · {} open · {} close ·",
+                            spell("enter", MAC),
+                            spell("escape", MAC)
+                        )),
                     )
                 })
                 .child(kit_link("switch add".to_string(), "+ add a yard").on_click(
@@ -2309,7 +2312,10 @@ impl Footplate {
                                 div()
                                     .debug_selector(|| "away answers".to_string())
                                     .text_color(palette.faint)
-                                    .child("This yard answers again: esc opens it.")
+                                    .child(format!(
+                                        "This yard answers again: {} opens it.",
+                                        keys::name("escape", MAC)
+                                    ))
                             }))
                             .children(
                                 (!answers).then(|| div().text_color(palette.faint).child(again)),
@@ -2465,7 +2471,7 @@ impl Footplate {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("yard"))
                     .when(unread > 0, |el| {
                         el.child(
-                            Button::new("mark all read").outline().label(format!("mark {unread} read (X)"))
+                            Button::new("mark all read").outline().label(key_tip(&format!("mark {unread} read"), &spell("shift-x", MAC)))
                                 .debug_selector(|| "mark all read".to_string())
                                 .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
                         )
@@ -2611,7 +2617,7 @@ impl Footplate {
             true => div()
                 .debug_selector(|| "keys text yard".to_string())
                 .min_w_0()
-                .child(format!("{YARD_KEYS}; {YARD_MAIL_READ}")),
+                .child(format!("{}; {YARD_MAIL_READ}", yard_keys(MAC))),
             false => div()
                 .debug_selector(|| "promise yard".to_string())
                 .min_w_0()
@@ -2641,7 +2647,13 @@ impl Footplate {
 
 /// The keys of the yard row's foot, which mark its notices read: a key
 /// hint, drawn while the window draws them.
-pub(crate) const YARD_KEYS: &str = "x marks one notice read, X all of them";
+fn yard_keys(mac: bool) -> String {
+    format!(
+        "{} marks one notice read, {} all of them",
+        spell("x", mac),
+        spell("shift-x", mac)
+    )
+}
 
 /// What the yard row's foot promises after its keys, which stays in view
 /// where they go: mail the yard sent is read by being shown, with no key.
@@ -2698,13 +2710,17 @@ mod tests {
 
     /// The yard row's foot says its keys and then when mail is read, as
     /// one line while the window draws its key hints; what it promises of
-    /// the mail names no key, and stands alone where it draws none.
+    /// the mail names no key, and stands alone where it draws none. The key
+    /// that marks one notice read and the one that marks them all are the
+    /// same letter: the second says its shift.
     #[test]
     fn the_yard_row_s_foot_is_its_keys_then_what_it_promises_of_mail() {
-        assert_eq!(
-            format!("{YARD_KEYS}; {YARD_MAIL_READ}"),
-            "x marks one notice read, X all of them; mail is read when shown here"
-        );
+        for (mac, all) in [(true, "⇧X"), (false, "Shift+X")] {
+            assert_eq!(
+                format!("{}; {YARD_MAIL_READ}", yard_keys(mac)),
+                format!("X marks one notice read, {all} all of them; mail is read when shown here")
+            );
+        }
         assert_eq!(YARD_MAIL_READ, "mail is read when shown here");
     }
 }

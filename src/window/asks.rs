@@ -40,7 +40,7 @@ use super::ask::{
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
-use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
+use super::keys::{self, APPROVE_FIELD_CONTEXT, APPROVE_KEY, MAC, spell};
 use super::metrics::{
     ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, KIT_BUTTON_XSMALL, LAMP_LINE_OFFSET,
     LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H,
@@ -263,22 +263,28 @@ impl Footplate {
                     .and_then(|m| m.current_ask())
                     .is_some_and(|current| Some(&current) == self.declining.as_ref());
                 if asking {
-                    "Why decline? Enter sends, esc leaves".to_string()
+                    format!(
+                        "Why decline? {} sends, {} leaves",
+                        keys::name("enter", MAC),
+                        keys::name("escape", MAC)
+                    )
                 } else if self.current_options_empty() {
-                    "Words wanted: Enter sends the answer (i)".to_string()
+                    let sends = keys::name("enter", MAC);
+                    let wanted = format!("Words wanted: {sends} sends the answer");
+                    key_tip(&wanted, &spell("i", MAC))
                 } else if self.current_foreign() {
                     // The yard refuses a plain note on another yard's
                     // bead: words go with a pick, and talking to the asker
                     // is "ask about this" below.
-                    "Words with the pick (i)".to_string()
+                    key_tip("Words with the pick", &spell("i", MAC))
                 } else {
-                    "Words with the pick, or alone as a note (i)".to_string()
+                    key_tip("Words with the pick, or alone as a note", &spell("i", MAC))
                 }
             }
             Some(Selected::Decided(_, _)) => "Words with the pick".to_string(),
-            Some(Selected::Waiting(_)) => "Note with the move (i)".to_string(),
+            Some(Selected::Waiting(_)) => key_tip("Note with the move", &spell("i", MAC)),
             Some(Selected::Bead(_)) if self.waiting_card().is_some() => {
-                "Note with the move (i)".to_string()
+                key_tip("Note with the move", &spell("i", MAC))
             }
             _ => String::new(),
         };
@@ -2763,12 +2769,12 @@ impl Footplate {
         let mut asked: Vec<AnyElement> = Vec::new();
         let busy = self.pairing || self.signing_in;
         let pair = match self.pairing {
-            true => "asking the yard…",
-            false => "pair (enter)",
+            true => "asking the yard…".to_string(),
+            false => key_tip("pair", &spell("enter", MAC)),
         };
         let sign = match self.signing_in {
-            true => "signing in…",
-            false => "sign in (enter)",
+            true => "signing in…".to_string(),
+            false => key_tip("sign in", &spell("enter", MAC)),
         };
         const OPERATOR: &str = "The yard's operator opens a pairing on the yard's own screen. Paste the full QR, including its fourth field, to seal this device. At a hosted yard, its own-screen code, typed or read aloud, seals it through a PAKE the edge cannot read. A code from the edge's own page is known to it, and does not seal this device.";
         // What came of the last change stands directly under the button,
@@ -2782,7 +2788,14 @@ impl Footplate {
                 asked.extend([
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("socket", &self.socket).into_any_element(),
-                    yard_submit("add (enter)", "yard pair", busy, palette, cx).into_any_element(),
+                    yard_submit(
+                        &key_tip("add", &spell("enter", MAC)),
+                        "yard pair",
+                        busy,
+                        palette,
+                        cx,
+                    )
+                    .into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -2798,7 +2811,7 @@ impl Footplate {
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("address", &self.address).into_any_element(),
                     yard_field("code", &self.code).into_any_element(),
-                    yard_submit(pair, "yard pair", busy, palette, cx).into_any_element(),
+                    yard_submit(&pair, "yard pair", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -2854,7 +2867,7 @@ impl Footplate {
                         .child(line)
                         .into_any_element(),
                     yard_field("code", &self.code).into_any_element(),
-                    yard_submit(pair, "yard pair", busy, palette, cx).into_any_element(),
+                    yard_submit(&pair, "yard pair", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(yard_help(explained, palette).into_any_element());
             }
@@ -2865,7 +2878,7 @@ impl Footplate {
                     yard_field("yard", &self.edge_yard).into_any_element(),
                     yard_field("email", &self.email).into_any_element(),
                     yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
+                    yard_submit(&sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -2897,7 +2910,7 @@ impl Footplate {
                         .into_any_element(),
                     yard_field("email", &self.email).into_any_element(),
                     yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
+                    yard_submit(&sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
                     yard_help(
@@ -4034,16 +4047,17 @@ impl Footplate {
                     // The link's key on its cap, or under the pointer where
                     // the window draws no key hints.
                     let hints = self.hints();
+                    let key = spell("o", MAC);
                     let open = format!("inline open {bead_id} {ask_seq}");
                     let row = div()
                         .id(SharedString::from(format!("{open} row")))
                         .flex()
                         .items_center()
                         .gap_1()
-                        .children(hints.then(|| Kbd::label("o")));
+                        .children(hints.then(|| Kbd::label(key.clone())));
                     let row = match hints {
                         true => row,
-                        false => key_tipped_row(row, &open, key_tip("In Decide", "o")),
+                        false => key_tipped_row(row, &open, key_tip("In Decide", &key)),
                     };
                     el.child(row.child(kit_link(open, "In Decide".to_string()).on_click(
                         cx.listener(move |this, _, window, cx| {
@@ -4965,7 +4979,7 @@ impl Footplate {
                     }
                 })
             });
-            let key = if run { APPROVE_KEY } else { "↵" };
+            let key = if run { APPROVE_KEY } else { "enter" };
             let hint = |key: &'static str, word: &'static str| {
                 div()
                     .flex()
@@ -4973,7 +4987,7 @@ impl Footplate {
                     .gap_1()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
-                    .child(Kbd::label(key))
+                    .child(Kbd::label(spell(key, MAC)))
                     .child(word)
             };
             // The card's own keys beside its move are key hints, and
@@ -4989,7 +5003,7 @@ impl Footplate {
                 .child(keyed_move_button(id, label, key, true, hints, click).small())
                 .when(hints, |el| {
                     el.child(
-                        hint("F6", "card")
+                        hint("f6", "card")
                             .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
                     )
                 })
@@ -5091,7 +5105,7 @@ impl Footplate {
                 .when_some(answer, |el, (id, text, enabled)| {
                     let click = (enabled && !held && !waiting)
                         .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(keyed_move_button(id, text, "↵", true, hints, click))
+                    el.child(keyed_move_button(id, text, "enter", true, hints, click))
                 })
                 .when_some(give, |el, (id, text, enabled)| {
                     el.child(send_button(id, text, enabled && !held && !waiting, cx))
@@ -6267,7 +6281,7 @@ impl Footplate {
                 body = body.child(div().flex().child(keyed_move_button(
                     format!("change {bead} {ask}"),
                     CHANGE_WORDS.to_string(),
-                    "\u{23ce}",
+                    "enter",
                     false,
                     self.hints(),
                     enabled.then(|| {
@@ -6602,7 +6616,7 @@ impl Footplate {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.expand_for(bead_click.clone(), ask, cx)
                     }))
-                    .child(format!("{expand_label} (e)")),
+                    .child(key_tip(expand_label, &spell("e", MAC))),
             );
             if detail.expanded {
                 body = body.child(self.expanded_body(

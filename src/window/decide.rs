@@ -17,6 +17,7 @@ use super::Footplate;
 use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
+use super::keys::{APPROVE_KEY, MAC, Row, row, spell};
 use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
 use super::providers::{PANE_HEAD, pill};
 use super::ui::{fold_chevron, key_tip, key_tipped, keys_hint};
@@ -111,14 +112,6 @@ pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
         });
     }
     entries
-}
-
-/// The key that is ⌘ on macOS and Ctrl elsewhere, as a chip spells it.
-fn secondary() -> &'static str {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}",
-        false => "Ctrl+",
-    }
 }
 
 /// The open band's head line, left: the bead, what the card asks, its
@@ -350,8 +343,8 @@ fn section_row(
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
 /// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
 /// sends, then put aside and decline on an ask, then the keys of the pane.
-pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String, String)> {
-    let mut keys: Vec<(String, String)> = Vec::new();
+pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool, mac: bool) -> Vec<Row> {
+    let mut keys: Vec<Row> = Vec::new();
     // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
     let picks = match options.min(9) {
         0 => String::new(),
@@ -360,28 +353,28 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
         n => format!("1\u{2013}{n}"),
     };
     match kind {
-        CardKind::Run => keys.push((format!("{}\u{23ce}", secondary()), "approve".into())),
+        CardKind::Run => keys.push(row(APPROVE_KEY, "approve", mac)),
         CardKind::Triage | CardKind::Move => {
             if !picks.is_empty() {
-                keys.push((picks, "answer".into()));
+                keys.push(row(&picks, "answer", mac));
             }
         }
         CardKind::Question => {
             if !picks.is_empty() {
-                keys.push((picks, "pick".into()));
+                keys.push(row(&picks, "pick", mac));
             }
-            keys.push(("\u{23ce}".into(), "answer".into()));
+            keys.push(row("enter", "answer", mac));
         }
     }
     if ask {
-        keys.push(("x".into(), "put aside".into()));
-        keys.push(("d".into(), "decline".into()));
+        keys.push(row("x", "put aside", mac));
+        keys.push(row("d", "decline", mac));
     }
-    keys.push(("\u{2191}\u{2193}".into(), "card".into()));
-    keys.push(("pgup pgdn".into(), "scroll".into()));
-    keys.push((".".into(), "menu".into()));
-    keys.push(("e".into(), "whole bead".into()));
-    keys.push((format!("{}Z", secondary()), "take the answer back".into()));
+    keys.push(row("\u{2191}\u{2193}", "card", mac));
+    keys.push(row("pageup · pagedown", "scroll", mac));
+    keys.push(row(".", "menu", mac));
+    keys.push(row("e", "whole bead", mac));
+    keys.push(row("secondary-z", "take the answer back", mac));
     keys
 }
 
@@ -747,11 +740,10 @@ impl Footplate {
                         .waiting_detail(&card.bead, &now)
                         .map_or(0, |d| d.moves.len()),
                 };
-                bar_keys(card.kind, options, card.ask.is_some())
+                bar_keys(card.kind, options, card.ask.is_some(), MAC)
             }
-            None => vec![("\u{2191}\u{2193}".into(), "card".into())],
+            None => vec![row("\u{2191}\u{2193}", "card", MAC)],
         };
-        let keys: Vec<(&str, &str)> = keys.iter().map(|(k, w)| (k.as_str(), w.as_str())).collect();
         div()
             .debug_selector(|| "decide pane".to_string())
             .flex_1()
@@ -1320,8 +1312,8 @@ impl Footplate {
                 about = about.child(quiet_toggle(
                     "decide about all",
                     match whole {
-                        true => "\u{25be} Fold the bead (e)".to_string(),
-                        false => "\u{25b8} Read the whole bead (e)".to_string(),
+                        true => key_tip("\u{25be} Fold the bead", &spell("e", MAC)),
+                        false => key_tip("\u{25b8} Read the whole bead", &spell("e", MAC)),
                     },
                     palette,
                     cx.listener(move |this, _, _, cx| this.expand_for(bead.clone(), ask, cx)),
@@ -1702,26 +1694,32 @@ mod tests {
         assert_eq!(head_right(""), "");
         assert_eq!(card_key(&card), "yd-p1js 31590");
         assert_eq!(menu_key(&card), "decide yd-p1js 31590");
-        let words = |keys: Vec<(String, String)>| -> Vec<String> {
-            keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
-        };
-        let ask = words(bar_keys(CardKind::Question, 4, true));
-        assert_eq!(ask[0], "1\u{2013}4 pick");
-        assert_eq!(ask[1], "\u{23ce} answer");
-        assert!(ask.contains(&"pgup pgdn scroll".to_string()));
-        assert!(ask.contains(&"x put aside".to_string()));
+        // The bar as it reads, on a Mac and elsewhere.
+        for (mac, enter, approve, last) in [
+            (true, "\u{21b5}", "\u{2318}\u{21b5}", "\u{2318}Z"),
+            (false, "Enter", "Ctrl+Enter", "Ctrl+Z"),
+        ] {
+            let bar = |kind, options, ask| -> Vec<String> {
+                let keys = bar_keys(kind, options, ask, mac).into_iter();
+                keys.map(|key| format!("{} {}", key.keys, key.what))
+                    .collect()
+            };
+            let ask = bar(CardKind::Question, 4, true);
+            assert_eq!(ask[0], "1\u{2013}4 pick");
+            assert_eq!(ask[1], format!("{enter} answer"));
+            assert!(ask.contains(&"PgUp · PgDn scroll".to_string()));
+            assert!(ask.contains(&"X put aside".to_string()));
+            assert_eq!(ask.last(), Some(&format!("{last} take the answer back")));
+            let run = bar(CardKind::Run, 0, true);
+            assert_eq!(run[0], format!("{approve} approve"));
+            let triage = bar(CardKind::Triage, 2, false);
+            assert_eq!(triage[0], "1 2 answer");
+            assert_eq!(bar(CardKind::Move, 1, false)[0], "1 answer");
+            assert!(!triage.contains(&"X put aside".to_string()));
+            assert_eq!(bar(CardKind::Question, 12, true)[0], "1\u{2013}9 pick");
+        }
         // The answer row's button says what the bar and the column say.
         assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
-        let run = words(bar_keys(CardKind::Run, 0, true));
-        assert!(run[0].ends_with("\u{23ce} approve"));
-        let triage = words(bar_keys(CardKind::Triage, 2, false));
-        assert_eq!(triage[0], "1 2 answer");
-        assert_eq!(words(bar_keys(CardKind::Move, 1, false))[0], "1 answer");
-        assert!(!triage.contains(&"x put aside".to_string()));
-        assert_eq!(
-            words(bar_keys(CardKind::Question, 12, true))[0],
-            "1\u{2013}9 pick"
-        );
         // The foot is pinned while it is below the pane and some of the band
         // shows; not where the band is wholly below.
         assert!(foot_below(100., 900., 0., 700.));

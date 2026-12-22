@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Enter as this system draws it.
+const ENTER: &str = if keys::MAC { "\u{21b5}" } else { "Enter" };
+
 /// The window's key hints on or off, as the settings' switch leaves them.
 fn hints_set(view: &Entity<Footplate>, cx: &mut VisualTestContext, on: bool) {
     view.update(cx, |v, cx| v.key_hints_on(on, cx));
@@ -160,11 +163,11 @@ fn decide_draws_no_bar_cap_or_keys_link_with_hints_off_and_the_card_has_the_bar_
     ];
     let bar_keys = [
         "1\u{2013}3",
-        "\u{23ce}",
+        "enter",
         "x",
         "d",
         "\u{2191}\u{2193}",
-        "pgup pgdn",
+        "pageup \u{b7} pagedown",
         ".",
         "e",
     ];
@@ -220,20 +223,20 @@ fn decide_draws_no_bar_cap_or_keys_link_with_hints_off_and_the_card_has_the_bar_
     // Its key is under the pointer: the act's words, then the key as the
     // cap spelled it; Decline's ahead of what it always said.
     assert_eq!(
-        tip_of(cx, "send bead-a 3").as_deref(),
-        Some("Answer: 1 \u{b7} Move them now (\u{21b5})")
+        tip_of(cx, "send bead-a 3"),
+        Some(format!("Answer: 1 \u{b7} Move them now ({ENTER})"))
     );
     assert_eq!(
         tip_of(cx, "ask bead-a 3").as_deref(),
-        Some("Ask about this (a)")
+        Some("Ask about this (A)")
     );
     assert_eq!(
         tip_of(cx, "later bead-a 3").as_deref(),
-        Some("Put aside (x)")
+        Some("Put aside (X)")
     );
     assert_eq!(
         tip_of(cx, "decline bead-a 3").as_deref(),
-        Some("Decline (d) \u{b7} Say no to all options. The asker finds another way.")
+        Some("Decline (D) \u{b7} Say no to all options. The asker finds another way.")
     );
     // Every key still acts, and `?` still opens the cheatsheet, which
     // lists each key the bar named.
@@ -369,8 +372,8 @@ fn a_parked_bead_s_moves_in_lines_draw_no_keys_line_and_the_pick_says_enter(
     assert!(drawn(cx, "waiting move bead-q 1"));
     assert_eq!(bounds_of(cx, "waiting note bead-q"), note);
     assert_eq!(
-        tip_of(cx, "waiting move bead-q 1").as_deref(),
-        Some("Move to build (\u{21b5})")
+        tip_of(cx, "waiting move bead-q 1"),
+        Some(format!("Move to build ({ENTER})"))
     );
     sheet_lists(&view, cx, &["1\u{2013}9", "enter", "i"]);
 
@@ -426,14 +429,14 @@ fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
     assert_eq!(bounds_of(cx, "inline open bead-a 4").right(), link.right());
     let tip = tip_of(cx, "send bead-a 4").expect("the answer's key");
     assert!(
-        tip.starts_with(ask::ANSWER_WORDS) && tip.ends_with("(\u{21b5})"),
+        tip.starts_with(ask::ANSWER_WORDS) && tip.ends_with(&format!("({ENTER})")),
         "{tip}"
     );
     assert_eq!(
         tip_of(cx, "inline open bead-a 4").as_deref(),
-        Some("In Decide (o)")
+        Some("In Decide (O)")
     );
-    paints_under_the_pointer(cx, "inline open bead-a 4", "In Decide (o)");
+    paints_under_the_pointer(cx, "inline open bead-a 4", "In Decide (O)");
     // F6 still walks to the card and `o` still opens it in Decide.
     cx.simulate_keystrokes("f6 o");
     assert_eq!(
@@ -442,8 +445,8 @@ fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
     );
     // Its buttons there paint what they say, Decline the words it always
     // had after its key.
-    paints_under_the_pointer(cx, "later bead-a 4", "Put aside (x)");
-    let decline = format!("Decline (d) \u{b7} {}", ask::DECLINE_IS_NO_PICK);
+    paints_under_the_pointer(cx, "later bead-a 4", "Put aside (X)");
+    let decline = format!("Decline (D) \u{b7} {}", ask::DECLINE_IS_NO_PICK);
     paints_under_the_pointer(cx, "decline bead-a 4", &decline);
 }
 
@@ -513,7 +516,9 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
     assert!(!drawn(cx, "promise card"));
     // The bar names Approve's own key first, as it does on a run ask.
-    let approve_key = decide::bar_keys(model::CardKind::Run, 0, true).remove(0).0;
+    let approve_key = decide::bar_keys(model::CardKind::Run, 0, true, keys::MAC)
+        .remove(0)
+        .code;
     assert!(drawn(cx, &format!("decide key {approve_key}")));
     let capped = buttons.map(|id| bounds_of(cx, id));
     for id in buttons {
@@ -532,22 +537,25 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     let approve = tip_of(cx, "approve bead-s 7").expect("Approve's key");
     assert!(
         approve.starts_with("Approve in ")
-            && approve.ends_with(&format!("({})", keys::APPROVE_KEY)),
+            && approve.ends_with(match keys::MAC {
+                true => "(\u{2318}\u{21b5})",
+                false => "(Ctrl+Enter)",
+            }),
         "{approve}"
     );
     assert_eq!(
         tip_of(cx, "ask bead-s 7").as_deref(),
-        Some("Ask about this (a)")
+        Some("Ask about this (A)")
     );
     assert_eq!(
         tip_of(cx, "later bead-s 7").as_deref(),
-        Some("Put aside (x)")
+        Some("Put aside (X)")
     );
     // A run ask has no pick for a decline to be mistaken for: its Decline
     // says its key and no more.
     assert_eq!(
         tip_of(cx, "decline bead-s 7").as_deref(),
-        Some("Decline (d)")
+        Some("Decline (D)")
     );
     // The bar named the key that approves, which is not Enter: with no bar
     // the card says so under its moves, and Enter approves nothing still.
@@ -702,7 +710,7 @@ fn a_decided_pick_card_s_keys_line_goes_whole_and_decline_says_its_key(cx: &mut 
     );
     assert_eq!(
         tip_of(cx, "decline bead-d 13").as_deref(),
-        Some("Decline (d) \u{b7} Say no to all options. The asker finds another way.")
+        Some("Decline (D) \u{b7} Say no to all options. The asker finds another way.")
     );
 }
 
@@ -876,7 +884,7 @@ fn a_group_s_save_keeps_its_undo_in_view_at_the_foot_with_hints_off(cx: &mut Tes
 
     // With hints on the bar names the undo, and the line is not drawn twice.
     hints_set(&view, cx, true);
-    assert!(drawn(cx, &format!("agents key {}", agents::undo_key())));
+    assert!(drawn(cx, &format!("agents key {}+z", keys::SECONDARY)));
     assert!(!drawn(cx, agents::UNDO_PROMISE));
     hints_set(&view, cx, false);
     assert!(drawn(cx, agents::UNDO_PROMISE));
@@ -1018,8 +1026,8 @@ fn a_page_s_foot_draws_no_bar_or_cap_with_hints_off_and_the_page_has_the_bar_s_h
             "{id} kept its cap: {plain:?} {capped:?}"
         );
     }
-    assert_eq!(tip_of(cx, "page comments").as_deref(), Some("Comments (c)"));
-    assert_eq!(tip_of(cx, "page files").as_deref(), Some("Files (f)"));
+    assert_eq!(tip_of(cx, "page comments").as_deref(), Some("Comments (C)"));
+    assert_eq!(tip_of(cx, "page files").as_deref(), Some("Files (F)"));
     // The keys act, and the cheatsheet has each the bar named.
     view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
     assert!(!drawn(cx, "page comment 9"));
@@ -1039,11 +1047,11 @@ fn a_page_s_foot_draws_no_bar_or_cap_with_hints_off_and_the_page_has_the_bar_s_h
     assert!(!drawn(cx, "page key o") && !drawn(cx, "page key x"));
     assert_eq!(
         tip_of(cx, "page asked open").as_deref(),
-        Some("Open in browser (o)")
+        Some("Open in browser (O)")
     );
     assert_eq!(
         tip_of(cx, "page asked dismiss").as_deref(),
-        Some("Dismiss (x)")
+        Some("Dismiss (X)")
     );
     let plain = bounds_of(cx, "page asked dismiss");
     hints_set(&view, cx, true);
@@ -1060,7 +1068,7 @@ fn a_page_s_foot_draws_no_bar_or_cap_with_hints_off_and_the_page_has_the_bar_s_h
     seen.tell(crate::webview::Event::Stopped);
     wait(cx, "the page stopped", |cx| drawn(cx, "page stopped"));
     assert!(!drawn(cx, "page key r"));
-    assert_eq!(tip_of(cx, "page reload").as_deref(), Some("Reload (r)"));
+    assert_eq!(tip_of(cx, "page reload").as_deref(), Some("Reload (R)"));
 }
 
 /// A plugin's line view with hints off: no bar under it, so its picture
@@ -1172,8 +1180,8 @@ fn a_line_view_draws_no_bar_with_hints_off_and_its_picture_has_the_bar_s_height(
         view.read_with(cx, |v, _| v.keys_view()),
         KeysView::Timetable
     );
-    let own = keys::line_view_keys();
-    let rows: Vec<&str> = own.iter().map(|(key, _)| key.as_str()).collect();
+    let own = keys::line_view_keys(keys::MAC);
+    let rows: Vec<&str> = own.iter().map(|row| row.code.as_str()).collect();
     sheet_lists(&view, cx, &rows);
 
     hints_set(&view, cx, true);

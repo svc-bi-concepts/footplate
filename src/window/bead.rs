@@ -31,6 +31,7 @@ use super::Expanded;
 use super::ask::ask_preview_head;
 use super::expanded_text_key;
 use super::firstrun::Clock;
+use super::keys::{self, MAC, spell};
 use super::metrics::{
     ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CARD,
     RADIUS_CONTROL, READING_WIDTH, drawer_fits,
@@ -39,7 +40,9 @@ use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
+use super::ui::{
+    key_tip, kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea,
+};
 use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
@@ -249,7 +252,8 @@ impl Footplate {
         if self.model.as_ref().is_some_and(Model::reading) {
             return self.notice(
                 format!(
-                    "the conversation with {to} is still being read, and with it where your answer goes: enter sends once it shows"
+                    "the conversation with {to} is still being read, and with it where your answer goes: {} sends once it shows",
+                    keys::name("enter", MAC)
                 ),
                 cx,
             );
@@ -931,7 +935,7 @@ impl Footplate {
             Button::Send | Button::SendDisabled => (
                 "send button",
                 IconName::ArrowUp,
-                "Send (\u{23ce})".to_string(),
+                key_tip("Send", &spell("enter", MAC)),
             ),
             Button::Stop => (
                 "stop button",

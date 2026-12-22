@@ -48,7 +48,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::keys::SECONDARY;
+use super::keys::{MAC, Row, row, spell};
 use super::metrics::{
     RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
     ledger_fits,
@@ -172,7 +172,7 @@ impl Field {
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
 pub(crate) fn tip(live: bool, needing: usize) -> String {
-    let named = format!("Yard ({SECONDARY}+shift+y)");
+    let named = key_tip("Yard", &spell("secondary-shift-y", MAC));
     match (live, needing) {
         (false, _) => format!("{named}: the yard is away"),
         (true, 0) => named,
@@ -355,30 +355,22 @@ pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option
 /// to, then Edit prompt…, which opens the prompt's editor
 /// (`group_prompt.rs`) and stands disabled for a group that names none.
 pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 3] {
-    let copy = match cfg!(target_os = "macos") {
-        true => "\u{2318}C".to_string(),
-        false => "Ctrl+C".to_string(),
-    };
     [
-        ("edit", "Edit\u{2026}", EDIT_KEY.to_string()),
+        ("edit", "Edit\u{2026}", spell(EDIT_KEY, MAC)),
         // No key: it is the menu's alone.
         ("prompt", "Edit prompt\u{2026}", String::new()),
-        ("copy", "Copy command", copy),
+        ("copy", "Copy command", spell("secondary-c", MAC)),
     ]
 }
 
-/// The key that opens a band's Edit, as its menu and the key hint bar
-/// write it.
-pub(crate) const EDIT_KEY: &str = "\u{23ce}";
+/// The key that opens a band's Edit, which its menu and the key hint bar
+/// name.
+pub(crate) const EDIT_KEY: &str = "enter";
 
-/// The key that undoes the last save of a group's settings, as the key hint
-/// bar writes it: ⌘Z on macOS, Ctrl+Z elsewhere.
-pub(crate) fn undo_key() -> &'static str {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}Z",
-        false => "Ctrl+Z",
-    }
-}
+/// The key that undoes the last save of a group's settings, or Routing's
+/// last change, which the key hint bar names, and the line that stands in
+/// the bar's place.
+pub(crate) const UNDO_KEY: &str = "secondary-z";
 
 /// What the Agent groups page's foot says while the last save of a group's
 /// settings can still be taken back and the window draws no key hints: the
@@ -1158,18 +1150,14 @@ pub(crate) fn route_menu_key(route: &str) -> String {
 /// which Enter opens on the route walked to, and over a separator Delete
 /// route…, in red, whose popover asks first.
 pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String, bool); 4] {
-    let copy = match cfg!(target_os = "macos") {
-        true => "\u{2318}C".to_string(),
-        false => "Ctrl+C".to_string(),
-    };
     [
-        ("group", "Show its group", "G".to_string(), false),
-        ("copy", "Copy command", copy, false),
-        ("edit", "Edit links\u{2026}", EDIT_KEY.to_string(), false),
+        ("group", "Show its group", spell("g", MAC), false),
+        ("copy", "Copy command", spell("secondary-c", MAC), false),
+        ("edit", "Edit links\u{2026}", spell(EDIT_KEY, MAC), false),
         (
             "delete",
             "Delete route\u{2026}",
-            super::route_edit::delete_key().to_string(),
+            spell(super::route_edit::DELETE_KEY, MAC),
             true,
         ),
     ]
@@ -1968,23 +1956,23 @@ impl Footplate {
     /// once something changed); else the walk, the pull and the Edit, with
     /// the undo of the last save, naming its group, while it can be taken
     /// back.
-    pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+    pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<Row> {
         if let Some(draft) = self.agents_editing.as_ref() {
             let changed =
                 (self.draft_now(cx)).is_some_and(|now| group_edit(&draft.read, &now).is_some());
-            let mut keys = vec![("esc", "cancel".to_string())];
+            let mut keys = vec![row("escape", "cancel", MAC)];
             if changed {
-                keys.push((EDIT_KEY, "save".to_string()));
+                keys.push(row(EDIT_KEY, "save", MAC));
             }
             return keys;
         }
         let mut keys = vec![
-            ("tab", "switch".to_string()),
-            ("space", "pull".to_string()),
-            (EDIT_KEY, "edit".to_string()),
+            row("tab", "switch", MAC),
+            row("space", "pull", MAC),
+            row(EDIT_KEY, "edit", MAC),
         ];
         if let Some(saved) = self.agents_saved.as_ref() {
-            keys.push((undo_key(), format!("undo {}", saved.is.name)));
+            keys.push(row(UNDO_KEY, &format!("undo {}", saved.is.name), MAC));
         }
         keys
     }
@@ -2872,21 +2860,14 @@ impl Footplate {
                 .map(|words| undo_foot(words, narrow, palette)),
             YardEntry::Groups => (model.groups())
                 .is_some_and(|groups| groups.iter().any(agent_group))
-                .then(|| {
-                    let keys = self.group_bar_keys(cx);
-                    let keys: Vec<(&str, &str)> = keys
-                        .iter()
-                        .map(|(key, word)| (*key, word.as_str()))
-                        .collect();
-                    key_bar(&keys, narrow, palette)
-                }),
+                .then(|| key_bar(&self.group_bar_keys(cx), narrow, palette)),
             YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
                     &[
-                        ("tab", "switch"),
-                        ("space", "pull"),
-                        (".", "menu"),
-                        ("G", "its groups"),
+                        row("tab", "switch", MAC),
+                        row("space", "pull", MAC),
+                        row(".", "menu", MAC),
+                        row("g", "its groups", MAC),
                     ],
                     narrow,
                     palette,
@@ -2895,14 +2876,7 @@ impl Footplate {
             YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
                 || self.agents_route_editing.is_some()
                 || self.agents_route_saved.is_some())
-            .then(|| {
-                let keys = self.route_bar_keys(cx);
-                let keys: Vec<(&str, &str)> = keys
-                    .iter()
-                    .map(|(key, word)| (*key, word.as_str()))
-                    .collect();
-                key_bar(&keys, narrow, palette)
-            }),
+            .then(|| key_bar(&self.route_bar_keys(cx), narrow, palette)),
             YardEntry::AgentsYou
             | YardEntry::Connection
             | YardEntry::Telemetry
@@ -2924,7 +2898,7 @@ impl Footplate {
                 let listed = (model.groups()).is_some_and(|groups| groups.iter().any(agent_group));
                 let saved = self.agents_saved.as_ref()?;
                 (listed && self.agents_editing.is_none())
-                    .then(|| group_undo_line(&saved.is.name, undo_key()))
+                    .then(|| group_undo_line(&saved.is.name, &spell(UNDO_KEY, MAC)))
             }
             YardEntry::Routing => self.route_undo_promise(),
             YardEntry::Providers
@@ -3042,18 +3016,13 @@ fn undo_foot(words: String, narrow: bool, palette: Palette) -> Div {
 
 /// The page's foot (look.md's key hint bar): one line under a hairline,
 /// each key that acts on the page now in a kit `Kbd` with its word after it.
-fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette) -> Div {
+fn key_bar(keys: &[Row], narrow: bool, palette: Palette) -> Div {
     key_bar_of("agents", keys, narrow, palette)
 }
 
 /// A page's key hint bar, its selectors under `page` (`<page> keys`, and
-/// `<page> key <key>` for each): the Agents view's and Decide's.
-pub(crate) fn key_bar_of(
-    page: &'static str,
-    keys: &[(&str, &str)],
-    narrow: bool,
-    palette: Palette,
-) -> Div {
+/// `<page> key <code>` for each): the Agents view's and Decide's.
+pub(crate) fn key_bar_of(page: &'static str, keys: &[Row], narrow: bool, palette: Palette) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
         .overflow_hidden()
@@ -3068,15 +3037,15 @@ pub(crate) fn key_bar_of(
         .border_color(palette.line)
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
-        .children(keys.iter().map(|(key, word)| {
-            let selector = format!("{page} key {key}");
+        .children(keys.iter().map(|key| {
+            let selector = format!("{page} key {}", key.code);
             div()
                 .debug_selector(move || selector.clone())
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(Kbd::label(key.to_string()))
-                .child(word.to_string())
+                .child(Kbd::label(key.keys.clone()))
+                .child(key.what.clone())
         }))
 }
 
@@ -3088,7 +3057,7 @@ const FIT_GAP: f32 = 8.;
 /// whole, from the end, never half a key: the keys wrap in a box one bar
 /// high, and the lines past the first are clipped. Decide's bar, whose keys
 /// may outrun a narrow pane; the caller may add what stands at its right.
-pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette: Palette) -> Div {
+pub(crate) fn key_bar_fitted(page: &'static str, keys: &[Row], palette: Palette) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
         .overflow_hidden()
@@ -3111,8 +3080,8 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
                 .flex()
                 .flex_wrap()
                 .gap_x(px(FIT_GAP))
-                .children(keys.iter().map(|(key, word)| {
-                    let selector = format!("{page} key {key}");
+                .children(keys.iter().map(|key| {
+                    let selector = format!("{page} key {}", key.code);
                     div()
                         .debug_selector(move || selector.clone())
                         .flex_none()
@@ -3120,8 +3089,8 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(Kbd::label(key.to_string()))
-                        .child(word.to_string())
+                        .child(Kbd::label(key.keys.clone()))
+                        .child(key.what.clone())
                 })),
         )
 }
@@ -4967,20 +4936,15 @@ mod tests {
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
-        assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
-        assert_eq!(
-            tip(true, 1),
-            format!("Yard ({SECONDARY}+shift+y): 1 needs you")
-        );
-        assert_eq!(
-            tip(true, 3),
-            format!("Yard ({SECONDARY}+shift+y): 3 need you")
-        );
+        let named = match MAC {
+            true => "Yard (⇧⌘Y)",
+            false => "Yard (Ctrl+Shift+Y)",
+        };
+        assert_eq!(tip(true, 0), named);
+        assert_eq!(tip(true, 1), format!("{named}: 1 needs you"));
+        assert_eq!(tip(true, 3), format!("{named}: 3 need you"));
         // A yard that is away says so, whatever it last read.
-        assert_eq!(
-            tip(false, 3),
-            format!("Yard ({SECONDARY}+shift+y): the yard is away")
-        );
+        assert_eq!(tip(false, 3), format!("{named}: the yard is away"));
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
     }
 
@@ -5794,7 +5758,9 @@ mod tests {
             group_undo_line("gpt-reviewers", "Ctrl+Z"),
             "the change to gpt-reviewers can be taken back (Ctrl+Z)"
         );
-        assert!(group_undo_line("builders", undo_key()).ends_with(&format!("({})", undo_key())));
+        for (mac, key) in [(true, "(\u{2318}Z)"), (false, "(Ctrl+Z)")] {
+            assert!(group_undo_line("builders", &spell(UNDO_KEY, mac)).ends_with(key));
+        }
     }
 
     /// A save sends the changed settings alone, each held to the value read

@@ -379,8 +379,9 @@ pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
 
 /// What a button says of its key under the pointer while the window draws
 /// no key hints (`Footplate::hints`): the act's words, then the key as its
-/// cap spelled it, as the window's other tooltips name a key (`Put aside
-/// (x)`, `Approve in home (⌘↵)`).
+/// cap spelled it (`keys::spell`), as the window's other tooltips, and the
+/// labels and field hints that name a key, do (`Put aside (X)`, `Approve in
+/// home (⌘↵)`).
 pub(crate) fn key_tip(words: &str, key: &str) -> String {
     format!("{words} ({key})")
 }
@@ -1120,7 +1121,7 @@ mod tests {
 
     #[test]
     fn a_key_tip_is_the_acts_words_then_its_key_as_the_cap_spelled_it() {
-        assert_eq!(key_tip("Put aside", "x"), "Put aside (x)");
+        assert_eq!(key_tip("Put aside", "X"), "Put aside (X)");
         assert_eq!(
             key_tip("Approve in home", "\u{2318}\u{21b5}"),
             "Approve in home (\u{2318}\u{21b5})"
@@ -1128,8 +1129,8 @@ mod tests {
         // A button with words of its own under the pointer keeps them,
         // after the act and its key.
         assert_eq!(
-            key_tip_before("Decline", "d", "Say no to all options."),
-            "Decline (d) \u{b7} Say no to all options."
+            key_tip_before("Decline", "D", "Say no to all options."),
+            "Decline (D) \u{b7} Say no to all options."
         );
     }
 }

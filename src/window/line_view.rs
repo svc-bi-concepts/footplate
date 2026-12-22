@@ -1,4 +1,5 @@
 //! Installed presentations share the Lines selection and the native bead drawer.
+use super::keys::{MAC, row, spell};
 use super::metrics::DRAWER_WIDTH;
 use super::{
     Footplate,
@@ -618,19 +619,23 @@ impl Footplate {
         let count = frame.map_or(0, |p| {
             p.wagons.len() + p.overflow.iter().map(|(n, _)| n).sum::<usize>()
         });
-        let mut keys = vec![("tab", "switch")];
+        let mut keys = vec![row("tab", "switch", MAC)];
         if count > 0 && self.drawer.is_none() {
-            keys.push(("← →", "wagon"));
+            keys.push(row("← →", "wagon", MAC));
         }
         if panel.can_open() && panel.cursor.is_some() && self.drawer.is_none() {
-            keys.push(("enter", "open bead"));
+            keys.push(row("enter", "open bead", MAC));
         }
         if self.drawer.is_none() && frame.is_some() {
-            keys.extend([("±", "zoom"), ("0", "fit"), ("shift ← ↑ ↓ →", "pan")]);
+            keys.extend([
+                row("±", "zoom", MAC),
+                row("0", "fit", MAC),
+                row("shift-← ↑ ↓ →", "pan", MAC),
+            ]);
         }
         let failed = panel.failure.is_some() && plugins::supported().is_ok();
         if failed {
-            keys.push(("0", "retry"));
+            keys.push(row("0", "retry", MAC));
         }
         let head = div()
             .flex_none()
@@ -866,7 +871,7 @@ impl Footplate {
                 let press = cx.listener(|this, _, _, cx| this.fit_line(cx));
                 let button = move_button(id.into(), label.into(), None, false, Some(press)).small();
                 match self.drawer {
-                    None => key_tipped(button, id, key_tip(label, "0")),
+                    None => key_tipped(button, id, key_tip(label, &spell("0", MAC))),
                     Some(_) => button,
                 }
             });

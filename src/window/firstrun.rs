@@ -32,7 +32,8 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
 };
 
-use super::ui::{input as kit_input, set_input_value};
+use super::keys::{MAC, spell};
+use super::ui::{input as kit_input, key_tip, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
@@ -1818,7 +1819,7 @@ impl FirstRun {
                         .flex()
                         .child(self.onward(
                             "setup create".to_string(),
-                            "create (enter)",
+                            &key_tip("create", &spell("enter", MAC)),
                             palette,
                             Some(cx.listener(|this, _, _, cx| this.create(cx))),
                         ))
@@ -1908,7 +1909,13 @@ impl FirstRun {
                 body.push(faint(
                     "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
                 ));
-                body.push(self.foot("setup set up", "set up (enter)", Self::set_up, palette, cx));
+                body.push(self.foot(
+                    "setup set up",
+                    &key_tip("set up", &spell("enter", MAC)),
+                    Self::set_up,
+                    palette,
+                    cx,
+                ));
             }
             Step::Bead => {
                 body.push(plain(&format!(
@@ -1938,7 +1945,7 @@ impl FirstRun {
                 );
                 body.push(self.foot(
                     "setup hand on",
-                    "hand it on (enter)",
+                    &key_tip("hand it on", &spell("enter", MAC)),
                     Self::first_bead,
                     palette,
                     cx,
@@ -2041,7 +2048,7 @@ impl FirstRun {
                         .flex()
                         .child(self.onward(
                             "setup code".to_string(),
-                            "send (enter)",
+                            &key_tip("send", &spell("enter", MAC)),
                             palette,
                             Some(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
                         ))
@@ -2181,7 +2188,7 @@ impl Render for FirstRun {
                                 .child(
                                     Button::new("setup leave")
                                         .outline()
-                                        .label("leave (esc)")
+                                        .label(key_tip("leave", &spell("escape", MAC)))
                                         .debug_selector(|| "setup leave".to_string())
                                         .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
                                 ),

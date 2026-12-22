@@ -20,8 +20,9 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage, undo_key,
+    EDIT_KEY, EditShell, UNDO_KEY, confirm_popover, edit_line, edit_shell, routed, shown_stage,
 };
+use super::keys::{MAC, Row, row, spell};
 use super::ui::{
     Choice, Picker, SEARCH_AT, input as kit_input, key_tip, select as kit_select,
     textarea as kit_textarea,
@@ -41,18 +42,11 @@ pub(crate) const DELETE_QUESTION: &str =
 /// sent `weighed`.
 pub(crate) const ROUTE_WEIGHT_LINE: &str = "code: changes where the stage's beads go";
 
-/// The key that deletes a route, as its menu and the key hint bar write
-/// it: ⌘⌫ on macOS, Ctrl+Backspace elsewhere.
-pub(crate) fn delete_key() -> &'static str {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}\u{232b}",
-        false => "Ctrl+Backspace",
-    }
-}
+/// The key that deletes a route, which its menu names.
+pub(crate) const DELETE_KEY: &str = "secondary-backspace";
 
-/// The key that opens New route…, as the head's button's tip and the key
-/// hint bar write it.
-pub(crate) const NEW_KEY: &str = "N";
+/// The key that opens New route…, which the key hint bar names.
+pub(crate) const NEW_KEY: &str = "n";
 
 /// What a link's group picker says before a group is picked.
 const NO_GROUP: &str = "pick a group";
@@ -926,7 +920,8 @@ impl Footplate {
         if self.agents_route_editing.is_some() || self.agents_route_confirm.is_some() {
             return None;
         }
-        (self.agents_route_saved.as_ref()).map(|(op, _)| route_undo_line(*op, undo_key()))
+        (self.agents_route_saved.as_ref())
+            .map(|(op, _)| route_undo_line(*op, &spell(UNDO_KEY, MAC)))
     }
 
     /// Routing's key hint bar, each key with its word: while the panel
@@ -934,33 +929,30 @@ impl Footplate {
     /// while the popover does esc and Enter's Delete; else the walk, the
     /// menu, the group, the Edit and New route…, with the undo of the last
     /// change while it can be taken back.
-    pub(crate) fn route_bar_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+    pub(crate) fn route_bar_keys(&self, cx: &App) -> Vec<Row> {
         if self.agents_route_editing.is_some() {
-            let mut keys = vec![("esc", "cancel".to_string())];
+            let mut keys = vec![row("escape", "cancel", MAC)];
             if self.route_save_call(cx).is_some() {
-                keys.push((EDIT_KEY, "save".to_string()));
+                keys.push(row(EDIT_KEY, "save", MAC));
             }
             return keys;
         }
         if self.agents_route_confirm.is_some() {
-            return vec![
-                ("esc", "cancel".to_string()),
-                (EDIT_KEY, "delete".to_string()),
-            ];
+            return vec![row("escape", "cancel", MAC), row(EDIT_KEY, "delete", MAC)];
         }
         let mut keys = if self.route_ids().is_empty() {
             Vec::new()
         } else {
             vec![
-                ("\u{2191}\u{2193}", "route".to_string()),
-                (".", "menu".to_string()),
-                ("G", "its group".to_string()),
-                (EDIT_KEY, "edit links".to_string()),
-                (NEW_KEY, "new route".to_string()),
+                row("\u{2191}\u{2193}", "route", MAC),
+                row(".", "menu", MAC),
+                row("g", "its group", MAC),
+                row(EDIT_KEY, "edit links", MAC),
+                row(NEW_KEY, "new route", MAC),
             ]
         };
         if self.agents_route_saved.is_some() {
-            keys.push((undo_key(), "undo".to_string()));
+            keys.push(row(UNDO_KEY, "undo", MAC));
         }
         keys
     }
@@ -1352,7 +1344,9 @@ mod tests {
         );
         // Each names the key the bar named, whatever the change.
         for op in [RouteOp::Set, RouteOp::Add, RouteOp::Rm] {
-            assert!(route_undo_line(op, undo_key()).ends_with(&format!("({})", undo_key())));
+            for (mac, key) in [(true, "(\u{2318}Z)"), (false, "(Ctrl+Z)")] {
+                assert!(route_undo_line(op, &spell(UNDO_KEY, mac)).ends_with(key));
+            }
         }
     }
 

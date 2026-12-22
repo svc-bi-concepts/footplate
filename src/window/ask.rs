@@ -11,6 +11,7 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::keys::{MAC, spell};
 use super::ui::{key_tip, key_tip_before, key_tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
@@ -445,7 +446,7 @@ pub(crate) fn card_head(yard: &str, bead: &str, rest: &str) -> String {
 /// What the control that approves a run ask reads: the yard its command
 /// runs in, and its key.
 pub(crate) fn approve_label(yard: &str) -> String {
-    format!("Approve in {yard} ({APPROVE_KEY})")
+    key_tip(&format!("Approve in {yard}"), &spell(APPROVE_KEY, MAC))
 }
 
 /// What the control that approves a weighty run ask reads where
@@ -846,7 +847,7 @@ pub(crate) fn move_button(
 /// chip while it draws its key hints (`hints`, `Footplate::hints`), and
 /// where it draws none under the pointer, the move's words and then the
 /// key as the chip spelled it, so that the button is its words and the
-/// key is one hover away.
+/// key is one hover away. `key` is written as its binding writes it.
 pub(crate) fn keyed_move_button(
     id: String,
     label: String,
@@ -855,10 +856,11 @@ pub(crate) fn keyed_move_button(
     hints: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
+    let key = spell(key, MAC);
     if hints {
-        return move_button(id, label, Some(key.to_string()), filled, click);
+        return move_button(id, label, Some(key), filled, click);
     }
-    let tip = key_tip(&label, key);
+    let tip = key_tip(&label, &key);
     key_tipped(
         move_button(id.clone(), label, None, filled, click),
         &id,
@@ -872,7 +874,7 @@ pub(crate) fn keyed_move_button(
 pub(crate) fn decline_tip(hints: bool) -> String {
     match hints {
         true => DECLINE_IS_NO_PICK.to_string(),
-        false => key_tip_before("Decline", "d", DECLINE_IS_NO_PICK),
+        false => key_tip_before("Decline", &spell("d", MAC), DECLINE_IS_NO_PICK),
     }
 }
 
@@ -1247,7 +1249,7 @@ mod tests {
         assert_eq!(decline_tip(true), DECLINE_IS_NO_PICK);
         assert_eq!(
             decline_tip(false),
-            format!("Decline (d) · {DECLINE_IS_NO_PICK}")
+            format!("Decline (D) · {DECLINE_IS_NO_PICK}")
         );
     }
 }

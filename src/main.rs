@@ -117,6 +117,12 @@ const NAME: &str = "footplate";
 
 actions!(footplate, [Quit]);
 
+/// The application's keys: the window's, and the one that quits.
+fn bind_keys(cx: &mut App) {
+    window::bind_keys(cx);
+    cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
+}
+
 /// Whether the program was run only to say its version. It reads no other
 /// argument, since the window takes none.
 fn asks_version(args: impl IntoIterator<Item = OsString>) -> bool {
@@ -280,8 +286,7 @@ fn main() {
         // The kit first: its own keys are bound there, and footplate's,
         // bound after, win where both bind one.
         theme::kit_init(cx);
-        window::bind_keys(cx);
-        cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
+        bind_keys(cx);
         #[cfg(not(windows))]
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(windows)]
@@ -563,6 +568,28 @@ fn window_icon(_window: gpui::AnyWindowHandle, _cx: &mut App) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key that quits still does, wherever the focus is, on a Mac and on
+    /// the other systems: the one binding of today that is not among the
+    /// window's, whose ledger is `src/window/tests/ledger.rs`.
+    #[gpui::test]
+    fn the_key_that_quits_still_stands(cx: &mut gpui::TestAppContext) {
+        use gpui::{OperatingSystem, PlatformInfo, PlatformTarget};
+        for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
+            let mut cx = cx.new_app();
+            let target = PlatformTarget::Native;
+            cx.set_platform_info(PlatformInfo { os, target });
+            cx.update(|cx| {
+                bind_keys(cx);
+                let quit = window::key("secondary-q", Quit, None, cx);
+                let keymap = cx.key_bindings();
+                let keymap = keymap.borrow();
+                let (answers, _) = keymap.bindings_for_input(quit.keystrokes(), &[]);
+                let answers: Vec<&str> = answers.iter().map(|key| key.action().name()).collect();
+                assert_eq!(answers, ["footplate::Quit"], "on {os:?}");
+            });
+        }
+    }
 
     /// Every `IconName::` the sources name loads bytes from the source the
     /// application registers: one outside the kit's default set fails here,

@@ -173,16 +173,10 @@ actions!(
 );
 
 /// A yard's number key, as the switcher's rows show it: ⌘1 opens the
-/// first yard on macOS, ctrl+1 elsewhere. Only the first nine yards have
+/// first yard on macOS, Ctrl+1 elsewhere. Only the first nine yards have
 /// number bindings.
 pub(crate) fn number_key(place: usize) -> Option<String> {
-    (place < 9).then(|| {
-        if cfg!(target_os = "macos") {
-            format!("⌘{}", place + 1)
-        } else {
-            format!("ctrl+{}", place + 1)
-        }
-    })
+    (place < 9).then(|| keys::spell(&format!("secondary-{}", place + 1), keys::MAC))
 }
 
 /// The keys of the window, as `yardr chat` has them, with the card's:
@@ -9921,7 +9915,7 @@ yardr.dev
         assert!(!drawn(cx, &format!("page open {page}")));
         assert!(!drawn(cx, &format!("page first time {page}")));
         assert!(!drawn(cx, "page open host"));
-        assert!(!drawn(cx, &format!("page key {}", pages::OPEN_HOST_KEY)));
+        assert!(!drawn(cx, &format!("page key {SECONDARY}+o")));
         assert_eq!(view.read_with(cx, |v, _| v.page_host_url("pg-new")), None);
         // The folds open upward and the page shrinks for them.
         assert!(!drawn(cx, "page comment 9"));
@@ -10032,7 +10026,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.keys_view()),
             KeysView::PagesHosted
         );
-        assert!(drawn(cx, &format!("page key {}", pages::OPEN_HOST_KEY)));
+        assert!(drawn(cx, &format!("page key {SECONDARY}+o")));
         let (head, open) = (bounds_of(cx, "page head"), bounds_of(cx, "page open host"));
         let versions = bounds_of(cx, "page versions");
         assert!(open.origin.x >= versions.origin.x + versions.size.width);
@@ -14648,7 +14642,7 @@ yardr.dev
         assert!(drawn(cx, "ask bead-a 3"));
         assert_eq!(
             placeholder(&view, cx),
-            "Words with the pick, or alone as a note (i)"
+            "Words with the pick, or alone as a note (I)"
         );
 
         // The `a` key opens the yardmaster with the card named first in
@@ -14740,7 +14734,7 @@ yardr.dev
 
         // The words field says what holds on a foreign card, and each key
         // stands on its control: asking about this is how to talk instead.
-        assert_eq!(placeholder(&view, cx), "Words with the pick (i)");
+        assert_eq!(placeholder(&view, cx), "Words with the pick (I)");
         assert!(drawn(cx, "ask bead-f@north 3"));
         assert!(drawn(cx, "later bead-f@north 3"));
         assert!(drawn(cx, "decline bead-f@north 3"));
@@ -14834,7 +14828,7 @@ yardr.dev
         assert!(drawn(cx, "send bead-u 3"));
         assert_eq!(
             placeholder(&view, cx),
-            "Words with the pick, or alone as a note (i)"
+            "Words with the pick, or alone as a note (I)"
         );
 
         // The key says so too, and opens no conversation: the card stays
@@ -24363,6 +24357,7 @@ yardr.dev
             format!("{SECONDARY}+1–9"),
             format!("{SECONDARY}+,"),
             format!("{SECONDARY}+shift+y"),
+            format!("{SECONDARY}+shift+p"),
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),
             format!("{SECONDARY}+shift+l"),
         ];
@@ -26911,7 +26906,7 @@ yardr.dev
         // switch's tooltip.
         assert!(drawn(cx, "agents pill on") && drawn(cx, "agents pill paused"));
         assert!(drawn(cx, "agents key tab") && drawn(cx, "agents key space"));
-        assert!(drawn(cx, "agents key \u{23ce}"));
+        assert!(drawn(cx, "agents key enter"));
         assert!(!drawn(cx, "agents group builders at once"));
         // Each band is look.md's 48 high, with 6 between.
         let (first, second) = (
@@ -26940,17 +26935,14 @@ yardr.dev
             .into_iter()
             .map(|(_, _, key)| key)
             .collect();
-        assert_eq!(keys[0], "\u{23ce}");
+        let (edit, copy) = match keys::MAC {
+            true => ("\u{21b5}", "\u{2318}C"),
+            false => ("Enter", "Ctrl+C"),
+        };
+        assert_eq!(keys[0], edit);
         assert!(drawn(cx, "agents group builders menu prompt"));
         assert_eq!((keys.len(), keys[1].as_str()), (3, ""));
-        assert_eq!(
-            keys[2],
-            if cfg!(target_os = "macos") {
-                "\u{2318}C"
-            } else {
-                "Ctrl+C"
-            }
-        );
+        assert_eq!(keys[2], copy);
         // A press outside the menu shuts it and does nothing more (pressing
         // the switch outside does not pull it).
         click_on(cx, "agents group builders switch");
@@ -27305,12 +27297,12 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.providers_pulled.clone()), None);
     }
 
-    /// The Agent groups page's key hint bar as it reads, each key with its
-    /// word.
+    /// The Agent groups page's key hint bar, each key by its name in a
+    /// selector, with its word.
     fn bar_words(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
         view.read_with(cx, |v, cx| {
             (v.group_bar_keys(cx).into_iter())
-                .map(|(key, word)| format!("{key} {word}"))
+                .map(|key| format!("{} {}", key.code, key.what))
                 .collect()
         })
     }
@@ -27733,11 +27725,11 @@ yardr.dev
         click_on(cx, "agents edit model pick sonnet");
         assert!(drawn_untick(cx, "agents edit change Model"));
         assert!(drawn_untick(cx, "agents edit weight"));
-        assert_eq!(bar_words(&view, cx), vec!["esc cancel", "\u{23ce} save"]);
+        assert_eq!(bar_words(&view, cx), vec!["esc cancel", "enter save"]);
         cx.simulate_keystrokes("escape");
         assert_eq!(
             bar_words(&view, cx),
-            vec!["tab switch", "space pull", "\u{23ce} edit"]
+            vec!["tab switch", "space pull", "enter edit"]
         );
         assert_eq!(editing(cx), None);
         assert!(agents_open(&view, cx));
@@ -27762,10 +27754,10 @@ yardr.dev
         // No card was filed and nothing asked the person.
         assert!(yard.asked("ProviderStep").is_empty());
         // The key hint bar offers the undo, naming the group.
-        assert!(drawn(cx, &format!("agents key {}", agents::undo_key())));
+        assert!(drawn(cx, &format!("agents key {SECONDARY}+z")));
         assert_eq!(
             bar_words(&view, cx).last().cloned(),
-            Some(format!("{} undo builders", agents::undo_key()))
+            Some(format!("{SECONDARY}+z undo builders"))
         );
 
         // ⌘Z puts it back once: the `was` model over the `is` one.
@@ -27882,7 +27874,7 @@ yardr.dev
         assert!(
             bar_words(&view, cx)
                 .iter()
-                .all(|key| !key.starts_with(&format!("{} undo ", agents::undo_key())))
+                .all(|key| !key.starts_with(&format!("{SECONDARY}+z undo ")))
         );
         wait(cx, "the already-applied value", |cx| {
             group(cx, "builders").config.effort == "low"
@@ -28569,7 +28561,7 @@ yardr.dev
         assert!(!drawn(cx, "agents route r-1 under"));
         assert!(drawn(cx, "agents route r-1 takes value"));
         // The key hint bar.
-        for key in ["\u{2191}\u{2193}", ".", "G"] {
+        for key in ["\u{2191}\u{2193}", ".", "g"] {
             assert!(drawn(cx, &format!("agents key {key}")), "{key}");
         }
 
@@ -28648,11 +28640,12 @@ yardr.dev
         assert!(drawn(cx, "agents stage new lamp Ok"));
     }
 
-    /// Routing's key hint bar as it reads, each key with its word.
+    /// Routing's key hint bar, each key by its name in a selector, with its
+    /// word.
     fn route_bar_words(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
         view.read_with(cx, |v, cx| {
             (v.route_bar_keys(cx).into_iter())
-                .map(|(key, word)| format!("{key} {word}"))
+                .map(|key| format!("{} {}", key.code, key.what))
                 .collect()
         })
     }
@@ -28669,7 +28662,7 @@ yardr.dev
     /// save keeps the panel open with the yard's words.
     fn routing_edits_write_at_once_and_undo_once(cx: &mut TestAppContext) {
         let machine = "machine.load<80,machine.mem<90,machine.swap<80";
-        let undo = format!("{} undo", agents::undo_key());
+        let undo = format!("{SECONDARY}+z undo");
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -28695,7 +28688,7 @@ yardr.dev
                 .find(|route| route.id == id)
         };
         let asked = || yard.asked("PutRoute");
-        assert!(drawn(cx, &format!("agents key {}", agents::EDIT_KEY)));
+        assert!(drawn(cx, "agents key enter"));
         assert!(drawn(cx, "agents new route"));
 
         // Routing has dropped out while the yard is away. The stored choice
@@ -28724,11 +28717,12 @@ yardr.dev
             .into_iter()
             .map(|(word, _, key, separated)| (word, key, separated))
             .collect();
-        assert_eq!(keys[2], ("edit", agents::EDIT_KEY.to_string(), false));
-        assert_eq!(
-            keys[3],
-            ("delete", route_edit::delete_key().to_string(), true)
-        );
+        let (edit, delete) = match keys::MAC {
+            true => ("\u{21b5}", "\u{2318}\u{232b}"),
+            false => ("Enter", "Ctrl+Backspace"),
+        };
+        assert_eq!(keys[2], ("edit", edit.to_string(), false));
+        assert_eq!(keys[3], ("delete", delete.to_string(), true));
 
         // Edit links… floats the panel under the band; the bands under it
         // stand where they stood, its ⋯ stands filled, and the bar holds
@@ -28760,13 +28754,7 @@ yardr.dev
         click_on(cx, "agents edit link 1 pick muse-builders");
         assert!(drawn_untick(cx, "agents edit change Links"));
         assert!(drawn_untick(cx, "agents edit weight"));
-        assert_eq!(
-            route_bar_words(&view, cx),
-            vec![
-                "esc cancel".to_string(),
-                format!("{} save", agents::EDIT_KEY)
-            ]
-        );
+        assert_eq!(route_bar_words(&view, cx), vec!["esc cancel", "enter save"]);
         click_on(cx, "agents edit save");
         wait(cx, "the save", |cx| editing(cx).is_none());
         assert_eq!(
@@ -28891,10 +28879,7 @@ yardr.dev
         assert!(drawn(cx, "agents route r-3 menu open"));
         assert_eq!(
             route_bar_words(&view, cx),
-            vec![
-                "esc cancel".to_string(),
-                format!("{} delete", agents::EDIT_KEY)
-            ]
+            vec!["esc cancel", "enter delete"]
         );
         assert_eq!(asked().len(), 4);
         click_on(cx, "agents route r-3 confirm cancel");
@@ -29001,7 +28986,7 @@ yardr.dev
             routes_of(&view, cx).is_some_and(|routes| routes.is_empty())
         });
         assert_eq!(route_bar_words(&view, cx), vec![undo.clone()]);
-        assert!(drawn(cx, &format!("agents key {}", agents::undo_key())));
+        assert!(drawn(cx, &format!("agents key {SECONDARY}+z")));
         cx.simulate_keystrokes("secondary-z");
         wait(cx, "the undo", |_| yard.asked("PutRoute").len() == 2);
         wait(cx, "the restored route", |cx| {
@@ -37733,8 +37718,12 @@ yardr.dev
 
     #[test]
     fn the_switcher_shows_only_number_keys_it_can_open() {
-        assert!(number_key(0).is_some());
-        assert!(number_key(8).is_some());
+        let (first, last) = match keys::MAC {
+            true => ("⌘1", "⌘9"),
+            false => ("Ctrl+1", "Ctrl+9"),
+        };
+        assert_eq!(number_key(0).as_deref(), Some(first));
+        assert_eq!(number_key(8).as_deref(), Some(last));
         assert!(number_key(9).is_none());
     }
 
@@ -38460,7 +38449,7 @@ yardr.dev
     }
 
     /// The switcher's list holds its hint and every yard's number key: the
-    /// hint line and each row's ctrl+N stand inside the list, at the usual
+    /// hint line and each row's Ctrl+N stand inside the list, at the usual
     /// text size and the largest, with four yards, one with a long Tailscale
     /// name. Names and addresses may truncate, but never past the badge, the
     /// count and the key.
@@ -46964,7 +46953,10 @@ yardr.dev
         );
         assert_eq!(
             approve_label("plantime"),
-            format!("Approve in plantime ({APPROVE_KEY})")
+            match keys::MAC {
+                true => "Approve in plantime (⌘↵)",
+                false => "Approve in plantime (Ctrl+Enter)",
+            }
         );
 
         let dir = tempfile::tempdir().unwrap();
@@ -51363,7 +51355,7 @@ yardr.dev
         );
         assert!(next.bottom() <= answers.top(), "{next:?} {answers:?}");
         assert!(answers.bottom() <= pane.bottom() + px(1.));
-        assert!(drawn(cx, "decide key pgup pgdn"));
+        assert!(drawn(cx, "decide key pageup · pagedown"));
         view.update(cx, |v, cx| v.notice("not saved".into(), cx));
         let toast = bounds_of(cx, "notice");
         for button in ["send", "later", "decline"] {
@@ -51398,17 +51390,14 @@ yardr.dev
         // one advance, wider than the system font's, so its bar runs out
         // short of 1200, where the window's own holds them all (the
         // decide-ask shot); here the room is a wider window's.
-        let last = match cfg!(target_os = "macos") {
-            true => "decide key \u{2318}Z",
-            false => "decide key Ctrl+Z",
-        };
+        let last = format!("decide key {SECONDARY}+z");
         let keys = [
             "1\u{2013}4",
-            "\u{23ce}",
+            "enter",
             "x",
             "d",
             "\u{2191}\u{2193}",
-            "pgup pgdn",
+            "pageup · pagedown",
             ".",
             "e",
         ];
@@ -51418,7 +51407,7 @@ yardr.dev
             for key in keys
                 .iter()
                 .map(|k| format!("decide key {k}"))
-                .chain([last.to_string()])
+                .chain([last.clone()])
             {
                 let at = bounds_of(cx, &key);
                 let inside = at.top() >= bar.top() && at.bottom() <= bar.bottom() + px(1.);
@@ -51828,7 +51817,7 @@ yardr.dev
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         assert_eq!(
             notice(&view, cx),
-            "changes: send back to shape (note required) needs a note: say what should change in the line (i)"
+            "changes: send back to shape (note required) needs a note: say what should change in the line (I)"
         );
         // `i` types in the line, and the words make the move makeable.
         cx.simulate_keystrokes("i");
@@ -52284,7 +52273,8 @@ yardr.dev
         assert!(!drawn(cx, "stage help bead-p"));
 
         // A move that wants a note stands disabled and takes no click.
-        assert!(!drawn(cx, "kbd:↵"));
+        let cap = format!("kbd:{}", keys::spell("enter", keys::MAC));
+        assert!(!drawn(cx, &cap));
         click_on(cx, "waiting move bead-p 2");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
@@ -52297,10 +52287,10 @@ yardr.dev
         assert_eq!(notice(&view, cx), "pick a move first: 1-2, or the arrows");
         cx.simulate_keystrokes("2 enter");
         cx.run_until_parked();
-        assert!(drawn(cx, "kbd:↵"));
+        assert!(drawn(cx, &cap));
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         assert!(
-            notice(&view, cx).ends_with("needs a note: say what should change in the line (i)")
+            notice(&view, cx).ends_with("needs a note: say what should change in the line (I)")
         );
         // `i` types the note in the card's line, which the details draw; esc
         // leaves it and the words stay.

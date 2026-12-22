@@ -1,6 +1,6 @@
 //! The window's keys: the contexts its bindings answer in, the binding
-//! helper that resolves `secondary`, and the tables the cheatsheet names for
-//! each view.
+//! helper that resolves `secondary`, the one place that spells a key for a
+//! person ([`spell`]), and the tables the cheatsheet names for each view.
 
 use std::rc::Rc;
 
@@ -36,44 +36,31 @@ pub(super) enum InlineAction {
 }
 
 /// Only conversations with answerable cards have these keys.
-pub(super) fn inline_keys() -> [(String, String); 6] {
+pub(super) fn inline_keys(mac: bool) -> [Row; 6] {
     [
-        ("F6 · shift+F6".into(), "the next, the previous card".into()),
-        (
-            "1–4 · enter".into(),
-            "pick on the focused card, answer it".into(),
-        ),
-        (
-            format!("{SECONDARY}+enter"),
-            "approve the focused run".into(),
-        ),
-        ("i · t".into(), "type words or the card's number".into()),
-        ("o".into(), "open the whole card in Decide".into()),
-        (
-            "esc".into(),
-            "leave the field or return to the draft".into(),
-        ),
+        ("f6 · shift-f6", "the next, the previous card"),
+        ("1–4 · enter", "pick on the focused card, answer it"),
+        ("secondary-enter", "approve the focused run"),
+        ("i · t", "type words or the card's number"),
+        ("o", "open the whole card in Decide"),
+        ("escape", "leave the field or return to the draft"),
     ]
+    .map(|(keys, what)| row(keys, what, mac))
 }
 
 /// A line view's own keys, which the cheatsheet names ahead of Lines' while
 /// a plugin's view stands in the pane with no bead drawer beside it: its key
 /// hint bar names them, and the window may draw no bar
 /// (`Footplate::hints`).
-pub(super) fn line_view_keys() -> [(String, String); 5] {
+pub(super) fn line_view_keys(mac: bool) -> [Row; 5] {
     [
-        ("← →".into(), "the wagon before, after".into()),
-        (
-            "enter".into(),
-            "opens the bead of the wagon they are on".into(),
-        ),
-        ("= · -".into(), "zooms in, out".into()),
-        (
-            "0".into(),
-            "fits the line, or draws a view that failed again".into(),
-        ),
-        ("shift+← ↑ ↓ →".into(), "pans".into()),
+        ("← →", "the wagon before, after"),
+        ("enter", "opens the bead of the wagon they are on"),
+        ("= · -", "zooms in, out"),
+        ("0", "fits the line, or draws a view that failed again"),
+        ("shift-← ↑ ↓ →", "pans"),
     ]
+    .map(|(keys, what)| row(keys, what, mac))
 }
 
 /// Where no line is typed in: the yard row, and a decision with the window
@@ -125,12 +112,122 @@ pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";
 /// card's.
 pub(crate) const SWITCH_CONTEXT: &str = "FootplateSwitch";
 
-/// The key that is cmd on macOS and ctrl elsewhere, as the hints name it.
-pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
-    "cmd"
-} else {
-    "ctrl"
-};
+/// Whether this is a Mac, which is all a key's spelling asks of the system.
+/// The functions below take it as an argument, so that a test holds them to
+/// both.
+pub(crate) const MAC: bool = cfg!(target_os = "macos");
+
+/// A row of the cheatsheet, or a key of a key hint bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    /// The keys in the words an element's selector has for them, which stay
+    /// as they are however the keys are drawn (`cmd+shift+y`, `esc`, `d`).
+    pub code: String,
+    /// The keys as they are drawn ([`spell`]).
+    pub keys: String,
+    /// What they do.
+    pub what: String,
+}
+
+/// The row of `keys`, each written as a binding writes it, several of them
+/// parted by ` · ` as they are drawn.
+pub(super) fn row(keys: &str, what: &str, mac: bool) -> Row {
+    let each = |said: fn(&str, bool) -> String| {
+        let said: Vec<String> = keys.split(" · ").map(|key| said(key, mac)).collect();
+        said.join(" · ")
+    };
+    Row {
+        code: each(code),
+        keys: each(spell),
+        what: what.to_string(),
+    }
+}
+
+/// The modifiers a keystroke names, as it names them, and its key: what
+/// follows the last of them, whatever it is, so that `secondary--` is the
+/// minus sign with one held.
+fn apart(keystroke: &str) -> (Vec<&str>, &str) {
+    let (mut held, mut key) = (Vec::new(), keystroke);
+    while let Some((modifier, rest)) = key.split_once('-')
+        && ["secondary", "cmd", "ctrl", "alt", "shift"].contains(&modifier)
+    {
+        held.push(modifier);
+        key = rest;
+    }
+    (held, key)
+}
+
+/// A keystroke as a selector has it.
+fn code(keystroke: &str, mac: bool) -> String {
+    let (mut said, key) = apart(keystroke);
+    for modifier in &mut said {
+        if *modifier == "secondary" {
+            *modifier = if mac { "cmd" } else { "ctrl" };
+        }
+    }
+    said.push(match key {
+        "escape" => "esc",
+        "up" => "↑",
+        "down" => "↓",
+        "left" => "←",
+        "right" => "→",
+        "f6" => "F6",
+        key => key,
+    });
+    said.join("+")
+}
+
+/// A keystroke as it is drawn: in the cheatsheet and a key hint bar, on a
+/// button's cap, and in the brackets of what stands under the pointer. It is
+/// written as a binding writes it (`secondary-shift-y`), and the system
+/// spells it: a Mac puts its signs before the key with nothing between, in
+/// the order its menus have them, and the others say each modifier in words
+/// with a `+` after it. What no binding has, a span of keys such as `1–9` or
+/// `↑↓`, stands as it is written.
+pub(crate) fn spell(keystroke: &str, mac: bool) -> String {
+    let (held, key) = apart(keystroke);
+    let held = |modifier: &str| held.contains(&modifier);
+    let mut drawn = String::new();
+    for (down, sign, word) in [
+        (held("ctrl") || held("secondary") && !mac, "⌃", "Ctrl+"),
+        (held("alt"), "⌥", "Alt+"),
+        (held("shift"), "⇧", "Shift+"),
+        (held("cmd") || held("secondary") && mac, "⌘", "Super+"),
+    ] {
+        if down {
+            drawn.push_str(if mac { sign } else { word });
+        }
+    }
+    let named = match (key, mac) {
+        ("enter", true) => "↵",
+        ("backspace", true) => "⌫",
+        ("escape", _) => "Esc",
+        ("up", _) => "↑",
+        ("down", _) => "↓",
+        ("left", _) => "←",
+        ("right", _) => "→",
+        ("pageup", _) => "PgUp",
+        ("pagedown", _) => "PgDn",
+        // The other keys by their names, and a letter by itself, with the
+        // first letter upper case as a keyboard has it.
+        _ => {
+            let mut letters = key.chars();
+            drawn.extend(letters.next().into_iter().flat_map(char::to_uppercase));
+            letters.as_str()
+        }
+    };
+    drawn.push_str(named);
+    drawn
+}
+
+/// A key as a sentence names it: Enter is a Mac's Return, and the others are
+/// as they are drawn.
+pub(crate) fn name(keystroke: &str, mac: bool) -> String {
+    match (keystroke, mac) {
+        ("enter", true) => "Return".to_string(),
+        _ => spell(keystroke, mac),
+    }
+}
 
 /// The open view, as the cheatsheet names its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,262 +300,203 @@ const LAST_ANSWER_AGAIN: &str = "the last ask answered here again, where it can 
 
 /// Every key the open `view` answers to, each with what it does: the
 /// view's own keys first, then the window's, which answer everywhere.
-/// Named as the footers and docs/window.md name them. With the bead drawer
-/// open, the views it stands beside name esc shutting it.
-pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = match view {
+/// Each is written as its binding writes it, and drawn as `mac` spells it.
+/// With the bead drawer open, the views it stands beside name esc shutting
+/// it.
+pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
+    let mut rows: Vec<(&str, &str)> = match view {
         KeysView::Switcher => vec![
-            ("↑↓".into(), "move in the list".into()),
-            ("enter".into(), "opens the yard they are on".into()),
-            ("esc".into(), "leaves the list".into()),
-            ("+".into(), "adds a yard".into()),
-            ("?".into(), "this list".into()),
+            ("↑↓", "move in the list"),
+            ("enter", "opens the yard they are on"),
+            ("escape", "leaves the list"),
+            ("+", "adds a yard"),
+            ("?", "this list"),
         ],
-        KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
+        KeysView::Settings => vec![("escape", "back to what was open")],
         KeysView::Agents => vec![
+            ("tab · shift-tab", "the next, the previous band, then entry"),
+            ("↑↓", "the route before, after, on Routing"),
+            ("space", "pulls the band's switch"),
             (
-                "tab · shift+tab".into(),
-                "the next, the previous band, then entry".into(),
-            ),
-            ("↑↓".into(), "the route before, after, on Routing".into()),
-            ("space".into(), "pulls the band's switch".into()),
-            (
-                "enter".into(),
-                "edits an agent group or a route's links, or saves the edit".into(),
+                "enter",
+                "edits an agent group or a route's links, or saves the edit",
             ),
             (
-                format!("{SECONDARY}+z"),
-                "puts back what the last edit, add or delete did".into(),
+                "secondary-z",
+                "puts back what the last edit, add or delete did",
             ),
-            ("n".into(), "a new route, on Routing".into()),
-            (".".into(), "opens the band's menu".into()),
-            ("r".into(), "the band's routes".into()),
-            ("g".into(), "a provider's groups, a route's group".into()),
+            ("n", "a new route, on Routing"),
+            (".", "opens the band's menu"),
+            ("g", "a provider's groups, a route's group"),
+            ("secondary-r", "asks the providers' limits again"),
             (
-                format!("{SECONDARY}+r"),
-                "asks the providers' limits again".into(),
-            ),
-            (
-                format!("{SECONDARY}+backspace"),
-                "removes a provider's sign-in, or deletes a route, after asking".into(),
+                "secondary-backspace",
+                "removes a provider's sign-in, or deletes a route, after asking",
             ),
             (
-                format!("{SECONDARY}+c"),
-                "copies the band's command, on Agent groups and Routing".into(),
+                "secondary-c",
+                "copies the band's command, on Agent groups and Routing",
             ),
-            ("esc".into(), "back to what was open".into()),
+            ("escape", "back to what was open"),
         ],
         KeysView::Pages | KeysView::PagesHosted => {
             let mut pages = vec![
-                ("↑↓".into(), "the page before, after".into()),
-                ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
-                ("[ · ]".into(), "the version before, after".into()),
-                ("c".into(), "opens or shuts the comments".into()),
-                ("f".into(), "opens or shuts the version's words and files".into()),
+                ("↑↓", "the page before, after"),
+                ("alt-up · alt-down", "the newer, older version"),
+                ("[ · ]", "the version before, after"),
+                ("c", "opens or shuts the comments"),
+                ("f", "opens or shuts the version's words and files"),
                 (
-                    "o".into(),
-                    "opens what the page asked to, in the browser, a second after it asked".into(),
+                    "o",
+                    "opens what the page asked to, in the browser, a second after it asked",
                 ),
-                ("x".into(), "dismisses what the page asked to open".into()),
-                ("r".into(), "draws a page that stopped again".into()),
-                ("esc".into(), "back to what was open".into()),
+                ("x", "dismisses what the page asked to open"),
+                ("r", "draws a page that stopped again"),
+                ("escape", "back to what was open"),
             ];
             if view == KeysView::PagesHosted {
-                pages.push((
-                    format!("{SECONDARY}+o"),
-                    "opens this page at its host in the browser".into(),
-                ));
+                pages.push(("secondary-o", "opens this page at its host in the browser"));
             }
             pages
         }
         KeysView::PagesFallback => vec![
-            ("↑↓".into(), "the page before, after".into()),
-            ("alt+↑ · alt+↓".into(), "the newer, older version".into()),
-            ("esc".into(), "back to what was open".into()),
+            ("↑↓", "the page before, after"),
+            ("alt-up · alt-down", "the newer, older version"),
+            ("escape", "back to what was open"),
         ],
         KeysView::Conversation => vec![
-            ("enter".into(), "sends the draft as one mail".into()),
-            ("shift+enter".into(), "breaks the line".into()),
+            ("enter", "sends the draft as one mail"),
+            ("shift-enter", "breaks the line"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
             (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
+                "secondary-home · secondary-end",
+                "the oldest loaded, the newest",
             ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            (
-                format!("{SECONDARY}+home · {SECONDARY}+end"),
-                "the oldest loaded, the newest".into(),
-            ),
-            (format!("{SECONDARY}+c"), "copies what is selected".into()),
+            ("secondary-c", "copies what is selected"),
         ],
         KeysView::Card => vec![
-            ("1–9".into(), "choose an option".into()),
+            ("1–9", "choose an option"),
             // In Decide the arrows open the card before and the card after
             // (`Footplate::decide_steps`): they choose on a card opened
             // from the history alone, which stands by itself.
             (
-                "↑↓".into(),
-                "the card before, after; on a card from the history, choose; even while words are typed"
-                    .into(),
+                "↑↓",
+                "the card before, after; on a card from the history, choose; even while words are typed",
+            ),
+            ("enter", "sends the pick with the line's words"),
+            ("shift-enter", "breaks the line"),
+            ("i", "types the words in"),
+            ("x", "puts the ask aside"),
+            ("d", "declines with words"),
+            ("a", "asks about this"),
+            ("e", "expands to the bead whole, or folds it"),
+            ("/", "in decisions, the history with its filter typed in"),
+            (".", "in decisions, opens the card's menu"),
+            ("secondary-z", LAST_ANSWER_AGAIN),
+            (
+                "secondary-enter",
+                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered",
             ),
             (
-                "enter".into(),
-                "sends the pick with the line's words".into(),
+                "escape",
+                "leaves the decline, the words, the pick, then the words",
             ),
-            ("shift+enter".into(), "breaks the line".into()),
-            ("i".into(), "types the words in".into()),
-            ("x".into(), "puts the ask aside".into()),
-            ("d".into(), "declines with words".into()),
-            ("a".into(), "asks about this".into()),
-            ("e".into(), "expands to the bead whole, or folds it".into()),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
             (
-                "/".into(),
-                "in decisions, the history with its filter typed in".into(),
+                "secondary-home · secondary-end",
+                "the oldest loaded, the newest",
             ),
-            (".".into(), "in decisions, opens the card's menu".into()),
-            (format!("{SECONDARY}+z"), LAST_ANSWER_AGAIN.into()),
-            (
-                format!("{SECONDARY}+enter"),
-                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
-                    .into(),
-            ),
-            (
-                "esc".into(),
-                "leaves the decline, the words, the pick, then the words".into(),
-            ),
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            (
-                format!("{SECONDARY}+home · {SECONDARY}+end"),
-                "the oldest loaded, the newest".into(),
-            ),
-            ("?".into(), "this list".into()),
+            ("?", "this list"),
         ],
         KeysView::Waiting => vec![
-            ("1–9".into(), "pick a move".into()),
+            ("1–9", "pick a move"),
             // A parked bead's card stands in Decide, where the arrows open
             // the card before and the card after; under a bead's details
             // in Lines (`KeysView::Moves`) they pick a move.
+            ("↑↓", "the card before, after, even while a note is typed"),
+            ("enter", "makes the move picked, with the note typed"),
+            ("shift-enter", "breaks the line"),
+            ("i", "types the note in"),
+            ("/", "in decisions, the history with its filter typed in"),
+            (".", "in decisions, opens the card's menu"),
+            ("secondary-z", LAST_ANSWER_AGAIN),
+            ("escape", "leaves the line, the pick, then the note"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
             (
-                "↑↓".into(),
-                "the card before, after, even while a note is typed".into(),
+                "secondary-home · secondary-end",
+                "the oldest loaded, the newest",
             ),
-            (
-                "enter".into(),
-                "makes the move picked, with the note typed".into(),
-            ),
-            ("shift+enter".into(), "breaks the line".into()),
-            ("i".into(), "types the note in".into()),
-            (
-                "/".into(),
-                "in decisions, the history with its filter typed in".into(),
-            ),
-            (".".into(), "in decisions, opens the card's menu".into()),
-            (format!("{SECONDARY}+z"), LAST_ANSWER_AGAIN.into()),
-            ("esc".into(), "leaves the line, the pick, then the note".into()),
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            (
-                format!("{SECONDARY}+home · {SECONDARY}+end"),
-                "the oldest loaded, the newest".into(),
-            ),
-            ("?".into(), "this list".into()),
+            ("?", "this list"),
         ],
         KeysView::Moves => vec![
-            ("1–9".into(), "pick a move".into()),
-            ("↑↓".into(), "pick, even while a note is typed".into()),
-            (
-                "enter".into(),
-                "makes the move picked, with the note typed".into(),
-            ),
-            ("shift+enter".into(), "breaks the line".into()),
-            ("i".into(), "types the note in".into()),
-            ("esc".into(), "leaves the line, the pick, then the note".into()),
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("?".into(), "this list".into()),
+            ("1–9", "pick a move"),
+            ("↑↓", "pick, even while a note is typed"),
+            ("enter", "makes the move picked, with the note typed"),
+            ("shift-enter", "breaks the line"),
+            ("i", "types the note in"),
+            ("escape", "leaves the line, the pick, then the note"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "this list"),
         ],
         KeysView::DecideHistory => vec![
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("esc".into(), "back to waiting cards".into()),
-            ("?".into(), "this list".into()),
+            ("pageup · pagedown", "scroll by a page"),
+            ("escape", "back to waiting cards"),
+            ("?", "this list"),
         ],
         KeysView::Grants => vec![
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("?".into(), "this list".into()),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "this list"),
         ],
         KeysView::Teammates => vec![
-            ("n".into(), "invites a teammate".into()),
-            ("enter".into(), "in the invite's fields, files it for review".into()),
-            ("esc".into(), "shuts the invite, filing nothing".into()),
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("?".into(), "this list".into()),
+            ("n", "invites a teammate"),
+            ("enter", "in the invite's fields, files it for review"),
+            ("escape", "shuts the invite, filing nothing"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "this list"),
         ],
         KeysView::Pairing => vec![
-            ("enter".into(), "in the name, opens the pairing".into()),
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("?".into(), "this list".into()),
+            ("enter", "in the name, opens the pairing"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "this list"),
         ],
         KeysView::Yard => vec![
-            ("x".into(), "marks one notice read".into()),
-            ("shift+x".into(), "marks every notice read".into()),
+            ("x", "marks one notice read"),
+            ("shift-x", "marks every notice read"),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
             (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
+                "secondary-home · secondary-end",
+                "the first notice, the newest",
             ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            (
-                format!("{SECONDARY}+home · {SECONDARY}+end"),
-                "the first notice, the newest".into(),
-            ),
-            ("?".into(), "this list".into()),
+            ("?", "this list"),
         ],
         KeysView::Timetable => vec![
-            (
-                "tab · shift+tab".into(),
-                "the next, the previous row".into(),
-            ),
-            ("pageup · pagedown".into(), "scroll by a page".into()),
-            ("?".into(), "this list".into()),
+            ("tab · shift-tab", "the next, the previous row"),
+            ("pageup · pagedown", "scroll by a page"),
+            ("?", "this list"),
         ],
         KeysView::Build => vec![
             (
-                "enter".into(),
-                "in the yardmaster's line, sends the draft as one mail".into(),
+                "enter",
+                "in the yardmaster's line, sends the draft as one mail",
             ),
-            ("shift+enter".into(), "breaks the line".into()),
+            ("shift-enter", "breaks the line"),
             (
-                "pageup · pagedown".into(),
-                "scroll by a page, the yardmaster's conversation with its line focused".into(),
+                "pageup · pagedown",
+                "scroll by a page, the yardmaster's conversation with its line focused",
             ),
-            ("?".into(), "this list".into()),
+            ("?", "this list"),
         ],
         KeysView::Away => vec![
-            (
-                "enter".into(),
-                "opens the details, where no fields stand open".into(),
-            ),
-            ("esc".into(), "leaves the way's fields".into()),
+            ("enter", "opens the details, where no fields stand open"),
+            ("escape", "leaves the way's fields"),
         ],
     };
     // With the bead drawer open, esc shuts it: the views whose reading
@@ -475,17 +513,16 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Yard
             | KeysView::Timetable
             | KeysView::Build => {
-                rows.insert(0, ("esc".into(), "shuts the bead drawer".into()));
+                rows.insert(0, ("escape", "shuts the bead drawer"));
             }
             KeysView::Card => {
-                if let Some(esc) = rows.iter_mut().find(|(key, _)| key == "esc") {
-                    esc.1 = "leaves the decline and shuts the bead drawer, then the words, the pick, then the words".into();
+                if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
+                    esc.1 = "leaves the decline and shuts the bead drawer, then the words, the pick, then the words";
                 }
             }
             KeysView::Waiting => {
-                if let Some(esc) = rows.iter_mut().find(|(key, _)| key == "esc") {
-                    esc.1 = "shuts the bead drawer, then leaves the line, the pick, then the note"
-                        .into();
+                if let Some(esc) = rows.iter_mut().find(|(key, _)| *key == "escape") {
+                    esc.1 = "shuts the bead drawer, then leaves the line, the pick, then the note";
                 }
             }
             // A bead open full width shuts the drawer, so none stands
@@ -503,44 +540,39 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
     }
     // The window's keys, which answer in every view.
     rows.extend([
+        ("secondary-[ · secondary-]", "the modes back, forth"),
+        ("secondary-y", "lists the yards"),
+        ("secondary-1–9", "opens the yard at that place"),
+        ("secondary-,", "the settings, and what was open again"),
+        ("secondary-shift-y", "the yard, and what was open again"),
+        ("secondary-shift-p", "the pages, and what was open again"),
         (
-            format!("{SECONDARY}+[ · {SECONDARY}+]"),
-            "the modes back, forth".into(),
+            "secondary-= · secondary-- · secondary-0",
+            "the text larger, smaller, the usual size",
         ),
-        (format!("{SECONDARY}+y"), "lists the yards".into()),
-        (
-            format!("{SECONDARY}+1–9"),
-            "opens the yard at that place".into(),
-        ),
-        (
-            format!("{SECONDARY}+,"),
-            "the settings, and what was open again".into(),
-        ),
-        (
-            format!("{SECONDARY}+shift+y"),
-            "the yard, and what was open again".into(),
-        ),
-        (
-            format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),
-            "the text larger, smaller, the usual size".into(),
-        ),
-        (
-            format!("{SECONDARY}+shift+l"),
-            "the next of auto, light, dark".into(),
-        ),
+        ("secondary-shift-l", "the next of auto, light, dark"),
     ]);
-    rows
+    rows.into_iter()
+        .map(|(keys, what)| row(keys, what, mac))
+        .collect()
 }
 
-/// The key that approves a run ask, as its button and its keys name it.
-/// Off macOS it is drawn as the control sign and the return arrow, two
-/// characters as on the Mac: `ctrl+enter` widens the Approve chip by
-/// eight, enough to push Decline off the card's one row at 960px.
-pub(crate) const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
-    "\u{2318}\u{21b5}"
-} else {
-    "\u{2303}\u{21b5}"
-};
+/// What a row's code calls the key that is cmd on a Mac and ctrl elsewhere,
+/// for the tests that find a row by it.
+#[cfg(test)]
+pub(crate) const SECONDARY: &str = if MAC { "cmd" } else { "ctrl" };
+
+/// [`rows`] as the tests read them: the keys in a selector's words, and what
+/// they do.
+#[cfg(test)]
+pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
+    let rows = rows(view, drawer, MAC).into_iter();
+    rows.map(|row| (row.code, row.what)).collect()
+}
+
+/// The key that approves a run ask, which its button, its cap and Decide's
+/// key hint bar name.
+pub(crate) const APPROVE_KEY: &str = "secondary-enter";
 
 #[cfg(test)]
 mod tests {
@@ -551,6 +583,140 @@ mod tests {
             .into_iter()
             .map(|(key, _)| key)
             .collect()
+    }
+
+    /// Every view the cheatsheet has keys of.
+    const VIEWS: [KeysView; 18] = [
+        KeysView::Switcher,
+        KeysView::Settings,
+        KeysView::Agents,
+        KeysView::Pages,
+        KeysView::PagesHosted,
+        KeysView::PagesFallback,
+        KeysView::Conversation,
+        KeysView::Card,
+        KeysView::Waiting,
+        KeysView::Moves,
+        KeysView::DecideHistory,
+        KeysView::Grants,
+        KeysView::Teammates,
+        KeysView::Pairing,
+        KeysView::Yard,
+        KeysView::Timetable,
+        KeysView::Build,
+        KeysView::Away,
+    ];
+
+    /// A key is spelled as its system spells it: a Mac's signs in its menus'
+    /// order with nothing between them, and elsewhere each modifier in words.
+    #[test]
+    fn a_key_is_spelled_for_its_system() {
+        for (keystroke, mac, elsewhere) in [
+            ("secondary-shift-y", "⇧⌘Y", "Ctrl+Shift+Y"),
+            ("secondary-,", "⌘,", "Ctrl+,"),
+            ("secondary-enter", "⌘↵", "Ctrl+Enter"),
+            ("secondary-backspace", "⌘⌫", "Ctrl+Backspace"),
+            ("secondary-z", "⌘Z", "Ctrl+Z"),
+            ("secondary-1", "⌘1", "Ctrl+1"),
+            ("alt-up", "⌥↑", "Alt+↑"),
+            ("secondary-home", "⌘Home", "Ctrl+Home"),
+            ("enter", "↵", "Enter"),
+            ("escape", "Esc", "Esc"),
+            ("space", "Space", "Space"),
+            ("tab", "Tab", "Tab"),
+            ("shift-tab", "⇧Tab", "Shift+Tab"),
+            ("d", "D", "D"),
+            ("?", "?", "?"),
+            (".", ".", "."),
+            ("f6", "F6", "F6"),
+            ("pageup", "PgUp", "PgUp"),
+            ("pagedown", "PgDn", "PgDn"),
+            // Two of a system's own keys, and every modifier at once.
+            ("ctrl-b", "⌃B", "Ctrl+B"),
+            ("ctrl-alt-shift-secondary-left", "⌃⌥⇧⌘←", "Ctrl+Alt+Shift+←"),
+            // The signs a keystroke is put together with are keys too.
+            ("-", "-", "-"),
+            ("+", "+", "+"),
+            ("secondary--", "⌘-", "Ctrl+-"),
+            // A span of keys stands as it is written.
+            ("secondary-1–9", "⌘1–9", "Ctrl+1–9"),
+            ("↑↓", "↑↓", "↑↓"),
+            ("shift-← ↑ ↓ →", "⇧← ↑ ↓ →", "Shift+← ↑ ↓ →"),
+        ] {
+            assert_eq!(spell(keystroke, true), mac, "{keystroke} on a Mac");
+            assert_eq!(spell(keystroke, false), elsewhere, "{keystroke} elsewhere");
+        }
+        // A Mac's own modifier, in a binding no other system has.
+        assert_eq!(spell("alt-cmd-h", true), "⌥⌘H");
+        assert_eq!(spell("ctrl-cmd-f", true), "⌃⌘F");
+    }
+
+    /// In a sentence Enter is a Mac's Return, and every other key is as it
+    /// is drawn.
+    #[test]
+    fn a_sentence_names_a_key_as_its_system_does() {
+        for (keystroke, mac, elsewhere) in [
+            ("enter", "Return", "Enter"),
+            ("escape", "Esc", "Esc"),
+            ("secondary-y", "⌘Y", "Ctrl+Y"),
+        ] {
+            assert_eq!(name(keystroke, true), mac, "{keystroke} on a Mac");
+            assert_eq!(name(keystroke, false), elsewhere, "{keystroke} elsewhere");
+        }
+    }
+
+    /// What a selector calls a row's keys does not change with how they are
+    /// drawn: it is what the cheatsheet drew before the keys had a speller.
+    #[test]
+    fn a_row_s_code_stays_as_it_was_however_its_keys_are_drawn() {
+        for (keys, mac, elsewhere) in [
+            ("secondary-shift-y", "cmd+shift+y", "ctrl+shift+y"),
+            ("f6 · shift-f6", "F6 · shift+F6", "F6 · shift+F6"),
+            ("alt-up · alt-down", "alt+↑ · alt+↓", "alt+↑ · alt+↓"),
+            ("escape", "esc", "esc"),
+            ("d", "d", "d"),
+            (
+                "secondary-= · secondary-- · secondary-0",
+                "cmd+= · cmd+- · cmd+0",
+                "ctrl+= · ctrl+- · ctrl+0",
+            ),
+        ] {
+            assert_eq!(row(keys, "", true).code, mac, "{keys} on a Mac");
+            assert_eq!(row(keys, "", false).code, elsewhere, "{keys} elsewhere");
+        }
+        let modes = row("secondary-[ · secondary-]", "the modes", true);
+        assert_eq!((&*modes.keys, &*modes.what), ("⌘[ · ⌘]", "the modes"));
+    }
+
+    /// Every row of every view's cheatsheet is on both systems, in the same
+    /// order and with the same words, and is drawn in the signs of the one
+    /// it is on.
+    #[test]
+    fn a_cheatsheet_has_the_same_rows_on_every_system_in_its_own_signs() {
+        for view in VIEWS {
+            for drawer in [false, true] {
+                let mut mac = rows(view, drawer, true);
+                let mut elsewhere = rows(view, drawer, false);
+                // With the rows that stand ahead of some views'.
+                mac.extend(inline_keys(true).into_iter().chain(line_view_keys(true)));
+                elsewhere.extend(inline_keys(false).into_iter().chain(line_view_keys(false)));
+                assert_eq!(mac.len(), elsewhere.len(), "{view:?}");
+                for (mac, elsewhere) in mac.iter().zip(&elsewhere) {
+                    assert_eq!(mac.what, elsewhere.what, "{view:?}");
+                    assert_eq!(mac.code.replace("cmd", "ctrl"), elsewhere.code);
+                    for word in ["Ctrl", "Alt", "Shift", "Super", "Enter", "Backspace"] {
+                        assert!(!mac.keys.contains(word), "{view:?}: {}", mac.keys);
+                    }
+                    for sign in ['⌃', '⌥', '⇧', '⌘', '↵', '⌫'] {
+                        assert!(
+                            !elsewhere.keys.contains(sign),
+                            "{view:?}: {}",
+                            elsewhere.keys
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The cheatsheet lists every key a key hint bar names for its view,
@@ -622,7 +788,7 @@ mod tests {
         assert!(keys(KeysView::PagesHosted).contains(&format!("{SECONDARY}+o")));
         // A line view: the wagons, Enter, the zoom, the fit or the retry,
         // and the pan, ahead of Lines' own, which have its tab.
-        let line: Vec<String> = line_view_keys().into_iter().map(|(key, _)| key).collect();
+        let line = line_view_keys(MAC).map(|row| row.code);
         assert_eq!(line, ["← →", "enter", "= · -", "0", "shift+← ↑ ↓ →"]);
         assert!(keys(KeysView::Timetable).contains(&"tab · shift+tab".to_string()));
         // The switcher's foot and the yard row's.

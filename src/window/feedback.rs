@@ -16,9 +16,10 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::SEND_WORDS;
+use super::keys::{MAC, spell};
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::ui::{
-    input as kit_input, set_input_value, set_textarea_value, textarea as kit_textarea,
+    input as kit_input, key_tip, set_input_value, set_textarea_value, textarea as kit_textarea,
 };
 use crate::feedback;
 use crate::select::Tooltip;
@@ -276,7 +277,7 @@ impl Footplate {
                     DialogFooter::new().child(
                         Button::new("feedback close")
                             .outline()
-                            .label("Close (esc)")
+                            .label(key_tip("Close", &spell("escape", MAC)))
                             .debug_selector(|| "feedback close".to_string())
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {
@@ -351,7 +352,7 @@ impl Footplate {
                     .child(
                         Button::new("feedback cancel")
                             .outline()
-                            .label("Cancel (esc)")
+                            .label(key_tip("Cancel", &spell("escape", MAC)))
                             .debug_selector(|| "feedback cancel".to_string())
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {

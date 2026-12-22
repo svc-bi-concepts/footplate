@@ -49,7 +49,7 @@ use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
-use super::keys::{KeysView, SECONDARY, keys_for};
+use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
     BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
     ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
@@ -63,7 +63,7 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, kit_link,
+    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, key_tip, keys_hint, kit_link,
     lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
     track_glyph,
 };
@@ -6751,7 +6751,7 @@ impl Footplate {
             .child(
                 Button::new("settings back")
                     .outline()
-                    .label("back (esc)")
+                    .label(key_tip("back", &spell("escape", MAC)))
                     .debug_selector(|| "settings back".to_string())
                     .flex_none()
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
@@ -6761,7 +6761,12 @@ impl Footplate {
         let text = self.settings.text;
         let size = setting(
             "text size".to_string(),
-            format!("{SECONDARY}+= larger · {SECONDARY}+- smaller · {SECONDARY}+0 the usual size"),
+            format!(
+                "{} larger · {} smaller · {} the usual size",
+                spell("secondary-=", MAC),
+                spell("secondary--", MAC),
+                spell("secondary-0", MAC)
+            ),
         )
         .child(
             div()
@@ -6804,7 +6809,10 @@ impl Footplate {
         let picked = self.settings.look;
         let look = setting(
             "light or dark".to_string(),
-            format!("{SECONDARY}+shift+l the next of auto, light, dark · auto is the desktop's"),
+            format!(
+                "{} the next of auto, light, dark · auto is the desktop's",
+                spell("secondary-shift-l", MAC)
+            ),
         )
         .child(
             div()
@@ -6903,7 +6911,8 @@ impl Footplate {
                 "menu bar or tray item".to_string(),
                 match cfg!(target_os = "macos") {
                     true => format!(
-                        "while it is on, closing the window hides footplate, which goes on following its yards: its item in the menu bar says what waits and shows it again, as a click on its icon in the dock does, {SECONDARY}+q quits · off, there is no item and closing quits"
+                        "while it is on, closing the window hides footplate, which goes on following its yards: its item in the menu bar says what waits and shows it again, as a click on its icon in the dock does, {} quits · off, there is no item and closing quits",
+                        spell("secondary-q", MAC)
                     ),
                     false => "while it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards · off, there is no item".to_string(),
                 },
@@ -7066,7 +7075,11 @@ impl Footplate {
                         .gap_1()
                         .text_sm()
                         .text_color(palette.faint)
-                        .child(format!("{SECONDARY}+, or esc goes back"))
+                        .child(format!(
+                            "{} or {} goes back",
+                            spell("secondary-,", MAC),
+                            keys::name("escape", MAC)
+                        ))
                         .child("·")
                         .child(keys_hint("keys hint settings", cx)),
                 )
@@ -7168,7 +7181,14 @@ impl Footplate {
                 .child(format!("another name for {name}"))
                 .into_any_element(),
             yard_field("name", &self.yard_name).into_any_element(),
-            yard_submit("rename (enter)", "yard rename save", busy, palette, cx).into_any_element(),
+            yard_submit(
+                &key_tip("rename", &spell("enter", MAC)),
+                "yard rename save",
+                busy,
+                palette,
+                cx,
+            )
+            .into_any_element(),
         ];
         if let Some(said) = &self.yard_said {
             asked.push(
@@ -7252,7 +7272,7 @@ impl Footplate {
                 div().flex().flex_wrap().items_center().gap_2().child(
                     Button::new("voice save")
                         .outline()
-                        .label("save (enter)")
+                        .label(key_tip("save", &spell("enter", MAC)))
                         .debug_selector(|| "voice save".to_string())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)),
@@ -7492,7 +7512,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // A list longer than the window scrolls under its title, and "esc
+        // A list longer than the window scrolls under its title, and "Esc
         // closes" stays in view below it.
         let mut list = div()
             .id("keys list")
@@ -7502,10 +7522,10 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_1();
-        let mut keys = keys_for(view, self.drawer.is_some());
+        let mut rows = keys::rows(view, self.drawer.is_some(), MAC);
         if matches!(view, KeysView::Conversation | KeysView::Build) && !self.inline_cards.is_empty()
         {
-            keys.splice(0..0, super::keys::inline_keys());
+            rows.splice(0..0, keys::inline_keys(MAC));
         }
         // A plugin's view in the pane has keys of its own, which its key
         // hint bar names where the window draws one: they answer while no
@@ -7514,26 +7534,23 @@ impl Footplate {
             && matches!(self.rail_view(), View::Plugin(_))
             && self.drawer.is_none()
         {
-            keys.splice(0..0, super::keys::line_view_keys());
+            rows.splice(0..0, keys::line_view_keys(MAC));
         }
-        for (key, does) in keys {
+        for row in rows {
             list = list.child(
                 div()
                     .flex()
                     .flex_row()
                     .gap_3()
-                    .debug_selector({
-                        let key = key.clone();
-                        move || format!("keys row {key}")
-                    })
+                    .debug_selector(move || format!("keys row {}", row.code))
                     .child(
                         div()
                             .w(rems(13.))
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(key),
+                            .child(row.keys),
                     )
-                    .child(div().flex_1().min_w_0().child(does)),
+                    .child(div().flex_1().min_w_0().child(row.what)),
             );
         }
         div()
@@ -7577,7 +7594,7 @@ impl Footplate {
                             .debug_selector(|| "keys esc".to_string())
                             .text_sm()
                             .text_color(palette.faint)
-                            .child("esc closes"),
+                            .child(format!("{} closes", keys::name("escape", MAC))),
                     ),
             )
             .child(
@@ -7698,7 +7715,7 @@ impl Footplate {
                 DialogFooter::new().child(
                     Button::new("about close")
                         .outline()
-                        .label("close (esc)")
+                        .label(key_tip("close", &spell("escape", MAC)))
                         .debug_selector(|| "about close".to_string())
                         .on_click(move |_, _, cx| {
                             let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
@@ -7835,7 +7852,10 @@ impl Footplate {
             .unwrap_or_else(|| self.yard.clone());
         let tip = match self.env.yard.is_some() {
             true => shown,
-            false => format!("{shown} — switch yards ({SECONDARY}+y)"),
+            false => key_tip(
+                &format!("{shown} — switch yards"),
+                &spell("secondary-y", MAC),
+            ),
         };
         rail = rail.child(
             div()
@@ -7903,7 +7923,14 @@ impl Footplate {
                 View::Plugin(_) => None,
             };
             let tip = match live {
-                true => format!("{} ({}+[ or {}+])", m.label(), SECONDARY, SECONDARY),
+                true => key_tip(
+                    m.label(),
+                    &format!(
+                        "{} or {}",
+                        spell("secondary-[", MAC),
+                        spell("secondary-]", MAC)
+                    ),
+                ),
                 false => "the yard is away".to_string(),
             };
             let tip = match said.as_ref() {
@@ -8040,7 +8067,7 @@ impl Footplate {
                 .when(self.settings_open, |el| el.bg(palette.open))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
                 .tooltip(|window, cx| {
-                    Tooltip::new(format!("Settings ({SECONDARY}+,)")).build(window, cx)
+                    Tooltip::new(key_tip("Settings", &spell("secondary-,", MAC))).build(window, cx)
                 })
                 .child(gear_glyph(palette.faint))
                 .child(
@@ -8759,9 +8786,9 @@ pub(crate) fn key_hints_tip(hints: bool) -> &'static str {
 /// What the settings say under that name: where the keys are found while
 /// the window draws no hint of them. `?` opens the sheet of the view it is
 /// pressed in and no other, is a typed character while a line has the
-/// keys, which esc gives back, and is no key in the settings, whose own
+/// keys, which Esc gives back, and is no key in the settings, whose own
 /// sheet the row's link opens: the words promise no more than that.
-pub(crate) const KEY_HINTS_WHERE: &str = "while it is off, a button says its key under the pointer, and ? opens Keyboard Shortcuts for the view it is pressed in, after esc where text is being typed \u{b7} the link opens the settings' own";
+pub(crate) const KEY_HINTS_WHERE: &str = "while it is off, a button says its key under the pointer, and ? opens Keyboard Shortcuts for the view it is pressed in, after Esc where text is being typed \u{b7} the link opens the settings' own";
 
 /// What the row's link reads, which opens the cheatsheet from the
 /// settings, where `?` is no key.
@@ -9172,7 +9199,7 @@ mod tests {
         // is no key, the link opens the settings' own sheet.
         for named in [
             "for the view it is pressed in",
-            "after esc where text is being typed",
+            "after Esc where text is being typed",
             "the link opens the settings' own",
         ] {
             assert!(KEY_HINTS_WHERE.contains(named), "{named}");

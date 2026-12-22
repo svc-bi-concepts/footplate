@@ -11,6 +11,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::card_kit_button;
+use super::keys::{MAC, spell};
 use super::ui::{key_tip, key_tipped, keys_hint};
 use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
 use crate::theme::{Palette, TYPE_META};
@@ -88,7 +89,8 @@ pub(crate) fn not_makeable(label: &str, kind: &str) -> String {
 
 /// What Enter says when the move it would make wants words.
 pub(crate) fn note_wanted(label: &str) -> String {
-    format!("{label} {NEEDS_NOTE}: say what should change in the line (i)")
+    let wanted = format!("{label} {NEEDS_NOTE}: say what should change in the line");
+    key_tip(&wanted, &spell("i", MAC))
 }
 
 impl Footplate {
@@ -445,7 +447,7 @@ fn move_button(
             }
         })
         .map(|el| match how.chosen && !hints {
-            true => key_tipped(el, &id, key_tip(&how.label, "↵")),
+            true => key_tipped(el, &id, key_tip(&how.label, &spell("enter", MAC))),
             false => el,
         })
         .accessibility_label(how.label.clone())
@@ -458,7 +460,9 @@ fn move_button(
                 .items_center()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(how.label.clone()))
-                .when(how.chosen && hints, |el| el.child(Kbd::label("↵"))),
+                .when(how.chosen && hints, |el| {
+                    el.child(Kbd::label(spell("enter", MAC)))
+                }),
         )
         .when(waits, |el| {
             el.child(
@@ -510,7 +514,7 @@ mod tests {
         assert_eq!(pick_a_move(3), "pick a move first: 1-3, or the arrows");
         assert_eq!(
             note_wanted("changes: send back to shape (note required)"),
-            "changes: send back to shape (note required) needs a note: say what should change in the line (i)"
+            "changes: send back to shape (note required) needs a note: say what should change in the line (I)"
         );
         assert_eq!(
             not_makeable("close it", "close"),

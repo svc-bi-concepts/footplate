@@ -63,6 +63,7 @@ use super::Footplate;
 use super::agents::key_bar_fitted;
 use super::ask::keyed_move_button;
 use super::chrome::row_shell;
+use super::keys::{MAC, Row, row, spell};
 use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
 use super::painted::PageText;
 use super::providers::{PANE_HEAD, meta_line, quiet};
@@ -114,11 +115,8 @@ const VERSION_GAP: f32 = 4.;
 /// draws wider than the test platform, so this is its most.
 pub(crate) const OPEN_BUTTON: f32 = 72.;
 const HEAD_GAP: f32 = 12.;
-pub(crate) const OPEN_HOST_KEY: &str = if cfg!(target_os = "macos") {
-    "⌘O"
-} else {
-    "Ctrl+O"
-};
+/// The key that opens the page at its host, which the key hint bar names.
+pub(crate) const OPEN_HOST_KEY: &str = "secondary-o";
 pub(crate) const TITLE_LEAST: f32 = 96.;
 const HEAD_SIDES: f32 = 2. * 24. + 12.;
 
@@ -1489,8 +1487,7 @@ impl Footplate {
             .hover(|style| style.bg(palette.hover))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pages(window, cx)))
             .tooltip(|window, cx| {
-                Tooltip::new(format!("Pages ({}+shift+p)", super::keys::SECONDARY))
-                    .build(window, cx)
+                Tooltip::new(key_tip("Pages", &spell("secondary-shift-p", MAC))).build(window, cx)
             })
             .child(
                 div()
@@ -2285,6 +2282,7 @@ impl Footplate {
         // after `what` it folds.
         let hints = self.hints();
         let fold = |id: &'static str, label: String, what: &str, key: &str, open: bool| {
+            let key = spell(key, MAC);
             let mark = match open {
                 true => "▴",
                 false => "▾",
@@ -2296,8 +2294,8 @@ impl Footplate {
                 .tab_stop(false)
                 .label(format!("{label} {mark}"));
             match hints {
-                true => button.child(gpui_kit::component::kbd::Kbd::label(key.to_string())),
-                false => key_tipped(button, id, key_tip(what, key)),
+                true => button.child(gpui_kit::component::kbd::Kbd::label(key)),
+                false => key_tipped(button, id, key_tip(what, &key)),
             }
         };
         let folds = div()
@@ -2327,23 +2325,23 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, _, cx| this.fold_files(cx))),
                 )
             });
-        let mut keys: Vec<(&str, &str)> = Vec::new();
+        let mut keys: Vec<Row> = Vec::new();
         if self.page_host_url(&page.id).is_some() {
-            keys.push((OPEN_HOST_KEY, "open host"));
+            keys.push(row(OPEN_HOST_KEY, "open host", MAC));
         }
         if all.len() > 1 {
-            keys.push(("[ ]", "version"));
+            keys.push(row("[ ]", "version", MAC));
         }
-        keys.push(("c", "comments"));
+        keys.push(row("c", "comments", MAC));
         if has_files {
-            keys.push(("f", "files"));
+            keys.push(row("f", "files", MAC));
         }
         if self.pages.asked.is_some() {
-            keys.push(("o", "open in browser"));
-            keys.push(("x", "dismiss"));
+            keys.push(row("o", "open in browser", MAC));
+            keys.push(row("x", "dismiss", MAC));
         }
         if self.pages.stopped {
-            keys.push(("r", "reload"));
+            keys.push(row("r", "reload", MAC));
         }
         div()
             .debug_selector(|| "page foot".to_string())
