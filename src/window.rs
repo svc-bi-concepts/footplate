@@ -42,6 +42,7 @@ mod firstrun;
 mod group_prompt;
 mod invite;
 mod keys;
+mod layout;
 mod line;
 mod line_view;
 mod metrics;
@@ -83,7 +84,7 @@ use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
-    SwitchBusy, SwitchFor, Talk,
+    SwitchBusy, Talk,
 };
 use words::count_words;
 
@@ -2083,92 +2084,49 @@ impl Render for Footplate {
         // modes answer where a yard's rows are there, and the foot's
         // switcher and settings stay alive while the yard is away.
         let root = root.child(self.rail(palette, top, cx));
-        // A yard that is away keeps the status row beside the screen,
-        // with none of its rows: what they open is not there. Only a
-        // yard of this machine has one; one at an address, the one yard
-        // the environment names, and one being set up here have none.
-        // One that is reconnecting keeps its rows with it, below.
-        let beside = match (&self.down, &self.model) {
-            (Some(_), _) if self.reconnecting() => None,
-            // The Yard view has a column of its own, with the status row.
-            (Some(_), _) if self.agents_shown() => None,
-            (Some(_), _)
-                if !matches!(self.switch_for(), SwitchFor::Far) && self.first_run.is_none() =>
-            {
-                Some(self.column(div().flex_1(), palette, top, window, cx))
-            }
-            _ => None,
-        };
-        let root = root.children(beside);
-        let shown = match (&self.down, &self.model) {
+        // At the rail's right stands one place, whose elements a function
+        // of src/window/layout.rs gives. The first arm that holds picks it.
+        let place = match (&self.down, &self.model) {
             (Some(_), _) if self.settings_open && !self.reconnecting() => {
-                root.child(self.talk_settings(palette, top, cx))
+                self.settings_place(palette, top, window, cx)
             }
             // The Yard view stands while the yard is away too, as the
             // settings do, listing what needs no answer from it.
             (Some(_), model) if self.agents_shown() && !self.settings_open => {
-                root.children(self.yard_view(model.as_ref(), palette, top, window, cx))
+                self.yard_place(model.as_ref(), palette, top, window, cx)
             }
             // A yard that answered in this run and is away now stays as
             // last seen: its rows, and its open row with its sends held.
-            // The settings stand over that as their sheet, with no rows
-            // beside them.
+            // The settings stand over that too.
             (Some(_), Some(_)) if self.reconnecting() && self.settings_open => {
-                root.child(self.talk_settings(palette, top, cx))
+                self.settings_place(palette, top, window, cx)
             }
-            (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => root
-                .child(self.list(model, palette, top, window, cx))
-                .children(self.first_run.clone()),
-            (Some(_), Some(model)) if self.reconnecting() => root
-                .child(self.list(model, palette, top, window, cx))
-                .child(self.talk(model, palette, window, cx))
-                .children(self.talk_drawer(model, palette, cx))
-                .children(self.context_drawer(model, palette, window, cx)),
+            (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => {
+                self.first_run_place(Some(model), palette, top, window, cx)
+            }
+            (Some(_), Some(model)) if self.reconnecting() => {
+                self.main_place(model, palette, top, window, cx)
+            }
             (Some(why), _) => match &self.first_run {
-                Some(first_run) => root.child(first_run.clone()),
-                None => root.child(self.away(why, palette, cx)),
+                Some(_) => self.first_run_place(None, palette, top, window, cx),
+                None => self.away_place(why, palette, top, window, cx),
             },
-            // The question before stopping stands where the conversation
-            // is, and what was there is back once it is answered.
-            (None, Some(model)) if self.switch_question.is_some() => root
-                .child(self.list(model, palette, top, window, cx))
-                .child(
-                    self.stop_question(
-                        self.switch_question
-                            .as_ref()
-                            .expect("the question is asked"),
-                        palette,
-                        cx,
-                    ),
-                ),
-            // The settings stand as their sheet, with their own
-            // sections, over whatever stood open: no rows beside them.
-            (None, Some(_)) if self.settings_open => {
-                root.child(self.talk_settings(palette, top, cx))
+            (None, Some(model)) if self.switch_question.is_some() => {
+                self.stop_place(model, palette, top, window, cx)
             }
-            // The Yard view stands where the list and the conversation
-            // do: its own list column, with the entries the window lists,
-            // and the chosen entry's pane beside it.
+            (None, Some(_)) if self.settings_open => self.settings_place(palette, top, window, cx),
             (None, Some(model)) if self.agents_shown() => {
-                root.children(self.yard_view(Some(model), palette, top, window, cx))
+                self.yard_place(Some(model), palette, top, window, cx)
             }
-            // The Pages sheet stands there likewise: its list column and the
-            // page shown.
-            (None, Some(_)) if self.pages_shown() => {
-                root.children(self.pages_view(palette, top, window, cx))
+            (None, Some(_)) if self.pages_shown() => self.pages_place(palette, top, window, cx),
+            // The yard answers before its first run is over.
+            (None, Some(model)) if self.first_run.is_some() => {
+                self.first_run_place(Some(model), palette, top, window, cx)
             }
-            // The yard answers before its first run is over: its rows are
-            // there, and the first run where a conversation will be.
-            (None, Some(model)) if self.first_run.is_some() => root
-                .child(self.list(model, palette, top, window, cx))
-                .children(self.first_run.clone()),
-            (None, Some(model)) => root
-                .child(self.list(model, palette, top, window, cx))
-                .child(self.talk(model, palette, window, cx))
-                .children(self.talk_drawer(model, palette, cx))
-                .children(self.context_drawer(model, palette, window, cx)),
-            (None, None) => root,
+            (None, Some(model)) => self.main_place(model, palette, top, window, cx),
+            (None, None) => Vec::new(),
         };
+        let shown = root.children(place);
         if let Some(name) = self.agents_group_scroll_to.as_deref() {
             if self.agents_shown() && self.yard_entry() == YardEntry::Groups {
                 if let Some(model) = self.model.as_ref() {
@@ -2240,7 +2198,7 @@ mod tests {
     };
     use super::panel::{column_rule_color, panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
-    use super::state::{Counts, pairing_failure, rail_counts, waiting};
+    use super::state::{Counts, SwitchFor, pairing_failure, rail_counts, waiting};
     use super::ui::{measured_reach, measured_text};
     use super::words::{
         LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
