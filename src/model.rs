@@ -3069,6 +3069,10 @@ pub struct Model {
     context: Option<ContextSubject>,
     /// The option chosen with a number key or the arrows, by bead and ask.
     chosen: HashMap<(String, u64), u64>,
+    /// The move a bead's pick (the one under no ask in `chosen`) was made
+    /// of, by bead, with the stage it was offered in: the pick is a number
+    /// among the moves, and a row read again may count them otherwise.
+    moves_picked: HashMap<String, (String, api::Move)>,
     /// The boxes ticked on an ask that takes several, by bead and ask, in
     /// card order, where the person ticked or unticked one: an ask with
     /// none here stands at its default ([`Model::ticks`]).
@@ -3393,6 +3397,7 @@ impl Model {
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
         found.prime_generation = self.prime_generation;
+        found.bead_moves_generation = self.bead_moves_generation;
         // Of a yard the window does not show, no row is open afterwards
         // either.
         let (mut m, mut effects) = match self.aside {
@@ -3424,6 +3429,7 @@ impl Model {
         m.decided_folds = self.decided_folds.clone();
         m.decided_chip = self.decided_chip;
         m.overview_filter = self.overview_filter;
+        m.carry_moves(self);
         m.carry_picks(self);
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -3559,6 +3565,18 @@ impl Model {
         }
     }
 
+    /// The moves on the open bead's own page, as the model of a yard that was
+    /// lost held them: they stay in view while they are read again, as after
+    /// an event of the bead, and what the yard answers takes their place. A
+    /// parked bead's came with the state.
+    fn carry_moves(&mut self, before: &Model) {
+        if let Some((bead, row)) = &before.bead_moves
+            && self.bead_moves_for.as_deref() == Some(bead)
+        {
+            self.bead_moves = Some((bead.clone(), row.clone()));
+        }
+    }
+
     /// What the person had chosen on the cards before the yard was lost
     /// stands chosen: Enter sends what they picked, and never the
     /// recommendation in its place.
@@ -3567,6 +3585,10 @@ impl Model {
             .filter(|(key, _)| self.pick_stands(before, key))
             .map(|(key, pick)| (key.clone(), *pick))
             .collect();
+        self.moves_picked = before.moves_picked.clone();
+        for (bead, _) in before.chosen.keys().filter(|(_, ask)| *ask == 0) {
+            self.seat_move(bead);
+        }
         self.ticked = (before.ticked.iter())
             .filter(|(key, _)| self.pick_stands(before, key))
             .map(|(key, ticks)| (key.clone(), ticks.clone()))
@@ -3578,7 +3600,7 @@ impl Model {
         // A long list of moves shows its pick, and makes it, only while it
         // stands unfolded.
         self.moves_expanded = (before.moves_expanded.iter())
-            .filter(|bead| self.is_parked(bead))
+            .filter(|bead| self.is_parked(bead) || self.reads_moves_of(bead))
             .cloned()
             .collect();
         // Which of a bead's asks the keys act on, and with it where Decide
@@ -3592,18 +3614,13 @@ impl Model {
 
     /// Whether the card a pick was made on in `before` is the one that
     /// stands now. An ask answered or taken back meanwhile is not, so that
-    /// Enter changes no answer the person was never shown; nor is a parked
-    /// bead in another stage or with other moves, since its pick is a number
-    /// among them.
+    /// Enter changes no answer the person was never shown. A move's pick
+    /// stands with the move ([`Model::seat_move`]), once the bead's moves are
+    /// read: a parked bead's with the state, and those of the page that is
+    /// open by a call of their own.
     fn pick_stands(&self, before: &Model, (bead, ask): &(String, u64)) -> bool {
         if *ask == 0 {
-            let moves = |model: &Model| {
-                (model.parked.iter())
-                    .find(|row| row.bead == *bead)
-                    .map(|row| (row.stage.clone(), row.actions.clone()))
-            };
-            let now = moves(self);
-            return now.is_some() && now == moves(before);
+            return self.moves_offered(bead).is_some() || self.reads_moves_of(bead);
         }
         let dealt = |model: &Model| {
             (model.decided.iter())
@@ -4256,6 +4273,10 @@ impl Model {
         let was_parked = open_bead.as_deref().is_some_and(|b| self.is_parked(b));
         self.parked = parked;
         self.waiting_too_old = false;
+        let beads: Vec<String> = self.parked.iter().map(|row| row.bead.clone()).collect();
+        for bead in beads {
+            self.seat_move(&bead);
+        }
         let mut effects = self.reselect();
         if let Some(bead) = open_bead {
             if self.is_parked(&bead) {
@@ -4295,6 +4316,55 @@ impl Model {
                 .filter(|(b, _)| b == bead)
                 .map(|(_, row)| row)
         })
+    }
+
+    /// The row that offers `bead`'s moves, whether or not an ask to the
+    /// viewer stands before them.
+    fn moves_offered(&self, bead: &str) -> Option<&Parked> {
+        self.parked.iter().find(|row| row.bead == bead).or_else(|| {
+            (self.bead_moves.as_ref())
+                .filter(|(b, _)| b == bead)
+                .map(|(_, row)| row)
+        })
+    }
+
+    /// Whether the moves of `bead` are the open page's own, which `BeadMoves`
+    /// was asked for.
+    fn reads_moves_of(&self, bead: &str) -> bool {
+        self.bead_moves_for.as_deref() == Some(bead)
+    }
+
+    /// The pick of a bead's move, where its moves were read again: it stands
+    /// on the move that was picked, by whatever number that has now, and is
+    /// let go of where the yard offers that move no more, so that Enter makes
+    /// no other one. While they are still being read it is left as it was.
+    fn seat_move(&mut self, bead: &str) {
+        let key = (bead.to_string(), 0);
+        let Some(row) = self.moves_offered(bead) else {
+            return;
+        };
+        if !self.chosen.contains_key(&key) {
+            return;
+        }
+        let at = (self.moves_picked.get(bead))
+            .filter(|(stage, _)| *stage == row.stage)
+            .and_then(|(_, picked)| row.actions.iter().position(|how| how == picked));
+        match at {
+            Some(at) => self.chosen.insert(key, at as u64 + 1),
+            None => self.chosen.remove(&key),
+        };
+    }
+
+    /// Picks the move `number` of the bead, counted from 1.
+    fn pick_move(&mut self, bead: &str, number: u64) {
+        let picked = self.moves_row(bead).and_then(|row| {
+            let at = usize::try_from(number).ok()?.checked_sub(1)?;
+            Some((row.stage.clone(), row.actions.get(at)?.clone()))
+        });
+        if let Some(picked) = picked {
+            self.chosen.insert((bead.to_string(), 0), number);
+            self.moves_picked.insert(bead.to_string(), picked);
+        }
     }
 
     /// Drops the open bead detail's per-bead moves and invalidates any read
@@ -4345,6 +4415,12 @@ impl Model {
         self.bead_moves = row
             .filter(|r| r.bead == bead)
             .map(|r| (bead.to_string(), r));
+        match self.bead_moves {
+            Some(_) => self.seat_move(bead),
+            None => {
+                self.clear_move(bead);
+            }
+        }
     }
 
     /// One bead's moves could not be read. A yard without `BeadMoves` has
@@ -4357,6 +4433,7 @@ impl Model {
         if bead_moves_too_old(err) {
             self.bead_moves = None;
             self.bead_moves_too_old = true;
+            self.clear_move(bead);
         } else {
             self.notice = Notice::fault(format!("the bead's moves could not be read: {err}"));
         }
@@ -4492,13 +4569,7 @@ impl Model {
             self.expand_moves(bead);
             return;
         }
-        let last = match self.moves_row(bead) {
-            Some(row) => row.actions.len() as u64,
-            None => return,
-        };
-        if (1..=last).contains(&number) {
-            self.chosen.insert((bead.to_string(), 0), number);
-        }
+        self.pick_move(bead, number);
     }
 
     /// Moves the bead's pick with the arrows, around the ends: down from none
@@ -4522,7 +4593,7 @@ impl Model {
         } else {
             (at - 1 + by).rem_euclid(last) + 1
         };
-        self.chosen.insert((bead.to_string(), 0), next as u64);
+        self.pick_move(bead, next as u64);
     }
 
     /// Leaves the pick of the bead's move. Whether there was one: a
@@ -32609,9 +32680,10 @@ mod tests {
     }
 
     /// The move picked on a parked bead's card stands picked through a yard
-    /// lost and found, in a long list too, which stays unfolded with it; on a
-    /// bead that moved on meanwhile, or is offered other moves, a number
-    /// picked before names nothing.
+    /// lost and found, in a long list too, which stays unfolded with it, and
+    /// where the yard offers other moves beside it, by the number it has
+    /// then. On a bead that moved on meanwhile, or is offered that move no
+    /// more, a number picked before names nothing.
     #[test]
     fn a_picked_move_stands_through_a_yard_lost_and_found() {
         let row = |stage: &str, moves: usize| Parked {
@@ -32640,9 +32712,94 @@ mod tests {
         let (found, _) = m.resumed(state("review", 8), Mode::Decisions);
         assert_eq!(found.picked_move("yd-many"), None);
         let (found, _) = m.resumed(state("ready", 9), Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), Some(3));
+        let mut fewer = state("ready", 8);
+        fewer.parked[0].actions.remove(0);
+        let (found, _) = m.resumed(fewer, Mode::Decisions);
+        assert_eq!(found.move_to_make("yd-many").unwrap().0.to, "stage-3");
+        assert_eq!(found.picked_move("yd-many"), Some(2));
+        let mut without = state("ready", 9);
+        without.parked[0].actions.remove(2);
+        let (mut found, _) = m.resumed(without, Mode::Decisions);
+        assert_eq!(found.picked_move("yd-many"), None);
+        // A queue read again while the yard answers goes the same way.
+        found.choose_move("yd-many", 8);
+        assert_eq!(found.move_to_make("yd-many").unwrap().0.to, "stage-9");
+        found.waiting(vec![row("ready", 9)]);
+        assert_eq!(found.picked_move("yd-many"), Some(9));
+        found.waiting(vec![row("ready", 8)]);
         assert_eq!(found.picked_move("yd-many"), None);
         let (found, _) = m.resumed(yard(&[]), Mode::Decisions);
         assert_eq!(found.picked_move("yd-many"), None);
+    }
+
+    /// A move picked on an open bead's own page, which no queue parks, stands
+    /// through a yard lost and found as a parked bead's does: the moves stay
+    /// in view while they are read again, and the pick is on the move that was
+    /// picked once they are, or gone with it. An answer to the page's read
+    /// from before the yard was lost is none to this one's.
+    #[test]
+    fn a_move_picked_on_a_bead_s_page_stands_through_a_yard_lost_and_found() {
+        let row = |moves: &[&str]| Parked {
+            stage: "triage".into(),
+            actions: (moves.iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    label: format!("Move to {to}"),
+                    to: to.to_string(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let asked = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::BeadMoves { generation, .. } => Some(*generation),
+                _ => None,
+            })
+        };
+        let page = Some(Selected::Bead("yd-triage".into()));
+        let (mut m, effects) = Model::new(yard(&[]), Mode::Timetable, page);
+        let first = asked(&effects).unwrap();
+        m.bead_moves("yd-triage", first, Some(row(&["backlog", "dropped"])));
+        m.choose_move("yd-triage", 2);
+
+        let (mut found, effects) = m.resumed(yard(&[]), Mode::Timetable);
+        let again = asked(&effects).unwrap();
+        assert!(again > first);
+        assert_eq!(found.picked_move("yd-triage"), Some(2));
+        found.bead_moves("yd-triage", first, None);
+        assert_eq!(found.picked_move("yd-triage"), Some(2));
+        // The yard offers one more before it: the pick is on the same move.
+        found.bead_moves(
+            "yd-triage",
+            again,
+            Some(row(&["ready", "backlog", "dropped"])),
+        );
+        assert_eq!(found.move_to_make("yd-triage").unwrap().0.to, "dropped");
+
+        let (mut found, effects) = found.resumed(yard(&[]), Mode::Timetable);
+        let again = asked(&effects).unwrap();
+        found.bead_moves("yd-triage", again, Some(row(&["ready", "backlog"])));
+        assert!(found.has_moves("yd-triage"));
+        assert_eq!(found.picked_move("yd-triage"), None);
+
+        // The yard parks it meanwhile: the pick is the card's too.
+        let parks = State {
+            parked: vec![row(&["dropped", "backlog"])],
+            ..yard(&[])
+        };
+        let (found, effects) = m.resumed(parks, Mode::Timetable);
+        assert_eq!(asked(&effects), None);
+        assert_eq!(found.move_to_make("yd-triage").unwrap().0.to, "dropped");
+        // And offers it to the person no more: nothing is picked if it does
+        // again.
+        let (mut found, effects) = m.resumed(yard(&[]), Mode::Timetable);
+        found.bead_moves("yd-triage", asked(&effects).unwrap(), None);
+        assert!(!found.has_moves("yd-triage"));
+        let again = asked(&found.reread_bead_moves("yd-triage")).unwrap();
+        found.bead_moves("yd-triage", again, Some(row(&["backlog", "dropped"])));
+        assert_eq!(found.picked_move("yd-triage"), None);
     }
 
     #[test]
