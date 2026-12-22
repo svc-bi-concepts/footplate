@@ -88,10 +88,12 @@ pub(super) fn command_group_options(cmd: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+/// A group in Who works it, by its name and what works it in the words of the
+/// Type tiles.
 fn worker_choice(g: &Group) -> Option<Choice> {
     let name = &g.name;
     let words = match g.runner.as_str() {
-        "herdr" => format!("{name} (AI)"),
+        "herdr" => format!("{name} (agents)"),
         "manual" => format!(
             "{name}: {} (person)",
             if g.members.is_empty() {
@@ -100,7 +102,7 @@ fn worker_choice(g: &Group) -> Option<Choice> {
                 g.members.join(", ")
             }
         ),
-        "exec" => format!("{name} (script)"),
+        "exec" => format!("{name} (command)"),
         _ => return None,
     };
     Some(Choice::new(name.clone(), words, format!("worker {name}")))
@@ -169,7 +171,7 @@ pub(super) fn ai_group_options(groups: &[Group], like: &str) -> Result<Vec<Strin
     let template = groups
         .iter()
         .find(|g| g.runner == "herdr" && g.name == like)
-        .ok_or("Choose an AI group.")?;
+        .ok_or("Choose an agent group.")?;
     let args = &template.config.args;
     if !args.is_null() && args.as_str() != Some("") && !args.as_array().is_some_and(Vec::is_empty) {
         return Err("Build can’t safely copy this group’s arguments. Choose another group.".into());
@@ -404,7 +406,8 @@ impl WorkerFields {
                 true => ("build type AI off", "build type People on"),
                 false => ("build type AI on", "build type People off"),
             };
-            let kinds = [(ai, "AI", None), (people, "People", None)];
+            // The Type tiles' words; the two are found by the names they had.
+            let kinds = [(ai, "Agents", None), (people, "People", None)];
             let types = ui::segmented(
                 "build type",
                 &kinds,
@@ -466,7 +469,7 @@ impl WorkerFields {
             } else {
                 block = block.child(label("Works like")).child(
                     kit_select(&self.templates)
-                        .placeholder("Choose an AI group")
+                        .placeholder("Choose an agent group")
                         .disabled(self.sending),
                 );
             }
@@ -1030,7 +1033,7 @@ impl Footplate {
         let groups = m.groups().unwrap();
         assert_eq!(
             worker_choice(&groups[0]).unwrap().words.as_str(),
-            "checkers (AI)"
+            "checkers (agents)"
         );
         assert_eq!(
             worker_choice(&groups[1]).unwrap().words.as_str(),
@@ -1038,7 +1041,7 @@ impl Footplate {
         );
         assert_eq!(
             worker_choice(&groups[2]).unwrap().words.as_str(),
-            "checks (script)"
+            "checks (command)"
         );
         assert_eq!(p.prepare(m, flow, cx).unwrap().depots, ["yardr"]);
         p.field.update(cx, |f, cx| f.set_value("run", w, cx));

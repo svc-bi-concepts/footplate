@@ -641,3 +641,13 @@ fn a_type_tile_pressed_by_mistake_is_left_with_esc(cx: &mut TestAppContext) {
     assert!(drawn(cx, "build panel name"), "the panel stays");
     assert!(standin::calls(&program).is_empty());
 }
+
+/// The words for who works a stage are the Type tiles' where the Served-by
+/// picker names a group that runs a command.
+#[test]
+fn a_command_group_is_called_one_word_in_the_pickers() {
+    use crate::window::line::serve_label;
+    assert_eq!(serve_label("assembly", "script"), "assembly (command)");
+    assert_eq!(serve_label("builders", "agents"), "builders (agents)");
+    assert_eq!(serve_label("builders", ""), "builders");
+}

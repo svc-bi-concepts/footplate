@@ -57,6 +57,17 @@ fn served_key(
     (depot.to_string(), stage.to_string(), token.to_string())
 }
 
+/// A group in the Served-by picker, by its name and what works it. A group
+/// that runs a command is called what Build's Type tiles call it; the mail a
+/// pick files keeps the word it has.
+pub(crate) fn serve_label(name: &str, runner: &str) -> String {
+    match runner {
+        "" => name.to_string(),
+        "script" => format!("{name} (command)"),
+        runner => format!("{name} ({runner})"),
+    }
+}
+
 /// The card a served pick goes by, in the picker's words: a depot's
 /// own rule by its route card, a yard-wide rule by the set-aside for
 /// this depot alone, and a stage with no rule by a new route card.
@@ -325,10 +336,7 @@ impl Footplate {
         );
         let mut row = div().flex().flex_row().flex_wrap().items_center().gap_2();
         for (name, runner) in groups {
-            let label = match runner.is_empty() {
-                true => name.clone(),
-                false => format!("{name} ({runner})"),
-            };
+            let label = serve_label(name, runner);
             let (key, current, name) = (key.clone(), current.to_string(), name.clone());
             let (stage, token) = (stage.to_string(), token.clone());
             let picked = name == current;
