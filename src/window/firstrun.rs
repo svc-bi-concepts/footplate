@@ -129,6 +129,12 @@ pub struct Means {
     /// draws, since the Mac's answer loads WebKit; a test has none, as
     /// Linux, unless it stands one in.
     pub web: Rc<dyn Fn() -> super::pages::Engine>,
+    /// Whether the frame the window is moved or resized to is kept in the
+    /// settings, for the next launch to open in (place.rs). Shut in a
+    /// test's window unless the test opens it, so that no test's settings
+    /// gain a frame from a resize, and in a debug build's shot, whose
+    /// window has the size its pictures are taken at.
+    pub place: bool,
 }
 
 impl Means {
@@ -220,6 +226,12 @@ impl Means {
             },
             #[cfg(test)]
             web: Rc::new(|| super::pages::Engine::None),
+            // A test's window keeps no frame: one that tries the keeping
+            // opens the door itself.
+            #[cfg(not(test))]
+            place: !super::place::posed(),
+            #[cfg(test)]
+            place: false,
         }
     }
 }

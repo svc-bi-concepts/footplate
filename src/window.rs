@@ -48,6 +48,8 @@ mod metrics;
 mod pages;
 mod painted;
 mod panel;
+// main.rs opens the window where this says.
+pub(crate) mod place;
 mod plugin_settings;
 mod providers;
 mod rail;
@@ -780,6 +782,9 @@ pub struct Footplate {
     kept: Option<PathBuf>,
     /// Why the last change was not kept, if it was not.
     unkept: Option<String>,
+    /// What keeps the window's frame in the settings as the window is
+    /// moved and resized (place.rs).
+    placed: place::Keeper,
     /// The settings are shown where the conversation is.
     settings_open: bool,
     /// The Agents view is shown where the conversation is, with its list
@@ -1360,6 +1365,16 @@ impl Footplate {
             }
         })
         .detach();
+        // The frame the window is moved or resized to is kept for the next
+        // launch, once it has stood still, and as footplate quits, for a
+        // window moved a moment before.
+        cx.observe_window_bounds(window, |this, window, cx| this.frame_moved(window, cx))
+            .detach();
+        cx.on_app_quit(|this, cx| {
+            this.keep_frame(cx);
+            std::future::ready(())
+        })
+        .detach();
         // WebKit paints nothing while the platform is not presenting the
         // window. Unmap the page at the visibility change, even where the
         // compositor stops giving the window frames before it can render
@@ -1386,8 +1401,13 @@ impl Footplate {
         // window closes, and the application quits with its one window.
         // Quitting does not ask here.
         let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = this.update(cx, |this, cx| this.prepare_to_close(cx));
+        window.on_window_should_close(cx, move |window, cx| {
+            // The frame is kept while the window is there to read it from:
+            // where closing quits, the window is gone before quitting asks.
+            let _ = this.update(cx, |this, cx| {
+                this.keep_frame_of(window, cx);
+                this.prepare_to_close(cx)
+            });
             let hides = this.read_with(cx, |this, _| this.closing_hides());
             if !hides.unwrap_or(false) {
                 return true;
@@ -1548,6 +1568,7 @@ impl Footplate {
             settings: Settings::default(),
             kept: None,
             unkept: None,
+            placed: place::Keeper::opened(window, cx, place::STANDS_AT_ONCE),
             settings_open: false,
             agents_open: false,
             pages: pages::Pages {
@@ -1653,7 +1674,10 @@ impl Footplate {
 
     /// Stop work that must not outlive the window. Windows calls this before
     /// removing the native parent so WebView2 can close its child controller.
+    /// The window's frame is kept here as well, while there is a window to
+    /// read it from: Windows' Quit removes the window before quitting asks.
     pub(crate) fn prepare_to_close(&mut self, cx: &mut Context<Self>) {
+        self.keep_frame(cx);
         self.panel.leave();
         self.end_voice(cx);
         #[cfg(windows)]
@@ -1681,6 +1705,8 @@ impl Footplate {
         if let Some(file) = &file {
             self.settings = Settings::read(file);
         }
+        // main.rs opened the window from the same frame.
+        self.placed.asked = place::asked(self.settings.window.as_ref());
         // The addresses' fields hold the shown yard's, or the one the
         // settings open where the window shows none yet.
         let shown = self.yard.clone();

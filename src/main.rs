@@ -108,6 +108,7 @@ use gpui::{
     actions, px, size,
 };
 
+use crate::settings::Settings;
 use crate::window::Footplate;
 
 /// The application's name: the window's title, and what a desktop groups
@@ -363,15 +364,25 @@ fn main() {
         })
         .detach();
 
-        // A debug build's shot may ask for another size (SHOT_SIZE), as the
-        // floor and 1200 by 800 are shot on the Mac.
-        let (width, height) = usual_size();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+        // The window opens in the frame it was left in, on the display it
+        // was left on, or on a first launch at a size that fits the display
+        // (window/place.rs). A debug build's shot opens at its own size in
+        // the middle of the display, as its pictures are taken: 960 by 640,
+        // or the size it asks for (SHOT_SIZE), as the floor and 1200 by 800
+        // are shot on the Mac.
+        let (window_bounds, display_id) = match shot_size() {
+            Some((width, height)) => (
+                WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx)),
                 None,
-                size(px(width), px(height)),
-                cx,
-            ))),
+            ),
+            None => {
+                let kept = settings::file().and_then(|file| Settings::read(&file).window);
+                window::place::here(kept.as_ref(), cx)
+            }
+        };
+        let options = WindowOptions {
+            window_bounds: Some(window_bounds),
+            display_id,
             titlebar: Some(titlebar::options(cfg!(target_os = "macos"))),
             // The 560 the list and the pane have between them, and the rail
             // beside them: every pane keeps its size. The height is what
@@ -407,14 +418,15 @@ fn main() {
     });
 }
 
-/// The size the window opens at: 960 by 640, or in a debug build's shot the
-/// size `SHOT_SIZE` names.
-fn usual_size() -> (f32, f32) {
+/// The size a debug build's shot opens the window at: the one `SHOT_SIZE`
+/// names, else 960 by 640. None in every other run, whose window opens
+/// where `window::place` says.
+fn shot_size() -> Option<(f32, f32)> {
     #[cfg(all(debug_assertions, unix))]
     if let Some(asked) = shot::window_size() {
-        return asked;
+        return Some(asked);
     }
-    (960., 640.)
+    window::place::posed().then_some((960., 640.))
 }
 
 /// gpui's window options have no icon. On macOS a program that is no bundle

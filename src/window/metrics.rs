@@ -151,6 +151,18 @@ pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 /// window read this number too.
 pub(crate) const WINDOW_MIN_H: f32 = 360. + 2. * RAIL_WORD_TILE;
 
+/// The size a first launch opens the window at, in pixels, where the
+/// display has the room for it (place.rs). A display with less gives the
+/// window what it shows, less [`OPEN_MARGIN`] at each edge, and never less
+/// than the floor above. Nothing else reads these two numbers.
+pub(crate) const OPEN_W: f32 = 1280.;
+pub(crate) const OPEN_H: f32 = 800.;
+
+/// What a first launch leaves free between the window and each edge of
+/// what a display shows, in pixels, where the window would else reach it:
+/// the window still reads as one, with the desktop around it.
+pub(crate) const OPEN_MARGIN: f32 = 24.;
+
 /// A rail tile's width in pixels: the glyph with its label under it, in
 /// the rail with its padding on both sides, 6 + 52 + 6.
 pub(crate) const RAIL_TILE: f32 = 52.;
