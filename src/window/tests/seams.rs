@@ -241,6 +241,79 @@ fn go_to_opens_after_list_is_chosen_from_build_s_form(cx: &mut TestAppContext) {
     assert!(drawn(cx, "go to"));
 }
 
+/// Esc is the mode's in view: in Decide it leaves the pick on the card, and
+/// the stage half named in Build is there when the person goes back.
+// The "+" is the local operator's, whose yardr is a stand-in script.
+#[cfg(unix)]
+#[gpui::test]
+fn esc_in_decide_keeps_the_stage_half_named_in_build(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = crate::setup::standin::make(dir.path());
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    yard.answer("Line", &panel_line(&numbered("the check", 12)).to_string());
+    yard.answer("UserAsks", &asks_three());
+    yard.answer("Bead", &bead_three());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_build(&view, cx);
+    with_yardr(&view, &program, cx);
+    wait(cx, "the plus", |cx| drawn(cx, "build plus 1"));
+    click_on(cx, "build plus 1");
+    cx.simulate_input("check");
+    let named = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.build_plus.as_ref()).map(|form| form.field.read(cx).value().to_string())
+        })
+    };
+    assert_eq!(named(cx).as_deref(), Some("check"));
+
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-a"));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    cx.simulate_keystrokes("2");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
+    assert_eq!(named(cx).as_deref(), Some("check"));
+    to_timetable(&view, cx);
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    // In Build it is Esc's again.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(named(cx), None);
+}
+
+/// The question before a stage is deleted waits under the settings: the first
+/// Esc there is the settings'.
+// The delete is the local operator's, whose yardr is a stand-in script.
+#[cfg(unix)]
+#[gpui::test]
+fn esc_shuts_the_settings_before_the_delete_question_under_them(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = crate::setup::standin::make(dir.path());
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    // No bead stands in review, so that it can be deleted.
+    let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+    let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+    stages[0]["beads"] = stages[1]["beads"].take();
+    yard.answer("Flows", &flows.to_string());
+    yard.answer("Line", &panel_line(&numbered("the check", 12)).to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_build(&view, cx);
+    with_yardr(&view, &program, cx);
+    click_on(cx, "build stage review");
+    wait(cx, "the delete", |cx| drawn(cx, "build delete review"));
+    click_on(cx, "build delete review");
+    wait(cx, "the question", |cx| drawn(cx, "build confirm delete"));
+    cx.simulate_keystrokes("secondary-,");
+    assert!(settings_open(&view, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&view, cx));
+    assert!(view.read_with(cx, |v, _| v.build_delete.is_some()));
+}
+
 /// Another yard's key over a session's screen: the screen is the yard's that
 /// is left, and goes with it. The yard shown has its line, with the keys.
 #[gpui::test]

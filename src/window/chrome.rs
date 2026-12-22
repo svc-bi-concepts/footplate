@@ -5701,8 +5701,10 @@ impl Footplate {
 /// after, in the order of its steps. One that begins `in_` says that the
 /// keys are there; the rest say that a thing is open, which is not always
 /// that it is in view: what a sheet covers, or a view that was left keeps,
-/// is open still, and the table says where it is Esc's. Under a sheet or
-/// the Feedback form there is no parked bead and no open card.
+/// is open still, and the table says where it is Esc's. Build's own are
+/// read only while Build is in view: they wait there with what was typed.
+/// Under a sheet or the Feedback form there is no parked bead and no open
+/// card.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct LeaveState {
     /// The window's own menu, where the system has no bar.
@@ -6013,6 +6015,9 @@ impl Footplate {
         let hidden = self.down.is_some() && !self.reconnecting();
         let card = self.card().filter(|_| !hidden);
         let picked = card.as_ref().is_some_and(|(_, ask)| self.ask_picked(*ask));
+        // What Build has open waits for it, with what was typed: in another
+        // mode or under a sheet it is not in view, nor Esc's.
+        let building = !self.sheet_open() && self.model.as_ref().is_some_and(Model::building);
         LeaveState {
             app_menu: self.app_menu.is_open(),
             keys: self.show_keys,
@@ -6027,9 +6032,9 @@ impl Footplate {
             stop_question: self.switch_question.is_some(),
             switcher: self.switching.is_some(),
             go_to: self.going.is_some(),
-            build_plus: self.build_plus.is_some(),
-            build_delete: self.build_delete.is_some(),
-            build_rename: self.build_rename.is_some(),
+            build_plus: building && self.build_plus.is_some(),
+            build_delete: building && self.build_delete.is_some(),
+            build_rename: building && self.build_rename.is_some(),
             usage: self.usage_shown(),
             invite: self.invite.is_some(),
             group_prompt: self.group_prompt_shown(),
@@ -6057,7 +6062,7 @@ impl Footplate {
             in_filter: self.filter.focus_handle(cx).is_focused(window),
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),
-            build_cards: self.build_cards.is_some(),
+            build_cards: building && self.build_cards.is_some(),
             drawer: self.drawer.is_some(),
             context: self.context.is_some(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
