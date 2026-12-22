@@ -11,7 +11,7 @@ has not, so the yard is on another machine, or in WSL2. The window offers
 no yard **On This Machine**, sets none up, fetches no yardr, and has no
 Start or Stop. The entry `this machine`, which the settings always list,
 cannot be opened: opening it says so and offers **Add Yard…**, which is in the
-menu too, and on `Ctrl+N`. Its ways are the other two, **At an Address** and
+menu too, and on `Ctrl+N`. The ways it has are **At an Address** and
 **Hosted**, which [A yard at an address](yards.md#a-yard-at-an-address) and
 [A hosted yard](yards.md#a-hosted-yard) describe. The calls, the stream and the
 pairing are the same over TCP, with TLS trusted by the roots Windows

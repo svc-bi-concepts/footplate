@@ -685,8 +685,8 @@ with a claude on PATH that is not Claude Code, what it printed, and the
 claude fetched to `~/.local/bin` standing behind it), `setup-linux` (that
 step on a Linux box: herdr with its one-click install, git and a harness by
 hand), `setup-copy` (that step where yardr pins no file for herdr: its line
-of how to install it by hand, with Copy beside its command, pressed), `hosted` (that dialog at
-Hosted, its five fields filled), `signedout` (the away
+of how to install it by hand, with Copy beside its command, pressed), `hosted` (the Add Yard dialog
+at Hosted, its five fields filled), `signedout` (the away
 screen of a hosted yard that is signed out, with Sign In Again… and Add
 Yard…), `away` (the away
 screen of a yard at an address that no longer lets the device in,
