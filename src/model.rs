@@ -8133,9 +8133,7 @@ impl Model {
         } else {
             return Vec::new();
         }
-        self.chosen.remove(&(bead.to_string(), ask));
-        self.ticked.remove(&(bead.to_string(), ask));
-        self.changing.remove(&(bead.to_string(), ask));
+        self.drop_picks(&(bead.to_string(), ask));
         if let Some(full) = self
             .beads
             .get_mut(bead)
@@ -8150,6 +8148,14 @@ impl Model {
             bead: bead.to_string(),
         });
         effects
+    }
+
+    /// What was picked on the ask is dealt with: its card offers nothing of it
+    /// to send again.
+    fn drop_picks(&mut self, at: &(String, u64)) {
+        self.chosen.remove(at);
+        self.ticked.remove(at);
+        self.changing.remove(at);
     }
 
     /// What the ask asks for when it is a secret ask, open or dealt with.
@@ -8699,17 +8705,18 @@ impl Model {
         if words.is_empty() && self.secret(bead, ask).is_none() {
             return Vec::new();
         }
-        let Some(at) = self
-            .open
-            .iter()
-            .position(|a| a.bead == bead && a.ask == ask)
-        else {
-            return Vec::new();
-        };
-        let open = self.open.remove(at);
-        self.decided.insert(
-            0,
-            DecidedAsk {
+        let open = (self.open.iter()).position(|a| a.bead == bead && a.ask == ask);
+        let open = open.map(|at| self.open.remove(at));
+        // One that was put aside, back in the queue since or not, has its row
+        // in the history already.
+        if let Some(dealt) = (self.decided.iter_mut())
+            .find(|a| a.bead == bead && a.ask == ask && a.state == "put aside")
+        {
+            dealt.state = "declined".to_string();
+            dealt.words = words;
+            dealt.return_at.clear();
+        } else if let Some(open) = open {
+            let declined = DecidedAsk {
                 bead: open.bead,
                 bead_title: open.bead_title,
                 topic: open.topic,
@@ -8738,9 +8745,12 @@ impl Model {
                 default_at: open.default_at,
                 by_default: false,
                 answered_at: String::new(),
-            },
-        );
-        self.chosen.remove(&(bead.to_string(), ask));
+            };
+            self.decided.insert(0, declined);
+        } else {
+            return Vec::new();
+        }
+        self.drop_picks(&(bead.to_string(), ask));
         let mut effects = self.reselect();
         effects.push(Effect::Asks(Width::Whole));
         effects.push(Effect::Bead {
@@ -36713,6 +36723,35 @@ mod tests {
         assert_eq!(m.approved("yd-link", 2710, &approved()).len(), 2);
         assert_eq!(m.approving("yd-link", 2710), None);
         assert_eq!(m.decided_count(), 1);
+
+        // Declined from there it is so at once, and asked no more, with what
+        // had been picked on it let go of.
+        let mut m = with_a_run_ask(&[]);
+        m.deferred("yd-link", 2710);
+        let at = ("yd-link".to_string(), 2710);
+        m.decided[0].return_at = "2099-10-10T18:00:00Z".into();
+        m.chosen.insert(at.clone(), 1);
+        m.ticked.insert(at, vec![1]);
+        assert_eq!(m.declined("yd-link", 2710, ""), Vec::new());
+        let effects = m.declined("yd-link", 2710, "not this week");
+        let read = Effect::Bead {
+            bead: "yd-link".into(),
+        };
+        assert!(effects.contains(&Effect::Asks(Width::Whole)) && effects.contains(&read));
+        assert_eq!(m.decided_count(), 1);
+        let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
+        assert_eq!(detail.state_line, "you declined: not this week");
+        assert_eq!(m.next_return(None), None);
+        assert!(!m.listed_open("yd-link", 2710) && !m.choice_made("yd-link", 2710));
+        assert_eq!(m.approving("yd-link", 2710), None);
+        // Back in the queue, with the history not read since: one row still.
+        let mut m = with_a_run_ask(&[]);
+        let open = m.open.clone();
+        m.deferred("yd-link", 2710);
+        m.open_asks(open);
+        m.declined("yd-link", 2710, "not this week");
+        assert_eq!((m.open.len(), m.decided_count()), (0, 1));
+        assert!(!m.listed_open("yd-link", 2710));
 
         // A decline wants its words, as on any card.
         let mut m = with_a_run_ask(&[]);

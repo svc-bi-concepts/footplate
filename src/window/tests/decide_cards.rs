@@ -1787,6 +1787,44 @@ fn an_unlock_passed_after_the_decline_runs_nothing(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.approving.is_none()));
 }
 
+/// A command under Put Aside that is declined is so in the window at once,
+/// before the queue is read again: it leaves that list for what was answered,
+/// its card offers neither answer, and an unlock passed late runs nothing.
+#[cfg(unix)]
+#[gpui::test]
+fn a_command_declined_from_put_aside_is_declined_at_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = on_a_run_put_aside(&yard, &file, cx);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    view.update(cx, |v, _| v.approving = Some(("bead-s".to_string(), 7)));
+    // No read says it for the window.
+    for read in ["UserAsks", "UserOpenAsks", "Bead"] {
+        yard.answer(read, &turned_away("busy"));
+    }
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not this week");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline", |cx| {
+        !yard.asked("DeclineAsk").is_empty() && sending_of(&view, cx, "bead-s", 7).is_none()
+    });
+    let detail = decided_detail_of(&view, cx, "bead-s", 7);
+    assert_eq!(detail.state, "declined");
+    assert!(detail.state_line.ends_with("not this week"));
+    view.read_with(cx, |v, _| {
+        let model = v.model.as_ref().unwrap();
+        assert!(model.put_aside().is_empty());
+        assert_eq!(model.decided_count(), 1);
+    });
+    assert!(!drawn(cx, "decline bead-s 7") && !drawn(cx, "approve bead-s 7"));
+    view.update(cx, |v, cx| {
+        v.approve_unlocked(v.session, "bead-s".into(), 7, 0, cx)
+    });
+    cx.run_until_parked();
+    assert!(yard.asked("ApproveAsk").is_empty());
+}
+
 /// What the edge says where its link did not carry a call: none of it is the
 /// yard's word.
 fn turned_away(code: &str) -> String {
