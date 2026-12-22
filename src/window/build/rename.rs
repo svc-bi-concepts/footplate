@@ -13,6 +13,18 @@ use crate::setup::Yardr;
 pub(crate) struct BuildRename {
     pub(crate) pick: BuildPick,
     pub(crate) field: Entity<InputState>,
+    /// The name typed is with the yard: the field and its button are off
+    /// until the answer.
+    pub(crate) sending: bool,
+    /// What the yard said as it refused the name, until another is typed.
+    pub(crate) said: Option<String>,
+}
+
+/// A rename that did not go, or not all of it: what was said, and whether the
+/// stage has the new name all the same.
+struct NotRenamed {
+    why: String,
+    stands: bool,
 }
 
 /// One rename, ready to be written: the flow before and after, the stage
@@ -26,22 +38,25 @@ struct Renaming {
 impl Renaming {
     /// Writes the rename, and stops at the first refusal, saying what of it
     /// stands: nothing where the flow was refused, else the new name.
-    fn apply(mut self, yardr: &Yardr) -> Result<model::Notice, String> {
+    fn apply(mut self, yardr: &Yardr) -> Result<model::Notice, NotRenamed> {
         let renamed = self.edit.renamed.as_mut().unwrap();
         let (flow, from, to) = (&self.edit.flow, renamed.from.clone(), &self.edit.stage);
         yardr
             .set_flow(flow, &self.edit.after)
-            .map_err(|why| format!("Not renamed: {}.", why.trim_end_matches('.')))?;
+            .map_err(|why| NotRenamed {
+                why: format!("Not renamed: {}.", why.trim_end_matches('.')),
+                stands: false,
+            })?;
         let stands = |why: String, moved: usize| {
             let routes = match (moved, self.routes.len()) {
                 (_, 0) => String::new(),
                 (0, _) => " No route moved.".into(),
                 (n, all) => format!(" {n} of {all} routes moved."),
             };
-            format!(
-                "{}. {from} is {to} now.{routes} Read the line again.",
-                why.trim_end_matches('.')
-            )
+            NotRenamed {
+                why: format!("{}. {from} is {to} now.{routes}", why.trim_end_matches('.')),
+                stands: true,
+            }
         };
         if let Some(text) = &self.file {
             yardr
@@ -118,7 +133,12 @@ impl Footplate {
                     secondary: false,
                     shift: false,
                 } => this.build_rename_stage(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    if let Some(open) = this.build_rename.as_mut() {
+                        open.said = None;
+                    }
+                    cx.notify()
+                }
                 _ => {}
             },
         )
@@ -129,7 +149,12 @@ impl Footplate {
         self.build_plus = None;
         self.build_cmd = None;
         self.build_delete = None;
-        self.build_rename = Some(BuildRename { pick, field });
+        self.build_rename = Some(BuildRename {
+            pick,
+            field,
+            sending: false,
+            said: None,
+        });
         cx.notify();
     }
 
@@ -164,7 +189,7 @@ impl Footplate {
             return self.build_cancel_rename(window, cx);
         }
         if self.build_rename_held(cx).is_some()
-            || self.line_filing
+            || self.line_held()
             || self.reconnecting()
             || self.client.is_none()
         {
@@ -210,7 +235,10 @@ impl Footplate {
         cli.actor = Some(model.me().into());
         self.line_filing = true;
         self.build_undo = None;
-        self.build_rename = None;
+        if let Some(open) = self.build_rename.as_mut() {
+            open.sending = true;
+            open.said = None;
+        }
         window.focus(&self.focus.clone(), cx);
         let session = self.session;
         self.ask_in(
@@ -218,22 +246,42 @@ impl Footplate {
             cx,
             move |_, _| renaming.apply(&cli),
             move |this, result, cx| {
+                let mut told = false;
                 if this.session == session {
                     this.line_filing = false;
                     this.build_undo = result.as_ref().ok().and_then(undo_of);
-                    // The panel follows the stage under its new name, once
-                    // the flow has it.
-                    if result.is_ok()
-                        && let Some(open) = this.build_pick.as_mut().filter(|now| **now == pick)
-                    {
-                        open.stage = typed.clone();
+                    let sent = this
+                        .build_rename
+                        .take_if(|open| open.sending && open.pick == pick);
+                    match &result {
+                        // The flow has the old name, so the field stands with
+                        // the one typed, and says why.
+                        Err(NotRenamed { why, stands: false }) => {
+                            if let Some(mut open) = sent {
+                                open.sending = false;
+                                open.said = Some(why.clone());
+                                told = this.build_pick.as_ref() == Some(&pick)
+                                    && (this.model.as_ref()).is_some_and(Model::building);
+                                if told {
+                                    this.focus_back(open.field.focus_handle(cx), cx);
+                                }
+                                this.build_rename = Some(open);
+                            }
+                        }
+                        // The panel follows the stage under its new name,
+                        // once the line has it.
+                        Ok(_) | Err(_) => this.build_pick_to = Some((pick.clone(), typed.clone())),
                     }
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
                 }
                 let depot = pick.depot.clone();
                 this.change_in(session, cx, |m| {
-                    m.notice = result.unwrap_or_else(model::Notice::fault);
+                    match result {
+                        Ok(done) => m.notice = done,
+                        Err(refused) if !told => m.notice = model::Notice::fault(refused.why),
+                        Err(_) => {}
+                    }
                     let mut effects = m.reread_line(&depot);
                     effects.extend(m.reread_groups());
                     effects
@@ -274,10 +322,12 @@ impl Footplate {
             .flex_col()
             .gap(px(6.));
         let Some(open) = editing else {
-            let rename = (self.renamable(&pick).is_some() && !self.line_filing).then(|| {
-                ui::in_row(ui::button_plain("build rename", "Rename")).on_click(cx.listener(
-                    move |this, _, window, cx| this.build_start_rename(pick.clone(), window, cx),
-                ))
+            let rename = self.renamable(&pick).is_some().then(|| {
+                ui::in_row(ui::button_plain("build rename", "Rename"))
+                    .disabled(self.line_held())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.build_start_rename(pick.clone(), window, cx)
+                    }))
             });
             return column.child(label).child(
                 div()
@@ -299,8 +349,8 @@ impl Footplate {
                     .children(rename.map(|rename| rename.flex_none())),
             );
         };
-        let held = self.build_rename_held(cx);
-        let blocked = held.is_some();
+        let held = self.build_rename_held(cx).filter(|_| !open.sending);
+        let blocked = held.is_some() || self.line_held();
         let why = held.filter(|why| !why.is_empty());
         let save = (!blocked)
             .then(|| cx.listener(|this, _, window, cx| this.build_rename_stage(window, cx)));
@@ -310,7 +360,10 @@ impl Footplate {
                 div()
                     .debug_selector(|| "build rename field".to_string())
                     .text_size(rems(TYPE_BODY))
-                    .child(kit_input(&open.field)),
+                    .child(kit_input(&open.field).disabled(open.sending)),
+            )
+            .children(
+                (open.said.clone()).map(|why| fault_line("build rename refused", why, palette)),
             )
             .children(why.map(|why| {
                 div()
@@ -331,9 +384,15 @@ impl Footplate {
                         ),
                     )
                     .child(
-                        ui::in_row(ui::button_filled("build rename save", "Rename"))
-                            .disabled(save.is_none())
-                            .when_some(save, |el, click| el.on_click(click)),
+                        ui::in_row(ui::button_filled(
+                            "build rename save",
+                            match open.sending {
+                                true => "Renaming…",
+                                false => "Rename",
+                            },
+                        ))
+                        .disabled(save.is_none())
+                        .when_some(save, |el, click| el.on_click(click)),
                     ),
             )
     }

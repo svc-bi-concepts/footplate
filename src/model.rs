@@ -2695,6 +2695,9 @@ pub struct Model {
     /// Why the line is empty, in the window's words; `None` where it
     /// was read, or the yard serves no such call here.
     line_notice: Option<String>,
+    /// The line held is from before a write that asked for it again: it is
+    /// drawn, and nothing is written from it ([`Model::line_now`]).
+    line_stale: bool,
     /// The yard has no Line call: one from before it. The call is not
     /// made again.
     line_unserved: bool,
@@ -5628,6 +5631,21 @@ impl Model {
         self.line.as_ref().filter(|line| line.depot == depot)
     }
 
+    /// That line where nothing asked for it again since: what a write goes
+    /// by. While a read after a write is on its way, or has failed, the line
+    /// held stands as it was drawn ([`Model::line_read_for`]), and a write
+    /// made from it could put back what the last one changed.
+    pub fn line_now(&self, depot: &str) -> Option<&Line> {
+        self.line_read_for(depot).filter(|_| !self.line_stale)
+    }
+
+    /// Whether the line held was asked for again and no answer took its
+    /// place yet: it is being read, or the read failed
+    /// ([`Model::line_notice`]).
+    pub fn line_stale(&self) -> bool {
+        self.line_stale
+    }
+
     /// The newest event of the yard's stream this model has taken in: what
     /// the window marks a mail it sends with, so that only mail after it
     /// can be the answer.
@@ -5635,8 +5653,9 @@ impl Model {
         self.events_seen
     }
 
-    /// Why the line is empty, in the window's words; `None` where it
-    /// was read, or the yard serves no such call here.
+    /// Why the line could not be read, in the window's words: it is empty,
+    /// or the one held is from before. `None` where it was read, or the yard
+    /// serves no such call here.
     pub fn line_notice(&self) -> Option<&str> {
         self.line_notice.as_deref()
     }
@@ -5645,6 +5664,13 @@ impl Model {
     /// a yard was away.
     pub fn line_reading(&self) -> bool {
         self.line.is_none() && self.line_notice.is_none() && !self.line_unserved
+    }
+
+    /// Why, as the yard or the system said it, for where the window says in
+    /// its own words that the line could not be read.
+    pub fn line_why(&self) -> Option<&str> {
+        let notice = self.line_notice()?;
+        Some(notice.strip_prefix(LINE_UNREAD).unwrap_or(notice))
     }
 
     /// Whether the yard has no Line call: one from before it, which the
@@ -5680,6 +5706,7 @@ impl Model {
             return;
         }
         self.line = Some(line);
+        self.line_stale = false;
         self.line_notice = None;
         self.line_unserved = false;
         self.settle_changes(depot);
@@ -5688,7 +5715,8 @@ impl Model {
     /// The line could not be read. A yard without the call has none
     /// to show: the pane says it is too old, in no red, the window is
     /// not offered again, and no notice is raised. Anything else is
-    /// said in the pane, which opening tries again.
+    /// said in the pane, which opening tries again; a line held from before
+    /// stands, and is still written from by nothing.
     pub fn line_failed(&mut self, depot: &str, generation: u64, err: &api::Error) {
         if !self.line_read_is_current(depot, generation) {
             return;
@@ -5696,11 +5724,12 @@ impl Model {
         match line_too_old(err) {
             true => {
                 self.line = None;
+                self.line_stale = false;
                 self.line_notice = None;
                 self.line_unserved = true;
             }
             false => {
-                self.line_notice = Some(format!("the line could not be read: {err}"));
+                self.line_notice = Some(format!("{LINE_UNREAD}{err}"));
             }
         }
     }
@@ -10259,13 +10288,19 @@ impl Model {
     /// its Line read. A fresh open reads again even where an answer for
     /// that depot is held, and so does a fresh depot: clearing the old
     /// answer lets a failure speak in the drawer instead of leaving
-    /// another depot's line there.
+    /// another depot's line there. A line held whose read after a write
+    /// failed is asked for again by a press of the same depot, and stands
+    /// meanwhile.
     fn read_context_line(&mut self, depot: &str, same_depot: bool) -> Vec<Effect> {
-        if !self.line_offered() || (same_depot && self.line_read_for(depot).is_some()) {
+        let held = same_depot && self.line_read_for(depot).is_some();
+        if !self.line_offered() || (held && self.line_notice.is_none()) {
             return Vec::new();
         }
         self.line_generation = self.line_generation.wrapping_add(1);
-        self.line = None;
+        if !held {
+            self.line = None;
+            self.line_stale = false;
+        }
         self.line_notice = None;
         vec![Effect::Line {
             depot: depot.to_string(),
@@ -10302,8 +10337,10 @@ impl Model {
     /// Reads `depot`'s line again where the context drawer or a flow's pane
     /// in Build stands on it: what a save of a stage file or a copy of a repository
     /// flow leaves to be read, so that the window shows what the yard holds
-    /// now. Nothing where none of them stands on the depot, where no depot
-    /// names the call, or where the line is not offered.
+    /// now. The line held stands meanwhile, and is written from by nothing
+    /// until the answer takes its place. Nothing where none of them stands on
+    /// the depot, where no depot names the call, or where the line is not
+    /// offered.
     pub fn reread_line(&mut self, depot: &str) -> Vec<Effect> {
         let stands = self.build_stands_on(depot)
             || self.assist.as_deref() == Some(depot)
@@ -10315,7 +10352,10 @@ impl Model {
             return Vec::new();
         }
         self.line_generation = self.line_generation.wrapping_add(1);
-        self.line = None;
+        self.line_stale = self.line_read_for(depot).is_some();
+        if !self.line_stale {
+            self.line = None;
+        }
         self.line_notice = None;
         vec![Effect::Line {
             depot: depot.to_string(),
@@ -11054,6 +11094,18 @@ impl Model {
             && name == from
         {
             *name = to.to_string();
+        }
+    }
+
+    /// The flow the yard copied, by its new name on the line held too, which
+    /// stands until the line read after the copy takes its place: what is
+    /// drawn of it stays in view meanwhile.
+    pub fn rename_line_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
+        if let Some(line) = self.line.as_mut().filter(|line| line.depot == depot)
+            && let Some(flow) = (line.flows.iter_mut())
+                .find(|flow| flow.name == from && flow.flow_type == flow_type)
+        {
+            flow.name = to.to_string();
         }
     }
 
@@ -13560,6 +13612,9 @@ fn signed_out_who(crew: &str, group: &str) -> String {
         (true, true) => String::new(),
     }
 }
+
+/// What the line's notice begins with, before what was said of it.
+const LINE_UNREAD: &str = "the line could not be read: ";
 
 /// What the context drawer and Build say of a yard from before the call,
 /// in place of the line they would draw: plain words, never the wire's
@@ -26350,7 +26405,9 @@ mod tests {
                 generation: 5,
             }]
         );
-        assert!(m.line_read_for("yardr").is_none());
+        // The line stands as it was drawn while it is read again, and
+        // nothing is written from it.
+        assert!(m.line_read_for("yardr").is_some() && m.line_now("yardr").is_none());
         // What a save leaves to be read is the depot's line again, where
         // the drawer stands on it, and no other depot's.
         assert_eq!(m.reread_line("notes"), Vec::new());
@@ -26393,7 +26450,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(m.line_read_for("yardr").is_none());
+        assert!(m.line_now("yardr").is_none());
         // Not the operator's: the drawer stands, but reads nothing.
         let mut state = line_state();
         state.operator = "someone-else".into();
@@ -26517,9 +26574,27 @@ mod tests {
         m.line_read("yardr", 1, line_of("yardr"));
         assert_eq!(m.reread_line("notes"), Vec::new());
         assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
-        assert!(m.line_read_for("yardr").is_none());
-        m.line_read("yardr", 2, line_of("yardr"));
         assert!(m.line_read_for("yardr").is_some());
+        assert!(m.line_stale() && m.line_now("yardr").is_none());
+        // One that fails leaves the line it stood on, says why, and is still
+        // written from by nothing: only an answer ends that.
+        let locked = api::Error::Refused {
+            code: "error".into(),
+            message: "the store is locked".into(),
+        };
+        m.line_failed("yardr", 2, &locked);
+        assert!(m.line_read_for("yardr").is_some() && m.line_notice().is_some());
+        assert!(m.line_stale() && m.line_now("yardr").is_none());
+        // Another flow of the depot asks again, and so does Try Again; the
+        // line stands under both.
+        let asked = m.select(flow("yardr", "default"));
+        assert!(asked.contains(&ask("yardr", 3)[0]));
+        assert!(m.line_read_for("yardr").is_some() && m.line_stale());
+        assert_eq!(m.line_notice(), None);
+        assert_eq!(m.read_build_line(), Vec::new());
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
+        m.line_read("yardr", 4, line_of("yardr"));
+        assert!(!m.line_stale() && m.line_now("yardr").is_some());
         assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
         assert_eq!(m.reread_line("yardr"), Vec::new());
         // Build's changes: one list, each to what it changes and read over
@@ -27212,7 +27287,7 @@ mod tests {
                 generation: 2,
             }]
         );
-        assert!(m.line_read_for("yardr").is_none());
+        assert!(m.line_read_for("yardr").is_some() && m.line_now("yardr").is_none());
         m.shut_context();
         assert_eq!(m.context(), None);
         // No depot names the call where the yard serves none: the drawer

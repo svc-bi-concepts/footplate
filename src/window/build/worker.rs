@@ -1,4 +1,5 @@
 //! A stage belongs to one flow, but its routes belong to each depot.
+use super::add::{Refused, StationForm};
 use super::*;
 use crate::api::{FlowDepot, Group, Route, WAIT};
 use crate::model::{Notice, NoticeAct, PreviousWorker, Undo, WorkerRestore};
@@ -248,7 +249,7 @@ struct ChangeWorker {
 }
 
 impl ChangeWorker {
-    fn apply(self, cli: &Yardr) -> Result<Notice, String> {
+    fn apply(self, cli: &Yardr) -> Result<Notice, Refused> {
         let mut undo = WorkerRestore {
             depot: self.pick.depot,
             stage: self.pick.stage,
@@ -278,7 +279,10 @@ impl ChangeWorker {
                     if self.options.is_some() {
                         message.push_str(&format!(" The group {} stays.", undo.group));
                     }
-                    return Err(message);
+                    return Err(Refused {
+                        why: message,
+                        made: self.options.is_some().then(|| undo.group.clone()),
+                    });
                 }
             }
         }
@@ -324,7 +328,7 @@ impl WorkerEdit {
                     .text_color(palette.faint)
                     .child("Who works it"),
             )
-            .child(kit_select(&self.fields.worker_list).placeholder(self.placeholder()))
+            .child(self.fields.worker_select(self.placeholder()))
             .when(
                 self.fields.worker.is_empty() || self.fields.worker == self.current,
                 |el| {
@@ -366,7 +370,7 @@ impl WorkerEdit {
 }
 
 impl Footplate {
-    fn worker_stage(&self) -> Option<(&BuildPick, String)> {
+    pub(super) fn worker_stage(&self) -> Option<(&BuildPick, String)> {
         let pick = self.build_pick.as_ref()?;
         let m = self.model.as_ref()?;
         if !m.building()
@@ -428,7 +432,7 @@ impl Footplate {
                         secondary: false,
                         shift: false,
                     } => this.save_worker(cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.station_typed(cx),
                     _ => {}
                 },
             )
@@ -476,8 +480,14 @@ impl Footplate {
             cx,
         );
         let result = edit.prepare(m, cx);
-        let disabled = result.is_err() || self.line_filing || self.reconnecting();
-        if let Err(why) = result {
+        let disabled = result.is_err() || self.line_held() || self.reconnecting();
+        let sending = edit.fields.sending;
+        block = block.children(edit.fields.refusal(palette));
+        // What holds it is of what is typed, not of what is on its way.
+        if let Err(why) = result
+            && !why.is_empty()
+            && !sending
+        {
             block = block.child(
                 div()
                     .text_size(rems(TYPE_BODY))
@@ -502,14 +512,23 @@ impl Footplate {
                         )),
                     )
                     .child(
-                        ui::button_filled("build worker save", "Save")
-                            .disabled(disabled)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
+                        ui::button_filled(
+                            "build worker save",
+                            match sending {
+                                true => "Saving…",
+                                false => "Save",
+                            },
+                        )
+                        .disabled(disabled)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_worker(cx))),
                     ),
             ),
         )
     }
 
+    /// The switch's yardr as the person, where a write of who works a stage
+    /// may go: a save waits for the line to be read again besides, and an
+    /// undo, which goes by what was changed, does not.
     pub(crate) fn worker_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
@@ -521,6 +540,9 @@ impl Footplate {
     }
 
     fn save_worker(&mut self, cx: &mut Context<Self>) {
+        if self.line_held() {
+            return;
+        }
         let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
             self.worker_cli(),
             &self.build_worker,
@@ -540,11 +562,11 @@ impl Footplate {
             return;
         };
         let operator = m.me().to_owned();
-        self.build_worker = None;
         self.build_cmd = None;
         self.write_station(
             change.pick.depot.clone(),
             "Couldn’t change worker",
+            StationForm::Worker,
             move |client| {
                 let routes = client.routes().map_err(|e| e.to_string())?;
                 let flows = client.flows().map_err(|e| e.to_string())?;
@@ -561,7 +583,8 @@ impl Footplate {
                     return Err("The routes changed. Check them again.".into());
                 }
                 if change.options.is_some() && groups.iter().any(|g| g.name == change.group) {
-                    return Err(format!("There is already a group called {}.", change.group));
+                    let why = format!("There is already a group called {}.", change.group);
+                    return Err(why.into());
                 }
                 change.apply(&cli)
             },
@@ -574,6 +597,7 @@ impl Footplate {
         self.write_station(
             undo.depot.clone(),
             "Couldn’t undo",
+            StationForm::None,
             move |client| {
                 let routes = client.routes().map_err(|e| e.to_string())?;
                 for old in &undo.routes {
@@ -583,7 +607,7 @@ impl Footplate {
                             && r.chain_body() == old.expected
                             && r.depot.as_ref() == Some(&old.depot)
                     }) {
-                        return Err(format!("The route in {} changed.", old.depot));
+                        return Err(format!("The route in {} changed.", old.depot).into());
                     }
                 }
                 restore(&cli, &undo)?;
@@ -610,9 +634,26 @@ impl Footplate {
             flow_type: String::new(),
             stage: "review".into(),
         };
+        let pick = BuildPick {
+            // Review holds beads, which hold its name before it is sent.
+            stage: match shot {
+                "build-rename-refused" => "approved".into(),
+                _ => pick.stage,
+            },
+            ..pick
+        };
         self.build_pick = Some(pick.clone());
-        if shot == "build-rename" {
-            return self.build_start_rename(pick, window, cx);
+        if shot.starts_with("build-rename") {
+            self.build_start_rename(pick, window, cx);
+            // A name the yard refused, as its answer leaves the field.
+            if shot == "build-rename-refused"
+                && let Some(open) = self.build_rename.as_mut()
+            {
+                open.field
+                    .update(cx, |f, cx| f.set_value("signed-off", window, cx));
+                open.said = Some("Not renamed: this yard is being updated.".into());
+            }
+            return;
         }
         self.sync_worker(window, cx);
         if let Some(edit) = &mut self.build_worker {

@@ -658,6 +658,9 @@ pub struct Footplate {
     /// another on it lets it go. Its panel stands under the track, and its
     /// stage file is edited in a sheet.
     build_pick: Option<build::BuildPick>,
+    /// The stage the panel stands on that was renamed, and its new name,
+    /// until the line is read with it (`build_pick_follows`).
+    build_pick_to: Option<(build::BuildPick, String)>,
     build_delete: Option<build::BuildPick>,
     /// The runs of Build's track a press opened, each by its depot, its
     /// flow and its first stage: they stand open while Build does.
@@ -1678,6 +1681,7 @@ impl Footplate {
             screen_read: 0,
             screen_scroll: ScrollHandle::new(),
             build_pick: None,
+            build_pick_to: None,
             build_delete: None,
             build_open: HashSet::new(),
             build_whole: HashSet::new(),
@@ -30938,7 +30942,8 @@ yardr.dev
         click_on(cx, "build depot");
         assert!(depots(cx));
         cx.simulate_keystrokes("down enter");
-        wait(cx, "the refusal", |cx| drawn(cx, "build reading"));
+        wait(cx, "the refusal", |cx| drawn(cx, "build unread"));
+        assert!(drawn(cx, "build again") && !drawn(cx, "build reading"));
         view.read_with(cx, |v, cx| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
@@ -31409,10 +31414,10 @@ yardr.dev
         standin::answers(&program, "route-add", 0, &json!({"id":"created"}));
         standin::answers(&program, "route-rm", 0, &json!({}));
         click_on(cx, "build naming add");
-        view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
         wait(cx, "added", |cx| {
             drawn(cx, "build stage check") && drawn(cx, "toast undo deletion")
         });
+        view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
         assert!(yard.asked("PutRoute").is_empty());
         let calls = standin::calls(&program);
         assert_eq!(calls.len(), 2);
@@ -31487,9 +31492,14 @@ yardr.dev
         standin::answers(&program, "route-set", 0, &json!({}));
         standin::answers(&program, "route-add", 1, &json!({"error":"tools refused"}));
         click_on(cx, "build worker save");
-        wait(cx, "rolled back", |cx| {
-            notice(&view, cx).contains("Earlier routes restored")
+        wait(cx, "rolled back", |cx| drawn(cx, "build form refused"));
+        view.read_with(cx, |v, _| {
+            let edit = v.build_worker.as_ref().unwrap();
+            let said = edit.fields.said.as_deref().unwrap();
+            assert!(said.contains("Earlier routes restored"), "{said}");
+            assert!(said.starts_with("Couldn’t change worker: "), "{said}");
         });
+        assert!(!notice(&view, cx).contains("Couldn’t change worker"));
         let calls = standin::calls(&program);
         assert_eq!(
             calls[5],
@@ -31501,8 +31511,11 @@ yardr.dev
             calls[7],
             "[route] [set] [--group] [reviewers] [--json] [--actor=jo] [--] [r-1]"
         );
-        wait(cx, "worker again", |cx| drawn(cx, "build worker"));
-        choose(cx);
+        // The worker chosen stands, and Save sends it again once the line is
+        // read.
+        wait(cx, "the line again", |cx| {
+            view.read_with(cx, |v, _| !v.line_held())
+        });
         let mut changed = panel_line(&numbered("the check", 12));
         changed["result"]["flows"][0]["stages"][1]["route"]["chain"][0] =
             json!({"name":"people","runner":"manual","members":["jo"]});

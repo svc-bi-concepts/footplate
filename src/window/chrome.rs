@@ -1544,6 +1544,7 @@ impl Footplate {
         // left.
         self.build_cmd = None;
         self.build_plus = None;
+        self.build_pick_to = None;
         self.build_rename = None;
         self.build_worker = None;
         self.build_undo = None;
@@ -2325,7 +2326,7 @@ impl Footplate {
                         // its note box is made as the frame is drawn.
                         Ok(
                             "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-preedit"
-                            | "pages-checking" | "pages-check-failed",
+                            | "pages-checking" | "pages-check-failed" | "pages-unread",
                         ) => {
                             self.pages.open = true;
                             self.read_pages(cx);
@@ -5033,6 +5034,7 @@ impl Footplate {
                                 if session == this.session {
                                     this.copies_read(&depot);
                                     this.drop_stale_build_undo(&depot);
+                                    this.build_pick_follows(&depot);
                                     this.stage_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line
@@ -9370,6 +9372,7 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-preedit")
         | Ok("pages-checking")
         | Ok("pages-check-failed")
+        | Ok("pages-unread")
         | Ok("mail")
         | Ok("image")
         | Ok("image-menu")

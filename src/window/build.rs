@@ -30,6 +30,7 @@ use gpui_kit::component::{
     list::ListItem,
 };
 
+use super::chrome::{fault_line, read_failed};
 use super::keys;
 use super::line::filed_said;
 use super::metrics::{
@@ -114,7 +115,7 @@ impl Footplate {
     /// (`build_undo`) where the line no longer stands as its write left it,
     /// since what it would put back is not what was changed any more.
     pub(crate) fn drop_stale_build_undo(&mut self, depot: &str) {
-        let line = self.model.as_ref().and_then(|m| m.line_read_for(depot));
+        let line = self.model.as_ref().and_then(|m| m.line_now(depot));
         if let (Some(undo), Some(line)) = (&self.build_undo, line)
             && !undo_holds(undo, line)
         {
@@ -135,6 +136,46 @@ impl Footplate {
         (model.building()
             && matches!(model.selected(), Some(Selected::Flow(at, _, _)) if at == depot))
         .then_some(undo)
+    }
+
+    /// Whether what Build writes waits: another write of it is with the yard,
+    /// or the line on screen is from before the last one, read again and not
+    /// yet answered. The line stays in view meanwhile, and what is made of it
+    /// could put back what that write changed.
+    pub(crate) fn line_held(&self) -> bool {
+        self.line_filing || self.line_stale()
+    }
+
+    /// Whether the line on screen is from before the last write, being read
+    /// again or not read: no text of it is opened to be edited.
+    pub(crate) fn line_stale(&self) -> bool {
+        self.model.as_ref().is_some_and(Model::line_stale)
+    }
+
+    /// The panel follows a stage to its new name once the line that has it
+    /// is read: until then the line on screen has the old one. A pick made
+    /// meanwhile stays.
+    pub(crate) fn build_pick_follows(&mut self, depot: &str) {
+        let Some((pick, _)) = self.build_pick_to.as_ref() else {
+            return;
+        };
+        let Some(line) = (self.model.as_ref())
+            .filter(|_| pick.depot == depot)
+            .and_then(|m| m.line_now(depot))
+        else {
+            return;
+        };
+        let flow = (line.flows.iter())
+            .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type);
+        let stages: Vec<String> = flow
+            .map(|flow| flow.stages.iter().map(|s| s.stage.clone()).collect())
+            .unwrap_or_default();
+        if let Some((pick, to)) = self.build_pick_to.take()
+            && stages.contains(&to)
+            && let Some(open) = self.build_pick.as_mut().filter(|now| **now == pick)
+        {
+            open.stage = to;
+        }
     }
 
     /// Whether a write of Build's would be made now: the operator's, through
@@ -431,7 +472,13 @@ impl Footplate {
             return;
         };
         let Some(model) = &self.model else { return };
-        if self.line_filing || self.reconnecting() || !model.is_operator() {
+        // An undo puts back what the last write changed, whatever the line on
+        // screen says of it, so it waits for no read.
+        let held = match undo {
+            true => self.line_filing,
+            false => self.line_held(),
+        };
+        if held || self.reconnecting() || !model.is_operator() {
             return;
         }
         let name = edit.flow.clone();
@@ -440,7 +487,7 @@ impl Footplate {
         } else {
             edit.after.clone()
         };
-        if let Some(line) = model.line_read_for(&edit.depot) {
+        if let Some(line) = model.line_now(&edit.depot) {
             let expected = if undo { &edit.after } else { &edit.text };
             if !line.flows.iter().any(|flow| {
                 flow.source == "store"
@@ -448,8 +495,8 @@ impl Footplate {
                     && model::line_flow_json(&flow.stages) == *expected
             }) {
                 self.build_undo = None;
-                self.notice(format!("{name} changed. Read the flow again."), cx);
-                return;
+                self.notice(format!("{name} changed since."), cx);
+                return self.build_read_again(&edit.depot, cx);
             }
         }
         yardr.actor = Some(model.me().to_string());
@@ -482,17 +529,22 @@ impl Footplate {
                     this.line_filing = false;
                     this.build_undo = (result.is_ok() && !undo)
                         .then(|| model::Undo::Flow(Box::new(edit.clone())));
-                    // Undo of a rename takes the panel back to the old name.
+                    // Undo of a rename takes the panel back to the old name,
+                    // once the line has it. One pressed before the new name
+                    // was read leaves the panel where it stands.
                     if result.is_ok()
                         && undo
                         && let Some(renamed) = &edit.renamed
-                        && let Some(pick) = this.build_pick.as_mut().filter(|pick| {
-                            pick.depot == edit.depot
-                                && pick.flow == edit.flow
-                                && pick.stage == edit.stage
-                        })
                     {
-                        pick.stage = renamed.from.clone();
+                        this.build_pick_to = this
+                            .build_pick
+                            .clone()
+                            .filter(|pick| {
+                                pick.depot == edit.depot
+                                    && pick.flow == edit.flow
+                                    && pick.stage == edit.stage
+                            })
+                            .map(|pick| (pick, renamed.from.clone()));
                     }
                     if result.is_ok()
                         && !undo
@@ -566,7 +618,7 @@ impl Footplate {
             .model
             .as_ref()
             .map_or(Vec::new(), |m| m.build_to_file(depot));
-        let Some(line) = self.model.as_ref().and_then(|m| m.line_read_for(depot)) else {
+        let Some(line) = self.model.as_ref().and_then(|m| m.line_now(depot)) else {
             return;
         };
         if changes.is_empty() {
@@ -604,8 +656,8 @@ impl Footplate {
     }
 
     /// Read again: reads the depot's line again, which says what became of
-    /// what was mailed.
-    fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
+    /// what was mailed, or what a read that failed could not.
+    pub(crate) fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
         let depot = depot.to_string();
         self.change(cx, move |m| m.reread_line(&depot));
     }
@@ -691,6 +743,7 @@ impl Footplate {
             .filter(|f| f.depot == depot)
             .and_then(|f| f.answer.as_deref());
         let (read_at, clear_at) = (depot.to_string(), depot.to_string());
+        let reading = model.line_stale() && model.line_notice().is_none();
         Some(
             filed_said(
                 "build filed",
@@ -707,14 +760,48 @@ impl Footplate {
                     .ml(px(-12.))
                     .flex()
                     .gap_1()
-                    .child(ui::button_plain("build filed read", "Read Again").on_click(
-                        cx.listener(move |this, _, _, cx| this.build_read_again(&read_at, cx)),
-                    ))
+                    .child(
+                        // The line stays in view while it is read again, so
+                        // the button says that it is.
+                        ui::button_plain(
+                            "build filed read",
+                            match reading {
+                                true => "Reading…",
+                                false => "Read Again",
+                            },
+                        )
+                        .disabled(reading)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.build_read_again(&read_at, cx)),
+                        ),
+                    )
                     .child(ui::button_plain("build filed clear", "Clear").on_click(
                         cx.listener(move |this, _, _, cx| this.build_forget(&clear_at, None, cx)),
                     )),
             ),
         )
+    }
+
+    /// The depot's line could not be read: what was said of it, and Try
+    /// Again. It stands where the track would, or over the track the last
+    /// read left. None where nothing failed.
+    pub(crate) fn line_failed_row(
+        &self,
+        model: &Model,
+        depot: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let why = model.line_why()?;
+        let at = depot.to_string();
+        Some(read_failed(
+            "build unread",
+            "The line could not be read.",
+            why,
+            ui::button_bezel("build again", "Try Again")
+                .on_click(cx.listener(move |this, _, _, cx| this.build_read_again(&at, cx))),
+            palette,
+        ))
     }
 
     /// A pick in the depot picker opens that depot's own flow in Build,
@@ -802,16 +889,16 @@ impl Footplate {
                 .child(quiet("build operator", "Build is the operator's.".into()))
                 .into_any_element();
         }
+        let unread = self
+            .line_failed_row(model, depot, palette, cx)
+            .map(|row| row.px(px(PANE_SIDE)).pt_4());
         let Some(line) = model.line_read_for(depot) else {
-            let words = match model.line_notice() {
-                Some(notice) => begun(notice),
-                None => "Reading the line…".to_string(),
-            };
-            return body
-                .overflow_y_scroll()
-                .track_scroll(&self.decision)
-                .child(quiet("build reading", words))
-                .into_any_element();
+            let body = body.overflow_y_scroll().track_scroll(&self.decision);
+            return match unread {
+                Some(unread) => body.child(unread),
+                None => body.child(quiet("build reading", "Reading the line…".to_string())),
+            }
+            .into_any_element();
         };
         let Some(flow) = line
             .flows
@@ -958,6 +1045,7 @@ impl Footplate {
             }
             content = content.child(sheet);
             return body
+                .children(unread)
                 .children(filed)
                 .children(moved)
                 .child(content)
@@ -969,10 +1057,11 @@ impl Footplate {
         // to the line, where the line stood.
         if let (true, Some(place)) = (floor, picked) {
             return body
+                .children(unread)
                 .child(self.build_page(depot, flow, place, pane, palette, cx))
                 .into_any_element();
         }
-        let mut body = body.children(filed).children(moved);
+        let mut body = body.children(unread).children(filed).children(moved);
         body = body.child(self.build_row(
             depot,
             flow,
@@ -1290,7 +1379,7 @@ impl Footplate {
         let button = ui::button_symbol(selector, IconName::Close, tip)
             .rounded_full()
             .size(px(BUILD_PLUS))
-            .disabled(!added && (self.line_filing || self.reconnecting()))
+            .disabled(!added && (self.line_held() || self.reconnecting()))
             .when(reason.is_some(), |el| el.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.build_plus = None;
@@ -1970,8 +2059,9 @@ impl Footplate {
                 Some(_) => "Edit",
                 None => "Add Stage File",
             };
-            ui::button_bezel("build read stagefile edit", words).on_click(cx.listener(
-                move |this, _, window, cx| {
+            ui::button_bezel("build read stagefile edit", words)
+                .disabled(self.line_stale())
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
                     // The sheet opens at its top, however far down the page
                     // its button was.
@@ -1982,8 +2072,7 @@ impl Footplate {
                     {
                         this.decision.set_offset(gpui::point(px(0.), px(0.)));
                     }
-                },
-            ))
+                }))
         });
         let control = (discuss.is_some() || edit.is_some()).then(|| {
             div()
@@ -2063,6 +2152,7 @@ impl Footplate {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
                     ui::button_bezel("build read prompt edit", "Edit")
+                        .disabled(self.line_stale())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
                             // The sheet opens at its top, however far down
@@ -2659,8 +2749,8 @@ impl Footplate {
             list = list.child(self.build_card(n, card, mono.clone(), palette));
         }
         let (depot_at, mailing) = (depot.to_string(), self.line_filing);
-        let mail =
-            (!mailing).then(|| cx.listener(move |this, _, _, cx| this.build_mail(&depot_at, cx)));
+        let mail = (!self.line_held())
+            .then(|| cx.listener(move |this, _, _, cx| this.build_mail(&depot_at, cx)));
         let foot = div()
             .flex_none()
             .flex()
@@ -2911,6 +3001,7 @@ impl Footplate {
     fn build_naming_foot(
         &self,
         says: String,
+        sending: bool,
         add: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -2937,9 +3028,15 @@ impl Footplate {
                 ),
             )
             .child(
-                ui::button_filled("build naming add", "Add")
-                    .disabled(add.is_none())
-                    .when_some(add, |el, click| el.on_click(click)),
+                ui::button_filled(
+                    "build naming add",
+                    match sending {
+                        true => "Adding…",
+                        false => "Add",
+                    },
+                )
+                .disabled(add.is_none())
+                .when_some(add, |el, click| el.on_click(click)),
             )
     }
 

@@ -367,7 +367,7 @@ impl Footplate {
         let (owned_depot, owned_stage) = (depot.to_string(), stage.to_string());
         let owned_rule =
             rule.map(|(id, scope, filters)| (id.to_string(), scope.to_string(), filters.clone()));
-        let click = (marked.is_some() && !self.line_filing).then(|| {
+        let click = (marked.is_some() && !self.line_held()).then(|| {
             cx.listener(move |this, _, _, cx| {
                 let rule = owned_rule
                     .as_ref()
@@ -451,6 +451,8 @@ impl Footplate {
                 | "build-agent"
                 | "build-agent-edit"
                 | "build-rename"
+                | "build-rename-refused"
+                | "build-line-failed"
                 | "build-worker"
                 | "build-command"
                 | "build-command-edit"
@@ -468,6 +470,7 @@ impl Footplate {
                 | "build-deleted-toast"
                 | "build-add-box"
                 | "build-add-new-group"
+                | "build-add-refused"
                 | "build-added-toast"
                 | "build-typed-added"
         ) || self.stage_edit.is_some()
@@ -509,6 +512,7 @@ impl Footplate {
             | "build-deleted-toast"
             | "build-add-box"
             | "build-add-new-group"
+            | "build-add-refused"
             | "build-added-toast"
             | "build-typed-added" => {
                 self.shot_build_changes(shot, window, cx);
@@ -519,6 +523,7 @@ impl Footplate {
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
+            | "build-line-failed"
             | "build-person" => {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
@@ -571,11 +576,24 @@ impl Footplate {
                         self.build_propose_cmd(cx);
                     }
                 }
+                // The line read again after a write, and refused: what
+                // stood stays under the words.
+                if shot == "build-line-failed"
+                    && let Some(m) = self.model.as_mut()
+                    && let Some(model::Effect::Line { depot, generation }) =
+                        m.reread_line("yardr").pop()
+                {
+                    let locked = crate::api::Error::Refused {
+                        code: "error".into(),
+                        message: "the store is locked".into(),
+                    };
+                    m.line_failed(&depot, generation, &locked);
+                }
                 cx.notify();
             }
             // The panel on review with its name's field open, or with the
             // list of who can work it. Once: a later read leaves it be.
-            "build-rename" | "build-worker"
+            "build-rename" | "build-rename-refused" | "build-worker"
                 if !std::mem::replace(&mut self.build_delete_posed, true) =>
             {
                 self.shot_build_panel(shot, window, cx)
@@ -650,7 +668,7 @@ impl Footplate {
         let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
-            "build-add-box" | "build-add-new-group" => {
+            "build-add-box" | "build-add-new-group" | "build-add-refused" => {
                 self.shot_build_plus(shot, window, cx);
                 return;
             }

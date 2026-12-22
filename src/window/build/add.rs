@@ -12,7 +12,7 @@ pub(crate) struct BuildPlus {
     pub(super) after: String,
     before: String,
     pub(crate) field: Entity<InputState>,
-    pub(super) fields: WorkerFields,
+    pub(crate) fields: WorkerFields,
 }
 
 pub(crate) struct WorkerFields {
@@ -28,6 +28,43 @@ pub(crate) struct WorkerFields {
     pub(crate) kind: Option<&'static str>,
     /// A new command group's command.
     pub(crate) cmd: Entity<InputState>,
+    /// What stands in the form is with the yard: its fields and its button
+    /// are off until the answer.
+    pub(crate) sending: bool,
+    /// What was said of it as it was refused, until something in the form
+    /// changes.
+    pub(crate) said: Option<String>,
+}
+
+/// The form a write of a station was made from: it stays up until the answer
+/// is there, and after one that refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StationForm {
+    Add,
+    Worker,
+    /// An undo, which has none.
+    None,
+}
+
+/// A write of a station that did not go: what was said of it, and the group
+/// that was made before the refusal and stays, which the form then has as
+/// who works the stage.
+#[derive(Debug)]
+pub(super) struct Refused {
+    pub(super) why: String,
+    pub(super) made: Option<String>,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self { why, made: None }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
 }
 
 /// `group add`'s flags for a new command group running `cmd`. A command
@@ -74,6 +111,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
                 p.worker = value;
+                p.said = None;
                 cx.notify();
                 this.build_foot_to = true;
             }
@@ -82,12 +120,14 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
         cx,
     )
 }
+
 fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
     Picker::new(
         search,
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
                 p.like = value;
+                p.said = None;
                 cx.notify();
             }
         },
@@ -164,7 +204,7 @@ struct Addition {
 }
 
 impl Addition {
-    fn apply(mut self, yardr: &crate::setup::Yardr) -> Result<model::Notice, String> {
+    fn apply(mut self, yardr: &crate::setup::Yardr) -> Result<model::Notice, Refused> {
         let added = self.edit.added.as_mut().unwrap();
         // Single operator on this Mac: a concurrent group add between
         // the name check and this write could replace that other group.
@@ -185,7 +225,7 @@ impl Addition {
             let routes = if made.len() == 1 { "route" } else { "routes" };
             let names = model::build_names(&made.iter().map(String::as_str).collect::<Vec<_>>());
             let stays = match (self.options.is_some(), made.len()) {
-                (false, 0) => return Err(why),
+                (false, 0) => return Err(why.into()),
                 (true, 0) => format!("The group {group} was made and stays."),
                 (true, _) => {
                     format!("The group {group} and its {routes} in {names} were made and stay.")
@@ -193,7 +233,10 @@ impl Addition {
                 (false, 1) => format!("The route in {names} was made and stays."),
                 (false, _) => format!("The routes in {names} were made and stay."),
             };
-            return Err(format!("{}. {stays}", why.trim_end_matches('.')));
+            return Err(Refused {
+                why: format!("{}. {stays}", why.trim_end_matches('.')),
+                made: self.options.is_some().then(|| group.clone()),
+            });
         }
         Ok(self.edit.applied())
     }
@@ -211,7 +254,22 @@ impl WorkerFields {
             templates: template_picker(false, window, cx),
             kind: None,
             cmd: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. make check")),
+            sending: false,
+            said: None,
         }
+    }
+
+    /// The Select of who works it, off while the form is with the yard.
+    pub(super) fn worker_select(&self, placeholder: impl Into<SharedString>) -> impl IntoElement {
+        kit_select(&self.worker_list)
+            .placeholder(placeholder.into())
+            .disabled(self.sending)
+    }
+
+    /// Why the form was refused, behind the fault's mark, where it was.
+    pub(super) fn refusal(&self, palette: Palette) -> Option<Div> {
+        let why = self.said.clone()?;
+        Some(fault_line("build form refused", why, palette))
     }
 
     /// The runner of the group New group… makes: the tile's, else AI or
@@ -326,7 +384,7 @@ impl WorkerFields {
             block = block.child(
                 column("Group name")
                     .debug_selector(|| "build group name".into())
-                    .child(kit_input(&self.group)),
+                    .child(kit_input(&self.group).disabled(self.sending)),
             );
         } else if self.worker == NEW {
             let (ai, people) = match self.people {
@@ -339,8 +397,9 @@ impl WorkerFields {
                 &kinds,
                 usize::from(self.people),
                 cx.listener(|this, at: &usize, _, cx| {
-                    if let Some(p) = this.worker_fields_mut() {
+                    if let Some(p) = this.worker_fields_mut().filter(|p| !p.sending) {
                         p.people = *at == 1;
+                        p.said = None;
                         cx.notify();
                         this.build_foot_to = true;
                     }
@@ -353,7 +412,7 @@ impl WorkerFields {
                     .child(
                         column("Group name")
                             .debug_selector(|| "build group name".into())
-                            .child(kit_input(&self.group)),
+                            .child(kit_input(&self.group).disabled(self.sending)),
                     )
                     .child(column("Type").child(div().flex().child(types))),
             );
@@ -363,7 +422,7 @@ impl WorkerFields {
                 block = block.child(label("Command")).child(
                     div()
                         .debug_selector(|| "build group command".into())
-                        .child(kit_input(&self.cmd)),
+                        .child(kit_input(&self.cmd).disabled(self.sending)),
                 );
             } else if self.new_runner() == "manual" {
                 let mut who = div().flex().flex_wrap().gap_x_4().gap_y_2();
@@ -375,6 +434,7 @@ impl WorkerFields {
                         Checkbox::new(SharedString::from(format!("build member {user}")))
                             .label(user.clone())
                             .checked(picked)
+                            .disabled(self.sending)
                             .debug_selector(move || at.clone())
                             .on_click(cx.listener(move |this, _: &bool, _, cx| {
                                 if let Some(p) = this.worker_fields_mut() {
@@ -383,6 +443,7 @@ impl WorkerFields {
                                     } else {
                                         p.members.push(u.clone())
                                     }
+                                    p.said = None;
                                     cx.notify();
                                 }
                             })),
@@ -390,9 +451,11 @@ impl WorkerFields {
                 }
                 block = block.child(label("Who")).child(who);
             } else {
-                block = block
-                    .child(label("Works like"))
-                    .child(kit_select(&self.templates).placeholder("Choose an AI group"));
+                block = block.child(label("Works like")).child(
+                    kit_select(&self.templates)
+                        .placeholder("Choose an AI group")
+                        .disabled(self.sending),
+                );
             }
         }
         block
@@ -547,6 +610,15 @@ impl Footplate {
             .or_else(|| self.build_worker.as_mut().map(|p| &mut p.fields))
     }
 
+    /// Something was typed in a form of a station: what was said of it as it
+    /// was sent before is no more of what stands in it.
+    pub(super) fn station_typed(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.worker_fields_mut() {
+            p.said = None;
+        }
+        cx.notify();
+    }
+
     pub(super) fn sync_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let (Some(p), Some(m)) = (&mut self.build_plus, &self.model) else {
             return;
@@ -602,7 +674,7 @@ impl Footplate {
                         secondary: false,
                         shift: false,
                     } => this.build_add_plus(cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.station_typed(cx),
                     _ => {}
                 },
             )
@@ -633,6 +705,7 @@ impl Footplate {
     ) {
         if let Some(p) = &mut self.build_plus {
             p.field.update(cx, |f, cx| f.set_value(row.stage, w, cx));
+            p.fields.said = None;
             p.fields.worker = row
                 .group
                 .filter(|g| {
@@ -655,7 +728,7 @@ impl Footplate {
         else {
             return;
         };
-        if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
+        if self.line_held() || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return;
         }
         let Some(flow) = m.line_read_for(&p.depot).and_then(|l| {
@@ -670,19 +743,111 @@ impl Footplate {
         };
         let depot = p.depot.clone();
         cli.actor = Some(m.me().into());
-        self.build_plus = None;
-        self.write_station(depot, "Not added", move |_| add.apply(&cli), cx);
+        self.write_station(
+            depot,
+            "Not added",
+            StationForm::Add,
+            move |_| add.apply(&cli),
+            cx,
+        );
     }
 
+    /// The fields of `form`, where it stands.
+    fn station_fields(&mut self, form: StationForm) -> Option<&mut WorkerFields> {
+        match form {
+            StationForm::Add => self.build_plus.as_mut().map(|p| &mut p.fields),
+            StationForm::Worker => self.build_worker.as_mut().map(|p| &mut p.fields),
+            StationForm::None => None,
+        }
+    }
+
+    /// Whether `form` is in view: its flow stands open in Build, and for a
+    /// change of who works a stage the panel of that stage.
+    fn station_form_shown(&self, form: StationForm) -> bool {
+        let Some(model) = self.model.as_ref().filter(|m| m.building()) else {
+            return false;
+        };
+        match form {
+            StationForm::Add => self.build_plus.as_ref().is_some_and(|p| {
+                matches!(model.selected(), Some(Selected::Flow(d, f, t))
+                    if d == &p.depot && f == &p.flow && t == &p.flow_type)
+            }),
+            StationForm::Worker => self.build_worker.as_ref().is_some_and(|edit| {
+                (self.worker_stage()).is_some_and(|(pick, _)| pick == &edit.pick)
+            }),
+            StationForm::None => false,
+        }
+    }
+
+    /// The answer of a write made from `form`: where it went the form has
+    /// done its work and shuts, and where it was refused it stands as it was
+    /// typed, with `said` in it. The group made before a refusal is the one
+    /// the form has then, since a second of its name is refused. A form shut
+    /// meanwhile, or one opened since, is left. Whether the form says it, in
+    /// view.
+    fn station_answered(
+        &mut self,
+        form: StationForm,
+        refused: Option<(String, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(fields) = self.station_fields(form).filter(|fields| fields.sending) else {
+            return false;
+        };
+        fields.sending = false;
+        let Some((said, made)) = refused else {
+            match form {
+                StationForm::Add => self.build_plus = None,
+                StationForm::Worker => self.build_worker = None,
+                StationForm::None => {}
+            }
+            return false;
+        };
+        fields.said = Some(said);
+        if let Some(made) = made {
+            fields.worker = made;
+        }
+        let shown = self.station_form_shown(form);
+        // The keys left the form as it was sent: a new stage's name has them
+        // back where they went nowhere else since.
+        if shown && let Some(p) = self.build_plus.as_ref() {
+            self.focus_back(p.field.focus_handle(cx), cx);
+        }
+        shown
+    }
+
+    /// Puts the focus on `field` again where nothing else took it since the
+    /// window has it: what a form that was sent and refused asks for.
+    pub(super) fn focus_back(&self, field: gpui::FocusHandle, cx: &mut Context<Self>) {
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, w, cx| {
+                if focus.is_focused(w) {
+                    w.focus(&field, cx);
+                }
+            });
+        });
+    }
+
+    /// Makes a write of a station through the switch's yardr, off the
+    /// window's thread. `form`, which it was made from, stays up with its
+    /// fields off until the answer; `failure` is what a refusal's words
+    /// begin with, said in the form where it is in view and in the toast
+    /// where it is not.
     pub(super) fn write_station(
         &mut self,
         depot: String,
         failure: &'static str,
-        apply: impl FnOnce(&crate::api::Client) -> Result<model::Notice, String> + Send + 'static,
+        form: StationForm,
+        apply: impl FnOnce(&crate::api::Client) -> Result<model::Notice, Refused> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         self.line_filing = true;
         self.build_undo = None;
+        if let Some(fields) = self.station_fields(form) {
+            fields.sending = true;
+            fields.said = None;
+        }
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
@@ -693,16 +858,24 @@ impl Footplate {
             cx,
             move |client, _| apply(client),
             move |this, result, cx| {
+                let result = result.map_err(|refused| {
+                    let said = format!("{failure}: {}.", refused.why.trim_end_matches('.'));
+                    (said, refused.made)
+                });
+                let mut told = false;
                 if this.session == session {
                     this.line_filing = false;
                     this.build_undo = result.as_ref().ok().and_then(undo_of);
+                    told = this.station_answered(form, result.as_ref().err().cloned(), cx);
                 } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
                     h.line_filing = false;
                 }
                 this.change_in(session, cx, |m| {
-                    m.notice = result.unwrap_or_else(|why| {
-                        model::Notice::fault(format!("{failure}: {}.", why.trim_end_matches('.')))
-                    });
+                    match result {
+                        Ok(done) => m.notice = done,
+                        Err((said, _)) if !told => m.notice = model::Notice::fault(said),
+                        Err(_) => {}
+                    }
                     let mut effects = m.reread_line(&depot);
                     effects.extend(m.reread_groups());
                     effects
@@ -768,19 +941,19 @@ impl Footplate {
                     .child(
                         column("Name")
                             .debug_selector(|| "build naming field".into())
-                            .child(kit_input(&p.field)),
+                            .child(kit_input(&p.field).disabled(p.fields.sending)),
                     )
-                    .child(
-                        column("Who works it")
-                            .child(kit_select(&p.fields.worker_list).placeholder("Choose a group")),
-                    ),
+                    .child(column("Who works it").child(p.fields.worker_select("Choose a group"))),
             );
         block = p.fields.new_group(block, m, palette, cx);
         let result = p.validate(m, flow, cx);
-        let add = (result.is_ok() && !self.line_filing && !self.reconnecting())
+        let add = (result.is_ok() && !self.line_held() && !self.reconnecting())
             .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
+        block = block.children(p.fields.refusal(palette));
+        // What holds it is of what is typed, not of what is on its way.
         if let Err(why) = result
             && !why.is_empty()
+            && !p.fields.sending
         {
             block = block.child(
                 div()
@@ -791,7 +964,7 @@ impl Footplate {
         }
         Some(
             block
-                .child(self.build_naming_foot(says, add, palette, cx))
+                .child(self.build_naming_foot(says, p.fields.sending, add, palette, cx))
                 .children(self.build_ready_list(palette, cx)),
         )
     }
@@ -802,13 +975,17 @@ impl Footplate {
         self.build_press_plus(("yardr", "default", ""), "review", w, cx);
         if let Some(p) = &mut self.build_plus {
             p.field.update(cx, |f, cx| f.set_value("approve", w, cx));
-            if shot == "build-add-new-group" {
+            if shot != "build-add-box" {
                 p.fields.worker = NEW.into();
                 p.fields
                     .group
                     .update(cx, |f, cx| f.set_value("approvers", w, cx));
                 p.fields.people = true;
                 p.fields.members.push("jo".into());
+                // The stage the yard refused, as its answer leaves the form.
+                if shot == "build-add-refused" {
+                    p.fields.said = Some("Not added: this yard is being updated.".into());
+                }
             } else {
                 p.fields.worker = "approvers".into();
             }
@@ -908,7 +1085,10 @@ impl Footplate {
             actor: Some("jo".into()),
             path: "/usr/bin:/bin".into(),
         };
-        let run = |p: &BuildPlus| p.prepare(m, flow, cx).and_then(|add| add.apply(&cli));
+        let run = |p: &BuildPlus| {
+            p.prepare(m, flow, cx)
+                .and_then(|add| add.apply(&cli).map_err(|refused| refused.why))
+        };
         for template in ["with-flags", "with-string"] {
             p.fields.like = template.into();
             assert_eq!(

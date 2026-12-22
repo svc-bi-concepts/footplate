@@ -364,3 +364,247 @@ fn the_flow_s_picker_holds_its_name() {
     }
     assert!(build_flow_wide(400) <= 20.);
 }
+
+/// Build on yardr's default flow with review picked, whose writes the
+/// stand-in yardr at `program` answers, with the yard's groups and its route
+/// for review read.
+#[cfg(unix)]
+fn on_review<'a>(
+    yard: &Yard,
+    program: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+    let stages = &mut flows["result"]["depots"][0]["flows"][0]["stages"];
+    stages[0]["beads"] = stages[1]["beads"].take();
+    yard.answer("Flows", &flows.to_string());
+    let route = json!({"id": "r1", "stage": "review", "depot": "yardr", "group": "reviewers"});
+    yard.answer("Routes", &json!({"result": [route]}).to_string());
+    yard.answer("Groups", &groups_with(&[]));
+    let line = panel_line(&numbered("the check", 12));
+    yard.answer_for("Line", "depot", "yardr", &line.to_string());
+    let (view, cx) = opened_in_build(yard, "default", 1200., 800., cx);
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.to_path_buf());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        v.env.yard = None;
+        cx.notify();
+    });
+    wait(cx, "the routes", |cx| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().routes().is_some())
+    });
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
+    (view, cx)
+}
+
+/// The yard's groups: one of agents, one that runs a command, and `more`
+/// people's groups of jo's.
+#[cfg(unix)]
+fn groups_with(more: &[&str]) -> String {
+    let mut groups = vec![
+        json!({"name": "reviewers", "runner": "herdr", "limit": 1,
+               "config": {"kind": "claude", "model": "opus"}}),
+        json!({"name": "assembly", "runner": "exec", "limit": 1,
+               "config": {"cmd": "scripts/assemble"}}),
+    ];
+    groups.extend(
+        (more.iter()).map(|name| json!({"name": name, "runner": "manual", "members": ["jo"]})),
+    );
+    json!({ "result": groups }).to_string()
+}
+
+/// yardr's panel line with review under the name `to`.
+#[cfg(unix)]
+fn review_named(to: &str) -> Value {
+    let mut line = panel_line(&numbered("the check", 12));
+    let stages = &mut line["result"]["flows"][0]["stages"];
+    stages[1]["stage"] = json!(to);
+    stages[0]["next"] = json!([to]);
+    line
+}
+
+/// The line the last read left stays in view while a write has it read
+/// again, with the picked stage's panel, and nothing is written from it
+/// until the answer is there. One that fails says so over it, with Try
+/// Again, which mends it.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn the_line_stays_in_view_while_it_is_read_again(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let stands = |cx: &mut VisualTestContext| {
+        assert!(drawn(cx, "build stage review") && drawn(cx, "build panel name"));
+        assert!(!drawn(cx, "build reading"));
+    };
+    let presses = |cx: &mut VisualTestContext| {
+        for press in [
+            "build rename",
+            "build delete review",
+            "build read stagefile edit",
+            "build read prompt edit",
+        ] {
+            click_on(cx, press);
+        }
+        view.read_with(cx, |v, _| {
+            assert!(v.build_rename.is_none() && v.build_delete.is_none());
+            assert!(v.stage_edit.is_none());
+        });
+    };
+    // The read is on its way: what asks for it is not made here.
+    view.update(cx, |v, cx| {
+        let asked = v.model.as_mut().unwrap().reread_line("yardr");
+        assert_eq!(asked.len(), 1);
+        cx.notify();
+    });
+    stands(cx);
+    assert!(!drawn(cx, "build unread"));
+    presses(cx);
+
+    let locked = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
+    yard.answer_once_status("Line", 200, locked);
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    wait(cx, "the failure", |cx| drawn(cx, "build unread"));
+    stands(cx);
+    presses(cx);
+    view.read_with(cx, |v, _| {
+        let model = v.model.as_ref().unwrap();
+        assert_eq!(model.line_why(), Some("the store is locked"));
+    });
+    assert!(standin::calls(&program).is_empty());
+
+    click_on(cx, "build again");
+    wait(cx, "the line", |cx| !drawn(cx, "build unread"));
+    stands(cx);
+    click_on(cx, "build rename");
+    assert!(drawn(cx, "build rename field"));
+}
+
+/// A name the yard refuses stands in its field with what the yard said, and
+/// not in a toast that goes; another one typed takes the words away, and one
+/// the yard takes has the panel follow the stage, which it does not leave
+/// meanwhile.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_refused_rename_keeps_what_was_typed(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    click_on(cx, "build rename");
+    wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+    // The name stands picked as the field opens.
+    cx.simulate_input("check");
+    standin::answers(&program, "flow-set", 1, &json!({"error": "yd-a moved"}));
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| drawn(cx, "build rename refused"));
+    view.update_in(cx, |v, window, cx| {
+        let open = v.build_rename.as_ref().unwrap();
+        assert_eq!(open.said.as_deref(), Some("Not renamed: yd-a moved."));
+        assert_eq!(open.field.read(cx).value().as_str(), "check");
+        assert!(open.field.focus_handle(cx).is_focused(window));
+        assert_eq!(v.model.as_ref().unwrap().notice.text, "");
+        assert_eq!(v.build_pick.as_ref().unwrap().stage, "review");
+    });
+    cx.simulate_input("s");
+    assert!(!drawn(cx, "build rename refused"));
+
+    for command in ["flow-set", "flow-set-stage", "route-rm"] {
+        standin::answers(&program, command, 0, &json!({}));
+    }
+    standin::answers(&program, "route-add", 0, &json!({"id": "r2"}));
+    let named = review_named("checks").to_string();
+    yard.answer_for("Line", "depot", "yardr", &named);
+    wait(cx, "the line", |cx| {
+        view.read_with(cx, |v, _| !v.line_held())
+    });
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the new name", |cx| {
+        assert!(!drawn(cx, "build reading"));
+        assert!(drawn(cx, "build panel name"), "the panel stays");
+        drawn(cx, "build stage checks")
+    });
+    view.read_with(cx, |v, _| {
+        assert!(v.build_rename.is_none());
+        assert_eq!(v.build_pick.as_ref().unwrap().stage, "checks");
+    });
+    let calls = standin::calls(&program);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("[flow] [set] "))
+            .count(),
+        2
+    );
+}
+
+/// A new stage the yard refuses stays in its form as it was typed, with what
+/// the yard said. Where its group was made first the form has that group from
+/// then on, so that Add again makes no second one.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_refused_stage_keeps_its_form_and_the_group_it_made(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("approve");
+    let worker = bounds_of(cx, "build naming field");
+    cx.simulate_click(
+        gpui::point(worker.right() + px(60.), worker.bottom() - px(10.)),
+        gpui::Modifiers::default(),
+    );
+    wait(cx, "who can work it", |cx| drawn(cx, "worker new"));
+    click_on(cx, "worker new");
+    click_on(cx, "build type People off");
+    click_on(cx, "build member jo off");
+    click_on(cx, "build group name");
+    view.update_in(cx, |v, window, cx| {
+        let group = v.build_plus.as_ref().unwrap().fields.group.clone();
+        window.focus(&group.focus_handle(cx), cx);
+    });
+    cx.simulate_input("approvers-two");
+    standin::answers(&program, "group-add", 0, &json!({}));
+    standin::answers(&program, "route-add", 1, &json!({"error": "no such depot"}));
+    yard.answer("Groups", &groups_with(&["approvers-two"]));
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| drawn(cx, "build form refused"));
+    view.read_with(cx, |v, cx| {
+        let form = v.build_plus.as_ref().unwrap();
+        assert_eq!(form.field.read(cx).value().as_str(), "approve");
+        assert_eq!(
+            form.fields.said.as_deref(),
+            Some("Not added: no such depot. The group approvers-two was made and stays.")
+        );
+        assert_eq!(v.model.as_ref().unwrap().notice.text, "");
+    });
+    assert!(!drawn(cx, "build group name"), "the group is made");
+
+    standin::answers(&program, "route-add", 0, &json!({"id": "r2"}));
+    standin::answers(&program, "flow-set", 0, &json!({}));
+    wait(cx, "the group read", |cx| {
+        view.read_with(cx, |v, _| {
+            let groups = v.model.as_ref().unwrap().groups().unwrap_or_default();
+            !v.line_held() && groups.iter().any(|group| group.name == "approvers-two")
+        })
+    });
+    click_on(cx, "build naming add");
+    wait(cx, "added", |cx| {
+        view.read_with(cx, |v, _| v.build_plus.is_none())
+    });
+    let calls = standin::calls(&program);
+    let made = |what: &str| calls.iter().filter(|call| call.starts_with(what)).count();
+    assert_eq!(made("[group] [add]"), 1, "{calls:?}");
+    assert_eq!(made("[flow] [set]"), 1, "{calls:?}");
+}

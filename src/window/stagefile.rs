@@ -706,7 +706,7 @@ impl Footplate {
     fn stage_flow_read(&self, at: &StageAt) -> Option<&LineFlow> {
         self.model
             .as_ref()?
-            .line_read_for(&at.depot)?
+            .line_now(&at.depot)?
             .flows
             .iter()
             .find(|flow| flow.name == at.flow && flow.flow_type == at.flow_type)
@@ -807,7 +807,7 @@ impl Footplate {
         let Some(line) = self
             .model
             .as_ref()
-            .and_then(|m| m.line_read_for(edit.at.depot()))
+            .and_then(|m| m.line_now(edit.at.depot()))
         else {
             return false;
         };
@@ -842,6 +842,10 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A file drawn from before the last write is no text to edit over.
+        if self.line_stale() {
+            return;
+        }
         let (over_digest, over_text, seed) = match (file, restore) {
             (Some(file), true) => (
                 file.digest.clone(),
@@ -869,6 +873,9 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.line_stale() {
+            return;
+        }
         let at = EditAt::over(depot, owner, over);
         let (digest, text) = (over.digest.clone(), over.text.clone());
         self.open_editor(at, digest, text.clone(), text, false, window, cx);
@@ -1726,11 +1733,7 @@ impl Footplate {
     /// file and the source as well. What stays is a copy that no read says,
     /// a yard that sends no `shadows` (yardr-449y).
     pub(crate) fn copies_read(&mut self, depot: &str) {
-        let Some(line) = self
-            .model
-            .as_ref()
-            .and_then(|model| model.line_read_for(depot))
-        else {
+        let Some(line) = self.model.as_ref().and_then(|model| model.line_now(depot)) else {
             return;
         };
         self.flows_copied.retain(|held| {
@@ -1836,6 +1839,7 @@ impl Footplate {
         self.change_in(session, cx, move |m| {
             m.rename_context_flow(&depot, &flow_type, &from, &to);
             m.rename_selected_flow(&depot, &flow_type, &from, &to);
+            m.rename_line_flow(&depot, &flow_type, &from, &to);
             m.reread_line(&depot)
         });
         made.map(|_| now)
@@ -1976,25 +1980,38 @@ impl Footplate {
         let editing = self.stage_edit_at(at).is_some();
         if source.editable() && !editing {
             let mut controls = div().flex().flex_row().flex_wrap().gap_2();
+            let held = self.line_stale();
             let (opens, shown) = (at.clone(), file.cloned());
             match file {
                 Some(_) => {
-                    controls = controls.child(Self::stage_control(
-                        format!("{selector} edit"),
-                        "Edit",
-                        cx.listener(move |this, _, window, cx| {
-                            this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx)
-                        }),
-                    ));
+                    controls = controls.child(
+                        Self::stage_control(
+                            format!("{selector} edit"),
+                            "Edit",
+                            cx.listener(move |this, _, window, cx| {
+                                this.edit_stage_file(
+                                    opens.clone(),
+                                    shown.as_ref(),
+                                    false,
+                                    window,
+                                    cx,
+                                )
+                            }),
+                        )
+                        .disabled(held),
+                    );
                 }
                 None => {
-                    controls = controls.child(Self::stage_control(
-                        format!("{selector} add"),
-                        "Add Stage File",
-                        cx.listener(move |this, _, window, cx| {
-                            this.edit_stage_file(opens.clone(), None, false, window, cx)
-                        }),
-                    ));
+                    controls = controls.child(
+                        Self::stage_control(
+                            format!("{selector} add"),
+                            "Add Stage File",
+                            cx.listener(move |this, _, window, cx| {
+                                this.edit_stage_file(opens.clone(), None, false, window, cx)
+                            }),
+                        )
+                        .disabled(held),
+                    );
                 }
             }
             if let Some(file) = file
@@ -2002,13 +2019,16 @@ impl Footplate {
                 && file.prior_text != file.text
             {
                 let (opens, shown) = (at.clone(), file.clone());
-                controls = controls.child(Self::stage_control(
-                    format!("{selector} restore"),
-                    RESTORE,
-                    cx.listener(move |this, _, window, cx| {
-                        this.edit_stage_file(opens.clone(), Some(&shown), true, window, cx)
-                    }),
-                ));
+                controls = controls.child(
+                    Self::stage_control(
+                        format!("{selector} restore"),
+                        RESTORE,
+                        cx.listener(move |this, _, window, cx| {
+                            this.edit_stage_file(opens.clone(), Some(&shown), true, window, cx)
+                        }),
+                    )
+                    .disabled(held),
+                );
             }
             section.push(controls.into_any_element());
         }
@@ -2645,10 +2665,7 @@ impl Footplate {
     ) -> Option<Div> {
         let (depot, owner) = edit.at.prompt_of()?;
         let reach = edit.reach.as_ref()?;
-        let line = self
-            .model
-            .as_ref()
-            .and_then(|model| model.line_read_for(depot));
+        let line = self.model.as_ref().and_then(|model| model.line_now(depot));
         let mut view = div().flex().flex_col().gap_1();
         if let Some(line) = line {
             view = view.child(Self::stage_words(

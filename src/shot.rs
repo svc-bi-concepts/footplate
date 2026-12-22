@@ -264,6 +264,7 @@ pub const STATES: &[&str] = &[
     "pages-preedit",
     "pages-checking",
     "pages-check-failed",
+    "pages-unread",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -370,6 +371,8 @@ pub const STATES: &[&str] = &[
     "build-agent",
     "build-agent-edit",
     "build-rename",
+    "build-rename-refused",
+    "build-line-failed",
     "build-worker",
     "build-command",
     "build-command-edit",
@@ -387,6 +390,7 @@ pub const STATES: &[&str] = &[
     "build-deleted-toast",
     "build-add-box",
     "build-add-new-group",
+    "build-add-refused",
     "build-added-toast",
     "build-typed",
     "build-typed-added",
@@ -2749,6 +2753,11 @@ fn populate(yard: &Yard, state: &str) {
         "pieces" => "crew",
         // The crew's yard, with the panel of the providers' usage open.
         "rail-usage" => "crew",
+        // Build over the same line, with what a refusal or a failed read
+        // leaves on it.
+        "build-rename-refused" => "build-rename",
+        "build-line-failed" => "build-agent",
+        "build-add-refused" => "build-add-new-group",
         _ => state,
     };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
@@ -3101,8 +3110,13 @@ fn populate(yard: &Yard, state: &str) {
             | "pages-preedit"
             | "pages-checking"
             | "pages-check-failed"
+            | "pages-unread"
     ) {
         serve_pages(yard, state);
+    }
+    if state == "pages-unread" {
+        let locked = json!({"error": {"code": "error", "message": "the store is locked"}});
+        yard.answer("Pages", &locked.to_string());
     }
     match state {
         // The yard at an address is opened from the settings, not from
@@ -3135,6 +3149,7 @@ fn populate(yard: &Yard, state: &str) {
         | "pages-preedit"
         | "pages-checking"
         | "pages-check-failed"
+        | "pages-unread"
         | "settings"
         | "settings-appearance"
         | "settings-catalog-missing"
@@ -6013,6 +6028,12 @@ fn populate(yard: &Yard, state: &str) {
                 served
             }
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
+            // Nothing holds approved's new name before the yard refuses it:
+            // no other flow has a stage called that.
+            _ if named == "build-rename-refused" => serde_json::from_str(
+                &(served.to_string()).replace(r#""stage":"approved""#, r#""stage":"agreed-on""#),
+            )
+            .unwrap(),
             _ => served,
         };
         yard.answer("Flows", &served.to_string());
@@ -6187,6 +6208,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-agent"
             | "build-agent-edit"
             | "build-rename"
+            | "build-rename-refused"
+            | "build-line-failed"
             | "build-worker"
             | "build-command"
             | "build-command-edit"
@@ -6204,6 +6227,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-deleted-toast"
             | "build-add-box"
             | "build-add-new-group"
+            | "build-add-refused"
             | "build-added-toast"
             | "build-typed"
             | "build-typed-added"
@@ -7901,6 +7925,7 @@ mod tests {
                 | "pages-preedit"
                 | "pages-checking"
                 | "pages-check-failed"
+                | "pages-unread"
                 | "settings"
                 | "settings-appearance"
                 | "settings-catalog-missing"
@@ -8354,6 +8379,8 @@ mod tests {
                 | "build-agent"
                 | "build-agent-edit"
                 | "build-rename"
+                | "build-rename-refused"
+                | "build-line-failed"
                 | "build-worker"
                 | "build-command"
                 | "build-command-edit"
@@ -8371,6 +8398,7 @@ mod tests {
                 | "build-deleted-toast"
                 | "build-add-box"
                 | "build-add-new-group"
+                | "build-add-refused"
                 | "build-added-toast"
                 | "build-typed"
                 | "build-typed-added" => {
@@ -8381,6 +8409,7 @@ mod tests {
                             | "build-deleted-toast"
                             | "build-add-box"
                             | "build-add-new-group"
+                            | "build-add-refused"
                             | "build-added-toast"
                     ) {
                         for id in ["yd-zulu", "yd-alpha", "footplate-p512"] {
@@ -8587,7 +8616,10 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
-                        "build-deleted-toast" | "build-add-box" | "build-add-new-group" => {
+                        "build-deleted-toast"
+                        | "build-add-box"
+                        | "build-add-new-group"
+                        | "build-add-refused" => {
                             assert_eq!(stages.len(), 4);
                             assert_eq!(stages[2].next, ["merged", "new"]);
                             assert_eq!(stages[2].outcomes[0].to, "merged");

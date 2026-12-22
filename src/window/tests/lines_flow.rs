@@ -595,3 +595,35 @@ fn the_overview_says_that_more_stands_past_its_edge(cx: &mut TestAppContext) {
     }
     assert!(drawn(cx, "panel head yardr default backlog"));
 }
+
+/// The drawer of a stage keeps what it shows while the line is read again,
+/// with its Edit off until the answer is there, and says over it that a read
+/// failed, with Try Again.
+#[gpui::test]
+fn the_drawer_keeps_its_stage_over_a_read_that_failed(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &stage_file_flows());
+    let line = prompt_line("Build the thing.\n", "Mind the yard.\n");
+    yard.answer_for("Line", "depot", "yardr", &line);
+    let (view, cx) = on_lines(&yard, 1280., cx);
+    view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
+    wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
+    click_on(cx, "panel station yardr default new open");
+    wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+    click_on(cx, "context tab prompt");
+    wait(cx, "the read", |cx| drawn(cx, "context prompt file"));
+
+    let locked = r#"{"error": {"code": "error", "message": "the store is locked"}}"#;
+    yard.answer_once_status("Line", 200, locked);
+    view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+    wait(cx, "the failure", |cx| drawn(cx, "build unread"));
+    assert!(drawn(cx, "context prompt file") && !drawn(cx, "context empty"));
+    click_on(cx, "context edit");
+    view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+
+    click_on(cx, "build again");
+    wait(cx, "the line", |cx| !drawn(cx, "build unread"));
+    click_on(cx, "context edit");
+    view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+}

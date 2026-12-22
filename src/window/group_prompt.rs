@@ -252,7 +252,7 @@ impl Footplate {
             );
         }
         let read = model
-            .line_read_for(&depot)
+            .line_now(&depot)
             .map(|line| model::line_prompt_of(line, &owner).cloned());
         let failed = model.line_notice().is_some();
         match read {

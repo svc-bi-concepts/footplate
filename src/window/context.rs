@@ -34,7 +34,7 @@ use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Selectable as _;
+use gpui_kit::component::{Disableable as _, Selectable as _};
 
 /// What had the keys where a context drawer became a page, which draws none
 /// of the pane: the line of the open row, or a card in its conversation.
@@ -798,6 +798,13 @@ impl Footplate {
                 None => (self.context_empty(open, model, palette), None),
             },
         };
+        // What stands is from before a read that failed: it says so over it.
+        // A member's prime is not the line's.
+        let depot = open.subject.depot();
+        let unread = (open.tab != ContextTab::Prime && model.line_read_for(depot).is_some())
+            .then(|| self.line_failed_row(model, depot, palette, cx))
+            .flatten();
+        drawer = drawer.children(unread.map(|row| row.flex_none().px(px(PANE_SIDE)).py_4()));
         drawer = drawer.child(
             div()
                 .id("context body")
@@ -1765,9 +1772,11 @@ impl Footplate {
         };
         let edit = editable.then(|| {
             let (depot, prompt) = (depot.to_string(), prompt.clone());
-            button_bezel("context edit", "Edit…").on_click(cx.listener(
-                move |this, _, window, cx| this.edit_prompt(&depot, &owner, &prompt, window, cx),
-            ))
+            button_bezel("context edit", "Edit…")
+                .disabled(self.line_stale())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.edit_prompt(&depot, &owner, &prompt, window, cx)
+                }))
         });
         Some(
             Self::context_foot(palette)
