@@ -5683,9 +5683,8 @@ mod tests {
         assert_eq!(plain_task(&[]), None);
     }
 
-    /// A route's menu opens Agent groups at the first of its groups that
-    /// band draws, and copies the stage's routes as the yard lists them,
-    /// the stage quoted for a shell where it needs it.
+    /// A menu at the pointer keeps its point while it is the one open, and
+    /// no other menu takes it over.
     #[test]
     fn a_menu_s_point_is_kept_for_the_menu_it_was_left_for_alone() {
         let at = gpui::point(px(320.), px(240.5));
@@ -5712,6 +5711,9 @@ mod tests {
         );
     }
 
+    /// A route's menu opens Agent groups at the first of its groups that
+    /// band draws, and copies the stage's routes as the yard lists them,
+    /// the stage quoted for a shell where it needs it.
     #[test]
     fn a_route_s_menu_shows_its_group_and_copies_its_stage_s_list() {
         let agents = vec!["builders".to_string(), "muse-builders".to_string()];

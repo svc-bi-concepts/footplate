@@ -614,6 +614,56 @@ fn a_right_press_in_a_panel_over_the_bands_opens_none_of_their_menus(cx: &mut Te
     );
 }
 
+/// With a list of an Edit panel open, a right press on a band shuts the list
+/// alone, the innermost first: the panel and what was changed in it stay,
+/// and no menu opens. The next one is the band's.
+#[gpui::test]
+fn a_right_press_with_a_panel_s_list_open_shuts_the_list_and_keeps_the_panel(
+    cx: &mut TestAppContext,
+) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    click_on(cx, "agents group builders menu");
+    click_on(cx, ENTRIES[0]);
+    click_on(cx, "agents edit limit more");
+    let limit = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.agents_editing.as_ref().map(|draft| draft.now.limit)
+        })
+    };
+    let changed = limit(cx);
+    assert!(changed.is_some());
+    click_on(cx, "agents edit model");
+    let listed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.group_list_open(cx).is_some());
+    assert!(listed(cx));
+    let at = on_band(cx, "agents group gpt-reviewers");
+    right_press_at(cx, at);
+    assert!(!listed(cx));
+    assert!(drawn(cx, "agents group builders edit"));
+    assert_eq!(limit(cx), changed);
+    assert_eq!(open_of(&view, cx), (None, None));
+    right_press_at(cx, at);
+    assert!(!drawn(cx, "agents group builders edit"));
+    assert!(drawn(cx, "menu at group gpt-reviewers"));
+
+    // A route's panel, the same.
+    cx.simulate_keystrokes("escape");
+    click_on(cx, "agents entry routing");
+    wait(cx, "the routes", |cx| drawn(cx, "agents route r-2 menu"));
+    click_on(cx, "agents route r-2 menu");
+    click_on(cx, "agents route r-2 menu edit");
+    click_on(cx, "agents edit link 0");
+    let listed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.route_list_open(cx).is_some());
+    assert!(listed(cx));
+    let at = on_band(cx, "agents route r-2");
+    right_press_at(cx, at);
+    assert!(!listed(cx));
+    assert!(view.read_with(cx, |v, _| v.agents_route_editing.is_some()));
+    assert_eq!(open_of(&view, cx), (None, None));
+}
+
 /// A band with no ⋯ has no menu for a right press: a crew member's, and a
 /// kind's not in use, whose steps are buttons of its own. Nor has the page
 /// round the bands.
