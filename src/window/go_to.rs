@@ -6,6 +6,10 @@
 //! its own: one of an ask opens its card and answers nothing. Which rows
 //! what is typed leaves, and in which order, are plain functions.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, Rgba, ScrollHandle,
     Subscription, Window, deferred, div, prelude::*, px, relative, rems,
@@ -16,12 +20,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 
 use super::Footplate;
+use super::chrome::YARD_LOG;
 use super::commands::{self, Bar, Id};
 use super::decide::DecideSection;
 use super::metrics::{FORM_WIDTH, LIST_INSET, PANE_HEAD, RAIL_GLYPH};
 use super::motion;
 use super::ui::{self, Level};
 use super::views::View;
+use super::yard::YardEntry;
 use crate::model::{Mode, Selected};
 use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
@@ -38,6 +44,10 @@ const MARGIN: f32 = 16.;
 /// How high the sheet grows, in pixels: the field and about ten rows. More
 /// rows than that scroll.
 const HIGH: f32 = 400.;
+
+/// How long after a Return another is still the same one held down, where its
+/// release was not heard: longer than any system waits to repeat a key.
+const HELD: Duration = Duration::from_secs(2);
 
 /// What a row is of. The rows stand in this order, each kind under its head
 /// while nothing is typed.
@@ -135,6 +145,8 @@ pub(crate) struct GoTo {
 struct Over {
     yard: String,
     mode: Mode,
+    entry: YardEntry,
+    section: Section,
     sheets: [bool; 3],
     layers: [bool; 3],
 }
@@ -234,7 +246,7 @@ fn glyph(row: &Row, ink: Rgba, palette: Palette) -> AnyElement {
             .rounded_full()
             .bg(crate::theme::yard_color(name, palette.dark))
             .into_any_element(),
-        To::Select(Selected::Conversation(_)) => mode(Mode::Chat),
+        To::Select(Selected::Conversation(_) | Selected::Yard) => mode(Mode::Chat),
         To::Select(_) => mode(Mode::Timetable),
         To::Ask { .. } => mode(Mode::Decisions),
     }
@@ -250,7 +262,10 @@ impl Footplate {
         // One thing floats over the window at a time.
         self.show_keys = false;
         self.usage_open = false;
+        // A menu that is open gives the keys back first: they are not to go to
+        // it again once the sheet is left.
         self.shut_menu();
+        self.drop_menu(window, cx);
         self.shut_app_menu(window, cx);
         self.page_keys_back();
         let was = window.focused(cx);
@@ -268,6 +283,9 @@ impl Footplate {
                 } => {
                     let at = this.going.as_ref().map_or(0, |going| going.at);
                     this.go_to(at, window, cx);
+                    if this.going.is_none() {
+                        this.hold_return(cx);
+                    }
                 }
                 _ => {}
             },
@@ -338,6 +356,8 @@ impl Footplate {
         Over {
             yard: self.yard.clone(),
             mode: self.mode(),
+            entry: self.agents_entry,
+            section: self.settings.section,
             sheets: [self.settings_open, self.agents_shown(), self.pages_shown()],
             layers: [
                 self.show_keys,
@@ -387,6 +407,11 @@ impl Footplate {
             return;
         };
         self.shut_go_to(window, cx);
+        // These may take away the field that had the keys: the window has
+        // them, as after a press on their row.
+        if matches!(to, To::Ask { .. } | To::Command(_) | To::Section(_)) {
+            window.focus(&self.focus, cx);
+        }
         match to {
             To::View(view) => self.show_view(view, window, cx),
             To::Pages if self.pages_shown() => {}
@@ -422,6 +447,31 @@ impl Footplate {
                     self.open_decide(card, cx);
                 }
             }
+        }
+    }
+
+    /// The Return that went somewhere does nothing there while it is still
+    /// down: a system repeats a held key, and the next one would answer the
+    /// card it opened, or send what stands in the line. Its release ends it
+    /// (`return_released`), as another key does.
+    fn hold_return(&mut self, cx: &mut Context<Self>) {
+        let last = Rc::new(Cell::new(Some(Instant::now())));
+        self.return_held = Some(cx.intercept_keystrokes(move |event, _, cx| {
+            let key = &event.keystroke;
+            let now = Instant::now();
+            let again = key.key == "enter" && !key.modifiers.modified();
+            last.set((last.get()).filter(|last| again && now - *last < HELD));
+            if last.get().is_some() {
+                last.set(Some(now));
+                cx.stop_propagation();
+            }
+        }));
+    }
+
+    /// A key was let go: the Return that went somewhere, if it was that one.
+    pub(crate) fn return_released(&mut self, key: &str) {
+        if key == "enter" {
+            self.return_held = None;
         }
     }
 
@@ -462,6 +512,7 @@ impl Footplate {
                 let to = To::Select(Selected::Conversation(person.name.clone()));
                 rows.push(row(Kind::Crew, &person.name, quiet, to));
             }
+            rows.push(row(Kind::Crew, YARD_LOG, "", To::Select(Selected::Yard)));
             for depot in model.depots() {
                 for flow in &depot.flows {
                     let name = format!("{} › {}", depot.name, Self::flow_label(depot, flow));
@@ -635,7 +686,7 @@ impl Footplate {
             open: mix(palette.text, 0.1, palette.float),
             ..palette
         };
-        super::chrome::row_shell(selector, at == going.at, rows)
+        let shell = super::chrome::row_shell(selector, at == going.at, rows)
             .flex_none()
             .py_0()
             .when(at == going.at, |el| {
@@ -673,8 +724,9 @@ impl Footplate {
                         .text_color(palette.faint)
                         .child(quiet),
                 )
-            })
-            .into_any_element()
+            });
+        // Two rows may have one title: each is known by its place.
+        div().id(("go place", at)).child(shell).into_any_element()
     }
 }
 

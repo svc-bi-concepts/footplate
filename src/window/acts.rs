@@ -241,7 +241,8 @@ impl Footplate {
             Id::ViewZoomIn | Id::ViewZoomOut | Id::ViewFit => self.panel.plugin.is_some(),
             // Over nothing that asks for an answer or has a field of its own.
             Id::GoTo => {
-                self.decides()
+                model.is_some()
+                    && !self.over_panes()
                     && self.about.is_none()
                     && self.picture_menu.is_none()
                     && !(self.settings_open && self.plugins.removing.is_some())
@@ -462,11 +463,17 @@ impl Footplate {
         self.system(act, window, cx);
     }
 
-    /// Whether something stands over the panes that has the keys: a picture
+    /// Whether something stands over the panes that has the keys, Go to… with
+    /// the rest: what is under it takes no command.
+    pub(super) fn covered(&self) -> bool {
+        self.going.is_some() || self.over_panes()
+    }
+
+    /// Whether something but Go to… does, which it does not open over: a picture
     /// at full size, a session's screen, the switcher or the question before
     /// a yard is stopped; or the panes are not there, before a yard is made
     /// or while it is away.
-    pub(super) fn covered(&self) -> bool {
+    fn over_panes(&self) -> bool {
         self.image_open.is_some()
             || self.screen_open.is_some()
             || self.switching.is_some()

@@ -1,5 +1,6 @@
 //! Window tests of Go to….
 
+use super::decide_cards::on_a_card;
 use super::menus_at::a_yard_of_bands;
 use super::*;
 
@@ -263,4 +264,105 @@ fn the_window_s_own_menu_and_the_sheet_take_turns(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("escape");
     assert!(cx.update(|window, cx| view.read(cx).line.focus_handle(cx).is_focused(window)));
+}
+
+/// A Return held down goes to the ask and answers nothing there, however
+/// often the system repeats it. Let go and pressed again, it answers.
+#[gpui::test]
+fn a_return_held_down_answers_nothing(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let titles =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.going.as_ref().unwrap().titles());
+    go(cx, "");
+    let head = view.read_with(cx, |v, _| {
+        let cards = v.model.as_ref().unwrap().decide_cards();
+        cards
+            .iter()
+            .find(|c| c.ask == Some(3))
+            .unwrap()
+            .head
+            .clone()
+    });
+    assert!(titles(cx).contains(&head));
+    cx.simulate_input(&head);
+    cx.simulate_keystrokes("enter enter enter");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "go to"));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert!(yard.asked("AnswerAsk").is_empty());
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+}
+
+/// Opened over a card's menu or from a field that goes away with its page,
+/// it leaves the keys with the window, which hears the next one.
+#[gpui::test]
+fn the_keys_are_never_left_with_what_is_gone(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let held = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).focus.contains_focused(window, cx))
+    };
+    cx.simulate_keystrokes(".");
+    assert!(drawn(cx, "card menu list"));
+    go(cx, "");
+    assert!(!drawn(cx, "card menu list"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "go to") && held(cx));
+    go(cx, "connection");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.yard_entry()),
+        crate::window::yard::YardEntry::Connection
+    );
+    let field = view.read_with(cx, |v, _| v.view.clone());
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    go(cx, "agents & you");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "go to") && held(cx));
+    go(cx, "voice");
+    cx.simulate_keystrokes("enter");
+    assert!(drawn(cx, "settings pane") && held(cx));
+}
+
+/// While it stands, the card under it takes no command, not from a menu
+/// either, and a page of the Yard that a menu opens takes it away.
+#[gpui::test]
+fn what_is_under_it_takes_no_command(cx: &mut TestAppContext) {
+    use crate::window::commands::Id;
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let can =
+        |cx: &mut VisualTestContext, id| cx.update(|window, cx| view.read(cx).can(id, window, cx));
+    assert!(can(cx, Id::CardAskAbout) && can(cx, Id::CardExpand));
+    go(cx, "");
+    for id in [Id::CardAskAbout, Id::CardExpand, Id::CardPutAside] {
+        assert!(!can(cx, id));
+    }
+    assert!(can(cx, Id::GoTo));
+    for id in [Id::OpenConnection, Id::OpenAgentsYou] {
+        view.update_in(cx, |v, window, cx| v.perform(id, window, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "go to"));
+        go(cx, "");
+    }
+}
+
+/// The yard's notices are a place as a crew member is.
+#[gpui::test]
+fn the_notices_are_a_row(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_bands(&yard, cx);
+    go(cx, "notices");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+        Some(Selected::Yard)
+    );
 }

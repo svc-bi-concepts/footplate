@@ -789,6 +789,8 @@ pub struct Footplate {
     switching: Option<usize>,
     /// Go to…, while it stands over the window.
     going: Option<go_to::GoTo>,
+    /// Keeps the Return that went somewhere from it, until it is let go.
+    return_held: Option<gpui::Subscription>,
     /// The cheatsheet of the open view's keys stands over the window.
     show_keys: bool,
     /// The window's own menu, open under its button (`app_menu.rs`).
@@ -1690,6 +1692,7 @@ impl Footplate {
             filed_from: None,
             switching: None,
             going: None,
+            return_held: None,
             show_keys: false,
             app_menu: app_menu::AppMenu::default(),
             about: None,
@@ -1998,6 +2001,9 @@ impl Render for Footplate {
             // A press anywhere gpui draws takes the keys back from a page's
             // web view, which a press in the page gave them to.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                this.return_released(&event.keystroke.key)
+            }))
             .on_action(cx.listener(|this, _: &PageOlder, _, cx| this.step_version(-1, cx)))
             .on_action(cx.listener(|this, _: &PageNewer, _, cx| this.step_version(1, cx)))
             .on_action(cx.listener(|this, _: &VersionUp, _, cx| this.step_version(1, cx)))

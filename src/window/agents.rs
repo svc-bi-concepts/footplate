@@ -4476,7 +4476,7 @@ impl Footplate {
     /// The kit `PopupMenu` built last goes, and the keys it holds, or gave
     /// back as it shut, go to what had them before it. Where that is drawn
     /// no more, a field of a panel the same press shut, the window has them.
-    fn drop_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn drop_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(old) = self.open_menu.take() else {
             return;
         };

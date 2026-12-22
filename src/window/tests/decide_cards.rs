@@ -6,7 +6,7 @@ use crate::model::{NoticeAct, Show, Undo};
 
 /// The window on Decide's first card, the keys in the window and not in a
 /// field.
-fn on_a_card<'a>(
+pub(super) fn on_a_card<'a>(
     yard: &Yard,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
