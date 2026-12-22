@@ -5,7 +5,7 @@
 //! outside it; what is typed in it is kept nowhere, so shutting it loses it.
 
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px, rems,
+    App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, rems,
 };
 use gpui_kit::component::{
     Disableable as _,
@@ -16,13 +16,13 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::ask::SEND_WORDS;
+use super::chrome::rail_tile;
 use super::keys::{MAC, spell};
-use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::ui::{
-    input as kit_input, key_tip, set_input_value, set_textarea_value, textarea as kit_textarea,
+    bubble_glyph, input as kit_input, key_tip, set_input_value, set_textarea_value,
+    textarea as kit_textarea, tip_words,
 };
 use crate::feedback;
-use crate::select::Tooltip;
 use crate::theme::Palette;
 
 /// What the form says of its fields, and of what came of a send.
@@ -208,29 +208,17 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .id("feedback")
-            .debug_selector(|| "feedback tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.under_pointer(self.feedback.is_some())))
-            .when(self.feedback.is_some(), |el| el.bg(palette.open))
-            .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
-            .tooltip(|window, cx| Tooltip::new("Send feedback to yardr").build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "feedback tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Feedback"),
-            )
+        rail_tile(
+            "feedback tile",
+            bubble_glyph(palette.text).into_any_element(),
+            "Feedback",
+            self.feedback.is_some(),
+            true,
+            None,
+            tip_words("Send feedback to yardr"),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
     }
 
     /// The form over the window as the kit's Dialog: the message, the email,

@@ -101,15 +101,6 @@ const PEER_LIGHT: u32 = 0x6440b8;
 const HOVER_DARK: u32 = 0xffffff0d;
 const HOVER_LIGHT: u32 = 0x0000000c;
 
-/// The chip's letters, chosen to read against its yard shade at text
-/// contrast. Dots in cards and rows carry no letters.
-pub fn yard_ink(name: &str, dark: bool) -> Rgba {
-    match (dark, slot(name) % YARD_DARK_COLORS.len()) {
-        (true, _) | (false, 0) => rgb(0x161718),
-        (false, _) => rgb(0xffffff),
-    }
-}
-
 /// The colour's place in the yard shades: FNV-1a over the name's bytes.
 /// The standard hasher will not do: it is seeded anew every run.
 fn slot(name: &str) -> usize {
@@ -1183,14 +1174,12 @@ mod tests {
                 assert_ne!(one, another, "{one:?} {another:?}");
             }
         }
-        // The chip's letters pass 4.5:1, and its colour stands apart
-        // from the surface. None is the running green nor the error.
+        // A yard's dot stands apart from the surface, and is neither the
+        // running green nor the error.
         for look in [Look::Dark, Look::Light] {
             let palette = Palette::of(look, WindowAppearance::Dark);
             for name in ["adventuretime", "plantime", "home", "droplet"] {
                 let ground = yard_color(name, palette.dark);
-                let ink = yard_ink(name, palette.dark);
-                assert!(contrast(ink, ground) >= 4.5, "{ground:?} under {:?}", ink);
                 for surface in [palette.side, palette.ground] {
                     assert!(
                         contrast(ground, surface) >= 3.,

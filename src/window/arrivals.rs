@@ -754,9 +754,7 @@ impl Footplate {
                 .panel(model, pane_width, rem, palette, cx)
                 .into_any_element(),
         };
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        pane.child(head).child(body)
     }
 
     /// The arrivals pane's head: the title with the Panel/Departures
@@ -2081,9 +2079,7 @@ impl Footplate {
         if depot.flows.is_empty() && depot.elsewhere.is_empty() {
             list = list.child(div().text_color(palette.faint).child("None in transit."));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        pane.child(head).child(list)
     }
 
     /// One flow's pane, opened from the tree: its crumbs with the
@@ -2168,9 +2164,7 @@ impl Footplate {
             }
             FlowView::Board | FlowView::List => list.into_any_element(),
         };
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        pane.child(head).child(body)
     }
 
     /// The flow pane's head: the depot with the flow under it and the
@@ -3615,8 +3609,6 @@ impl Footplate {
         if model.unassigned().is_empty() {
             list = list.child(div().text_color(palette.faint).child("None in transit."));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        pane.child(head).child(list)
     }
 }

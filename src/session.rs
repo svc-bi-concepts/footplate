@@ -82,6 +82,8 @@ pub enum Update {
 #[derive(Default)]
 struct Following {
     stopped: bool,
+    /// The next try is asked for now.
+    now: bool,
     stream: Option<api::EventStop>,
 }
 
@@ -114,15 +116,26 @@ impl FollowControl {
         self.0.following.lock().unwrap().stopped
     }
 
-    /// Waits for `duration`, or until the window no longer follows this yard.
+    /// Ends the wait before the next try, where one is on: the person asked
+    /// for the yard now. One that is asked meanwhile is asked once.
+    pub fn try_now(&self) {
+        self.0.following.lock().unwrap().now = true;
+        self.0.changed.notify_all();
+    }
+
+    /// Waits for `duration`, until the window no longer follows this yard, or
+    /// until the person asks for the next try ([`FollowControl::try_now`]).
     fn wait(&self, duration: Duration) -> bool {
-        let following = self.0.following.lock().unwrap();
+        let mut following = self.0.following.lock().unwrap();
+        following.now = false;
         if following.stopped {
             return true;
         }
         self.0
             .changed
-            .wait_timeout_while(following, duration, |following| !following.stopped)
+            .wait_timeout_while(following, duration, |following| {
+                !following.stopped && !following.now
+            })
             .unwrap()
             .0
             .stopped
@@ -764,6 +777,32 @@ mod tests {
             "DevicePairState",
             r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#,
         );
+    }
+
+    /// The wait before the next try ends when the person asks for the yard
+    /// now, and says the yard is still followed; a stop ends it for good.
+    #[test]
+    fn a_try_asked_for_now_ends_the_wait() {
+        let control = FollowControl::default();
+        for (stops, stopped) in [(false, false), (true, true)] {
+            let (told, waiting) = (mpsc::channel(), control.clone());
+            let (tell, tells) = told;
+            let waits = std::thread::spawn(move || {
+                tell.send(waiting.wait(Duration::from_secs(60))).unwrap();
+            });
+            // The wait may not have begun yet: ask until it has ended.
+            let ended = loop {
+                match stops {
+                    true => control.stop(),
+                    false => control.try_now(),
+                }
+                if let Ok(ended) = tells.recv_timeout(Duration::from_millis(5)) {
+                    break ended;
+                }
+            };
+            assert_eq!(ended, stopped);
+            waits.join().unwrap();
+        }
     }
 
     const NOT_FOUND: &str = r#"{"error": {"code": "not-found", "message": "user: not found"}}"#;

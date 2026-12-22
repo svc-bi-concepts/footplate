@@ -10,7 +10,7 @@ use crate::theme::{TYPE_LABEL, TYPE_META};
 /// parts, each with the bounds of the whole, and masks it to the part: the
 /// one that is read is the inside, under the middle of the top edge and
 /// clear of every corner.
-fn fills(cx: &mut VisualTestContext, selector: &str) -> Vec<gpui::Background> {
+pub(super) fn fills(cx: &mut VisualTestContext, selector: &str) -> Vec<gpui::Background> {
     let at = bounds_of(cx, selector);
     let inside = gpui::point(at.center().x, at.top() + px(14.));
     cx.update(|window, _| {
@@ -272,19 +272,21 @@ fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
         false => Vec::new(),
     };
     for tile in ["settings", "agents tile", "pages tile"] {
-        assert_eq!(fills(cx, tile), Vec::new(), "{tile}, at rest");
+        // The fill stands in from the tile's edges.
+        let fill = &format!("{tile} fill");
+        assert_eq!(fills(cx, fill), Vec::new(), "{tile}, at rest");
         hover_on(cx, tile);
-        assert_eq!(fills(cx, tile), veil, "{tile}, pointed at");
+        assert_eq!(fills(cx, fill), veil, "{tile}, pointed at");
         click_on(cx, tile);
         assert!(view.update(cx, |v, _| v.sheet_open()), "{tile}");
         let lit = [palette.open.into()];
-        assert_eq!(fills(cx, tile), lit, "{tile}, chosen and pointed at");
+        assert_eq!(fills(cx, fill), lit, "{tile}, chosen and pointed at");
         cx.simulate_mouse_move(
             gpui::point(px(400.), px(400.)),
             None,
             gpui::Modifiers::default(),
         );
-        assert_eq!(fills(cx, tile), lit, "{tile}, chosen");
+        assert_eq!(fills(cx, fill), lit, "{tile}, chosen");
     }
 }
 

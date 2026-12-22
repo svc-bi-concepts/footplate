@@ -10086,7 +10086,7 @@ mod picture {
             .into_iter()
             .enumerate()
         {
-            let (cx, cy) = ((16. + 23. * at as f32) * scale, 16. * scale);
+            let (cx, cy) = ((16. + 23. * at as f32) * scale, 22. * scale);
             let (left, right) = ((cx - radius) as u32, (cx + radius) as u32 + 1);
             let (top, bottom) = ((cy - radius) as u32, (cy + radius) as u32 + 1);
             for y in top..bottom.min(image.height()) {

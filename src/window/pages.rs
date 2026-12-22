@@ -62,15 +62,16 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::key_bar_fitted;
 use super::ask::keyed_move_button;
-use super::chrome::row_shell;
+use super::chrome::{RAIL_AWAY, rail_tile, row_shell, tile_ink};
 use super::keys::{MAC, Row, row, spell};
-use super::metrics::{PANE_HEAD, RAIL_LABEL, RAIL_TILE, pane_width};
+use super::metrics::{PANE_HEAD, RAIL_GLYPH, pane_width};
 use super::painted::PageText;
 use super::providers::{meta_line, quiet};
-use super::ui::{key_tip, key_tipped, kit_link, set_textarea_value, textarea as kit_textarea};
+use super::ui::{
+    file_glyph, key_tip, key_tipped, kit_link, set_textarea_value, textarea as kit_textarea, tip_of,
+};
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
-use crate::select::Tooltip;
 use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 use crate::webview::{ASK_HOLD, Event, Rect, ask_ready};
 
@@ -797,7 +798,7 @@ impl Footplate {
     /// Whether the Pages sheet stands where the conversation is: it was
     /// opened, and a yard answers.
     pub(crate) fn pages_shown(&self) -> bool {
-        self.pages.open && self.model.is_some() && self.down.is_none() && self.first_run.is_none()
+        self.pages.open && self.pages_open_here()
     }
 
     /// Whether the web view is hidden in this frame. A painted page is an
@@ -1477,31 +1478,30 @@ impl Footplate {
     /// The rail's Pages, over the Yard: its word alone, as the Yard's is,
     /// for a window whose yard answers.
     pub(crate) fn pages_tile(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("pages")
-            .debug_selector(|| "pages tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.pages_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.under_pointer(self.pages_shown())))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_pages(window, cx)))
-            .tooltip(|window, cx| {
-                Tooltip::new(key_tip("Pages", &spell("secondary-shift-p", MAC))).build(window, cx)
-            })
-            .child(
-                div()
-                    .debug_selector(|| "pages tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Pages"),
-            )
+        let live = self.pages_open_here();
+        let tip = tip_of("Pages", Some(spell("secondary-shift-p", MAC)));
+        rail_tile(
+            "pages tile",
+            file_glyph(RAIL_GLYPH, tile_ink(live, palette)).into_any_element(),
+            "Pages",
+            self.pages_shown(),
+            live,
+            None,
+            match live {
+                true => tip,
+                false => tip.help(RAIL_AWAY),
+            },
+            palette,
+        )
+        .when(live, |tile| {
+            tile.on_click(cx.listener(|this, _, window, cx| this.toggle_pages(window, cx)))
+        })
+    }
+
+    /// Whether the Pages can be opened: a yard answers, and its first run is
+    /// over.
+    pub(crate) fn pages_open_here(&self) -> bool {
+        self.model.is_some() && self.down.is_none() && self.first_run.is_none()
     }
 
     /// The sheet: the list column, and the page shown beside it.
@@ -1830,7 +1830,7 @@ impl Footplate {
         // The page at its host, where its row has one: Open ↗ in the head.
         let host = host_url(row.and_then(|row| row.host.as_deref()));
         let (fit, older) = head_versions(
-            pane_width(window.viewport_size().width, rem),
+            pane_width(window.viewport_size().width, rem, true),
             rem,
             all.len(),
             host.is_some(),

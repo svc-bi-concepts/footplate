@@ -443,6 +443,11 @@ pub struct Settings {
     /// that a file from before the setting is as it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_hints: Option<bool>,
+    /// Whether the person hid the list column, so that the pane has its
+    /// room (`metrics::list_shown` says where it is shown all the same).
+    /// Left out of the file while it is shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_hidden: bool,
     /// The yards the window can show, in the order the switcher lists
     /// them: never none. They are left out of the file while they are the
     /// one yard nobody chose, so the file of a person who never chose is
@@ -577,6 +582,7 @@ struct Kept {
     text: u8,
     look: Look,
     key_hints: Option<bool>,
+    sidebar_hidden: bool,
     yards: Vec<Yard>,
     open: String,
     modes: BTreeMap<String, Mode>,
@@ -604,6 +610,7 @@ impl Default for Kept {
             text: TEXT,
             look: Look::Auto,
             key_hints: None,
+            sidebar_hidden: false,
             yards: Vec::new(),
             open: String::new(),
             modes: BTreeMap::new(),
@@ -689,6 +696,7 @@ impl From<Kept> for Settings {
             text: kept.text,
             look: kept.look,
             key_hints: kept.key_hints,
+            sidebar_hidden: kept.sidebar_hidden,
             open,
             modes: kept.modes,
             timetable_seen: kept.timetable_seen,
@@ -798,6 +806,7 @@ impl Default for Settings {
             text: TEXT,
             look: Look::Auto,
             key_hints: None,
+            sidebar_hidden: false,
             yards: vec![Yard::near(HERE, "")],
             open: String::new(),
             modes: BTreeMap::new(),
@@ -1526,6 +1535,22 @@ mod tests {
         // systems have no menu of the window's yet, so the hints stay.
         assert!(!key_hints_default(true));
         assert!(key_hints_default(false));
+    }
+
+    #[test]
+    fn a_hidden_sidebar_is_kept_and_one_that_is_shown_is_left_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        Settings::default().write(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("sidebar_hidden"), "{text}");
+        assert!(!Settings::read(&file).sidebar_hidden);
+        let hidden = Settings {
+            sidebar_hidden: true,
+            ..Settings::default()
+        };
+        hidden.write(&file).unwrap();
+        assert_eq!(Settings::read(&file), hidden);
     }
 
     #[test]

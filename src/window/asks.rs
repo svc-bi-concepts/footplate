@@ -6029,19 +6029,16 @@ impl Footplate {
             .filter(|sitting| sitting.card() == (bead.to_string(), ask))
         {
             let body = self.approval_pairing_body(bead, ask, sitting, palette, cx);
-            return pane
-                .children(self.reconnect_strip(palette))
-                .child(head)
-                .child(
-                    div()
-                        .id("decided")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.decision)
-                        .p_4()
-                        .child(body),
-                );
+            return pane.child(head).child(
+                div()
+                    .id("decided")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.decision)
+                    .p_4()
+                    .child(body),
+            );
         }
         // The decided card's frame: raised and bordered, as an open
         // card's. Everything the card says stands inside it.
@@ -6605,18 +6602,16 @@ impl Footplate {
                 ));
             }
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(
-                div()
-                    .id("decided")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.decision)
-                    .p_4()
-                    .child(body),
-            )
+        pane.child(head).child(
+            div()
+                .id("decided")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .p_4()
+                .child(body),
+        )
     }
 
     /// A pairing approval's sitting on its decided card: the QR screen
@@ -6814,7 +6809,6 @@ impl Footplate {
         };
         if let Some((selector, words)) = said {
             return pane
-                .children(self.reconnect_strip(palette))
                 .child(
                     div()
                         .p_3()
@@ -6834,7 +6828,6 @@ impl Footplate {
         let grants = model.grant_records();
         if grants.is_empty() {
             return pane
-                .children(self.reconnect_strip(palette))
                 .child(
                     div()
                         .p_3()
@@ -6912,9 +6905,7 @@ impl Footplate {
                     .child(line),
             );
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        pane.child(head).child(body)
     }
 
     /// One grant row: who holds what call, the weighty lines where the
@@ -7013,7 +7004,6 @@ impl Footplate {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
         if model.teammates_too_old() {
             return pane
-                .children(self.reconnect_strip(palette))
                 .child(
                     div()
                         .p_3()
@@ -7078,9 +7068,7 @@ impl Footplate {
                 cx,
             ));
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        pane.child(head).child(body)
     }
 
     /// One user's row: their yard name with Remove beside it where an
@@ -7188,7 +7176,6 @@ impl Footplate {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
         if model.pairing_too_old() {
             return pane
-                .children(self.reconnect_strip(palette))
                 .child(
                     div().p_3().border_b_1().border_color(palette.line).child(
                         div()
@@ -7251,9 +7238,7 @@ impl Footplate {
                     .child(model.pairing_line().to_string()),
             );
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
+        pane.child(head).child(body)
     }
 
     /// The open pairing: its QR for a phone to scan, its code as text,

@@ -749,9 +749,6 @@ pub struct Footplate {
     about: Option<About>,
     /// The Feedback form stands over the window, with what is typed in it.
     feedback: Option<Feedback>,
-    /// The rail's mode icon the pointer stands on, if any: its glyph
-    /// brightens, as quiet text does.
-    rail_hover: Option<views::View>,
     panel: line_view::Panel,
     installed: Vec<Arc<crate::plugins::Plugin>>,
     plugins: plugin_settings::Manager,
@@ -1588,7 +1585,6 @@ impl Footplate {
             show_keys: false,
             about: None,
             feedback: None,
-            rail_hover: None,
             panel: Default::default(),
             installed: crate::plugins::installed(),
             plugins: Default::default(),
@@ -1981,19 +1977,20 @@ impl Render for Footplate {
             // sets one of its own: gpui's 1.618 is far looser than a Mac's.
             .line_height(relative(select::LEADING));
         // Where the content reaches up into the title bar, a drag on the
-        // window's top moves it, and the band across the rail and the list
-        // leaves that strip to the traffic lights.
+        // window's top moves it. The rail's top, the list column's head and
+        // the pane's stand on one line of one height, on every system and in
+        // full screen, so that nothing jumps as the lights come and go.
         let root = self.title_strip(root, window, cx);
         let root = line_view::actions(root, cx);
         // The commands of the menus, each while it can run (acts.rs).
         let root = self.listen(root, window, cx);
-        let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
+        let top = metrics::PANE_HEAD;
         // One place stands in the window. A function of
         // src/window/layout.rs gives its elements, the rail first, and the
         // first arm that holds picks it.
         let place = match (&self.down, &self.model) {
             (Some(_), _) if self.settings_open && !self.reconnecting() => {
-                self.settings_place(palette, top, window, cx)
+                self.settings_place(palette, top, cx)
             }
             // The Yard view stands while the yard is away too, as the
             // settings do, listing what needs no answer from it.
@@ -2004,7 +2001,7 @@ impl Render for Footplate {
             // last seen: its rows, and its open row with its sends held.
             // The settings stand over that too.
             (Some(_), Some(_)) if self.reconnecting() && self.settings_open => {
-                self.settings_place(palette, top, window, cx)
+                self.settings_place(palette, top, cx)
             }
             (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => {
                 self.first_run_place(Some(model), palette, top, window, cx)
@@ -2014,12 +2011,12 @@ impl Render for Footplate {
             }
             (Some(why), _) => match &self.first_run {
                 Some(_) => self.first_run_place(None, palette, top, window, cx),
-                None => self.away_place(why, palette, top, window, cx),
+                None => self.away_place(why, palette, top, cx),
             },
             (None, Some(model)) if self.switch_question.is_some() => {
                 self.stop_place(model, palette, top, window, cx)
             }
-            (None, Some(_)) if self.settings_open => self.settings_place(palette, top, window, cx),
+            (None, Some(_)) if self.settings_open => self.settings_place(palette, top, cx),
             (None, Some(model)) if self.agents_shown() => {
                 self.yard_place(Some(model), palette, top, window, cx)
             }
@@ -10094,7 +10091,10 @@ yardr.dev
             wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
             let (pane, rem) = cx.update(|window, _| {
                 let rem = f32::from(window.rem_size());
-                (metrics::pane_width(window.viewport_size().width, rem), rem)
+                (
+                    metrics::pane_width(window.viewport_size().width, rem, true),
+                    rem,
+                )
             });
             let (fit, older) = pages::head_versions(pane, rem, 8, false);
             let head = bounds_of(cx, "page head");
@@ -16133,15 +16133,10 @@ yardr.dev
         assert!(!drawn(cx, "voice on"));
         // The sheet starts where the rail ends: no rows stand beside it.
         assert_eq!(bounds_of(cx, "settings sheet").origin.x, px(RAIL));
-        // With no title bar of its own to stand in it starts at the top.
-        assert!(!drawn(cx, "settings band"));
-        assert_eq!(bounds_of(cx, "settings sheet").origin.y, px(0.));
-        // Where the content reaches up into the title bar the sheet stands
-        // under the band, which is empty there and runs on from the rail's
-        // along its foot, so that nothing of the sheet's is under the
-        // traffic lights, whose last stands over its edge.
-        let (strip, _) = strip_stand_in();
-        view.update(cx, |v, _| v.means.titlebar = Some(strip));
+        // The sheet stands under the window's top line, which names the open
+        // yard as a list's head does, so that nothing of the sheet's is
+        // under the traffic lights, whose last stands over its edge.
+        assert!(drawn(cx, "yard chip"));
         let (band, sheet) = (
             bounds_of(cx, "settings band"),
             bounds_of(cx, "settings sheet"),
@@ -16161,7 +16156,6 @@ yardr.dev
             "the settings' sheet is {sheet:?}, not under the band down to the window's foot"
         );
         assert!(bounds_of(cx, "settings back").top() >= band.bottom());
-        view.update(cx, |v, _| v.means.titlebar = None);
         // Appearance: the look alone.
         click_on(cx, "settings section appearance");
         assert!(drawn(cx, "look auto") && drawn(cx, "look light") && drawn(cx, "look dark"));
@@ -18182,16 +18176,9 @@ yardr.dev
                 (rail.size.width - px(64.)).abs() < px(1.),
                 "at {text} px the rail is {rail:?}, not 64 wide"
             );
-            for target in ["yard chip", "rail chat", "settings"] {
+            for target in ["rail chat", "settings"] {
                 let at = bounds_of(cx, target);
-                let wide = match target {
-                    "yard chip" => 40.,
-                    _ => 52.,
-                };
-                assert!(
-                    (at.size.width - px(wide)).abs() < px(1.),
-                    "at {text} px {target} is {at:?}, not {wide} wide"
-                );
+                assert_eq!(at.size.width, px(RAIL), "at {text} px {target}");
                 assert!(
                     rail.left() <= at.left() && at.right() <= rail.right() + px(1.),
                     "at {text} px {target} leaves the rail: {at:?} {rail:?}"
@@ -25760,12 +25747,11 @@ yardr.dev
         })
     }
 
-    /// With the yard serving `Providers`, the foot of the rail holds the
-    /// Yard item directly above the gear, Pages above the Yard, and Feedback,
-    /// where it is offered, above Pages: each a label and no glyph, and all inside the narrowest window
-    /// the application opens under the traffic lights of a Mac. The least
-    /// height was raised by what the item takes, no less, so the foot is
-    /// no tighter than it was with Feedback alone.
+    /// The rail's tiles are all alike, a glyph over its label, as wide as
+    /// the rail: the views and Pages from the top, and at the foot Feedback,
+    /// where it is offered, over the Yard, which stands right above the
+    /// gear. All of them are inside the narrowest window the application
+    /// opens, under its top line, with none to scroll to.
     #[gpui::test]
     fn the_rail_s_foot_holds_feedback_over_the_yard_right_above_the_gear_and_fits_the_narrowest_window(
         cx: &mut TestAppContext,
@@ -25784,104 +25770,50 @@ yardr.dev
 
         // With no feedback offered the foot is the Yard above the gear.
         assert!(!drawn(cx, "feedback tile"));
-        let (timetable, providers, gear_alone) = (
-            bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "agents tile"),
-            bounds_of(cx, "settings"),
-        );
-        assert!(
-            (providers.size.width - px(52.)).abs() < px(1.),
-            "the item is {providers:?}, not 52 wide like the others"
-        );
-        assert!(
-            timetable.bottom() <= providers.top()
-                && providers.bottom() <= gear_alone.top() + px(1.),
-            "the foot is out of order: {timetable:?} {providers:?} {gear_alone:?}"
-        );
-        assert!(
-            gear_alone.top() - providers.bottom() < px(8.),
-            "the Yard is not right above the gear: {providers:?} {gear_alone:?}"
-        );
-        let yard_alone = providers;
-        assert!(
-            gear_alone.bottom() <= px(WINDOW_MIN_H),
-            "the gear is {gear_alone:?}: under the window's foot"
-        );
-
-        // With it, Feedback stands over the Yard, which stays right above
-        // the gear, and the foot still fits.
+        let yard_alone = bounds_of(cx, "agents tile");
+        let gear_alone = bounds_of(cx, "settings");
+        // With it, Feedback stands over the two and moves neither.
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        let (timetable, providers, tile, label, gear, pages) = (
-            bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "agents tile"),
-            bounds_of(cx, "feedback tile"),
-            bounds_of(cx, "feedback tile label"),
-            bounds_of(cx, "settings"),
-            bounds_of(cx, "pages tile"),
-        );
+        assert_eq!(bounds_of(cx, "agents tile"), yard_alone);
+        assert_eq!(bounds_of(cx, "settings"), gear_alone);
+
         let rail = bounds_of(cx, "rail");
-        assert!(
-            (tile.size.width - px(52.)).abs() < px(1.),
-            "the tile is {tile:?}, not 52 wide like the others"
-        );
-        assert!(
-            timetable.bottom() <= tile.top()
-                && tile.bottom() <= pages.top() + px(1.)
-                && pages.bottom() <= providers.top() + px(1.)
-                && providers.bottom() <= gear.top() + px(1.),
-            "the foot is out of order: {timetable:?} {tile:?} {pages:?} {providers:?} {gear:?}"
-        );
-        // Directly above: nothing stands between the Yard and the gear but
-        // the margin that parts any two tiles, with Feedback or without.
-        let parted = gear.top() - providers.bottom();
-        assert!(
-            parted < px(8.),
-            "the Yard is not right above the gear: {providers:?} {gear:?}"
-        );
-        // Feedback comes in over the two and moves neither.
-        assert_eq!(providers, yard_alone);
-        // The label is as wide as its tile in the widest of the faces, whose
-        // glyphs the test platform has: no more than a pixel past it, and off
-        // both edges of the rail.
-        assert!(
-            tile.left() <= label.left() + px(1.) && label.right() <= tile.right() + px(1.),
-            "the label leaves its tile: {label:?} {tile:?}"
-        );
-        assert!(
-            rail.left() + px(5.) <= label.left() && label.right() <= rail.right() - px(5.),
-            "the label comes to the rail's edge: {label:?} {rail:?}"
-        );
-        assert!(
-            rail.left() <= tile.left() && tile.right() <= rail.right() + px(1.),
-            "the tile leaves the rail: {tile:?} {rail:?}"
-        );
-        // The gear has not moved for the tiles above it, and the whole foot
-        // is inside the window, at its least height.
-        assert_eq!(gear.bottom(), gear_alone.bottom());
-        assert!(
-            gear.bottom() <= px(WINDOW_MIN_H),
-            "the gear is {gear:?}: under the window's foot"
-        );
-        // The least height rose by what the item takes, its tile and the
-        // margin that parts it from the one above, and no less: what the
-        // foot has to spare under the gear is what it had at 360 with
-        // Feedback alone, or a little more.
-        // Pages stands between Feedback and the Yard, a word tile as they
-        // are, and raised the least height by one more.
-        for (item, over) in [(providers, pages), (pages, tile)] {
-            let word_tile = item.size.height + (item.top() - over.bottom()).max(px(0.));
+        let order = [
+            "rail chat",
+            "rail decisions",
+            "rail timetable",
+            "pages tile",
+            "feedback tile",
+            "agents tile",
+            "settings",
+        ];
+        let mut under = px(metrics::PANE_HEAD);
+        for name in order {
+            let tile = bounds_of(cx, name);
+            assert_eq!(
+                tile.size,
+                gpui::size(px(RAIL), px(metrics::RAIL_TILE_H)),
+                "{name}"
+            );
             assert!(
-                word_tile <= px(metrics::RAIL_WORD_TILE),
-                "the item takes {word_tile:?}, more than the {} the window's height was raised by",
-                metrics::RAIL_WORD_TILE
+                tile.top() >= under - px(0.5),
+                "{name} is over the one before"
+            );
+            assert!(tile.left() >= rail.left() && tile.right() <= rail.right());
+            under = tile.bottom();
+            let label = bounds_of(cx, &format!("{name} label"));
+            assert!(
+                // As wide as its fill in the widest of the faces, whose
+                // glyphs the test platform has.
+                tile.left() + px(metrics::RAIL_FILL_X - 1.) <= label.left()
+                    && label.right() <= tile.right() - px(metrics::RAIL_FILL_X - 1.),
+                "the label of {name} leaves its fill: {label:?} {tile:?}"
             );
         }
-        let base = 360. + 2. * metrics::RAIL_WORD_TILE;
-        assert_eq!(WINDOW_MIN_H, base);
-        assert!(
-            (providers.size.height - tile.size.height).abs() < px(1.),
-            "the two word tiles differ: {providers:?} {tile:?}"
-        );
+        // Nothing stands between the Yard and the gear, and the last is
+        // inside the window.
+        assert_eq!(yard_alone.bottom(), gear_alone.top());
+        assert!(under <= px(WINDOW_MIN_H), "the gear ends at {under:?}");
     }
 
     /// The item's one mark is a dot at its corner where a kind in use
@@ -25984,16 +25916,8 @@ yardr.dev
         assert!(!drawn(cx, "agents content"));
         assert!(!drawn(cx, "agents rows"));
         // The mode the window shows has its tile lit, until the view opens.
-        let lit = |cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| {
-                Mode::ALL
-                    .into_iter()
-                    .filter(|m| v.tile_lit(*m))
-                    .collect::<Vec<_>>()
-            })
-        };
-        let mode = view.read_with(cx, |v, _| v.mode());
-        assert_eq!(lit(cx), [mode]);
+        let lit = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.lit_tile());
+        assert_eq!(lit(cx), Some(chrome::Tile::Crew));
 
         click_on(cx, "agents tile");
         wait(cx, "the pane's read", |_| {
@@ -26042,7 +25966,7 @@ yardr.dev
             "the list column is not 220: {rail:?} {sheet:?}"
         );
         // While it shows, only its own tile is lit: none of the modes'.
-        assert_eq!(lit(cx), []);
+        assert_eq!(lit(cx), Some(chrome::Tile::Yard));
         assert!(view.read_with(cx, |v, _| v.agents_shown()));
         // The pane runs from the list column to the window's right edge and
         // from its top to its foot, with no margin of the side colour: its
@@ -29112,14 +29036,12 @@ yardr.dev
         // not in view. Esc goes back, and the line has them again.
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
-        // Its list starts with the open yard's head: the dot, the name and
-        // how it is reached, and no line saying the window is not the
-        // operator's, since it is.
+        // Its list starts with the open yard's head, the dot and the name,
+        // and under it how the yard stands, which this view always says.
         assert!(drawn(cx, "yard head dot") && drawn(cx, "yard head name"));
-        assert!(drawn(cx, "yard head line 0") && !drawn(cx, "yard head line 1"));
-        assert!(
-            bounds_of(cx, "yard head").bottom() <= bounds_of(cx, "agents entry providers").top()
-        );
+        let (head, row) = (bounds_of(cx, "list band"), bounds_of(cx, "status row"));
+        assert!(head.bottom() <= row.top());
+        assert!(row.bottom() <= bounds_of(cx, "agents entry providers").top());
         cx.simulate_input("xx");
         assert_eq!(typed(&view, cx), "ha");
         // The conversation is still the selected row underneath the sheet,
@@ -29243,7 +29165,8 @@ yardr.dev
                 cx.simulate_keystrokes("escape");
             }
             // From each sheet, click the mode underneath, then another
-            // mode. The brackets step from the mode under the sheet too.
+            // mode. The brackets step from the mode under the sheet too,
+            // but from the Pages, which are a stop of the round themselves.
             for m in Mode::ALL {
                 let mode = super::views::View::Mode(m);
                 let next = super::views::View::Mode(m.step(1));
@@ -29255,10 +29178,20 @@ yardr.dev
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
                     assert_eq!(view.read_with(cx, |v, _| v.rail_view()), target);
                 }
+                if tile == "pages tile" {
+                    // Leaves the mode as a step from the other two does.
+                    click_on(cx, &format!("rail {}", next.name()));
+                    continue;
+                }
                 for (bracket, target) in [("secondary-[", mode), ("secondary-]", next)] {
                     cx.simulate_keystrokes(key);
                     showing(cx, tile);
                     cx.simulate_keystrokes(bracket);
+                    if m == Mode::Timetable {
+                        // The Pages stand between the last and the first.
+                        showing(cx, "pages tile");
+                        cx.simulate_keystrokes(bracket);
+                    }
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
                     assert_eq!(view.read_with(cx, |v, _| v.rail_view()), target);
                 }
@@ -29342,7 +29275,15 @@ yardr.dev
         // the yard.
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
-        wait(cx, "the operator read", |cx| drawn(cx, "yard head line 1"));
+        let told = |v: &Footplate| {
+            v.status_shown(Palette::of(Look::Light, gpui::WindowAppearance::Light))
+                .map(|status| status.words)
+        };
+        wait(cx, "the operator read", |cx| {
+            view.read_with(cx, |v, _| told(v))
+                .is_some_and(|words| words.ends_with("you are not its operator"))
+        });
+        assert!(drawn(cx, "status row"));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
             [YardEntry::AgentsYou, YardEntry::Connection]
@@ -35182,13 +35123,12 @@ yardr.dev
         }
     }
 
-    /// The rail stands 64 pixels wide on the window's far left: the
-    /// open yard's chip on top, the three modes under it in order, the
-    /// settings' gear at the foot. Each mode's tile carries its glyph
-    /// over its label, as the gear does, and the window's floor counts the
-    /// rail, so the pane beside the list keeps its size at the narrowest
-    /// window. A click on a mode opens it, on the chip the switcher, on the
-    /// gear the settings.
+    /// The rail stands 64 pixels wide on the window's far left: the three
+    /// modes and the Pages from its top in order, the settings' gear at the
+    /// foot, each a glyph over its label. The open yard's name heads the list
+    /// beside it. The window's floor counts the rail, so the pane beside the
+    /// list keeps its size at the narrowest window. A click on a mode opens
+    /// it, on the yard's name the switcher, on the gear the settings.
     #[gpui::test]
     fn the_rail_holds_the_yard_s_chip_the_modes_and_the_foot(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -35220,39 +35160,26 @@ yardr.dev
             pane >= px(289.),
             "the pane is {pane:?} wide at the narrowest window, not the 290 it keeps"
         );
-        // The chip, the modes in order, the gear: each under the
-        // last, each within the rail. The chip is 40 a side; the tiles
-        // are 52 wide, with their labels under their glyphs.
+        // The modes in order, the Pages and the gear: each under the last,
+        // each as wide as the rail, with its label under its glyph.
         let mut tops = Vec::new();
         for target in [
-            "yard chip",
             "rail chat",
             "rail decisions",
             "rail timetable",
+            "pages tile",
             "settings",
         ] {
             let at = bounds_of(cx, target);
-            match target {
-                "yard chip" => assert!(
-                    (at.size.width - px(40.)).abs() < px(1.)
-                        && (at.size.height - px(40.)).abs() < px(1.),
-                    "{target} is {at:?}, not 40 a side"
-                ),
-                _ => {
-                    assert!(
-                        (at.size.width - px(52.)).abs() < px(1.),
-                        "{target} is {at:?}, not 52 wide"
-                    );
-                    let label = bounds_of(cx, &format!("{target} label"));
-                    assert!(
-                        label.top() > at.top() + px(28.)
-                            && label.bottom() <= at.bottom() + px(1.)
-                            && at.left() <= label.left()
-                            && label.right() <= at.right() + px(1.),
-                        "{target}'s label stands off its tile: {label:?} {at:?}"
-                    );
-                }
-            }
+            assert_eq!(at.size.width, px(RAIL), "{target}");
+            let label = bounds_of(cx, &format!("{target} label"));
+            assert!(
+                label.top() > at.top() + px(metrics::RAIL_GLYPH)
+                    && label.bottom() <= at.bottom() + px(1.)
+                    && at.left() <= label.left()
+                    && label.right() <= at.right() + px(1.),
+                "{target}'s label stands off its tile: {label:?} {at:?}"
+            );
             assert!(
                 rail.left() <= at.left() && at.right() <= rail.right() + px(1.),
                 "{target} leaves the rail: {at:?} {rail:?}"
@@ -35269,10 +35196,11 @@ yardr.dev
             rail.bottom() - gear.bottom() < px(16.),
             "the gear stands off the rail's foot: {gear:?} {rail:?}"
         );
+        // The yard's name heads the list, level with the rail's own top.
         let chip = bounds_of(cx, "yard chip");
         assert!(
-            chip.top() - rail.top() < px(16.),
-            "the chip stands off the rail's top: {chip:?} {rail:?}"
+            chip.left() == rail.right() && chip.top() == rail.top(),
+            "the yard's name does not head the list: {chip:?} {rail:?}"
         );
         // A click on a mode opens it.
         assert_eq!(rail_mode(&view, cx), Mode::Chat);
@@ -35302,14 +35230,10 @@ yardr.dev
         (strip, asked)
     }
 
-    /// Where the content reaches up into the title bar, as on a Mac, the
-    /// window starts with a band across the rail and the list, the
-    /// traffic lights standing over it: the rail's line down its right
-    /// edge starts under the band, one hairline runs along its foot from
-    /// the window's left edge, and the rail's first item stands below
-    /// it, with the switcher level with that item. Where it does not, as
-    /// on Linux and in a test window, there is no band and the rail is as
-    /// it was. Full screen has no title bar of its own to leave room for.
+    /// The window starts with one line across the rail and the list, as high
+    /// on every system and in full screen: a Mac's traffic lights stand over
+    /// its left, clear of the yard's name, which heads the list, and nothing
+    /// under it moves as they come and go.
     #[gpui::test]
     fn the_rail_leaves_the_traffic_lights_their_room_where_the_content_reaches_the_title_bar(
         cx: &mut TestAppContext,
@@ -35327,123 +35251,67 @@ yardr.dev
         wait(cx, "the yard", |cx| {
             view.read_with(cx, |v, _| v.model.is_some())
         });
-        let chip_off_the_top = |cx: &mut VisualTestContext| {
-            let (rail, chip) = (bounds_of(cx, "rail"), bounds_of(cx, "yard chip"));
-            chip.top() - rail.top()
+        // The window's top line, and what stands under it: the same where
+        // the content reaches up into the title bar and where it does not.
+        let holds = |cx: &mut VisualTestContext| {
+            let near = |at: Pixels, want: f32| (at - px(want)).abs() < px(0.5);
+            let (rail, rows) = (bounds_of(cx, "rail"), bounds_of(cx, "rows"));
+            let (rail_band, list_band) = (bounds_of(cx, "rail band"), bounds_of(cx, "list band"));
+            assert!(
+                near(rail_band.left(), 0.)
+                    && near(rail_band.top(), 0.)
+                    && near(rail_band.size.width, RAIL)
+                    && near(rail_band.size.height, titlebar::HEIGHT),
+                "the rail's top is {rail_band:?}, not the rail wide and the line high"
+            );
+            assert!(
+                near(list_band.left(), RAIL)
+                    && near(list_band.top(), 0.)
+                    && near(list_band.bottom(), titlebar::HEIGHT)
+                    && near(list_band.right(), f32::from(rows.right())),
+                "the list's head is {list_band:?}, not on the line over the list: {rows:?}"
+            );
+            assert!(rows.top() >= list_band.bottom(), "the rows are in the head");
+            // The yard's dot is clear of the last of the lights.
+            let dot = bounds_of(cx, "yard head dot");
+            assert!(dot.left() >= px(titlebar::CLEAR - 0.5), "{dot:?}");
+            // No tile stands under the lights, or past the rail's foot.
+            let mut last = px(titlebar::HEIGHT);
+            for target in ["rail chat", "rail decisions", "rail timetable", "settings"] {
+                let at = bounds_of(cx, target);
+                assert!(at.top() >= last, "{target} stands over the last: {at:?}");
+                assert!(
+                    at.bottom() <= rail.bottom(),
+                    "{target} leaves the rail: {at:?}"
+                );
+                last = at.bottom();
+            }
+            (list_band, rows.top())
         };
-
-        // A window whose content does not reach up into the title bar:
-        // the rail is as it was, whatever the platform.
-        let plain = chip_off_the_top(cx);
-        assert!(
-            plain < px(16.),
-            "the chip stands {plain:?} off the rail's top"
-        );
         assert!(
             view.read_with(cx, |v, _| v.means.titlebar.is_none()),
             "a test window stands in for none"
         );
-        // No band, and the list is as it was: its status row's own head.
-        for band in ["rail band", "rail rule", "list band"] {
-            assert!(!drawn(cx, band), "{band} is drawn where there is no strip");
-        }
-        let plain_rows = bounds_of(cx, "rows").top();
-        let plain_rail = bounds_of(cx, "rail");
-        assert!(
-            (plain_rail.size.width - px(RAIL)).abs() < px(1.),
-            "the rail is {plain_rail:?}, not {RAIL} wide"
-        );
-
-        // With one, the chip stands below the lights, by the title bar's
-        // height more than it did, and every other item of the rail with it.
+        let plain = holds(cx);
         let (strip, _) = strip_stand_in();
         view.update(cx, |v, _| v.means.titlebar = Some(strip));
-        let reached = chip_off_the_top(cx);
-        assert!(
-            (reached - plain - px(titlebar::HEIGHT)).abs() < px(1.),
-            "the chip stands {reached:?} off the rail's top, not {plain:?} and the title bar lower"
-        );
-        assert!(
-            reached >= px(titlebar::LIGHTS),
-            "the chip stands {reached:?} off the rail's top, under the traffic lights"
-        );
-        let rail = bounds_of(cx, "rail");
-        assert!(
-            (rail.size.width - px(64.)).abs() < px(1.),
-            "the rail is {rail:?}, not 64 wide"
-        );
-        let mut last = bounds_of(cx, "yard chip").bottom();
-        for target in ["rail chat", "rail decisions", "rail timetable", "settings"] {
-            let at = bounds_of(cx, target);
-            assert!(at.top() >= last, "{target} stands over the last: {at:?}");
-            assert!(
-                at.bottom() <= rail.bottom(),
-                "{target} leaves the rail's foot: {at:?} {rail:?}"
-            );
-            last = at.bottom();
-        }
+        assert_eq!(holds(cx), plain);
 
-        // The band is the window's top 32 pixels, from its left edge: the
-        // rail's part and the list's, side by side, so that one hairline
-        // runs along their foot.
-        let near = |at: Pixels, want: f32| (at - px(want)).abs() < px(0.5);
-        let rows = bounds_of(cx, "rows");
-        let (rail_band, list_band) = (bounds_of(cx, "rail band"), bounds_of(cx, "list band"));
-        assert!(
-            near(rail_band.left(), 0.) && near(rail_band.top(), 0.),
-            "the rail's band starts off the window's corner: {rail_band:?}"
-        );
-        assert!(
-            near(rail_band.size.width, RAIL) && near(rail_band.size.height, titlebar::HEIGHT),
-            "the rail's band is {rail_band:?}, not the rail wide and the title bar high"
-        );
-        assert!(
-            near(list_band.left(), RAIL) && near(list_band.top(), 0.),
-            "the list's band does not start where the rail's ends: {list_band:?}"
-        );
-        assert!(
-            near(list_band.bottom(), titlebar::HEIGHT)
-                && near(rail_band.bottom(), titlebar::HEIGHT),
-            "the bands' feet do not meet: {rail_band:?} {list_band:?}"
-        );
-        assert!(
-            near(list_band.right(), f32::from(rows.right())),
-            "the list's band is {list_band:?}, not the list wide: {rows:?}"
-        );
-        assert!(
-            rows.top() >= list_band.bottom(),
-            "the list's rows stand in the band: {rows:?}"
-        );
-        // The rail's own line starts under the band, down to the rail's
-        // foot, on its right edge.
-        let rule = bounds_of(cx, "rail rule");
-        assert!(
-            near(rule.top(), titlebar::HEIGHT) && near(rule.bottom(), f32::from(rail.bottom())),
-            "the rail's line is {rule:?}, not from the band's foot to the rail's: {rail:?}"
-        );
-        assert!(
-            near(rule.right(), RAIL) && near(rule.size.width, 1.),
-            "the rail's line is {rule:?}, not one pixel on the rail's edge"
-        );
-
-        // The switcher's list stands level with the chip, and the window
-        // draws it where the chip is.
+        // The switcher's list hangs under the yard's name, which it leaves in
+        // view.
         click_on(cx, "yard chip");
         let (switcher, chip) = (bounds_of(cx, "switcher"), bounds_of(cx, "yard chip"));
         assert!(
-            (switcher.top() - chip.top()).abs() < px(1.),
-            "the switcher stands at {switcher:?}, not level with the chip {chip:?}"
+            chip.bottom() < switcher.top() && switcher.top() - chip.bottom() < px(8.),
+            "the switcher stands at {switcher:?}, not under the yard's name {chip:?}"
         );
         cx.simulate_keystrokes("escape");
 
-        // In full screen the window has none: the rail is as it was, and
-        // the list's rows stand where they did.
+        // In full screen the lights go, and nothing moves for it.
         cx.update(|window, _| window.toggle_fullscreen());
-        assert!((chip_off_the_top(cx) - plain).abs() < px(1.));
-        assert!((bounds_of(cx, "rows").top() - plain_rows).abs() < px(1.));
+        assert_eq!(holds(cx), plain);
         cx.update(|window, _| window.toggle_fullscreen());
-        assert!((chip_off_the_top(cx) - reached).abs() < px(1.));
-        assert!(bounds_of(cx, "rows").top() >= list_band.bottom());
+        assert_eq!(holds(cx), plain);
     }
 
     /// Where the content reaches up into the title bar, a drag that starts
@@ -35546,15 +35414,12 @@ yardr.dev
 
     /// Where the title bar is the desktop's, which is everywhere but a Mac,
     /// the window listens for nothing on its top: a drag there waits for
-    /// nothing, and no band stands over its rail and list.
+    /// nothing.
     #[gpui::test]
     fn a_window_whose_title_bar_is_the_desktop_s_has_no_strip(cx: &mut TestAppContext) {
         let yard = Yard::start();
         let (view, cx) = opened_on_the_yard_row(&yard, 3, cx);
         assert!(view.read_with(cx, |v, _| v.means.titlebar.is_none()));
-        for band in ["rail band", "rail rule", "list band"] {
-            assert!(!drawn(cx, band), "{band} is drawn where there is no strip");
-        }
         let none = gpui::Modifiers::default();
         let at = |x: f32, y: f32| gpui::point(px(x), px(y));
         cx.simulate_mouse_down(at(700., 10.), MouseButton::Left, none);
@@ -35597,18 +35462,22 @@ yardr.dev
         );
         wait(cx, "the dock's number", |cx| badge_of(&view, cx) == 2);
         assert_eq!(yard.asked("Waiting"), [json!({"name": "jo"})]);
-        assert!(drawn(cx, "rail badge chat"));
-        assert!(drawn(cx, "rail badge decisions"));
-        assert!(!drawn(cx, "rail badge timetable"));
-        // Each badge stands at its tile's top right, on the glyph's
-        // corner.
+        assert!(drawn(cx, "rail dot chat"));
+        assert!(drawn(cx, "rail dot decisions"));
+        assert!(!drawn(cx, "rail dot timetable"));
+        // Each dot stands at its glyph's top right, in the tile.
         for mode in ["chat", "decisions"] {
             let tile = bounds_of(cx, &format!("rail {mode}"));
-            let badge = bounds_of(cx, &format!("rail badge {mode}"));
+            let badge = bounds_of(cx, &format!("rail dot {mode}"));
+            assert_eq!(
+                badge.size,
+                gpui::size(px(metrics::RAIL_DOT), px(metrics::RAIL_DOT))
+            );
             assert!(
-                (badge.top() - tile.top()).abs() < px(1.)
-                    && (tile.right() - badge.right()).abs() < px(1.),
-                "the {mode} badge stands off its glyph's corner: {badge:?} {tile:?}"
+                tile.contains(&badge.origin)
+                    && badge.left() > tile.center().x
+                    && badge.bottom() < tile.center().y,
+                "the {mode} dot stands off its glyph's corner: {badge:?} {tile:?}"
             );
         }
         // With beads to move alone there is no badge and the dock has no
@@ -35635,12 +35504,12 @@ yardr.dev
             Some((None, "4 to move".to_string()))
         );
         assert!(drawn(cx, "rail decisions"));
-        assert!(!drawn(cx, "rail badge decisions"));
+        assert!(!drawn(cx, "rail dot decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
         // Decide opened has them as bands, and still no badge.
         to_decisions(&parked_view, cx);
         wait(cx, "the bands", |cx| drawn(cx, "decide bands"));
-        assert!(!drawn(cx, "rail badge decisions"));
+        assert!(!drawn(cx, "rail dot decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
     }
 
@@ -35652,7 +35521,7 @@ yardr.dev
         let (view, cx) = no_yard(dir.path(), cx);
         assert!(view.read_with(cx, |v, _| v.model.is_none()));
         assert!(drawn(cx, "rail chat") && drawn(cx, "rail decisions"));
-        assert!(!drawn(cx, "rail badge chat") && !drawn(cx, "rail badge decisions"));
+        assert!(!drawn(cx, "rail dot chat") && !drawn(cx, "rail dot decisions"));
     }
 
     /// A yard that answered and then went away keeps its rows as last
@@ -35675,7 +35544,7 @@ yardr.dev
                 })
             })
         });
-        assert!(drawn(cx, "rail badge chat") && drawn(cx, "rail badge decisions"));
+        assert!(drawn(cx, "rail dot chat") && drawn(cx, "rail dot decisions"));
 
         yard.stop();
         wait(cx, "that the yard is away", |cx| {
@@ -35710,25 +35579,26 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        assert!(!drawn(cx, "rail badge timetable"));
+        assert!(!drawn(cx, "rail dot timetable"));
         // Another person's bead, added: no badge. The arrivals are read
         // again for it, so their second read says it was applied.
         yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-shed", "data": {"originator": "ada"}}"#);
         wait(cx, "the other bead's arrival", |_| {
             yard.asked("Arrivals").len() >= 2
         });
-        assert!(!drawn(cx, "rail badge timetable"));
+        assert!(!drawn(cx, "rail dot timetable"));
         // One of the person's, added: the badge, on its tile's corner.
         yard.emit(r#"{"seq": 22, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"originator": "jo"}}"#);
         wait(cx, "the timetable's badge", |cx| {
-            drawn(cx, "rail badge timetable")
+            drawn(cx, "rail dot timetable")
         });
         let tile = bounds_of(cx, "rail timetable");
-        let badge = bounds_of(cx, "rail badge timetable");
+        let badge = bounds_of(cx, "rail dot timetable");
         assert!(
-            (badge.top() - tile.top()).abs() < px(1.)
-                && (tile.right() - badge.right()).abs() < px(1.),
-            "the badge stands off its tile's corner: {badge:?} {tile:?}"
+            tile.contains(&badge.origin)
+                && badge.left() > tile.center().x
+                && badge.bottom() < tile.center().y,
+            "the dot stands off its glyph's corner: {badge:?} {tile:?}"
         );
         // Opening Timetable clears it, and keeps what was seen. A
         // painted element's selector stays in the test frame, so the
@@ -35765,7 +35635,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         yard.emit(r#"{"seq": 21, "kind": "created", "actor": "yardmaster", "bead": "yd-barn", "data": {"originator": "jo"}}"#);
         wait(cx, "the timetable's badge", |cx| {
-            drawn(cx, "rail badge timetable")
+            drawn(cx, "rail dot timetable")
         });
         yard.stop();
         wait(cx, "that the yard is away", |cx| {
@@ -35813,7 +35683,7 @@ yardr.dev
         let env = env_on(&yard, &file);
         let (view, cx) = opened_at(env, &file, cx);
         wait(cx, "the timetable's badge", |cx| {
-            drawn(cx, "rail badge timetable")
+            drawn(cx, "rail dot timetable")
         });
         // Opening Timetable clears it, and the file keeps the head.
         to_timetable(&view, cx);
@@ -38075,8 +37945,8 @@ yardr.dev
             "the list stands off the rail: {popover:?} {rail:?}"
         );
         assert!(
-            popover.top() - rail.top() < px(16.) && popover.top() < chip.bottom(),
-            "the list stands off the rail's head: {popover:?} {chip:?} {rail:?}"
+            chip.bottom() < popover.top() && popover.top() - chip.bottom() < px(8.),
+            "the list does not hang from the yard's name: {popover:?} {chip:?}"
         );
         assert_eq!(state_of(&view, cx, "this machine"), "open");
         let kinds: Vec<&str> = view.read_with(cx, |v, _| {
@@ -41148,20 +41018,17 @@ yardr.dev
         wait(cx, "the yard's conversation", |cx| {
             texts(&view, cx) == ["From afar."]
         });
-        assert!(!drawn(cx, "list band"));
-        let (strip, _) = strip_stand_in();
-        view.update(cx, |v, _| v.means.titlebar = Some(strip));
         let (band, rows) = (bounds_of(cx, "list band"), bounds_of(cx, "rows"));
         assert!(
             band.top().abs() < px(0.5) && (band.size.height - px(titlebar::HEIGHT)).abs() < px(0.5),
-            "the empty band is {band:?}, not the title bar high at the window's top"
+            "the yard's head is {band:?}, not the top line high at the window's top"
         );
         assert!(
             rows.top() >= band.bottom(),
             "the list's rows stand in the band: {rows:?}"
         );
-        assert!(!drawn(cx, "switch state"));
-        view.update(cx, |v, _| v.means.titlebar = None);
+        // A yard that answers is no news: no row stands under its head.
+        assert!(!drawn(cx, "status row"));
         cx.simulate_input("Noted.");
         far.stop();
         wait(cx, "that the yard is away", |cx| {
@@ -41170,7 +41037,13 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.reconnecting()));
         assert_eq!(texts(&view, cx), ["From afar."]);
         assert!(drawn(cx, "reconnecting") && drawn(cx, "send held"));
-        assert!(!drawn(cx, "away why") && !drawn(cx, "switch state"));
+        assert!(!drawn(cx, "away why"));
+        // The row is under the yard's head, over the list, and asks again
+        // now at a press.
+        let (row, rows) = (bounds_of(cx, "status row"), bounds_of(cx, "rows"));
+        assert!(band.bottom() <= row.top() && row.bottom() <= rows.top());
+        click_on(cx, "away try");
+        assert!(view.read_with(cx, |v, _| v.reconnecting()));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(typed(&view, cx), "Noted.");
@@ -42884,6 +42757,8 @@ yardr.dev
         wait(cx, "the yard running", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
         });
+        assert!(!drawn(cx, "status row"));
+        click_on(cx, "agents tile");
         assert!(drawn(cx, "switch stop"));
     }
 
@@ -42919,17 +42794,17 @@ yardr.dev
             Mode::Timetable => to_timetable(&view, cx),
         }
         cx.run_until_parked();
-        // Tests look for no yardr: say it is there, so the row is Running
-        // with Stop, as on a machine with one.
+        // Tests look for no yardr: say there is none, so the row is the
+        // longest there is, a running yard with nothing to stop it by.
         view.update(cx, |v, _| {
-            v.switch_program = Some(dir.path().join("yardr"));
-            v.switch_note = None;
+            v.switch_program = None;
+            v.switch_note = Some("no installer ran".to_string());
         });
         // The narrowest window the application opens (main.rs).
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         let holds = |cx: &mut VisualTestContext| {
             let state = bounds_of(cx, "switch state");
-            let button = bounds_of(cx, "switch stop");
+            let button = bounds_of(cx, "switch try again");
             let rows = bounds_of(cx, "rows");
             assert!(
                 state.size.height <= button.size.height + px(2.),
@@ -42937,30 +42812,19 @@ yardr.dev
                 mode.name()
             );
             assert!(
-                button.top() >= state.top() - px(1.) && button.bottom() <= state.bottom() + px(1.),
-                "Stop stands off the status row in {}: {state:?} {button:?}",
+                (button.center().y - state.center().y).abs() < px(1.),
+                "the button stands off the status row in {}: {state:?} {button:?}",
                 mode.name()
             );
             assert!(
                 button.right() <= rows.right() + px(1.),
-                "Stop runs past the list in {}: {button:?} past {rows:?}",
+                "the button runs past the list in {}: {button:?} past {rows:?}",
                 mode.name()
             );
             state
         };
-        holds(cx);
-        // With no title bar of its own to stand in, the list begins where
-        // it always did, and the row has no band.
-        assert!(!drawn(cx, "list band"), "a band in {}", mode.name());
-        let plain = bounds_of(cx, "switch dot").left() - px(RAIL);
-        assert!(plain < px(titlebar::CLEAR - RAIL), "{plain:?}");
-
-        // Where the content reaches up into the title bar the status row
-        // is the band's: centred on the traffic lights, which stand over
-        // the band's left, and its first item clear of the last. Every
-        // mode's list has the one row, so each has the room.
-        let (strip, _) = strip_stand_in();
-        view.update(cx, |v, _| v.means.titlebar = Some(strip));
+        // Under the yard's head, over the rows, and its first item under the
+        // head's.
         let state = holds(cx);
         let band = bounds_of(cx, "list band");
         assert!(
@@ -42970,26 +42834,19 @@ yardr.dev
             "the band in {} is {band:?}, not the title bar high at the rail's edge",
             mode.name()
         );
+        let row = bounds_of(cx, "status row");
         assert!(
-            (state.center().y - px(titlebar::HEIGHT / 2.)).abs() < px(1.),
-            "the status row in {} stands at {state:?}, not centred on the traffic lights",
+            band.bottom() <= row.top() && row.bottom() <= bounds_of(cx, "rows").top(),
+            "the status row in {} is {row:?}, not between the head and the rows",
             mode.name()
         );
-        let dot = bounds_of(cx, "switch dot");
-        assert!(
-            dot.left() >= px(titlebar::CLEAR - 0.5),
-            "the status row's first item in {} stands at {dot:?}, under the traffic lights",
-            mode.name()
-        );
-        assert!(
-            bounds_of(cx, "rows").top() >= band.bottom(),
-            "the rows in {} stand in the band",
-            mode.name()
-        );
+        assert!(row.contains(&state.center()));
+        let (dot, yard_dot) = (bounds_of(cx, "switch dot"), bounds_of(cx, "yard head dot"));
+        assert_eq!(dot.left(), yard_dot.left(), "in {}", mode.name());
     }
 
     /// The status row holds at the narrowest window in chat: one line,
-    /// with Stop inside the list's edge.
+    /// with its button inside the list's edge.
     #[cfg(unix)]
     #[gpui::test]
     fn the_status_row_holds_in_chat_at_the_narrowest_window(cx: &mut TestAppContext) {
@@ -42997,7 +42854,7 @@ yardr.dev
     }
 
     /// The status row holds at the narrowest window in decisions: one
-    /// line, with Stop inside the list's edge.
+    /// line, with its button inside the list's edge.
     #[cfg(unix)]
     #[gpui::test]
     fn the_status_row_holds_in_decisions_at_the_narrowest_window(cx: &mut TestAppContext) {
@@ -43005,7 +42862,7 @@ yardr.dev
     }
 
     /// The status row holds at the narrowest window in timetable: one
-    /// line, with Stop inside the list's edge.
+    /// line, with its button inside the list's edge.
     #[cfg(unix)]
     #[gpui::test]
     fn the_status_row_holds_in_timetable_at_the_narrowest_window(cx: &mut TestAppContext) {
@@ -43038,6 +42895,9 @@ yardr.dev
         wait(cx, "the running yard read", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
+        // A yard that runs is no news: the Yard view says it, with Stop.
+        assert!(!drawn(cx, "status row"));
+        click_on(cx, "agents tile");
         assert!(drawn(cx, "switch stop"));
 
         // Stop asks first: down without the flag, which stops nothing.
@@ -43045,6 +42905,12 @@ yardr.dev
         wait(cx, "the question", |cx| {
             settled(&view, cx) && drawn(cx, "stop question")
         });
+        // It stands beside the view's own list, and takes the view's keys.
+        assert!(drawn(cx, "agents rows") && !drawn(cx, "agents content"));
+        assert_eq!(
+            cx.update(|window, cx| view.read(cx).key_context(window, cx)),
+            keys::CONTEXT
+        );
         assert!(drawn(cx, "stop working"));
         assert!(drawn(cx, "stop idle"));
         assert!(drawn(cx, "stop worktrees"));
@@ -43128,7 +42994,7 @@ yardr.dev
         wait(cx, "the stopped yard read", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
-        assert!(drawn(cx, "switch stop"));
+        assert!(!drawn(cx, "status row"));
         // The yard goes down: its rows stay as last seen, and the row
         // reads Stopped with Start. Reconnecting never paints: the
         // reading already says nothing runs.
@@ -43817,7 +43683,7 @@ yardr.dev
         let lead = view.read_with(cx, |v, _| v.away_lead(v.down.as_ref().unwrap()));
         assert_eq!(
             lead,
-            "This yard is stopped. Start it with Start, at the top of the list."
+            "This yard is stopped. Start it with Start, at the top of the window."
         );
         assert!(drawn(cx, "switch start"));
         // The screen names the stopped yard with its short why.
@@ -43868,6 +43734,8 @@ yardr.dev
             settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
         });
         view.read_with(cx, |v, _| assert!(v.switch_troubles.is_empty()));
+        assert!(!drawn(cx, "status row"));
+        click_on(cx, "agents tile");
         assert!(drawn(cx, "switch stop"));
     }
 
@@ -43891,6 +43759,9 @@ yardr.dev
         wait(cx, "the running yard read", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
+        // Stop is the Yard view's.
+        assert!(!drawn(cx, "switch stop"));
+        click_on(cx, "agents tile");
         click_on(cx, "switch stop");
         wait(cx, "down run", |cx| {
             settled(&view, cx)

@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, Context, Focusable, Window, div, prelude::*};
 
 use super::keys::{self, AGENTS_CONTEXT, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT};
 use super::keys::{PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT};
-use super::state::SwitchFor;
+use super::metrics::AGENTS_LIST;
 use super::yard::YardEntry;
 use super::{Footplate, line_view, pages};
 use crate::model::{Model, Selected};
@@ -28,6 +28,10 @@ impl Footplate {
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
+            // The question before stopping stands where the Yard view's pane
+            // is, from whose list it is asked: the view's keys act on no band
+            // that is out of view.
+            _ if self.switch_question.is_some() && self.agents_shown() => CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -216,13 +220,10 @@ impl Footplate {
         &self,
         palette: Palette,
         top: f32,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        let column = self.away_column(palette, top, window, cx);
-        let sheet = self.talk_settings(palette, top, cx);
-        [rail].into_iter().chain(column).chain([sheet]).collect()
+        vec![rail, self.talk_settings(palette, top, cx)]
     }
 
     /// The Yard view stands where the list and the conversation do: its own
@@ -255,19 +256,24 @@ impl Footplate {
         [rail].into_iter().chain(view).collect()
     }
 
-    /// The screen of a yard that is away, which says `why`.
+    /// The screen of a yard that is away, which says `why`, under the yard's
+    /// head and what starts it: there is no list beside it, since what its
+    /// rows would open is not there.
     pub(crate) fn away_place(
         &self,
         why: &str,
         palette: Palette,
         top: f32,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        let column = self.away_column(palette, top, window, cx);
-        let screen = self.away(why, palette, cx).into_any_element();
-        [rail].into_iter().chain(column).chain([screen]).collect()
+        let screen = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(self.away(why, palette, cx));
+        let screen = self.under_yard_head("list band", screen, top, palette, cx);
+        vec![rail, screen]
     }
 
     /// The first run stands where a conversation will be: beside the rows
@@ -281,8 +287,19 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        let list = model.map(|model| self.list(model, palette, top, window, cx));
-        let first_run = self.first_run.clone().map(IntoElement::into_any_element);
+        let list = model
+            .filter(|_| self.list_stands())
+            .map(|model| self.list(model, palette, top, window, cx));
+        let first_run = self
+            .first_run
+            .clone()
+            .map(|first_run| match list.is_some() {
+                true => first_run.into_any_element(),
+                false => {
+                    let body = div().flex_1().min_h_0().flex().child(first_run);
+                    self.under_yard_head("list band", body, top, palette, cx)
+                }
+            });
         [rail].into_iter().chain(list).chain(first_run).collect()
     }
 
@@ -297,7 +314,15 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        let list = self.list(model, palette, top, window, cx);
+        // Asked from the Yard view, it stands beside that view's own list.
+        let list = match self.agents_shown() {
+            true => {
+                let entries = self.agents_list(Some(model), palette, cx);
+                self.column_sized(AGENTS_LIST, entries, palette, top, window, cx)
+                    .into_any_element()
+            }
+            false => self.list(model, palette, top, window, cx),
+        };
         let question = self.stop_question(
             self.switch_question
                 .as_ref()
@@ -319,49 +344,51 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        let list = self.list(model, palette, top, window, cx);
+        // Where no list stands, the pane names the yard itself, but for
+        // Build's, whose line has the whole of a window too narrow for the
+        // column beside it: there only what is news of the yard stands over
+        // it.
+        let building = model.building();
+        let list =
+            (self.list_stands() || building).then(|| self.list(model, palette, top, window, cx));
         // The picture of the shared pieces stands them where the pane is.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("pieces") {
-            return vec![list, super::ui::gallery(palette).into_any_element()];
+            let pieces = super::ui::gallery(palette).into_any_element();
+            return list.into_iter().chain([pieces]).collect();
         }
         let talk = self.talk(model, palette, window, cx).into_any_element();
+        let talk = match (self.list_stands(), building) {
+            (true, _) => talk,
+            (false, true) => match self.status_row(palette, cx) {
+                Some(row) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .child(div().flex_1().min_h_0().flex().child(talk))
+                    .into_any_element(),
+                None => talk,
+            },
+            (false, false) => {
+                let body = div().flex_1().min_h_0().flex().child(talk);
+                self.under_yard_head("list band", body, top, palette, cx)
+            }
+        };
         let bead = self
             .talk_drawer(model, palette, cx)
             .map(IntoElement::into_any_element);
         let context = self
             .context_drawer(model, palette, window, cx)
             .map(IntoElement::into_any_element);
-        [rail, list, talk]
+        [rail]
             .into_iter()
+            .chain(list)
+            .chain([talk])
             .chain(bead)
             .chain(context)
             .collect()
-    }
-
-    /// The column beside the screen of a yard that is away, and beside the
-    /// settings while it is: its status row, with none of its rows, since
-    /// what they open is not there. Only a yard of this machine has one; one
-    /// at an address, the one yard the environment names, and one being set
-    /// up here have none. One that is reconnecting keeps its rows with it.
-    fn away_column(
-        &self,
-        palette: Palette,
-        top: f32,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        match (&self.down, &self.model) {
-            (Some(_), _) if self.reconnecting() => None,
-            // The Yard view has a column of its own, with the status row.
-            (Some(_), _) if self.agents_shown() => None,
-            (Some(_), _)
-                if !matches!(self.switch_for(), SwitchFor::Far) && self.first_run.is_none() =>
-            {
-                let column = self.column(div().flex_1(), palette, top, window, cx);
-                Some(column.into_any_element())
-            }
-            _ => None,
-        }
     }
 }

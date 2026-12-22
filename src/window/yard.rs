@@ -14,7 +14,7 @@
 //! listed ([`shown`]).
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div,
+    AnyElement, App, ClipboardItem, Context, Div, FontWeight, SharedString, Stateful, Window, div,
     prelude::*, px, rems,
 };
 use gpui_kit::component::{
@@ -23,16 +23,21 @@ use gpui_kit::component::{
     input::InputState,
 };
 
+use gpui_kit::component::IconName;
+
 use super::Footplate;
 use super::agents::{
     BAND_GAP, CAPTION, CAPTION_LINE, GROUP_FACE, NAME_LINE, Tone, VALUE_LINE, band_shell,
     failed_edge, name_column,
 };
 use super::keys::{MAC, spell};
-use super::metrics::{AGENTS_LIST, BUILD_COLUMN, ROW_LAMP, ROW_LAMP_GAP, pane_width_at};
+use super::metrics::{
+    AGENTS_LIST, BUILD_COLUMN, HEAD_INSET, HEAD_TRAIL, ROW_LAMP, ROW_LAMP_GAP, pane_width_at,
+};
 use super::providers::{LAMP_GAP, Lamp, lamp, meta_line, quiet};
 use super::state::SwitchFor;
-use super::ui::{input as kit_input, key_tip, kit_link};
+use super::ui::{band, input as kit_input, key_tip, kit_link, tip_of, tip_words, tipped_row};
+use super::yards::status_line;
 use crate::api::{Address, Reach};
 use crate::model::{self, Effect, Model};
 use crate::select::{self, Tooltip};
@@ -203,17 +208,13 @@ pub(crate) fn start_at_login_count(on: Option<bool>) -> Option<String> {
     })
 }
 
-/// The words of the head the view's list column starts with: the open
-/// yard's name as the switcher lists it, how it is reached where the
+/// What the yard's head says under the pointer after its act: the yard's
+/// name whole, since the head can cut it, how it is reached where the
 /// settings know (a yard the environment names is told whole in its name),
-/// and, for a window that is not the operator's, that it is not. The
-/// settings are across yards and have no such head, so it is what tells the
-/// two sheets apart.
-pub(crate) fn yard_head(name: String, reach: Option<String>, operator: bool) -> Vec<String> {
-    std::iter::once(name)
-        .chain(reach)
-        .chain((!operator).then(|| "you are not its operator".to_string()))
-        .collect()
+/// and how it stands.
+pub(crate) fn yard_head(name: String, reach: Option<String>, state: Option<String>) -> String {
+    let words: Vec<String> = std::iter::once(name).chain(reach).chain(state).collect();
+    words.join(" \u{b7} ")
 }
 
 /// A setting's name over the words that say what it does and its keys, as
@@ -609,68 +610,79 @@ impl Footplate {
         }
     }
 
-    /// The head of the open yard, at the top of the view's list column: a
-    /// dot in the yard's colour, as the chip and the switcher's rows have
-    /// it, its name, then under it in quiet words how it is reached and
-    /// whether the window is not its operator ([`yard_head`]). It holds no
-    /// control: it says which yard the entries below are about.
-    pub(crate) fn yard_head(&self, model: Option<&Model>, palette: Palette) -> Div {
-        let reach = match self.env.yard {
-            Some(_) => None,
-            None => self.settings.yard(&self.yard).map(Footplate::yard_reach),
-        };
-        // Before the yard has said who its operator is (a yard away since the
-        // window opened), the head does not say the window is not it.
-        let operator = model.is_none_or(Model::is_operator);
-        let mut words = yard_head(self.which_yard_short(), reach, operator).into_iter();
-        let name = words.next().unwrap_or_default();
-        // Each line is a row behind a box of the dot's width, so that the
-        // dot is centred on the name's line and the lines under it start
-        // where the name does.
-        let row = |mark: Option<Div>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_none().size(px(YARD_DOT)).children(mark))
-        };
-        let dot = div()
-            .debug_selector(|| "yard head dot".to_string())
-            .size(px(YARD_DOT))
-            .rounded_full()
-            .bg(yard_color(&self.yard, palette.dark));
-        div()
-            .debug_selector(|| "yard head".to_string())
-            .flex_none()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(palette.line)
+    /// The head every list column starts with, on the window's top line
+    /// (`top` pixels): the open yard's button ([`Footplate::yard_button`]).
+    pub(crate) fn yard_head(&self, top: f32, palette: Palette, cx: &mut Context<Self>) -> Div {
+        band(top, palette)
+            .debug_selector(|| "list band".to_string())
             .flex()
-            .flex_col()
+            .child(self.yard_button(palette, cx).flex_1())
+    }
+
+    /// The open yard's button where no list column stands to name it, for a
+    /// pane's head to start with; none where one does.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn yard_lead(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (!self.list_stands()).then(|| self.yard_button(palette, cx).into_any_element())
+    }
+
+    /// The open yard, as the button that opens another: a dot in its own
+    /// colour, as the switcher's rows have it, its name, and a chevron. Under
+    /// the pointer it says how the yard is reached and how it stands. The one
+    /// yard the environment names has no other to switch to: it is named
+    /// here, and is no button.
+    fn yard_button(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let switches = self.env.yard.is_none();
+        let reach = switches
+            .then(|| self.settings.yard(&self.yard).map(Footplate::yard_reach))
+            .flatten();
+        let name = self.which_yard_short();
+        let state = status_line(&self.switch_now(), &self.standing(), palette).words;
+        let words = yard_head(name.clone(), reach, Some(state));
+        let tip = match switches {
+            true => tip_of("Switch Yard\u{2026}", Some(spell("secondary-y", MAC))).help(words),
+            false => tip_words(words),
+        };
+        let button = div()
+            .id("yard chip")
+            .debug_selector(|| "yard chip".to_string())
+            .min_w_0()
+            .pl(px(HEAD_INSET))
+            .pr(px(HEAD_TRAIL))
+            .flex()
+            .items_center()
+            .gap_2()
             .child(
-                row(Some(dot)).child(
-                    div()
-                        .debug_selector(|| "yard head name".to_string())
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                ),
+                div()
+                    .debug_selector(|| "yard head dot".to_string())
+                    .flex_none()
+                    .size(px(YARD_DOT))
+                    .rounded_full()
+                    .bg(yard_color(&self.yard, palette.dark)),
             )
-            .children(words.enumerate().map(|(n, line)| {
-                row(None).child(
-                    meta_line(line, palette)
-                        .debug_selector(move || format!("yard head line {n}"))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate(),
-                )
-            }))
+            .child(
+                div()
+                    .debug_selector(|| "yard head name".to_string())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .when(switches, |button| {
+                button
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::ChevronDown)
+                            .flex_none()
+                            .size(px(12.))
+                            .text_color(palette.faint),
+                    )
+                    .hover(|el| el.bg(palette.hover))
+                    .active(|el| el.bg(palette.pressed))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)))
+            });
+        tipped_row(button, "yard chip", tip)
     }
 
     /// The Yard view where the list and the conversation stand: its own
@@ -1480,27 +1492,38 @@ mod tests {
         assert_eq!(start_at_login_count(None), None);
     }
 
-    /// The view's head names the open yard as the switcher lists it, says
-    /// under it how the yard is reached, and tells a window that is not its
-    /// operator so: a yard of this machine, one paired at an address, and a
-    /// hosted yard of another account, which the person reaches as a member.
+    /// The head says under the pointer the yard's name as the switcher lists
+    /// it, how the yard is reached and how it stands, which tells a window
+    /// that is not its operator so: a yard of this machine, one paired at an
+    /// address, and a hosted yard of another account, which the person
+    /// reaches as a member.
     #[test]
-    fn the_head_names_the_yard_how_it_is_reached_and_a_window_that_is_not_its_operator() {
-        let head = |yard: &settings::Yard, operator: bool| {
-            yard_head(yard.title(), Some(Footplate::yard_reach(yard)), operator)
+    fn the_head_names_the_yard_how_it_is_reached_and_how_it_stands() {
+        let head = |yard: &settings::Yard, state: &str| {
+            yard_head(
+                yard.title(),
+                Some(Footplate::yard_reach(yard)),
+                Some(state.to_string()),
+            )
         };
         let near = settings::Yard {
             name: "this machine".into(),
             ..Default::default()
         };
-        assert_eq!(head(&near, true), ["this machine", "by this run's socket"]);
+        assert_eq!(
+            head(&near, "Stopped"),
+            "this machine \u{b7} by this run's socket \u{b7} Stopped"
+        );
         let paired = settings::Yard {
             name: "airy".into(),
             address: "airy.local:8789".into(),
             token_file: "airy.token".into(),
             ..Default::default()
         };
-        assert_eq!(head(&paired, true), ["airy", "airy.local:8789"]);
+        assert_eq!(
+            head(&paired, "Running"),
+            "airy \u{b7} airy.local:8789 \u{b7} Running"
+        );
         let member = settings::Yard {
             name: "plantime".into(),
             address: "my.yardr.dev".into(),
@@ -1511,18 +1534,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            head(&member, false),
-            [
-                "plantime — member of ana's yard",
-                "my.yardr.dev · signed in as chris@example.com",
-                "you are not its operator",
-            ]
+            head(&member, "Running \u{b7} you are not its operator"),
+            "plantime — member of ana's yard \u{b7} my.yardr.dev · signed in as \
+             chris@example.com \u{b7} Running \u{b7} you are not its operator"
         );
         // A yard the environment names is told whole in its name, with no
         // reach of its own.
         assert_eq!(
-            yard_head("the yard at airy.local:8789".into(), None, false),
-            ["the yard at airy.local:8789", "you are not its operator"]
+            yard_head("the yard at airy.local:8789".into(), None, None),
+            "the yard at airy.local:8789"
         );
     }
 }

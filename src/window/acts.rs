@@ -552,10 +552,6 @@ impl Footplate {
             && self.yard_answers()
     }
 
-    fn yard_answers(&self) -> bool {
-        self.model.is_some() && (self.down.is_none() || self.answers_under_adding())
-    }
-
     fn switches(&self) -> bool {
         matches!(self.switch_for(), SwitchFor::Near(_))
             && self.first_run.is_none()

@@ -2945,12 +2945,6 @@ impl Footplate {
         });
         let reasons = self.drafts.reasons(with);
         let button = self.composer_button(model, with, cx);
-        // The flow's pane carries the strip of a yard reconnecting, where the
-        // column stands beside it.
-        let strip = match thread {
-            Thread::Pane => self.reconnect_strip(palette),
-            Thread::Column => None,
-        };
         // While the crew member works with the person's last mail read and
         // unanswered, a quiet line says so under the mail, breathing: it
         // works, which may or may not be on the answer.
@@ -2981,7 +2975,6 @@ impl Footplate {
             .on_action(cx.listener(|this, _: &super::PreviousInline, window, cx| {
                 this.step_inline(true, window, cx)
             }))
-            .children(strip)
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)
@@ -3341,9 +3334,7 @@ impl Footplate {
                 list = list.child(self.stage_help_line(&detail.bead, palette));
             }
         }
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
+        pane.child(head).child(list)
     }
 
     /// One arrival's bead whole: the newest crew member's note in one

@@ -54,9 +54,23 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
 /// Capped as the list is ([`list_cap`]).
 pub(crate) const AGENTS_LIST: f32 = 220.;
 
-/// The reading pane's width after the list takes its capped width.
-pub(crate) fn pane_width(window: Pixels, rem: f32) -> f32 {
-    pane_width_at(LIST, window, rem)
+/// The reading pane's width: what the rail leaves it, less the list at its
+/// capped width where the list stands (`list`, [`list_shown`]).
+pub(crate) fn pane_width(window: Pixels, rem: f32, list: bool) -> f32 {
+    match list {
+        true => pane_width_at(LIST, window, rem),
+        false => f32::from(window) - RAIL,
+    }
+}
+
+/// Whether the list column stands beside the pane: always, unless the person
+/// hid it (`hidden`, the setting). It is shown all the same in the settings,
+/// the Yard view and the Pages (`place`), whose columns are how one goes about
+/// them, and where nothing is open (`nothing_open`), since the pane alone
+/// would show nothing and offer nothing. The away screen and the first run
+/// have no list column and do not ask.
+pub(crate) fn list_shown(hidden: bool, place: bool, nothing_open: bool) -> bool {
+    !hidden || place || nothing_open
 }
 
 /// The pane's width beside a list column `list` pixels wide at the usual
@@ -154,11 +168,11 @@ pub(crate) const RAIL: f32 = 64.;
 pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
 /// The window's shortest height in pixels, which main.rs sets as its
-/// minimum beside [`WINDOW_MIN`]: the 360 the rail's foot held Feedback and
-/// the gear in under a Mac's title bar, and what the Pages and Yard tiles
-/// take between them ([`RAIL_WORD_TILE`] each). The tests of the narrowest
-/// window read this number too.
-pub(crate) const WINDOW_MIN_H: f32 = 360. + 2. * RAIL_WORD_TILE;
+/// minimum beside [`WINDOW_MIN`]: the top line and seven of the rail's tiles
+/// ([`RAIL_TILE_H`]) with the rail's own ends, so that no tile is out of
+/// reach in a window with no Lines view. More tiles than that scroll.
+pub(crate) const WINDOW_MIN_H: f32 = 418.;
+const _: () = assert!(PANE_HEAD + 7. * RAIL_TILE_H + RAIL_PAD_TOP + RAIL_PAD_FOOT <= WINDOW_MIN_H);
 
 /// The size a first launch opens the window at, in pixels, where the
 /// display has the room for it (place.rs). A display with less gives the
@@ -172,38 +186,42 @@ pub(crate) const OPEN_H: f32 = 800.;
 /// the window still reads as one, with the desktop around it.
 pub(crate) const OPEN_MARGIN: f32 = 24.;
 
-/// A rail tile's width in pixels: the glyph with its label under it, in
-/// the rail with its padding on both sides, 6 + 52 + 6.
-pub(crate) const RAIL_TILE: f32 = 52.;
+/// A rail tile's least height in pixels, a glyph with its label under it, as
+/// wide as the rail; a larger text makes it taller. Its fill stands in from
+/// it by [`RAIL_FILL_X`] at each side and [`RAIL_FILL_Y`] above and below, so
+/// that two filled tiles, the open one and the one under the pointer, do not
+/// touch.
+pub(crate) const RAIL_TILE_H: f32 = 52.;
+pub(crate) const RAIL_FILL_X: f32 = 6.;
+pub(crate) const RAIL_FILL_Y: f32 = 2.;
 
-/// What a rail tile of a word alone is given of the foot's height in
-/// pixels, as Feedback's and the Yard's are: its label's line as it was
-/// measured (a label of 10 pixels at gpui's line height of 1.618, 16.2), 4
-/// of padding above and below it, and the 4 of margin that parts it from the
-/// tile above, rounded up. The foot of the rail holds one such tile more
-/// than it did, and the window's least height is raised by this much. On the
-/// rail's own line ([`RAIL_LABEL_LINE`]) the tile takes 26: the foot has 3 to
-/// spare for each, and the window's least height is left where it was.
-pub(crate) const RAIL_WORD_TILE: f32 = 29.;
+/// The room over the rail's first tile, under the top line, and under its
+/// last, in pixels.
+pub(crate) const RAIL_PAD_TOP: f32 = 4.;
+pub(crate) const RAIL_PAD_FOOT: f32 = 6.;
 
-/// A rail label's size and the line it stands on, in pixels, fixed with its
-/// tile as neither the window's text size nor its line is. The line is the
-/// one a label of 10 had, so that the rail's tiles still stand whole in the
-/// window's least height.
+/// A rail tile's glyph, in pixels.
+pub(crate) const RAIL_GLYPH: f32 = 20.;
+
+/// A rail label's size and the line it stands on, in pixels at the usual text
+/// size and drawn in rems.
 pub(crate) const RAIL_LABEL: f32 = 11.;
 pub(crate) const RAIL_LABEL_LINE: f32 = 14.;
 
-/// The dot a rail tile of a word alone carries where something needs the
-/// person, in pixels: small enough to stand in the tile's corner clear of
-/// the word's last letter, which the mode badges' 16 would cover.
+/// The dot a rail tile carries at its glyph's top right where something in it
+/// waits, in pixels.
 pub(crate) const RAIL_DOT: f32 = 6.;
 
-/// How far in from the list's left edge a head's first item stands where
-/// the content reaches up into the title bar, in pixels: the list starts
-/// at the rail's edge, and the traffic lights run 5 pixels past it, so the
-/// item begins where [`titlebar::CLEAR`] says, from the window's left. In
-/// pixels as the lights are, whatever the text.
+/// How far in from the list column's leading edge the first item of its head
+/// stands, in pixels, on every system: the yard's dot, over the words of the
+/// rows under it. On a Mac it is what clears the traffic lights, which run 5
+/// pixels past the rail ([`titlebar::CLEAR`]). In pixels as the lights are,
+/// whatever the text.
 pub(crate) const HEAD_INSET: f32 = titlebar::CLEAR - RAIL;
+
+/// The room at the trailing side of the list column's head and of the row
+/// under it, in pixels.
+pub(crate) const HEAD_TRAIL: f32 = 12.;
 
 /// A track's station at its narrowest, in pixels at the usual text
 /// size, drawn through [`grown`]: the board's 82, room for the node
@@ -647,7 +665,7 @@ pub(crate) const READING_WIDTH: f32 = 720.;
 /// What a pane is set by, one measure for every pane, whatever it shows: the
 /// least height of its head and the room at both sides of its head and its
 /// body, in pixels.
-pub(crate) const PANE_HEAD: f32 = 44.;
+pub(crate) const PANE_HEAD: f32 = titlebar::HEIGHT;
 pub(crate) const PANE_SIDE: f32 = 24.;
 
 /// The widths of what is not read but filled in or looked up, in pixels at
@@ -671,7 +689,6 @@ pub(crate) const ALONE_WIDTH: f32 = 440.;
 pub(crate) const ROW_ONE: f32 = 32.;
 pub(crate) const ROW_TWO: f32 = 48.;
 pub(crate) const SETTING_ROW: f32 = 44.;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const STATUS_ROW: f32 = 28.;
 
 /// The room between two groups of rows, in pixels.
@@ -733,8 +750,8 @@ mod tests {
     #[test]
     fn flow_pane_width_tracks_the_list_cap() {
         assert_eq!(list_cap(px(624.), 16.), 270.);
-        assert_eq!(pane_width(px(624.), 16.), 290.);
-        assert_eq!(pane_width(px(960.), 16.), 608.);
+        assert_eq!(pane_width(px(624.), 16., true), 290.);
+        assert_eq!(pane_width(px(960.), 16., true), 608.);
     }
 
     /// A Board column's head holds its name over three lines of group words
@@ -792,7 +809,7 @@ mod tests {
         assert!(!ledger_fits(agents(960., 16.), 16.));
         assert!(!ledger_fits(agents(1280., 20.), 20.));
         assert_eq!(
-            agents(1200., 16.) - pane_width(px(1200.), 16.),
+            agents(1200., 16.) - pane_width(px(1200.), 16., true),
             LIST - AGENTS_LIST
         );
     }
@@ -833,13 +850,36 @@ mod tests {
         // read, the one it had before for a form, and the narrowest for what
         // stands alone; a table has the whole of the Agents view's pane.
         let room = |pane: f32| pane - 2. * PANE_SIDE;
-        assert!(room(pane_width(px(OPEN_W), 16.)) >= READING_WIDTH);
-        assert!(room(pane_width(px(960.), 16.)) >= FORM_WIDTH);
+        assert!(room(pane_width(px(OPEN_W), 16., true)) >= READING_WIDTH);
+        assert!(room(pane_width(px(960.), 16., true)) >= FORM_WIDTH);
         assert!(room(WINDOW_MIN - RAIL) >= ALONE_WIDTH);
         assert!(room(pane_width_at(AGENTS_LIST, px(OPEN_W), 16.)) <= TABLE_MAX);
         // The radii nest: a control 4 in from a card's edge has its own.
         assert_eq!(RADIUS_CARD - 4., RADIUS_CONTROL);
         const { assert!(RADIUS_FLOAT > RADIUS_CARD) }
+        // The top line is one line: the strip that moves the window, the
+        // column's head and the pane's.
+        assert_eq!(PANE_HEAD, titlebar::HEIGHT);
+    }
+
+    #[test]
+    fn the_list_comes_back_when_it_is_needed() {
+        // Shown unless it was hidden, whatever else stands.
+        for (place, nothing_open) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert!(list_shown(false, place, nothing_open));
+        }
+        // Hidden, it leaves the pane its room, but where the column is how
+        // one goes about the place, or the pane has nothing to show.
+        assert!(!list_shown(true, false, false));
+        assert!(list_shown(true, true, false));
+        assert!(list_shown(true, false, true));
+        assert!(list_shown(true, true, true));
+        // The pane has what the column leaves, or all but the rail.
+        assert_eq!(pane_width(px(1280.), 16., true), 1280. - RAIL - LIST);
+        assert_eq!(pane_width(px(1280.), 16., false), 1280. - RAIL);
+        // Its head's first item clears the traffic lights and stands over
+        // the rows' words, the row's inset and its padding.
+        assert_eq!(HEAD_INSET, 20.);
     }
 
     #[test]
@@ -855,7 +895,7 @@ mod tests {
         // flow name, so it yields; at 960 it stands; a short name that
         // fits whole keeps its chip even in tighter space.
         assert!(!panel_head_chip_fits(
-            pane_width(px(624.), 16.),
+            pane_width(px(624.), 16., true),
             16.,
             "default".len(),
             "store".len(),
@@ -863,7 +903,7 @@ mod tests {
             "· 2 backlog".chars().count(),
         ));
         assert!(panel_head_chip_fits(
-            pane_width(px(960.), 16.),
+            pane_width(px(960.), 16., true),
             16.,
             "default".len(),
             "store".len(),
@@ -871,7 +911,7 @@ mod tests {
             "· 2 backlog".chars().count(),
         ));
         assert!(!panel_head_chip_fits(
-            pane_width(px(960.), 16.),
+            pane_width(px(960.), 16., true),
             16.,
             "default".len(),
             0,
@@ -879,7 +919,7 @@ mod tests {
             "· 2 backlog".chars().count(),
         ));
         assert!(panel_head_chip_fits(
-            pane_width(px(624.), 16.),
+            pane_width(px(624.), 16., true),
             16.,
             "ops".len(),
             "store".len(),
@@ -891,23 +931,31 @@ mod tests {
         // fits, and at 624 it runs past.
         let release = [8, 4, 6, 6, 7, 9, 4, 4, 6];
         assert!(flow_strip_overflows(
-            pane_width(px(624.), 16.),
+            pane_width(px(624.), 16., true),
             16.,
             &release
         ));
-        assert!(!flow_strip_overflows(pane_width(px(624.), 16.), 16., &[7]));
+        assert!(!flow_strip_overflows(
+            pane_width(px(624.), 16., true),
+            16.,
+            &[7]
+        ));
         let default = [7, 6, 10, 19, 8];
         assert!(!flow_strip_overflows(
-            pane_width(px(960.), 16.),
+            pane_width(px(960.), 16., true),
             16.,
             &default
         ));
         assert!(flow_strip_overflows(
-            pane_width(px(624.), 16.),
+            pane_width(px(624.), 16., true),
             16.,
             &default
         ));
-        assert!(!flow_strip_overflows(pane_width(px(624.), 16.), 16., &[]));
+        assert!(!flow_strip_overflows(
+            pane_width(px(624.), 16., true),
+            16.,
+            &[]
+        ));
     }
 
     /// Build's line fits its stops to the pane as the drawing does: five

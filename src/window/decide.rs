@@ -755,7 +755,6 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
-            .children(self.reconnect_strip(palette))
             .child(head)
             .child(
                 div()
@@ -1624,7 +1623,6 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
-            .children(self.reconnect_strip(palette))
             .child(
                 div()
                     .h(px(PANE_HEAD))

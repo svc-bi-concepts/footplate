@@ -292,6 +292,89 @@ pub(crate) enum SwitchFor {
     NoHome,
 }
 
+/// How the open yard stands, for the row under its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SwitchState {
+    /// A yard whose processes are elsewhere, answering or not.
+    Far,
+    /// A yard at an address this device holds no token of: why, in words.
+    NoToken(String),
+    /// A yard of this machine whose entry names no yard home.
+    NoHome,
+    Starting,
+    Stopping,
+    Installing,
+    Stopped,
+    Reconnecting,
+    /// There is no yardr on this machine to start or stop the yard with.
+    NoYardr {
+        running: bool,
+    },
+    Running,
+    /// What the last start could not start, in yardr's words.
+    Troubles(String),
+    /// Not read yet.
+    Unread,
+    NoYard,
+    /// A process and no socket: half started, or half stopped.
+    HalfStarted,
+    /// The edge knows this session no more: the short why.
+    SignedOut(String),
+    /// The yard does not let this device in: the short why.
+    NotLetIn(String),
+}
+
+/// What the status row's words need beside the state.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Standing<'a> {
+    /// The window is the operator's, or the yard has not said yet.
+    pub operator: bool,
+    /// The yard is of this machine, so that it is started and stopped here.
+    pub near: bool,
+    /// The yard answers.
+    pub answers: bool,
+    /// The yard is of the settings' list, not the environment's one: its
+    /// device is paired and its account signed in from here.
+    pub listed: bool,
+    /// This machine's yardr is there to run.
+    pub yardr: bool,
+    /// What the last look for yardr, or the last install, came to.
+    pub note: Option<&'a str>,
+}
+
+/// The row under the yard's name: how the yard stands, and the one act that
+/// answers it.
+#[derive(Clone, Debug)]
+pub(crate) struct Status {
+    pub words: String,
+    /// The words' selector.
+    pub selector: &'static str,
+    pub mark: (super::ui::MarkShape, gpui::Rgba),
+    /// What stands under the pointer on the words: them whole where the row
+    /// can cut them, or why.
+    pub tip: Option<String>,
+    pub fix: Option<Fix>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fix {
+    pub label: &'static str,
+    pub selector: &'static str,
+    pub act: FixAct,
+}
+
+/// What a press on the row's button does ([`super::Footplate::perform_fix`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FixAct {
+    Start,
+    Stop,
+    Install,
+    TryNow,
+    SignIn,
+    PairAgain,
+    PairThis,
+}
+
 /// What switching "start at login" came to: what `up --login` did, or
 /// what the daemon's uninstall removed.
 pub(crate) enum LoginDid {

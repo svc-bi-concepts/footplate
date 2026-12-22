@@ -47,11 +47,11 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
-use super::chrome::row_shell;
+use super::chrome::{RAIL_AWAY, rail_tile, row_shell};
 use super::keys::{MAC, Row, row, spell};
 use super::metrics::{
-    PANE_HEAD, RADIUS_CARD, RADIUS_FLOAT, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP,
-    SUB_ROW_INDENT, ledger_fits,
+    PANE_HEAD, RADIUS_CARD, RADIUS_FLOAT, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
+    ledger_fits,
 };
 use super::motion;
 use super::providers::{
@@ -59,7 +59,8 @@ use super::providers::{
     kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available, quiet, when,
 };
 use super::ui::{
-    self, Choice, Picker, input as kit_input, key_tip, promise_row, select as kit_select,
+    self, Choice, Picker, Tip, input as kit_input, key_tip, promise_row, select as kit_select,
+    tip_of, yard_glyph,
 };
 use super::yard::{YardEntry, step};
 use crate::api::{
@@ -183,13 +184,13 @@ impl Field {
 /// What the item says under the pointer: its name with its key, and how
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
-pub(crate) fn tip(live: bool, needing: usize) -> String {
-    let named = key_tip("Yard", &spell("secondary-shift-y", MAC));
+pub(crate) fn tip(live: bool, needing: usize) -> Tip {
+    let named = tip_of("Yard", Some(spell("secondary-shift-y", MAC)));
     match (live, needing) {
-        (false, _) => format!("{named}: the yard is away"),
+        (false, _) => named.help(RAIL_AWAY),
         (true, 0) => named,
-        (true, 1) => format!("{named}: 1 needs you"),
-        (true, n) => format!("{named}: {n} need you"),
+        (true, 1) => named.help("1 needs you"),
+        (true, n) => named.help(format!("{n} need you")),
     }
 }
 
@@ -2426,43 +2427,18 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let live = self.down.is_none();
-        let words = tip(live, needing);
-        div()
-            .id("agents")
-            .debug_selector(|| "agents tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.agents_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
-            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "agents tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Yard"),
-            )
-            // The mark: the mode badges' accent, with no count. It stands
-            // clear of the word's last letter, in the tile's corner.
-            .children(marked(live, needing).then(|| {
-                div()
-                    .debug_selector(|| "agents tile dot".to_string())
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.))
-                    .size(px(RAIL_DOT))
-                    .rounded_full()
-                    .bg(palette.accent)
-            }))
+        rail_tile(
+            "agents tile",
+            yard_glyph(palette.text).into_any_element(),
+            "Yard",
+            self.agents_shown(),
+            // The view stands while the yard is away, so the tile is a press.
+            true,
+            marked(live, needing).then_some(palette.accent),
+            tip(live, needing),
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
     }
 
     /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
@@ -2478,8 +2454,7 @@ impl Footplate {
     /// body: that one tracks the handle which keeps where the modes' lists
     /// stood, and a list of three rows would take that to the top, so the
     /// list of the mode under the view would stand there when it is shut.
-    /// Over them stands the head of the open yard ([`Footplate::yard_head`]),
-    /// which does not scroll.
+    /// Over them stands the head every list column starts with.
     pub(crate) fn agents_list(
         &self,
         model: Option<&Model>,
@@ -2573,22 +2548,16 @@ impl Footplate {
                 }
             }
         }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(self.yard_head(model, palette))
-            .child(
-                div()
-                    .id("agents rows")
-                    .debug_selector(|| "agents rows".to_string())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .py_1()
-                    .children(rows),
-            )
+        div().flex_1().min_h_0().flex().flex_col().child(
+            div()
+                .id("agents rows")
+                .debug_selector(|| "agents rows".to_string())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .py_1()
+                .children(rows),
+        )
     }
 
     /// A stage's row under "Routing": its name as the flows have it, in the
@@ -2987,7 +2956,6 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
-            .children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
             .children(foot)
@@ -5107,15 +5075,23 @@ mod tests {
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
-        let named = match MAC {
-            true => "Yard (⇧⌘Y)",
-            false => "Yard (Ctrl+Shift+Y)",
+        let key = match MAC {
+            true => "⇧⌘Y",
+            false => "Ctrl+Shift+Y",
         };
-        assert_eq!(tip(true, 0), named);
-        assert_eq!(tip(true, 1), format!("{named}: 1 needs you"));
-        assert_eq!(tip(true, 3), format!("{named}: 3 need you"));
+        let said = |live, needing| crate::window::ui::tip_text(&tip(live, needing));
+        let named = |help: Option<&str>| {
+            (
+                "Yard".to_string(),
+                Some(key.to_string()),
+                help.map(str::to_string),
+            )
+        };
+        assert_eq!(said(true, 0), named(None));
+        assert_eq!(said(true, 1), named(Some("1 needs you")));
+        assert_eq!(said(true, 3), named(Some("3 need you")));
         // A yard that is away says so, whatever it last read.
-        assert_eq!(tip(false, 3), format!("{named}: the yard is away"));
+        assert_eq!(said(false, 3), named(Some("The yard is away")));
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
     }
 

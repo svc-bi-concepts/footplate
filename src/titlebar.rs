@@ -1,6 +1,6 @@
 //! The window's title bar. On macOS the content reaches up into it: the
-//! title bar is transparent, the traffic lights stand over the rail's top
-//! where the system puts them, and no strip of its own is drawn above the
+//! title bar is transparent, the traffic lights stand over the rail's top,
+//! centred in the window's one top line, and no strip of its own is drawn above the
 //! window. gpui can move a window by a strip of its content on Windows and
 //! under X11 and Wayland, but not on macOS, where the content view takes
 //! every press, so the press on the window's top, and a double-click there,
@@ -10,21 +10,24 @@
 //! What the window does is a plain function or a small state, tested on
 //! any system; the call into AppKit is for macOS only.
 
-use gpui::{App, Pixels, Point, TitlebarOptions, Window};
+use gpui::{App, Pixels, Point, TitlebarOptions, Window, px};
 
-/// The title bar's height on macOS, in pixels: the strip across the top of
-/// the window that moves it, and the band the rail, the list's head and the
-/// settings' sheet start with, where the traffic lights stand. Measured on
-/// macOS 26, as the window's frame less its content layout rect. An older
-/// system's is a few pixels less, which a little room to spare does not
-/// hurt.
-pub const HEIGHT: f32 = 32.;
+/// The height of the window's top line on every system, in pixels: the strip
+/// of it that moves the window on a Mac, the room at the rail's top, the head
+/// of the list column and, as each area is redrawn, the head of its pane. The
+/// traffic lights are centred in it ([`LIGHTS_TOP`]).
+pub const HEIGHT: f32 = 44.;
 
-/// Where the traffic lights end, from the window's top, in pixels: on macOS
-/// 26 they are 14 high and stand 9 below it, centred in the title bar, as
-/// AppKit's standard window buttons say. What stands level with them, a
-/// head's row, is centred on the band, which is centred on them.
-pub const LIGHTS: f32 = 23.;
+/// Where the first of the traffic lights stands, in pixels from the window's
+/// left and from its top. gpui moves the three there: they are 14 high, so
+/// that they stand centred in the line.
+pub const LIGHTS_LEFT: f32 = 9.;
+pub const LIGHTS_TOP: f32 = 15.;
+
+/// How high a traffic light is, and where the three end from the window's
+/// top, in pixels, as AppKit's standard window buttons say on macOS 26.
+pub const LIGHT: f32 = 14.;
+pub const LIGHTS: f32 = LIGHTS_TOP + LIGHT;
 
 /// Where the traffic lights end, from the window's left, in pixels: three of
 /// them, 14 across, from 9 at the system's pitch of 23. The last stands over
@@ -36,7 +39,10 @@ pub const LIGHTS_RIGHT: f32 = 69.;
 /// first word of a head reads as no part of them.
 pub const CLEAR: f32 = 84.;
 
-const _: () = assert!(LIGHTS <= HEIGHT, "the title bar holds the traffic lights");
+const _: () = assert!(
+    LIGHTS_TOP + LIGHTS == HEIGHT,
+    "the traffic lights are centred in the top line"
+);
 const _: () = assert!(
     LIGHTS_RIGHT < CLEAR,
     "a head begins clear of the traffic lights"
@@ -49,29 +55,17 @@ const SLOP: f32 = 3.;
 
 /// What the window opens with as its title bar. `macos` says this is a Mac:
 /// there the title bar is transparent, so the content reaches the top of
-/// the window and the traffic lights stand over it. They are left where the
-/// system puts them, which is right for its version, and in full screen,
-/// where gpui's move of them does nothing. Elsewhere the options are the
-/// plain ones, and the desktop draws what it likes. The title is set either
+/// the window and the traffic lights stand over it, centred in the window's
+/// top line; in full screen gpui's move of them does nothing, and the system
+/// slides them in with its menu bar. Elsewhere the options are the plain
+/// ones, and the desktop draws what it likes. The title is set either
 /// way: the Window menu, Mission Control and the accessibility tree read it
 /// where no bar shows it.
 pub fn options(macos: bool) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(crate::NAME.into()),
         appears_transparent: macos,
-        traffic_light_position: None,
-    }
-}
-
-/// How much of the window's top the title bar covers, which is the band's
-/// height: [`HEIGHT`] where the content reaches up into it, and nothing where
-/// the desktop draws the title bar above the window, or in full screen,
-/// where the window has none of its own, and there is no band.
-pub fn inset(reaches_up: bool, fullscreen: bool) -> f32 {
-    if reaches_up && !fullscreen {
-        HEIGHT
-    } else {
-        0.
+        traffic_light_position: macos.then(|| gpui::point(px(LIGHTS_LEFT), px(LIGHTS_TOP))),
     }
 }
 
@@ -205,17 +199,20 @@ pub fn start_move() {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, px};
+    use gpui::point;
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
     }
 
     #[test]
-    fn a_mac_window_has_a_transparent_title_bar_and_the_lights_where_the_system_puts_them() {
+    fn a_mac_window_has_a_transparent_title_bar_and_the_lights_centred_in_the_top_line() {
         let bar = options(true);
         assert!(bar.appears_transparent);
-        assert_eq!(bar.traffic_light_position, None);
+        let lights = bar.traffic_light_position.expect("the lights are moved");
+        assert_eq!(lights, at(9., 15.));
+        let middle = f32::from(lights.y) + LIGHT / 2.;
+        assert_eq!(middle, HEIGHT / 2.);
     }
 
     #[test]
@@ -236,16 +233,6 @@ mod tests {
                 "macos {macos}"
             );
         }
-    }
-
-    #[test]
-    fn the_rail_leaves_the_title_bar_empty_only_where_the_content_reaches_it() {
-        assert_eq!(inset(true, false), HEIGHT);
-        // The desktop's bar is above the window, not in it.
-        assert_eq!(inset(false, false), 0.);
-        // Full screen has none of its own: the system slides one over.
-        assert_eq!(inset(true, true), 0.);
-        assert_eq!(inset(false, true), 0.);
     }
 
     #[test]

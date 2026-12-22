@@ -25,7 +25,7 @@ use super::Footplate;
 use super::metrics::FORM_WIDTH;
 use super::metrics::{
     ALONE_WIDTH, CONTROL_H, CONTROL_ROW_H, PANE_HEAD, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
-    RADIUS_FLOAT, ROW_LAMP, ROW_TWO, SETTING_ROW,
+    RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
 };
 use crate::model::Outcome;
 use crate::select::Tooltip;
@@ -34,7 +34,7 @@ use crate::theme::{
     TYPE_TITLE,
 };
 
-/// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
+/// A rail glyph's canvas: [`RAIL_GLYPH`] pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
 /// its strokes, scaled to the canvas. Fixed pixels, not rems, as the
 /// labels under the glyphs are: the rail keeps its size whatever the
@@ -42,7 +42,7 @@ use crate::theme::{
 pub(crate) fn glyph_canvas(
     paint: impl Fn(gpui::Point<Pixels>, f32, &mut Window) + 'static,
 ) -> impl IntoElement {
-    glyph_canvas_at(28., paint)
+    glyph_canvas_at(RAIL_GLYPH, paint)
 }
 
 /// A glyph's canvas at `size` pixels, its 24-grid scaled to it.
@@ -157,7 +157,7 @@ pub(crate) fn glyph_circle(
 /// timetable's. Its strokes are the track-icon asset's (two rails 10
 /// apart, three sleepers, 24 by 24).
 pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    track_glyph_at(28., color)
+    track_glyph_at(RAIL_GLYPH, color)
 }
 
 /// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
@@ -205,6 +205,50 @@ pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
         glyph_circle(&mut pivot, o, s, 6., 4., 1.4);
         pivot.close();
         if let Ok(path) = pivot.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// A ladder of tracks seen from above, one lead that fans into three: the
+/// Yard's glyph.
+pub(crate) fn yard_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(0.)).with_style(gpui::PathStyle::Stroke(
+            gpui::StrokeOptions {
+                line_width: 1.75 * s,
+                line_cap: gpui::LineCap::Round,
+                ..Default::default()
+            },
+        ));
+        glyph_poly(&mut path, o, s, &[(12., 21.), (12., 3.)]);
+        glyph_poly(&mut path, o, s, &[(12., 13.), (6., 8.), (6., 3.)]);
+        glyph_poly(&mut path, o, s, &[(12., 13.), (18., 8.), (18., 3.)]);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// A speech bubble: Feedback's glyph on the rail.
+pub(crate) fn bubble_glyph(color: Rgba) -> impl IntoElement {
+    glyph_canvas(move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        let outline = [
+            (6., 4.),
+            (18., 4.),
+            (21., 7.),
+            (21., 13.),
+            (18., 16.),
+            (10., 16.),
+            (6., 20.),
+            (6., 16.),
+            (3., 13.),
+            (3., 7.),
+        ];
+        glyph_poly(&mut path, o, s, &outline);
+        path.close();
+        if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
     })

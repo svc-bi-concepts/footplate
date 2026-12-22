@@ -1,12 +1,13 @@
 //! The yards' views: the switcher with its rows, each yard's card
 //! with its login switch and agents settings, pairing and signing in,
-//! and the away screen with the reconnecting strip.
+//! the row under the open yard's name that says how it stands, and the away
+//! screen.
 
 use std::path::Path;
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
-    prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, SharedString, Window, div, img, prelude::*,
+    px, rems,
 };
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
@@ -17,14 +18,20 @@ use super::Footplate;
 use super::agents::{MenuAct, MenuEntry, Tone, kit_hang, menu_frame_through};
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::{self, MAC, spell};
-use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
+use super::metrics::{
+    HEAD_INSET, HEAD_TRAIL, LIST, PANE_HEAD, RAIL, STATUS_ROW, SWITCHER_MAX, SWITCHER_MIN,
+};
 use super::number_key;
 use super::providers::Lamp;
 use super::state::{
-    Adding, Away, Counts, LoginDid, OperatorBusy, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
-    channel_of, code_of, pairing_failure, yard_of,
+    Adding, Away, Counts, Fix, FixAct, LoginDid, OperatorBusy, Standing, Status, SwitchBusy,
+    SwitchFor, SwitchRead, SwitchState, YardIdentity, channel_of, code_of, pairing_failure,
+    yard_of,
 };
-use super::ui::{key_tip, keys_hint, kit_link, set_input_value};
+use super::ui::{
+    MarkShape, button_bezel, in_row, key_tip, keys_hint, kit_link, set_input_value, status_mark,
+    tip_words, tipped_row,
+};
 use super::yard::{LOGIN, Thing};
 use crate::api::{self, Address, Client};
 use crate::e2e;
@@ -34,8 +41,7 @@ use crate::select::Tooltip;
 use crate::session;
 use crate::settings::{self, Section};
 use crate::setup;
-use crate::theme::{Palette, yard_color};
-use crate::titlebar;
+use crate::theme::{Palette, TYPE_META, yard_color};
 use crate::yard;
 
 impl Footplate {
@@ -280,14 +286,6 @@ impl Footplate {
         })
         .detach();
     }
-    /// What the switch's button says where there is no yardr: the offer,
-    /// and once an install failed, that it can be tried again.
-    fn switch_install_word(&self) -> &'static str {
-        match self.switch_note.as_deref() {
-            Some(fetch::NOT_THERE) => "install yardr",
-            _ => "try again",
-        }
-    }
     /// Runs yardr's installer for the switch, on the person's word, showing
     /// what it prints, and reads the switch with the yardr it left. A
     /// failure stands in the switch's note, in the installer's words.
@@ -429,24 +427,6 @@ impl Footplate {
                 self.switch_status.as_ref(),
                 Some(status) if !status.server_running() && !status.daemon_running()
             )
-    }
-    /// The quiet line where the list has no status row for it: a yard at
-    /// an address, while it is reconnecting. A yard of this machine says
-    /// it in the status row instead. A small strip at the top of the
-    /// conversation; after the reconnect it goes away with the state.
-    pub(crate) fn reconnect_strip(&self, palette: Palette) -> Option<impl IntoElement> {
-        (self.reconnecting() && matches!(self.switch_for(), SwitchFor::Far)).then(|| {
-            div()
-                .debug_selector(|| "reconnecting".to_string())
-                .flex_none()
-                .px_3()
-                .py_1()
-                .text_sm()
-                .text_color(palette.faint)
-                .border_b_1()
-                .border_color(palette.line)
-                .child("Reconnecting…")
-        })
     }
     /// Looks for the switch's yardr again, after there was none.
     pub(crate) fn switch_retry(&mut self, cx: &mut Context<Self>) {
@@ -1702,137 +1682,205 @@ impl Footplate {
             false => help.to_string(),
         }
     }
-    /// The status row at each mode's list head. A yard at an address has
-    /// none: its processes are elsewhere. "Start at login" is a switch of
-    /// the Yard view, with the faint line for what came of a switch beside
-    /// it there.
-    pub(crate) fn switch_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.first_run.is_some() {
-            return Vec::new();
+    /// How the open yard stands. What the window is doing with it comes
+    /// first, then whether it is away and why, then what the last reading of
+    /// this machine's yardr says. A stopped yard reads as stopped while it
+    /// reconnects too: the reading says what to start.
+    pub(crate) fn switch_now(&self) -> SwitchState {
+        let answers = self.yard_answers();
+        let short = |else_: &str| {
+            let why = self.unreached.get(&self.yard).copied();
+            why.unwrap_or(else_).to_string()
+        };
+        match (self.switch_for(), self.away) {
+            (SwitchFor::NoHome, _) => return SwitchState::NoHome,
+            (SwitchFor::Far, _) if answers => return SwitchState::Far,
+            (SwitchFor::Far, Away::Out) => {
+                return SwitchState::NotLetIn(short(session::PAIR_AGAIN));
+            }
+            (SwitchFor::Far, Away::SignedOut) => {
+                return SwitchState::SignedOut(short(session::SIGN_IN_AGAIN));
+            }
+            (SwitchFor::Far, _) if self.reconnecting() => return SwitchState::Reconnecting,
+            (SwitchFor::Far, Away::Stopped) if self.env.yard.is_none() && self.client.is_none() => {
+                return match self.settings.yard(&self.yard).filter(|yard| yard.is_far()) {
+                    Some(_) => SwitchState::NoToken(self.down.clone().unwrap_or_default()),
+                    None => SwitchState::Far,
+                };
+            }
+            (SwitchFor::Far, _) => return SwitchState::Far,
+            (SwitchFor::Near(_), _) => {}
         }
-        match self.switch_for() {
-            SwitchFor::Far => Vec::new(),
-            SwitchFor::NoHome => vec![
-                div()
-                    .debug_selector(|| "switch no home".to_string())
-                    .text_size(rems(0.8))
-                    .text_color(palette.faint)
-                    .child("the entry names no yard home")
-                    .into_any_element(),
-            ],
-            SwitchFor::Near(_) => vec![self.switch_state(palette, cx)],
+        match self.switch_busy {
+            Some(SwitchBusy::Starting) => return SwitchState::Starting,
+            Some(SwitchBusy::Stopping) => return SwitchState::Stopping,
+            Some(SwitchBusy::Installing) => return SwitchState::Installing,
+            _ => {}
+        }
+        let no_yardr = self.switch_program.is_none() && self.switch_note.is_some();
+        match self.switch_status.as_ref() {
+            _ if self.stopped_while_reconnecting() => SwitchState::Stopped,
+            _ if self.reconnecting() => SwitchState::Reconnecting,
+            _ if no_yardr => SwitchState::NoYardr { running: answers },
+            _ if answers => SwitchState::Running,
+            _ if !self.switch_troubles.is_empty() => {
+                SwitchState::Troubles(self.switch_troubles.join("; "))
+            }
+            _ if self.switch_program.is_none() => SwitchState::Unread,
+            _ if self.switch_noyard => SwitchState::NoYard,
+            None => SwitchState::Unread,
+            // Processes without a socket: half started, or half stopped.
+            // Start repairs it, and is safe to repeat.
+            Some(status) if status.server_running() || status.daemon_running() => {
+                SwitchState::HalfStarted
+            }
+            Some(_) => SwitchState::Stopped,
         }
     }
-    /// The one status row: a coloured dot, the yard's state, and
-    /// Start/Stop as a quiet text button at the right end. Running where
-    /// it answers, Starting and Stopping while it is started or stopped,
-    /// Stopped where nothing runs, or what the last start could not
-    /// start, in yardr's words. A stopped yard reads Stopped while it
-    /// reconnects too: the reading says what to start. Where the yard
-    /// answered in this run and is away now, and the reading says
-    /// something still runs or none says yet, the row is the one quiet
-    /// line that says so, Reconnecting with a grey dot, and Start stands
-    /// where a reading knows what to start.
-    pub(crate) fn switch_state(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let running = self.model.is_some() && (self.down.is_none() || self.answers_under_adding());
-        let (state, dot, button): (String, Rgba, Option<(&str, &str)>) = match self.switch_busy {
-            Some(SwitchBusy::Starting) => ("Yard starting…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Stopping) => ("Yard stopping…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Installing) => ("Installing yardr…".to_string(), palette.accent, None),
-            _ if self.stopped_while_reconnecting() => (
-                "Yard stopped".to_string(),
-                palette.faint,
-                Some(("switch start", "Start")),
-            ),
-            _ if self.reconnecting() => (
-                "Reconnecting…".to_string(),
-                palette.faint,
-                match (self.switch_yardr().is_some(), self.switch_note.is_some()) {
-                    (true, _) => Some(("switch start", "Start")),
-                    (false, true) => Some(("switch try again", self.switch_install_word())),
-                    (false, false) => None,
-                },
-            ),
-            _ if self.switch_program.is_none() && self.switch_note.is_some() => match running {
-                true => (
-                    "Yard running · yardr is not installed".to_string(),
-                    palette.warn,
-                    Some(("switch try again", self.switch_install_word())),
-                ),
-                false => (
-                    "yardr is not installed".to_string(),
-                    palette.warn,
-                    Some(("switch try again", self.switch_install_word())),
-                ),
-            },
-            _ if running => (
-                "Yard running".to_string(),
-                palette.ok,
-                Some(("switch stop", "Stop")),
-            ),
-            _ if !self.switch_troubles.is_empty() => (
-                self.switch_troubles.join("; "),
-                palette.warn,
-                Some(("switch start", "Start")),
-            ),
-            _ if self.switch_program.is_none() => ("…".to_string(), palette.faint, None),
-            _ if self.switch_noyard => ("No yard".to_string(), palette.faint, None),
-            _ => match self.switch_status.as_ref() {
-                None => ("…".to_string(), palette.faint, None),
-                // Processes without a socket: half started, or half
-                // stopped. Start repairs it, and is safe to repeat.
-                Some(status) if status.server_running() || status.daemon_running() => (
-                    "Yard starting…".to_string(),
-                    palette.accent,
-                    Some(("switch start", "Start")),
-                ),
-                Some(_) => (
-                    "Yard stopped".to_string(),
-                    palette.faint,
-                    Some(("switch start", "Start")),
-                ),
-            },
+    /// Whether the open yard answers now, under a way's open fields too.
+    pub(crate) fn yard_answers(&self) -> bool {
+        self.model.is_some() && (self.down.is_none() || self.answers_under_adding())
+    }
+    /// What the status row's words need beside the state.
+    pub(crate) fn standing(&self) -> Standing<'_> {
+        Standing {
+            operator: self.model.as_ref().is_none_or(Model::is_operator),
+            near: !matches!(self.switch_for(), SwitchFor::Far),
+            answers: self.yard_answers(),
+            listed: self.env.yard.is_none(),
+            yardr: self.switch_yardr().is_some(),
+            note: self.switch_note.as_deref(),
+        }
+    }
+    /// What the row under the yard's head says, if anything: in the Yard
+    /// view always, elsewhere only what is news. The screen of a yard that
+    /// is away says itself why this device or this session is not let in,
+    /// with the button for it, so the row over that screen does not say it
+    /// again. A first run has the yard in hand, and no row.
+    pub(crate) fn status_shown(&self, palette: Palette) -> Option<Status> {
+        if self.first_run.is_some() {
+            return None;
+        }
+        let (state, standing) = (self.switch_now(), self.standing());
+        if self.agents_shown() && !self.settings_open {
+            return Some(status_line(&state, &standing, palette));
+        }
+        let told = self.down.is_some() && !self.reconnecting() && !self.sheet_open();
+        match state {
+            SwitchState::SignedOut(_) | SwitchState::NotLetIn(_) | SwitchState::NoToken(_)
+                if told =>
+            {
+                None
+            }
+            state => status_news(&state, &standing, palette),
+        }
+    }
+    /// The status row: one line under the yard's head, with the state's
+    /// mark, its words and the one act that answers it.
+    pub(crate) fn status_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let status = self.status_shown(palette)?;
+        let (shape, color) = status.mark;
+        let selector = status.selector;
+        let words = div()
+            .id(selector)
+            .debug_selector(move || selector.to_string())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .truncate()
+            .child(status.words);
+        let words = match status.tip {
+            Some(whole) => tipped_row(words, selector, tip_words(whole)),
+            None => words,
         };
-        let mut row = div()
-            .debug_selector(|| "switch state".to_string())
+        // No wider than a list column, so that the button stands by its words
+        // where the row runs across a whole pane.
+        let said = div()
+            .w_full()
+            .max_w(rems(LIST / 16.))
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "switch dot".to_string())
-                    .size(rems(0.5))
-                    .rounded_full()
-                    .bg(dot)
-                    .flex_none(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(rems(0.8))
-                    .truncate()
-                    .when(state == "Reconnecting…", |el| {
-                        el.debug_selector(|| "reconnecting".to_string())
-                    })
-                    .child(state),
-            );
-        if let Some((id, text)) = button {
-            let button = Button::new(id)
-                .ghost()
-                .small()
-                .label(text.to_string())
-                .debug_selector(move || id.to_string())
-                .flex_none();
-            row = row.child(match id {
-                "switch start" => {
-                    button.on_click(cx.listener(|this, _, _, cx| this.start_yard(cx)))
-                }
-                "switch stop" => button.on_click(cx.listener(|this, _, _, cx| this.stop_yard(cx))),
-                _ => button.on_click(cx.listener(|this, _, _, cx| this.install_yardr(cx))),
-            });
+            .child(status_mark(shape, color, palette).debug_selector(|| "switch dot".to_string()))
+            .child(words)
+            .children(status.fix.map(|fix| {
+                in_row(button_bezel(fix.selector, fix.label))
+                    .flex_none()
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.perform_fix(fix.act, window, cx)
+                        }),
+                    )
+            }))
+            // The question a stop asks hangs from its button.
+            .children(self.stop_float(palette, cx));
+        Some(
+            div()
+                .debug_selector(|| "status row".to_string())
+                .flex_none()
+                .w_full()
+                .h(rems(STATUS_ROW / 16.))
+                .pl(px(HEAD_INSET))
+                .pr(px(HEAD_TRAIL))
+                .border_b_1()
+                .border_color(palette.line)
+                .flex()
+                .items_center()
+                .text_size(rems(TYPE_META))
+                .child(said),
+        )
+    }
+    /// Does what the status row's button says: the one place a fix is done,
+    /// wherever the button stands.
+    pub(crate) fn perform_fix(&mut self, act: FixAct, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.yard.clone();
+        match act {
+            FixAct::Start => self.start_yard(cx),
+            FixAct::Stop => self.stop_yard(cx),
+            FixAct::Install => self.install_yardr(cx),
+            FixAct::TryNow => match self.following_stop.as_ref() {
+                // It is still followed: the wait before the next try ends,
+                // and its rows stay as last seen.
+                Some(following) => following.try_now(),
+                None => self.reopen_anew(Some(&name), cx),
+            },
+            FixAct::SignIn => self.sign_in_again(&name, window, cx),
+            FixAct::PairAgain => self.pair_again(None, window, cx),
+            FixAct::PairThis => self.pair_this_device(&name, window, cx),
         }
-        row.into_any_element()
+    }
+    /// What hangs from "Stop…": nothing yet, since the question before
+    /// stopping stands where the pane does.
+    pub(crate) fn stop_float(&self, _palette: Palette, _cx: &mut Context<Self>) -> Option<Div> {
+        None
+    }
+    /// `body` with the open yard's head over it, on the window's top line,
+    /// and the status row under that: a place with no list column beside it,
+    /// which would name no yard else. `selector` is the head's.
+    pub(crate) fn under_yard_head(
+        &self,
+        selector: &'static str,
+        body: impl IntoElement,
+        top: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            // On the rail's ground, as a list column's head is, so that the
+            // traffic lights stand over one ground.
+            .child(
+                self.yard_head(top, palette, cx)
+                    .debug_selector(move || selector.to_string())
+                    .bg(palette.side),
+            )
+            .children(self.status_row(palette, cx).map(|row| row.bg(palette.side)))
+            .child(body)
+            .into_any_element()
     }
     /// The switcher's list as a popover to the right of the rail's head:
     /// a row for each yard of the settings, on two lines. The first has
@@ -2094,9 +2142,6 @@ impl Footplate {
         let avail = (f32::from(window.viewport_size().width) - (RAIL + 16.)).max(0.) / rem;
         let max = avail.min(SWITCHER_MAX);
         let min = SWITCHER_MIN.min(max);
-        // Level with the chip, which stands below the title bar's room
-        // where the content reaches up into it.
-        let top = titlebar::inset(self.means.titlebar.is_some(), window.is_fullscreen());
         // The switcher-shut shot shuts the list as a press outside it
         // does, a breath after it was drawn, for the shot script to see
         // it stand first. A debug build's alone, as the states are.
@@ -2116,7 +2161,8 @@ impl Footplate {
         div()
             .absolute()
             .left(px(RAIL + 8.))
-            .top(px(8. + top))
+            // Under the yard's name, which opens it.
+            .top(px(PANE_HEAD + 4.))
             .min_w(rems(min))
             .max_w(rems(max))
             .debug_selector(|| "switcher".to_string())
@@ -2146,7 +2192,7 @@ impl Footplate {
     /// and no yardr command in it; anywhere else the telling stands.
     pub(crate) fn away_lead(&self, why: &str) -> String {
         if self.yard_is_stopped() {
-            return "This yard is stopped. Start it with Start, at the top of the list."
+            return "This yard is stopped. Start it with Start, at the top of the window."
                 .to_string();
         }
         if self.sets_up_here() {
@@ -2214,7 +2260,7 @@ impl Footplate {
     /// paired again from here. One whose session the edge no longer lets
     /// in says to sign in again, and pairing is not offered. A yard that
     /// is only stopped says that, and points at Start at the top of the
-    /// list. It stands beside the rail, whose head opens another yard;
+    /// window. It stands beside the rail, whose head opens another yard;
     /// the one yard the environment names has no other. Under the words
     /// are the ways to a yard from here, which are
     /// the settings' own: each asks for what the settings ask for a yard
@@ -2623,25 +2669,157 @@ impl Footplate {
                 .min_w_0()
                 .child(YARD_MAIL_READ),
         };
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(keys)
-                    .when(hints, |el| {
-                        el.child("·").child(keys_hint("keys hint yard", cx))
-                    }),
+        pane.child(head).child(list).child(
+            div()
+                .px_4()
+                .py_2()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_1()
+                .text_sm()
+                .text_color(palette.faint)
+                .child(keys)
+                .when(hints, |el| {
+                    el.child("·").child(keys_hint("keys hint yard", cx))
+                }),
+        )
+    }
+}
+
+/// How the yard stands, in the words and the mark of the status row, with the
+/// one act that answers it. The Yard view says it always.
+pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Palette) -> Status {
+    let fix = |label, selector, act| {
+        Some(Fix {
+            label,
+            selector,
+            act,
+        })
+    };
+    let start = || fix("Start", "switch start", FixAct::Start);
+    let install = || {
+        let label = match standing.note {
+            Some(fetch::NOT_THERE) => "Install yardr",
+            _ => "Try Again",
+        };
+        fix(label, "switch try again", FixAct::Install)
+    };
+    // Whether what stands in yardr's way is a failure, not that it was never
+    // installed.
+    let failed = standing.note.is_some_and(|note| note != fetch::NOT_THERE);
+    let rests = (MarkShape::Ring, palette.disabled);
+    let runs = (MarkShape::Dot, palette.ok);
+    let asks = (MarkShape::Dot, palette.accent);
+    let fails = (MarkShape::Triangle, palette.warn);
+    let said = |words: &str, mark, fix| Status {
+        words: words.to_string(),
+        selector: "switch state",
+        mark,
+        tip: None,
+        fix,
+    };
+    let running_words = match standing.operator {
+        true => "Running",
+        false => "Running \u{b7} you are not its operator",
+    };
+    match state {
+        SwitchState::Running => said(
+            running_words,
+            runs,
+            fix("Stop\u{2026}", "switch stop", FixAct::Stop),
+        ),
+        SwitchState::Far if standing.answers => said(running_words, runs, None),
+        SwitchState::Far => said(
+            "Not reached",
+            rests,
+            fix("Try Now", "away try", FixAct::TryNow),
+        ),
+        SwitchState::Starting => said("Starting\u{2026}", rests, None),
+        SwitchState::HalfStarted => said("Starting\u{2026}", rests, start()),
+        SwitchState::Stopping => said("Stopping\u{2026}", rests, None),
+        SwitchState::Installing => said("Installing yardr\u{2026}", rests, None),
+        SwitchState::Stopped => said("Stopped", rests, start()),
+        SwitchState::Unread => said("\u{2026}", rests, None),
+        SwitchState::NoYard => said("No yard", rests, None),
+        SwitchState::NoHome => Status {
+            selector: "switch no home",
+            ..said("the entry names no yard home", rests, None)
+        },
+        SwitchState::Troubles(words) => Status {
+            tip: Some(words.clone()),
+            ..said(words, fails, start())
+        },
+        SwitchState::NoYardr { running } => Status {
+            tip: match standing.note.filter(|_| failed) {
+                Some(note) => Some(note.to_string()),
+                None => (*running && !standing.operator)
+                    .then(|| "yardr is not installed on this machine".to_string()),
+            },
+            ..said(
+                match running {
+                    // Whose window it is comes first: the button says what
+                    // is missing.
+                    true if !standing.operator => running_words,
+                    true => "Running \u{b7} yardr is not installed",
+                    false => "yardr is not installed",
+                },
+                if failed { fails } else { asks },
+                install(),
             )
+        },
+        SwitchState::Reconnecting => Status {
+            selector: "reconnecting",
+            ..said(
+                "Reconnecting\u{2026}",
+                rests,
+                match standing.near {
+                    false => fix("Try Now", "away try", FixAct::TryNow),
+                    true if standing.yardr => start(),
+                    true if standing.note.is_some() => install(),
+                    true => None,
+                },
+            )
+        },
+        SwitchState::SignedOut(why) => said(
+            why,
+            asks,
+            standing
+                .listed
+                .then(|| fix("Sign In Again\u{2026}", "sign in again", FixAct::SignIn))
+                .flatten(),
+        ),
+        SwitchState::NotLetIn(why) => said(
+            why,
+            asks,
+            standing
+                .listed
+                .then(|| fix("Pair Again\u{2026}", "pair again", FixAct::PairAgain))
+                .flatten(),
+        ),
+        SwitchState::NoToken(why) => Status {
+            tip: Some(why.clone()),
+            ..said(
+                why,
+                asks,
+                fix("Pair This Device\u{2026}", "pair this", FixAct::PairThis),
+            )
+        },
+    }
+}
+
+/// The same where the row stands only for news: nothing of a yard that runs,
+/// of one elsewhere that there is nothing to say of, or before the first
+/// reading.
+pub(crate) fn status_news(
+    state: &SwitchState,
+    standing: &Standing,
+    palette: Palette,
+) -> Option<Status> {
+    match state {
+        SwitchState::Running | SwitchState::Far | SwitchState::Unread => None,
+        state => Some(status_line(state, standing, palette)),
     }
 }
 
@@ -2707,6 +2885,145 @@ pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A yard of this machine that answers its operator, with a yardr.
+    fn standing() -> Standing<'static> {
+        Standing {
+            operator: true,
+            near: true,
+            answers: true,
+            listed: true,
+            yardr: true,
+            note: None,
+        }
+    }
+
+    fn palette() -> Palette {
+        Palette::of(crate::theme::Look::Light, gpui::WindowAppearance::Light)
+    }
+
+    /// Every state says itself, and offers the one act that answers it or
+    /// none.
+    #[test]
+    fn every_state_of_the_yard_has_its_words_and_its_one_act() {
+        use FixAct::*;
+        let why = || "away".to_string();
+        for (state, words, act) in [
+            (SwitchState::Running, "Running", Some(Stop)),
+            (SwitchState::Starting, "Starting\u{2026}", None),
+            (SwitchState::HalfStarted, "Starting\u{2026}", Some(Start)),
+            (SwitchState::Stopping, "Stopping\u{2026}", None),
+            (SwitchState::Installing, "Installing yardr\u{2026}", None),
+            (SwitchState::Stopped, "Stopped", Some(Start)),
+            (
+                SwitchState::Reconnecting,
+                "Reconnecting\u{2026}",
+                Some(Start),
+            ),
+            (SwitchState::Unread, "\u{2026}", None),
+            (SwitchState::NoYard, "No yard", None),
+            (SwitchState::NoHome, "the entry names no yard home", None),
+            (SwitchState::Troubles(why()), "away", Some(Start)),
+            (
+                SwitchState::NoYardr { running: true },
+                "Running \u{b7} yardr is not installed",
+                Some(Install),
+            ),
+            (
+                SwitchState::NoYardr { running: false },
+                "yardr is not installed",
+                Some(Install),
+            ),
+            (SwitchState::SignedOut(why()), "away", Some(SignIn)),
+            (SwitchState::NotLetIn(why()), "away", Some(PairAgain)),
+            (SwitchState::NoToken(why()), "away", Some(PairThis)),
+            (SwitchState::Far, "Running", None),
+        ] {
+            let status = status_line(&state, &standing(), palette());
+            assert_eq!(status.words, words, "{state:?}");
+            assert_eq!(status.fix.map(|fix| fix.act), act, "{state:?}");
+        }
+        // A yard elsewhere is asked again, since nothing here starts it.
+        let far = Standing {
+            near: false,
+            answers: false,
+            ..standing()
+        };
+        for state in [SwitchState::Far, SwitchState::Reconnecting] {
+            let status = status_line(&state, &far, palette());
+            assert_eq!(status.fix.map(|fix| fix.act), Some(TryNow), "{state:?}");
+        }
+        // The environment's yard is paired and signed in elsewhere.
+        let env = Standing {
+            listed: false,
+            ..standing()
+        };
+        for state in [SwitchState::SignedOut(why()), SwitchState::NotLetIn(why())] {
+            assert_eq!(status_line(&state, &env, palette()).fix, None, "{state:?}");
+        }
+        // A window that is not the operator's says so beside a running yard.
+        let guest = Standing {
+            operator: false,
+            ..standing()
+        };
+        for state in [SwitchState::Running, SwitchState::NoYardr { running: true }] {
+            assert_eq!(
+                status_line(&state, &guest, palette()).words,
+                "Running \u{b7} you are not its operator"
+            );
+        }
+    }
+
+    /// The button says Install where yardr was never there, and Try Again
+    /// after an install that failed, whose words are under the pointer.
+    #[test]
+    fn a_missing_yardr_is_installed_or_tried_again() {
+        for (note, label, tip) in [
+            (fetch::NOT_THERE, "Install yardr", None),
+            ("no net", "Try Again", Some("no net")),
+        ] {
+            let standing = Standing {
+                yardr: false,
+                note: Some(note),
+                ..standing()
+            };
+            let state = SwitchState::NoYardr { running: false };
+            let status = status_line(&state, &standing, palette());
+            assert_eq!(status.fix.map(|fix| fix.label), Some(label));
+            assert_eq!(status.tip.as_deref(), tip);
+            let again = status_line(&SwitchState::Reconnecting, &standing, palette());
+            assert_eq!(again.fix.map(|fix| fix.label), Some(label));
+        }
+    }
+
+    /// The row stands under the yard's name only where there is news: none
+    /// for a yard that runs, one elsewhere with nothing to say of it, or one
+    /// not read yet.
+    #[test]
+    fn a_status_row_only_for_news() {
+        let why = || "away".to_string();
+        for (state, news) in [
+            (SwitchState::Running, false),
+            (SwitchState::Far, false),
+            (SwitchState::Unread, false),
+            (SwitchState::NoToken(why()), true),
+            (SwitchState::NoHome, true),
+            (SwitchState::Starting, true),
+            (SwitchState::Stopping, true),
+            (SwitchState::Installing, true),
+            (SwitchState::Stopped, true),
+            (SwitchState::Reconnecting, true),
+            (SwitchState::NoYardr { running: true }, true),
+            (SwitchState::Troubles(why()), true),
+            (SwitchState::NoYard, true),
+            (SwitchState::HalfStarted, true),
+            (SwitchState::SignedOut(why()), true),
+            (SwitchState::NotLetIn(why()), true),
+        ] {
+            let shown = status_news(&state, &standing(), palette());
+            assert_eq!(shown.is_some(), news, "{state:?}");
+        }
+    }
 
     /// The yard row's foot says its keys and then when mail is read, as
     /// one line while the window draws its key hints; what it promises of

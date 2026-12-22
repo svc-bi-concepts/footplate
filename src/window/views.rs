@@ -9,6 +9,13 @@ pub(super) enum View {
     Mode(Mode),
     Plugin(Arc<Plugin>),
 }
+/// Where a step along the rail goes: a view, or the Pages, which stand last
+/// in the rail's top group and are no view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Stop {
+    View(View),
+    Pages,
+}
 impl View {
     pub(super) fn name(&self) -> &str {
         match self {
@@ -37,11 +44,21 @@ impl Footplate {
             )
             .collect()
     }
-    pub(super) fn next_view(&self, by: isize) -> View {
-        let rail = self.plugin_rail();
-        let current = self.rail_view();
-        let at = rail.iter().position(|v| v == &current).unwrap_or(0);
-        rail[(at as isize + by).rem_euclid(rail.len() as isize) as usize].clone()
+    /// The stop `by` on from the one that shows, around the ends: the views
+    /// in the rail's order, then the Pages where they can be opened. The
+    /// Yard and the settings are not in the round, and a step from one of
+    /// them is from the view under it.
+    pub(super) fn next_stop(&self, by: isize) -> Stop {
+        let pages = self.pages_open_here().then_some(Stop::Pages);
+        let round: Vec<Stop> = (self.plugin_rail().into_iter().map(Stop::View))
+            .chain(pages)
+            .collect();
+        let current = match self.pages_shown() {
+            true => Stop::Pages,
+            false => Stop::View(self.rail_view()),
+        };
+        let at = round.iter().position(|v| v == &current).unwrap_or(0);
+        round[(at as isize + by).rem_euclid(round.len() as isize) as usize].clone()
     }
     pub(super) fn rail_view(&self) -> View {
         if let Some(p) = &self.panel.plugin
