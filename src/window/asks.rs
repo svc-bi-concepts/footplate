@@ -121,6 +121,17 @@ impl Footplate {
             .find(|card| card.focus.contains_focused(window, cx))
     }
 
+    /// The card in the conversation that has the keys, by its bead and ask.
+    pub(super) fn inline_focused_at(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<(String, u64)> {
+        (self.inline_cards.iter())
+            .find(|(_, card)| card.focus.contains_focused(window, cx))
+            .map(|(at, _)| at.clone())
+    }
+
     pub(super) fn step_inline(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let seen = self.mail_seen.borrow();
         let Some(seen) = seen.as_ref() else { return };

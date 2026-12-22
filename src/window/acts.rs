@@ -457,7 +457,7 @@ impl Footplate {
     /// at full size, a session's screen, the switcher or the question before
     /// a yard is stopped; or the panes are not there, before a yard is made
     /// or while it is away.
-    fn covered(&self) -> bool {
+    pub(super) fn covered(&self) -> bool {
         self.image_open.is_some()
             || self.screen_open.is_some()
             || self.switching.is_some()

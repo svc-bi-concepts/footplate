@@ -605,9 +605,9 @@ pub struct Footplate {
     /// Where the window has the room for the open context drawer, as each
     /// frame finds it ([`Footplate::sync_room`]); none where none is open.
     context_room: Option<metrics::ContextRoom>,
-    /// Whether the line had the keys as that drawer became a page, and has
-    /// them again once it is none ([`Footplate::sync_room`]).
-    line_waits: bool,
+    /// What had the keys as that drawer became a page, and has them again
+    /// once it is none ([`Footplate::sync_room`]).
+    keys_wait: Option<context::KeysWait>,
     /// The left list's own scroll: the window never moves it, but the
     /// arrivals shots stand at its end, where the arrivals row is.
     rows: ScrollHandle,
@@ -1615,7 +1615,7 @@ impl Footplate {
             context: None,
             context_scroll: ScrollHandle::new(),
             context_room: None,
-            line_waits: false,
+            keys_wait: None,
             rows: ScrollHandle::new(),
             selection,
             images: HashMap::new(),
@@ -10498,6 +10498,8 @@ yardr.dev
         let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);
         assert!(drawn(cx, "pages empty"));
         assert!(!drawn(cx, "pages failed"));
+        // Under the pane's head, which shares the list's line.
+        assert!(bounds_of(cx, "page head").bottom() <= bounds_of(cx, "pages empty").top());
         assert_eq!(view.read_with(cx, |v, _| v.page_shown()), None);
         assert_eq!(
             pages::EMPTY,

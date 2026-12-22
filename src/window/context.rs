@@ -12,11 +12,13 @@
 //! over the prompt (`stagefile.rs`), and its Served-by picker is
 //! `line.rs`'s.
 
-use gpui::{ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*, px, rems};
+use gpui::{
+    ClipboardItem, Context, Div, FocusHandle, FontWeight, SharedString, div, prelude::*, px, rems,
+};
 
 use super::Footplate;
 use super::expanded_text_key;
-use super::metrics::{CONTEXT_WIDTH, ContextRoom, PANE_SIDE, READING_WIDTH, grown};
+use super::metrics::{CONTEXT_WIDTH, PANE_SIDE, READING_WIDTH, grown};
 use super::motion;
 use super::stagefile::StageAt;
 use super::ui::{
@@ -32,6 +34,15 @@ use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
+
+/// What had the keys where a context drawer became a page, which draws none
+/// of the pane: the line of the open row, or a card in its conversation.
+pub(crate) struct KeysWait {
+    /// The row that was open. Another one has the keys by its own rule.
+    pub(crate) row: Option<model::Selected>,
+    /// The card, by its bead and ask, and the part of it that had them.
+    pub(crate) card: Option<((String, u64), FocusHandle)>,
+}
 
 /// Which of the drawer's tabs stands open: the stage's three — the
 /// stage file, the serving group, the group's prompt — or the crew
@@ -745,7 +756,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let open = self.context.as_ref().filter(|_| self.context_stands())?;
-        let page = self.context_room == Some(ContextRoom::Page);
+        let page = self.context_paged();
         let drawer = match page {
             true => div().flex_1().min_w_0(),
             false => grown(CONTEXT_WIDTH)
@@ -863,7 +874,7 @@ impl Footplate {
                 }
             }),
         );
-        let lead = (self.context_room == Some(ContextRoom::Page))
+        let lead = (self.context_paged())
             .then(|| self.yard_lead(palette, cx))
             .flatten();
         pane_head("context", name, palette)
@@ -1794,7 +1805,7 @@ impl Footplate {
         let path = path.to_string();
         div().flex().child(
             button_plain("context copy path", "Copy Path")
-                .ml(px(-12.))
+                .ml(rems(-0.75))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
                 }),

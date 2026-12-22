@@ -1661,14 +1661,16 @@ impl Footplate {
         };
         let Some(id) = self.page_shown() else {
             return match &self.pages.list {
-                Listed::Rows(_) => frame.child(empty_state(
-                    "pages empty",
-                    file_glyph(32., palette.faint).into_any_element(),
-                    "No Pages Yet",
-                    EMPTY,
-                    None,
-                    palette,
-                )),
+                Listed::Rows(_) => frame.child(pane_head("page", "Pages", palette)).child(
+                    div().flex_1().min_h_0().child(empty_state(
+                        "pages empty",
+                        file_glyph(32., palette.faint).into_any_element(),
+                        "No Pages Yet",
+                        EMPTY,
+                        None,
+                        palette,
+                    )),
+                ),
                 _ => frame.child(pane_head("page", "Pages", palette)),
             };
         };
@@ -2314,7 +2316,7 @@ impl Footplate {
             .items_center()
             .gap_1()
             // A plain button's words, not its room, start where the pane's do.
-            .ml(px(-12.))
+            .ml(rems(-0.75))
             .child(
                 fold(
                     "page comments",
@@ -2555,7 +2557,7 @@ impl Footplate {
         )
         .children(line.map(|(selector, line)| setting_note(&selector, line, palette)))
         .when(unset, |el| {
-            el.child(div().ml(px(-12.)).child(
+            el.child(div().ml(rems(-0.5)).child(
                 in_row(button_plain(named("page set address"), "Set Web Address…")).on_click(
                     |_, window, cx| window.dispatch_action(Box::new(super::OpenConnection), cx),
                 ),

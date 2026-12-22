@@ -1105,7 +1105,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.sheet_open();
+        let in_view = self.front && !self.sheet_open() && !self.context_paged();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -5587,6 +5587,12 @@ impl Footplate {
         (self.context_room).is_some_and(|room| room != ContextRoom::Beside)
     }
 
+    /// Whether the open context drawer is a page, as the window was at the
+    /// start of this frame: neither the list nor the pane is drawn.
+    pub(crate) fn context_paged(&self) -> bool {
+        self.context_room == Some(ContextRoom::Page)
+    }
+
     /// Whether a list column stands beside the pane now. A context drawer
     /// with no room beside both has the list's, whatever the setting. Build has the
     /// yardmaster's conversation in its place where the window has the room
@@ -8521,25 +8527,43 @@ impl Footplate {
     /// The window says whether it is wide enough for the yardmaster's column
     /// beside a flow in Build, whenever it draws: a resize, a yard found
     /// again with a model that does not know yet. What it has for the
-    /// context drawer that stands is kept here too, for the frame. A drawer
-    /// that is a page leaves the line undrawn, and a key pressed in a field
-    /// that is not drawn goes nowhere: the window has the keys meanwhile,
-    /// and the line has them again after.
+    /// context drawer that stands is kept here too, for the frame, at the
+    /// text size this frame is drawn in.
     pub(crate) fn sync_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        let (wide, rem) = (window.viewport_size().width, f32::from(self.settings.rem()));
         self.context_room = (self.context_stands()).then(|| context_room(wide, rem));
-        let page = self.context_room == Some(ContextRoom::Page);
-        let line = self.line.focus_handle(cx);
-        if page && line.is_focused(window) {
-            self.line_waits = true;
-            window.focus(&self.focus.clone(), cx);
-        } else if !page && std::mem::take(&mut self.line_waits) && self.focus.is_focused(window) {
-            window.focus(&line, cx);
-        }
+        self.sync_page_keys(window, cx);
         // Build's column gives way to a context drawer as the list does.
         let room = build_column_fits(wide, rem) && !self.list_gives_way();
         if self.model.as_ref().is_some_and(|m| m.room() != room) {
             self.change(cx, |m| m.set_room(room));
+        }
+    }
+
+    /// A context drawer that is a page leaves the pane undrawn, and a key
+    /// pressed in a field that is not drawn goes nowhere: the window has the
+    /// keys meanwhile. What had them has them again after, but where another
+    /// row or a sheet took the page's place: what is typed there is not the
+    /// line's. Under a picture, a screen or another yard's list it waits.
+    fn sync_page_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.line.focus_handle(cx);
+        let row = self.model.as_ref().and_then(|m| m.selected().cloned());
+        if self.context_paged() {
+            let card = self.inline_focused_at(window, cx).zip(window.focused(cx));
+            if line.is_focused(window) || card.is_some() {
+                self.keys_wait = Some(super::context::KeysWait { row, card });
+            } else if !self.build_field_focused(window, cx) {
+                return;
+            }
+            window.focus(&self.focus.clone(), cx);
+        } else if !self.covered()
+            && let Some(wait) = self.keys_wait.take()
+            && wait.row == row
+            && !self.sheet_open()
+            && self.focus.is_focused(window)
+        {
+            let card = (wait.card).filter(|(at, _)| self.inline_cards.contains_key(at));
+            window.focus(&card.map_or(line, |(_, card)| card), cx);
         }
     }
 

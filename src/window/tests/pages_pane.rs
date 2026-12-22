@@ -184,3 +184,121 @@ fn the_bead_drawer_stays_in_a_window_made_narrow(cx: &mut TestAppContext) {
     click_on(cx, "drawer close");
     assert!(!drawn(cx, "drawer"));
 }
+
+/// The window at 960 wide on the yardmaster's conversation, whose context
+/// drawer is a page there; a card waits in it and in Decide.
+fn at_a_drawer_s_page<'a>(
+    yard: &Yard,
+    focus: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    let open = json!({"bead": "bead-a", "bead_title": "Move the links",
+        "ask": 4, "question": "Send them to build?", "asker": "yardmaster",
+        "since": "2026-10-10T11:00:00Z"});
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [open], "decided": []}}).to_string(),
+    );
+    yard.answer("Bead", &bead_three());
+    let mail = "after ask 2 comes ask 4";
+    mails(yard, &[mail]);
+    let (view, cx) = opened(yard, &[mail], cx);
+    cx.simulate_resize(gpui::size(px(960.), px(800.)));
+    wait(cx, "the card in the conversation", |cx| {
+        drawn(cx, "inline card bead-a 4")
+    });
+    if !focus.is_empty() {
+        cx.simulate_keystrokes(focus);
+    }
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+    assert!(!drawn(cx, "composer"));
+    (view, cx)
+}
+
+/// The settings opened over a drawer that is a page have the window's keys:
+/// the line, which they do not draw, has them back only with the
+/// conversation.
+#[gpui::test]
+fn the_settings_over_a_drawer_s_page_keep_the_keys(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = at_a_drawer_s_page(&yard, "", cx);
+    cx.simulate_keystrokes("secondary-,");
+    assert!(settings_open(&view, cx));
+    assert!(!line_focused(&view, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&view, cx));
+    assert!(drawn(cx, "composer") && line_focused(&view, cx));
+}
+
+/// A card opened in Decide from a drawer that is a page has its keys, as one
+/// opened from anywhere: the conversation's line does not take them.
+#[gpui::test]
+fn a_card_opened_from_a_drawer_s_page_has_its_keys(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = at_a_drawer_s_page(&yard, "", cx);
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| {
+        !drawn(cx, "context drawer") && open_row(&view, cx).is_some()
+    });
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-a".into()))
+    );
+    assert!(!line_focused(&view, cx));
+}
+
+/// A card in the conversation that had the keys as the drawer became a page
+/// leaves Esc to the drawer, and has them again after.
+#[gpui::test]
+fn a_card_with_the_keys_has_them_after_a_drawer_s_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = at_a_drawer_s_page(&yard, "f6", cx);
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the drawer shut", |cx| !drawn(cx, "context drawer"));
+    wait(cx, "the card again", |cx| drawn(cx, "inline card bead-a 4"));
+    let at = cx.update(|window, cx| view.read(cx).inline_focused_at(window, cx));
+    assert_eq!(at, Some(("bead-a".to_string(), 4)));
+}
+
+/// A drawer that is a page hides the conversation, so mail that arrives in it
+/// is told of by the system, as under the settings; beside the drawer it is
+/// read where it stands.
+#[gpui::test]
+fn mail_behind_a_drawer_s_page_is_told_of(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let mut set = Settings::default();
+    set.notifications.on = true;
+    set.write(&file).unwrap();
+    cx.update(|cx| {
+        bind_keys(cx);
+    });
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let told = Told::new();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let view = Footplate::new(yard.client(), "jo".into(), window, cx)
+            .kept_in(Some(file.clone()), window, cx)
+            .notified_by(Box::new(told.clone()), cx);
+        window.focus(&view.line.focus_handle(cx), cx);
+        view
+    });
+    wait(cx, "the conversation", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+    yard.emit(&mail_event(22, "yardmaster", "And pushed."));
+    wait(cx, "the mail", |cx| texts(&view, cx).len() == 2);
+    assert_eq!(told.shown(cx), []);
+
+    cx.simulate_resize(gpui::size(px(960.), px(800.)));
+    assert!(drawn(cx, "context drawer") && !drawn(cx, "composer"));
+    yard.emit(&mail_event(23, "yardmaster", "Shall I go on?"));
+    wait(cx, "the mail", |cx| texts(&view, cx).len() == 3);
+    assert_eq!(told.shown(cx).len(), 1);
+}
