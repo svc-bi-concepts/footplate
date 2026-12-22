@@ -916,13 +916,15 @@ impl Footplate {
     /// or grown is measured only once it is drawn.
     fn recheck_foot(&self, drawn: Foot, window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
+        // What a narrow pane leaves out (`feed_has_days`) goes by its width.
+        let wide = self.decision.bounds().size.width;
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
                     let now = (this.model.as_ref())
                         .map(|m| this.decide_foot(m, window))
                         .unwrap_or_default();
-                    if now != drawn {
+                    if now != drawn || this.decision.bounds().size.width != wide {
                         cx.notify();
                     }
                 });

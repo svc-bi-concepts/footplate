@@ -812,9 +812,6 @@ pub(crate) fn picture_size(pixels: (f32, f32), scale: f32, frame: (f32, f32)) ->
 /// control's radius and the strong border, the image scaled inside it.
 pub(crate) const THREAD_PIC_W: f32 = 156.;
 
-/// How wide the words of a note stand at the least beside its pictures: with
-/// less room the pictures go under them.
-pub(crate) const NOTE_WORDS: f32 = 200.;
 pub(crate) const THREAD_PIC_H: f32 = 96.;
 
 /// An ask's file side by side with others (a context picture or text, an

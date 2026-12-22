@@ -211,6 +211,61 @@ fn each_answer_s_notice_offers_what_can_still_be_done(cx: &mut TestAppContext) {
     );
 }
 
+/// A note with a picture keeps its words readable: beside the picture where
+/// the pane has room for both, over it in the smallest window, where the day
+/// stands in the note's head and leaves the words its column.
+#[gpui::test]
+fn a_note_s_words_keep_their_measure_beside_its_picture(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let hash = "ab".repeat(32);
+    yard.blob(&hash, &png());
+    let (view, cx) = on_a_card(&yard, cx);
+    let mut bead: Value =
+        serde_json::from_str(&bead_note_pictures(&hash, &"cd".repeat(32))).unwrap();
+    bead["result"]["notes"][0]["text"] = json!("The two stood apart by a hair. ".repeat(6));
+    bead["result"]["notes"][0]["files"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let bead = serde_json::from_value::<crate::api::Bead>(bead["result"].take()).unwrap();
+    view.update(cx, |v, cx| {
+        v.model.as_mut().unwrap().bead_loaded(bead);
+        cx.notify();
+    });
+    let picture = format!("thread image {hash}");
+    let laid = |cx: &mut VisualTestContext, wide: f32, high: f32| {
+        cx.simulate_resize(gpui::size(px(wide), px(high)));
+        wait(cx, "the feed at this width", |cx| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            drawn(cx, "thread note bead-a 0") && drawn(cx, &picture)
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        (
+            bounds_of(cx, "thread note bead-a 0"),
+            bounds_of(cx, &picture),
+            view.read_with(cx, |v, _| v.decision.bounds()),
+        )
+    };
+    let (words, image, _) = laid(cx, 960., 640.);
+    assert!(words.right() <= image.left() && words.size.width > px(200.));
+    assert!((words.top() - image.top()).abs() < px(4.), "{words:?}");
+
+    let (words, image, pane) = laid(cx, 624., 418.);
+    assert!(words.size.width >= px(200.), "{words:?}");
+    assert!(image.top() >= words.bottom(), "{words:?} {image:?}");
+    assert!(words.right() <= pane.right() && image.right() <= pane.right());
+    // The day is said all the same, on the head's own line.
+    let day = model::decided_day(
+        chrono::NaiveDate::from_ymd_opt(2026, 10, 10),
+        chrono::Local::now().date_naive(),
+    );
+    let day = bounds_of(cx, &format!("thread day {day}"));
+    let head = bounds_of(cx, "thread head bead-a 1");
+    assert!(head.contains(&day.origin), "{day:?} {head:?}");
+}
+
 /// An answer the yard refuses says so and offers nothing of the kind.
 #[gpui::test]
 fn a_refused_answer_offers_no_other_pick(cx: &mut TestAppContext) {

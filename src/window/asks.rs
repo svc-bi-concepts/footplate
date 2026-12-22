@@ -45,7 +45,7 @@ use super::expanded_text_key;
 use super::keys::{self, APPROVE_FIELD_CONTEXT, MAC, spell};
 use super::metrics::{
     ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, GROUP_GAP, HEAD_INSET, LAMP_LINE_OFFSET,
-    LIST, LIST_INSET, NOTE_WORDS, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP,
+    LIST, LIST_INSET, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP,
     ROW_LAMP_GAP, ROW_MARK, ROW_SIDE, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
@@ -100,6 +100,17 @@ pub(super) fn reveal_by(
     } else {
         px(0.)
     }
+}
+
+/// The least pane, in pixels, whose activity feed has its day column. In a
+/// narrower one each note's head says its day before its time, and the words
+/// have the column's room.
+const FEED_DAY_LEAST: f32 = 480.;
+
+/// Whether the activity feed of a pane `pane` wide has its day column; one not
+/// measured yet has it.
+pub(crate) fn feed_has_days(pane: f32) -> bool {
+    pane == 0. || pane >= FEED_DAY_LEAST
 }
 
 /// The order the activity feed stands `notes` in, as their indices: newest
@@ -3364,8 +3375,10 @@ impl Footplate {
     /// Yesterday, 21 Nov), its dot on the line that runs on to the next
     /// note's, who wrote it and when, then its words, its pages and files as
     /// their own rows under them and its pictures beside them in their
-    /// frames. A note's words select and copy as a card's do, under their
-    /// own keys.
+    /// frames, or under them where the pane has no room for both. A narrow
+    /// pane has no day column either ([`feed_has_days`]): each note's head
+    /// says its day. A note's words select and copy as a card's do, under
+    /// their own keys.
     pub(crate) fn activity_feed(
         &self,
         detail: &DecisionDetail,
@@ -3383,6 +3396,7 @@ impl Footplate {
         let today = now.date_naive();
         let order = feed_order(&detail.notes);
         let count = order.len().min(shown);
+        let days = feed_has_days(f32::from(self.decision.bounds().size.width));
         let mut last_day: Option<Option<chrono::NaiveDate>> = None;
         // Each keeps its own index, so its keys do not move.
         for (n, ix) in order.into_iter().take(shown).enumerate() {
@@ -3390,7 +3404,8 @@ impl Footplate {
             let day = chrono::DateTime::parse_from_rfc3339(&note.at)
                 .ok()
                 .map(|at| at.with_timezone(&chrono::Local).date_naive());
-            let day_label = match last_day == Some(day) {
+            let first_of_day = last_day != Some(day);
+            let day_label = match days && !first_of_day {
                 true => String::new(),
                 false => model::decided_day(day, today),
             };
@@ -3425,14 +3440,15 @@ impl Footplate {
             if once {
                 words = words.child(self.note_view_sentence(ix, palette));
             }
-            // Its pictures stand beside its words where both have the room,
-            // and under them where the pane is narrow.
-            let mut row = div().flex().flex_wrap().gap_4().child(
+            // The words keep a readable measure: a picture that leaves them
+            // less stands under them.
+            let mut row = div().flex().flex_wrap().gap_x_4().gap_y_2().child(
                 words
                     .flex_grow(1.)
                     .flex_shrink(1.)
-                    .flex_basis(px(NOTE_WORDS))
-                    .min_w_0(),
+                    .flex_basis(rems(14.))
+                    .min_w_0()
+                    .max_w_full(),
             );
             if !images.is_empty() {
                 let mut pics = div()
@@ -3447,18 +3463,21 @@ impl Footplate {
                 }
                 row = row.child(pics);
             }
-            // The day, on the first note of it, in the column at the left.
-            let day_cell = div()
+            // The day, on the first note of it, in the column at the left; in
+            // a narrow pane on each note, before its time.
+            let day_said = div()
                 .flex_none()
-                .w(px(FEED_DAY))
-                .pt(px(1.))
                 .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
-                .when(!day_label.is_empty(), |el| {
+                .when(first_of_day, |el| {
                     let label = day_label.clone();
                     el.debug_selector(move || format!("thread day {label}"))
                 })
                 .child(day_label);
+            let (day_cell, day_said) = match days {
+                true => (Some(day_said.w(px(FEED_DAY)).pt(px(1.))), None),
+                false => (None, Some(day_said)),
+            };
             // The timeline: one line down the rail, broken by nothing, the
             // note's dot on its head's line. It starts at the first dot and
             // ends at the last.
@@ -3500,9 +3519,10 @@ impl Footplate {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(note.author.clone()),
                 )
+                .children(day_said)
                 .child(div().text_color(palette.faint).child(clock));
             feed = feed.child(
-                div().flex().child(day_cell).child(rail).child(
+                div().flex().children(day_cell).child(rail).child(
                     div()
                         .flex_1()
                         .min_w_0()
