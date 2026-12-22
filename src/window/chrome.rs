@@ -49,9 +49,9 @@ use crate::yard::{self, Env};
 use super::Footplate;
 use super::agents::{Hang, Question, question_box};
 use super::ask::group_head;
-use super::asks::{dir_url, yard_field, yard_help, yard_submit};
+use super::asks::{yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
-use super::firstrun::{Ended, FirstRun};
+use super::firstrun::{Ended, FirstRun, SystemAct};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
     AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP, LIST,
@@ -7591,15 +7591,21 @@ impl Footplate {
             .when_some(select::mono(cx), |el, mono| el.font_family(mono))
             .text_color(palette.faint)
             .child(path);
-        let show = file.parent().map(dir_url).map(|url| {
-            let open = self.means.open.clone();
-            div().flex_none().child(
-                button_bezel("settings reveal", reveal(mac))
-                    .on_click(move |_, _, cx| (open)(&url, cx)),
-            )
-        });
+        // As the menu's own command does, the file picked out in its folder.
+        let show = {
+            let file = file.to_path_buf();
+            div()
+                .flex_none()
+                .child(
+                    button_bezel("settings reveal", reveal(mac)).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.system(SystemAct::Reveal(file.clone()), window, cx)
+                        },
+                    )),
+                )
+        };
         row.child(words.child(tipped_row(saved, "settings saved", whole)))
-            .children(show)
+            .child(show)
     }
 
     /// How the window looks: light or dark, and the size of its text.

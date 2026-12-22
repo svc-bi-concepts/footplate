@@ -86,7 +86,7 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-const NO_CATALOG: &str = "the list of views could not be read. Install from file… still works";
+const NO_CATALOG: &str = "the list of views could not be read. Install from File… still works";
 
 fn not_installed(label: &str) -> String {
     format!("{label} was not installed")
@@ -902,7 +902,7 @@ pub(crate) mod tests {
         assert_eq!(
             fetch_error(&missing_catalog(), NO_CATALOG),
             "https://yardr.dev did not serve /footplate/plugins/v1/catalog.json directly (status 404), \
-             so the list of views could not be read. Install from file… still works."
+             so the list of views could not be read. Install from File… still works."
         );
         assert_eq!(
             fetch_error(&site_down(), &not_installed("Stops")),

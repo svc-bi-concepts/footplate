@@ -430,7 +430,7 @@ impl Footplate {
     }
 
     /// Asks the system for one of the things only it does.
-    fn system(&mut self, act: SystemAct, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn system(&mut self, act: SystemAct, window: &mut Window, cx: &mut Context<Self>) {
         (self.means.system.clone())(act, window, cx);
     }
 

@@ -801,6 +801,7 @@ impl PaneHead {
     }
 
     /// The way back to `parent`, before the title.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn back(
         mut self,
         parent: &str,

@@ -2101,8 +2101,8 @@ mod tests {
         run_runs, run_texts, secret_keys, texts_label, typeback_line, typeback_mismatch,
         words_send,
     };
-    use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL};
+    use super::firstrun::SystemAct;
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
         BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, TRACK_STATION,
@@ -14348,40 +14348,9 @@ yardr.dev
         }
     }
 
-    #[test]
-    fn the_reveal_url_encodes_the_settings_directory() {
-        assert_eq!(
-            dir_url(std::path::Path::new(
-                "/Users/jo/Library/Application Support/footplate"
-            )),
-            "file:///Users/jo/Library/Application%20Support/footplate"
-        );
-        assert_eq!(
-            dir_url(std::path::Path::new("/home/jo/.config/footplate")),
-            "file:///home/jo/.config/footplate"
-        );
-        // On Windows the drive stands after three slashes, the backslashes
-        // are slashes, and a share is a host.
-        assert_eq!(
-            file_url(r"C:\Users\jo\AppData\Roaming\footplate", true),
-            "file:///C:/Users/jo/AppData/Roaming/footplate"
-        );
-        assert_eq!(
-            file_url(r"C:\Users\Jo Smith\footplate", true),
-            "file:///C:/Users/Jo%20Smith/footplate"
-        );
-        assert_eq!(
-            file_url(r"\\host\share\footplate", true),
-            "file://host/share/footplate"
-        );
-        // Elsewhere a backslash is a character of a name.
-        assert_eq!(file_url(r"/home/jo/a\b", false), "file:///home/jo/a%5Cb");
-    }
-
-    /// The file's row opens the settings' directory: where the file
-    /// it names is kept.
+    /// The file's row shows the file in its folder, as the menu's command does.
     #[gpui::test]
-    fn the_footer_s_reveal_opens_the_settings_directory(cx: &mut TestAppContext) {
+    fn the_file_s_row_shows_it_where_it_is_kept(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
@@ -14390,13 +14359,14 @@ yardr.dev
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
-        let opened = opened_pages(&view, cx);
+        let asked: Rc<RefCell<Vec<SystemAct>>> = Rc::default();
+        let into = asked.clone();
+        view.update(cx, |v, _| {
+            v.means.system = Rc::new(move |act, _, _| into.borrow_mut().push(act));
+        });
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings reveal");
-        assert_eq!(
-            opened.borrow().as_slice(),
-            [dir_url(file.parent().unwrap())]
-        );
+        assert_eq!(*asked.borrow(), [SystemAct::Reveal(file)]);
     }
 
     #[gpui::test]
