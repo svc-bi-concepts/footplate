@@ -4453,8 +4453,9 @@ pub(crate) struct OpenMenu {
 /// Builds a kit `PopupMenuItem` from a [`MenuEntry`]. `PopupMenuItem::new`
 /// cannot carry a debug selector, so every item uses `PopupMenuItem::element`
 /// with `.accessibility_label(label)`; `PopupMenuItem::danger()` is a no-op
-/// on `ElementItem`, so destructive items set `cx.theme().danger` on the text
-/// when enabled.
+/// on `ElementItem`, so destructive items set the error red on the text when
+/// enabled, as it reads on the lit row too ([`Palette::on_lit`]), which the
+/// item is not told of.
 fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
     let MenuEntry {
         selector,
@@ -4465,8 +4466,9 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
         ..
     } = entry;
     let shown = label.clone();
-    PopupMenuItem::element(move |_, cx| {
+    PopupMenuItem::element(move |window, cx| {
         let selector = selector.clone();
+        let palette = Palette::now(window, cx);
         div()
             .debug_selector(move || selector.clone())
             .flex_1()
@@ -4474,7 +4476,9 @@ fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .when(danger && !disabled, |el| el.text_color(cx.theme().danger))
+            .when(danger && !disabled, |el| {
+                el.text_color(palette.on_lit(palette.warn))
+            })
             .child(shown.clone())
     })
     .accessibility_label(label)

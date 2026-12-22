@@ -318,6 +318,27 @@ impl Palette {
         mix(self.text, if self.dark { 0.09 } else { 0.07 }, self.ground)
     }
 
+    /// What the lit row of a thing that floats stands on, the one Return
+    /// takes: a menu's, an open Select's, the switcher's. In the dark a
+    /// list's chosen fill is nearly the floating ground, so there it is a
+    /// shade of the text over that ground, as Go To's is.
+    pub fn lit(&self) -> Rgba {
+        match self.dark {
+            true => mix(self.text, 0.1, self.float),
+            false => self.open,
+        }
+    }
+
+    /// `ink` as words have it on a row that is or may be lit ([`Self::lit`]):
+    /// in the dark the error red and the rust stand a little nearer the text,
+    /// so that they read on that shade as they do beside it.
+    pub fn on_lit(&self, ink: Rgba) -> Rgba {
+        match self.dark {
+            true => mix(self.text, 0.15, ink),
+            false => ink,
+        }
+    }
+
     /// The palette as this system draws it. A Mac shows nothing on a row
     /// under the pointer, so there (`mac`) the veil is clear; every other
     /// system keeps it. Nothing else differs.
@@ -513,7 +534,7 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
     // track would cut off the end of a filled row.
     colours.scrollbar = hex(rgba(0x00000000));
     colours.scrollbar_thumb = hex(palette.strong);
-    colours.accent = hex(palette.open);
+    colours.accent = hex(palette.lit());
     colours.list_active = hex(palette.open);
     // The row of a list the kit opens is marked under the pointer on every
     // system, as a menu's is: the veil, and not the palette's, which a Mac
@@ -1470,6 +1491,16 @@ mod tests {
                 ),
                 "{look:?}: float, line, strong, faint"
             );
+            // The kit reads a colour in whole bytes.
+            let whole = |colour: Rgba| {
+                let near = |part: f32| (part * 255.).round() / 255.;
+                kit(Rgba {
+                    r: near(colour.r),
+                    g: near(colour.g),
+                    b: near(colour.b),
+                    a: 1.,
+                })
+            };
             // What lies behind a dialog, a list's rows, a segmented control,
             // the caret and the selection.
             assert_eq!(
@@ -1484,7 +1515,7 @@ mod tests {
                 (
                     kit(palette.scrim),
                     kit(palette.hover),
-                    kit(palette.open),
+                    whole(palette.lit()),
                     kit(palette.open),
                     kit(match palette.dark {
                         true => palette.strong,
@@ -1492,7 +1523,7 @@ mod tests {
                     }),
                     kit(palette.text)
                 ),
-                "{look:?}: scrim, hover, open, the chosen segment, text"
+                "{look:?}: scrim, hover, lit, open, the chosen segment, text"
             );
             // The kit holds a chosen row's fill to a fifth of its strength
             // and a selection to three tenths, whatever it is given: ours
@@ -1523,16 +1554,6 @@ mod tests {
                 Look::Dark => palette.open,
                 _ => palette.raised,
             };
-            // The kit reads a colour in whole bytes.
-            let whole = |colour: Rgba| {
-                let near = |part: f32| (part * 255.).round() / 255.;
-                kit(Rgba {
-                    r: near(colour.r),
-                    g: near(colour.g),
-                    b: near(colour.b),
-                    a: 1.,
-                })
-            };
             assert_eq!(
                 (theme.button, theme.button_hover, theme.button_foreground),
                 (
@@ -1558,6 +1579,34 @@ mod tests {
         }
         // A colour with its own alpha keeps it.
         assert_eq!(hex(rgba(0xd3602f55)), "#d3602f55");
+    }
+
+    /// The row Return takes stands out of a menu, a Select and the switcher
+    /// in either look, and every word on it reads: its name, its quiet words,
+    /// an act that takes something away, why a yard is not reached and the
+    /// number of what waits.
+    #[test]
+    fn the_lit_row_of_what_floats_is_seen_and_reads_in_either_look() {
+        for (look, palette) in looks() {
+            let step = contrast(palette.lit(), palette.float);
+            assert!(step >= 1.3, "{look}: the lit row is {step:.2}");
+            let (red, rust) = (palette.warn, palette.text_accent);
+            for (words, colour) in [
+                ("text", palette.text),
+                ("faint", palette.faint),
+                ("warn", palette.on_lit(red)),
+                ("text_accent", palette.on_lit(rust)),
+            ] {
+                for (name, ground) in [("lit", palette.lit()), ("float", palette.float)] {
+                    let got = contrast(colour, ground);
+                    assert!(got >= 4.5, "{look}: {words} on {name} is {got:.2}");
+                }
+            }
+        }
+        // The light look's row is the list's, and its words keep their hue.
+        let [(_, light), _] = looks();
+        assert_eq!(light.lit(), light.open);
+        assert_eq!(light.on_lit(light.warn), light.warn);
     }
 
     /// The words of the kit's own controls read on what the kit draws them

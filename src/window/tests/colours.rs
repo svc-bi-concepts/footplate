@@ -316,6 +316,35 @@ fn a_chosen_tile_keeps_its_fill_under_the_pointer(cx: &mut TestAppContext) {
     }
 }
 
+/// The row of the switcher that Return takes is lit in either look by the
+/// shade of what floats, on which it is seen, and keeps it while the pointer
+/// is on it. The row beside it has none.
+#[gpui::test]
+fn the_switcher_s_chosen_row_is_lit_as_what_floats_is(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let (yard, other) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&yard);
+    a_second_yard_of_jo(&other);
+    let env = env_on(&yard, &file);
+    let second = listed("second home", &other, &file);
+    let settings = Settings::read(&file).with_yard(None, second, Some(&file));
+    settings.unwrap().write(&file).unwrap();
+    let (view, cx) = opened_at(env, &file, cx);
+    for look in [Look::Light, Look::Dark] {
+        view.update(cx, |v, cx| v.look(look, cx));
+        cx.simulate_keystrokes("secondary-y");
+        let lit = [palette(cx).lit().into()];
+        assert_eq!(fills(cx, "switch this machine"), lit, "{look:?}");
+        assert_eq!(fills(cx, "switch second home"), [], "{look:?}");
+        hover_on(cx, "switch this machine");
+        assert_eq!(fills(cx, "switch this machine"), lit, "{look:?}, pointed");
+        cx.simulate_keystrokes("down");
+        assert_eq!(fills(cx, "switch second home"), lit, "{look:?}, walked to");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 /// The veils of the pointer and of a press are drawn over what a thing
 /// stands on while it is pointed at or pressed, and are never the ground it
 /// rests on: on a Mac the first is clear, and what rested on it would stand
