@@ -1719,6 +1719,43 @@ fn what_a_yard_had_to_say_stands_before_where_the_words_are(cx: &mut TestAppCont
     }
 }
 
+/// The question is open still as its yard shows again, under something that
+/// went wrong there and stands: answered on the phone then, with the words in
+/// the line, it is told of at once, and not a second time when that is gone.
+#[gpui::test]
+fn words_told_of_at_once_are_not_told_of_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    one_question_each(&near, None);
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    to_decisions(&view, cx);
+    view.update_in(cx, |v, window, cx| {
+        v.select(Selected::Decision("bead-b".into()), window, cx);
+    });
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-b"));
+    view.update_in(cx, |v, window, cx| {
+        v.set_line_in_window("not before May".to_string(), Some(window), cx);
+        v.show("second home", true, cx);
+        let session = v.held[settings::HERE].session;
+        v.notice_in(session, "The page was not kept.".into(), cx);
+        v.show(settings::HERE, true, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), "The page was not kept.");
+    assert_eq!(typed(&view, cx), "not before May");
+    one_question_each(&near, Some("answered"));
+    near.emit(&noted_on_the_links(21));
+    wait(cx, "where the words are", |cx| {
+        notice(&view, cx) == super::super::asks::WORDS_KEPT
+    });
+    cx.run_until_parked();
+    view.update(cx, |v, cx| v.notice(String::new(), cx));
+    cx.run_until_parked();
+    assert_eq!(notice(&view, cx), "");
+}
+
 /// Two answers given here did not count, since both questions were answered on
 /// the phone while another yard showed: each has its notice, the second once the
 /// first is gone, and none where the person has opened its words by then.
