@@ -230,3 +230,88 @@ fn the_dials_are_the_open_yard_s_alone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-1");
     wait(cx, "the first yard's again", |cx| drawn(cx, DIALS));
 }
+
+/// The panel stands over the page beside the Pages' list, where the system's
+/// web view would cover it: the page gives way while the panel is open, and
+/// is back when it is shut.
+#[gpui::test]
+fn a_page_gives_way_to_the_usage_panel(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, THREE);
+    let page = fetch::sha256(PAGE_HTML);
+    let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+    yard.blob(&page, PAGE_HTML);
+    yard.blob(&image, &png());
+    yard.answer("Pages", &page_rows());
+    yard.answer_for(
+        "Bead",
+        "bead",
+        "pg-new",
+        &page_bead(&page, &image, &file, &[]),
+    );
+    let (web, seen) = proved_web();
+    let (_, cx) = pages_drawn_by(&yard, web, cx);
+    wait(cx, "the page and the dials", |cx| {
+        drawn(cx, "page web") && drawn(cx, DIALS)
+    });
+    assert!(!seen.hidden.get());
+    click_on(cx, DIALS);
+    wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
+    assert!(bounds_of(cx, "usage panel").right() > bounds_of(cx, "page web").left());
+    assert!(seen.hidden.get(), "the page is not over the panel");
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "usage panel") && drawn(cx, "page web"));
+    assert!(!seen.hidden.get());
+    assert_eq!(seen.dropped.get(), 0);
+}
+
+/// The flow head's panel left open by a change of view is not in view, and
+/// takes no Esc from what is.
+#[gpui::test]
+fn the_head_s_panel_takes_no_esc_where_it_is_not_drawn(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, THREE);
+    yard.answer("Flows", &panel_flows());
+    yard.answer_for(
+        "Line",
+        "depot",
+        "yardr",
+        &panel_line(&numbered("the check", 12)).to_string(),
+    );
+    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    wait(cx, "the chip", |cx| drawn(cx, "usage chip"));
+    click_on(cx, "usage chip");
+    wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
+    cx.simulate_keystrokes("secondary-,");
+    assert!(view.read_with(cx, |v, _| v.settings_open));
+    assert!(!drawn(cx, "usage panel"));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.settings_open));
+}
+
+/// At the largest text the panel is as much wider as its words are, and
+/// whole in the narrowest window.
+#[gpui::test]
+fn the_panel_grows_with_the_text(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(&yard, THREE);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    let wide = |cx: &mut VisualTestContext| {
+        click_on(cx, DIALS);
+        wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
+        let panel = bounds_of(cx, "usage panel");
+        assert!(panel.right() <= px(WINDOW_MIN) && panel.top() >= px(0.));
+        assert!(panel.bottom() <= px(WINDOW_MIN_H), "{panel:?}");
+        click_on(cx, DIALS);
+        f32::from(panel.size.width)
+    };
+    wait(cx, "the dials", |cx| drawn(cx, DIALS));
+    let usual = wide(cx);
+    view.update(cx, |v, cx| {
+        v.settings.text = 20;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(wide(cx) > usual * 1.4);
+}

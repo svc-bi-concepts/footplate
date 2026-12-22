@@ -22,17 +22,18 @@ use super::Footplate;
 use super::agents::{EDIT_TALL, kit_hang, kit_hang_beside, popped};
 use super::metrics::{
     CONTROL_H, PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X,
-    RAIL_FILL_Y, RAIL_LABEL, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
+    RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H,
 };
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
 use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
 use super::yard::YardEntry;
 use crate::api::{ProviderStatus, Providers};
-use crate::model::Model;
+use crate::model::{Model, Selected};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_META};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META, veiled};
 
-/// The panel's width.
+/// The panel's width at the usual text size, in pixels: it grows with the
+/// words in it.
 const USAGE_WIDE: f32 = 340.;
 const USAGE_SPOT: &str = "usage chip";
 const RAIL_SPOT: &str = "rail usage";
@@ -737,11 +738,16 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the usage panel is open for Esc to shut.
+    /// Whether the usage panel is in view, for Esc to shut and a page's web
+    /// view to give way to: the control it is open from stands drawn.
     pub(crate) fn usage_shown(&self) -> bool {
         match self.usage_open {
             Some(UsageFrom::Rail) => self.rail_told().is_some(),
-            Some(UsageFrom::Head) => true,
+            // The chip is in the head of an open flow, which a sheet covers.
+            Some(UsageFrom::Head) => {
+                let selected = self.model.as_ref().and_then(|model| model.selected());
+                !self.sheet_open() && matches!(selected, Some(Selected::Flow(..)))
+            }
             None => false,
         }
     }
@@ -797,7 +803,13 @@ impl Footplate {
             .items_center()
             .when(open, |el| el.bg(palette.open))
             .group_hover(RAIL_SPOT, |el| el.bg(palette.under_pointer(open)))
-            .group_active(RAIL_SPOT, |el| el.bg(palette.pressed));
+            .group_active(RAIL_SPOT, |el| {
+                // The open control keeps its fill under the press too.
+                el.bg(match open {
+                    true => veiled(palette.pressed, palette.open),
+                    false => palette.pressed,
+                })
+            });
         for (at, meter) in meters.into_iter().enumerate() {
             let color = match (meter.used_up, meter.over) {
                 (true, _) => palette.warn,
@@ -815,7 +827,6 @@ impl Footplate {
                 Some(logo) => logo.into_any_element(),
                 None => div()
                     .flex_none()
-                    .text_size(rems(RAIL_LABEL / 16.))
                     .text_color(ink(palette.faint))
                     .child(letters)
                     .into_any_element(),
@@ -845,7 +856,6 @@ impl Footplate {
                 div()
                     .debug_selector(|| "rail usage more".to_string())
                     .flex_none()
-                    .text_size(rems(RAIL_LABEL / 16.))
                     .text_color(ink(palette.faint))
                     .child(format!("+{more}")),
             );
@@ -889,12 +899,14 @@ impl Footplate {
         let panel = div()
             .debug_selector(|| "usage panel".to_string())
             .occlude()
-            .w(px(USAGE_WIDE))
+            .w(rems(USAGE_WIDE / 16.))
             .px_3()
             .py_2p5()
             .flex()
             .flex_col()
             .gap_3()
+            // The rail's labels stand closer than the panel's words.
+            .line_height(relative(select::LEADING))
             .text_size(rems(TYPE_BODY))
             .text_color(palette.text)
             .font_weight(FontWeight::NORMAL)
