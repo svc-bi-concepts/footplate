@@ -2237,6 +2237,12 @@ mod tests {
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    // Window tests of newer work stand in files of their own under
+    // `src/window/tests/`, each a module in here: `use super::*;` at a
+    // file's top gives it the helpers of this one.
+    mod hints;
+    mod place;
+
     #[test]
     fn pairing_failures_name_the_pairing_and_give_a_next_step() {
         let refused = pairing_failure(api::Error::Refused {
