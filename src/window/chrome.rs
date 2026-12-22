@@ -2451,6 +2451,9 @@ impl Footplate {
                         }
                         _ => {}
                     }
+                    // As any way to a page of the Yard view but a press on
+                    // its row does.
+                    self.agents_row_to = self.agents_open;
                     // The decisions shots stand with the history open; the
                     // filtered one with `docs` typed in its filter, as a
                     // `/` and the word would. A debug build's alone.
