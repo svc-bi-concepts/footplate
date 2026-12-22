@@ -769,7 +769,10 @@ depot too), `build-delete-held` (three beads in review, with OK),
 `build-deleted-toast` (approved gone and Undo in the toast), `build-add-box`
 (the form between review and merged with an existing worker),
 `build-add-new-group` (a new people group with jo selected),
-`build-added-toast` (approve in place with Undo), `build-typed`
+`build-added-toast` (approve in place with Undo), `build-new-line` (the form
+of a new line for the drafts depot, which has none, as a copy of yardr's
+default flow), `build-new-line-made` (the drafts depot's new line of three
+stages, with Undo in the toast), `build-typed`
 (the design flow, a flow of a bead type, open in Build: the "+" between connected stages) and `build-typed-added` (a stage,
 `brand`, added there after `critique`: dashed and proposed, the head with
 `1 change`),

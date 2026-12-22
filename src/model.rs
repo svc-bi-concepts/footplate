@@ -737,7 +737,7 @@ pub enum Target {
 /// the person's move, one dealt with, the grants, the teammates, the
 /// pairing, a conversation, what the yard reports, the arrivals board, a
 /// line's flows, the beads with no line, or one travelling bead whole.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selected {
     /// A bead with open asks, by its id. A bead with several is one row.
     Decision(String),
@@ -1390,6 +1390,32 @@ pub struct Notice {
     pub approval: Option<ApprovalNotice>,
     pub restore_flow: Option<Box<FlowRestore>>,
     pub restore_worker: Option<Box<WorkerRestore>>,
+    pub restore_line: Option<Box<LineRestore>>,
+}
+
+/// A depot's new line, as its Undo needs it: the flow made, the one the
+/// depot was pointed at before (none where it was pointed at none) and the
+/// flow that was open in Build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineRestore {
+    pub depot: String,
+    pub flow: String,
+    pub previous: Option<String>,
+    pub back: Selected,
+}
+
+impl LineRestore {
+    pub fn applied(self) -> Notice {
+        Notice {
+            text: format!("{} follows {} now.", self.depot, self.flow),
+            restore_line: Some(Box::new(self)),
+            ..Notice::default()
+        }
+    }
+
+    pub fn undone(&self) -> Notice {
+        Notice::done(format!("{} removed from {}.", self.flow, self.depot))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4581,6 +4607,28 @@ impl Model {
         // Build opened stands the yardmaster's conversation beside the
         // line, which is read as an open row is.
         effects.extend(self.open_beside());
+        effects
+    }
+
+    /// Opens a flow in Build, where Lines still stands and the yard's flows
+    /// as last read have it: the line of its depot is read anew where the
+    /// one held was read before the flow was made.
+    pub fn open_line(&mut self, to: Selected) -> Vec<Effect> {
+        let Selected::Flow(depot, name, _) = &to else {
+            return Vec::new();
+        };
+        if self.mode != Mode::Timetable || !self.flow_stands(&to) {
+            return Vec::new();
+        }
+        let (depot, name) = (depot.clone(), name.clone());
+        let mut effects = self.select(to);
+        effects.extend(self.set_flow_view(FlowView::Build));
+        if self
+            .line_read_for(&depot)
+            .is_some_and(|line| !line.flows.iter().any(|flow| flow.name == name))
+        {
+            effects.extend(self.reread_line(&depot));
+        }
         effects
     }
 
@@ -12691,6 +12739,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
         fault: ran.failed,
         restore_flow: None,
         restore_worker: None,
+        restore_line: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -14156,6 +14205,18 @@ pub fn build_discuss_line(typed: &str, words: &str) -> String {
     } else {
         format!("{typed}\n{words}")
     }
+}
+
+/// The smallest line a depot can have, as `flow set` reads it: work waits,
+/// is done and has landed.
+pub fn smallest_flow_json() -> String {
+    serde_json::json!({
+        "stages": ["backlog", "new", "merged"],
+        "transitions": {"backlog": ["new"], "new": ["merged"]},
+        "outcomes": {"new": [{"name": "done", "to": "merged"}]},
+        "terminal": ["merged"],
+    })
+    .to_string()
 }
 
 /// The depots whose beads follow the store flow `flow`: each depot that

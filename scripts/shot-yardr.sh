@@ -44,6 +44,11 @@ flow)
         exec curl -q -fsS --path-as-is --noproxy "*" --max-time 5 --unix-socket "$1" \
             --data-binary "@$file" "http://localhost/call/ShotStageSet/$flow/$stage"
     fi
+    # The flows a new line in Build can copy, and the names it can't have.
+    if [ "$2" = list ]; then
+        echo '[{"name":"default","source":"store"},{"name":"design.design","source":"store"},{"name":"type/release","source":"store"}]'
+        exit
+    fi
     [ "$2" = set ] || exit 1
     if [ "$3" = -f ]; then
         file=$4

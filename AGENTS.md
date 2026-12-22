@@ -370,7 +370,18 @@ The window, its state and the yard:
     `line_flow_json` in a temporary file. It shows refusals in the toast
     and reads the line again on success. The success toast's Undo writes
     the previous flow back from `Notice::restore_flow`. Deletion never
-    enters Save or Mail. `src/window/build/rename.rs` renames a station of
+    enters Save or Mail. `src/window/build/newline.rs` makes a depot a new
+    line: New line… beside the flow's name, or the depot picker's pick of a
+    depot with no flow (`build_depot_choices`), stands `BuildNewLine` in the
+    track's place, held to the flow it opened over. `make_line` reads
+    `Yardr::flows` again (`flow set` replaces a flow of the name), writes
+    `model::smallest_flow_json` or `Yardr::store_flow`'s copy with its stage
+    files, and points the depot last (`Yardr::point_depot`); a refusal takes
+    the flow back out. `Notice::restore_line` (`model::LineRestore`, whose
+    `previous` is `Yardr::depot_pointer`) lets the toast's Undo
+    (`unmake_line`) point it back and remove the flow, and
+    `Model::open_line` opens either flow once the flows are read again.
+    `src/window/build/rename.rs` renames a station of
     the same store flows from the panel's Name (`BuildRename`, held at the
     field by `Model::build_rename_held`): `set_flow` with
     `model::renamed_stage`, `setup::Yardr::set_stage` for its file, then

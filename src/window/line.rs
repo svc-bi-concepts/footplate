@@ -481,6 +481,8 @@ impl Footplate {
                 | "build-add-box"
                 | "build-add-new-group"
                 | "build-added-toast"
+                | "build-new-line"
+                | "build-new-line-made"
                 | "build-typed-added"
         ) || self.stage_edit.is_some()
             || self.stage_copy.is_some()
@@ -522,6 +524,8 @@ impl Footplate {
             | "build-add-box"
             | "build-add-new-group"
             | "build-added-toast"
+            | "build-new-line"
+            | "build-new-line-made"
             | "build-typed-added" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
@@ -647,7 +651,9 @@ impl Footplate {
         };
         // A flow set reads the line again. Never reopen the initial
         // question or overwrite the toast after Delete or Undo.
-        if (shot.starts_with("build-delete") || shot.starts_with("build-add"))
+        if ["build-delete", "build-add", "build-new"]
+            .iter()
+            .any(|posed| shot.starts_with(posed))
             && std::mem::replace(&mut self.build_delete_posed, true)
         {
             return;
@@ -655,6 +661,10 @@ impl Footplate {
         let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
+            "build-new-line" | "build-new-line-made" => {
+                self.shot_new_line(shot, window, cx);
+                return;
+            }
             "build-add-box" | "build-add-new-group" => {
                 self.shot_build_plus(shot, window, cx);
                 return;

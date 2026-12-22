@@ -367,6 +367,8 @@ pub const STATES: &[&str] = &[
     "build-add-box",
     "build-add-new-group",
     "build-added-toast",
+    "build-new-line",
+    "build-new-line-made",
     "build-typed",
     "build-typed-added",
     "crew-context",
@@ -2712,6 +2714,21 @@ fn populate(yard: &Yard, state: &str) {
                 line.clone()
             });
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
+            if state == "build-new-line-made" {
+                let stage = |name: &str, next: &[&str]| {
+                    json!({"stage": name, "next": next, "terminal": next.is_empty(),
+                        "other_routes": [], "open": 0})
+                };
+                let mut line = json!({"result": {"depot": "drafts", "kind": "dir", "crew": [],
+                "flows": [{"name": "drafts-line", "type": "", "source": "store", "stages": [
+                    stage("backlog", &["new"]), stage("new", &["merged"]), stage("merged", &[]),
+                ]}]}});
+                line["result"]["flows"][0]["stages"][1]["route"] = json!({"id": "r-new",
+                    "scope": "yard-wide", "limit": 1,
+                    "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
+                        "model": "opus"}]});
+                yard.answer_for("Line", "depot", "drafts", &line.to_string());
+            }
             yard.answer("ReadyStages", &ready_stages().to_string());
             let mut groups = json!({"result":[
                 {"name":"builders","runner":"herdr","config":{"kind":"claude","model":"opus"}},
@@ -2911,6 +2928,8 @@ fn populate(yard: &Yard, state: &str) {
         | "build-add-box"
         | "build-add-new-group"
         | "build-added-toast"
+        | "build-new-line"
+        | "build-new-line-made"
         | "build-typed"
         | "build-typed-added"
         | "crew-context"
@@ -5710,6 +5729,19 @@ fn populate(yard: &Yard, state: &str) {
                 served
             }
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
+            // The drafts depot after its first line was made.
+            "build-new-line-made" => {
+                let mut served = served;
+                let stage = |name: &str| {
+                    json!({"stage": name, "group": "", "human": false, "lamp": "none",
+                        "terminal": name == "merged", "beads": []})
+                };
+                let depots = served["result"]["depots"].as_array_mut().unwrap();
+                let drafts = depots.iter_mut().find(|d| d["name"] == "drafts").unwrap();
+                drafts["flows"] = json!([{"name": "drafts-line", "type": "", "source": "store",
+                    "stages": [stage("backlog"), stage("new"), stage("merged")]}]);
+                served
+            }
             _ => served,
         };
         yard.answer("Flows", &served.to_string());
@@ -5900,6 +5932,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-add-box"
             | "build-add-new-group"
             | "build-added-toast"
+            | "build-new-line"
+            | "build-new-line-made"
             | "build-typed"
             | "build-typed-added"
     )
@@ -8055,6 +8089,8 @@ mod tests {
                 | "build-add-box"
                 | "build-add-new-group"
                 | "build-added-toast"
+                | "build-new-line"
+                | "build-new-line-made"
                 | "build-typed"
                 | "build-typed-added" => {
                     if matches!(
@@ -8317,6 +8353,8 @@ mod tests {
                                     | "build-add-box"
                                     | "build-add-new-group"
                                     | "build-added-toast"
+                                    | "build-new-line"
+                                    | "build-new-line-made"
                                     | "build-typed"
                                     | "build-typed-added"
                             );

@@ -1057,7 +1057,10 @@ on its way the pane says "Reading the line…", where it fails the yard's
 words stand in their place, and a yard from before the call says its yardr
 is older than reading a depot's line, in no red. In Build the head's crumbs give
 way to a depot picker, the window's Select over the depots that have a
-flow, and a pick opens that depot's own flow in Build. Its list floats
+flow, and a pick opens that depot's own flow in Build. If you're the
+operator on the yard's machine it lists the depots without one too, marked
+`no flow`, and a pick of one opens the form for its first line ([A new
+line](#a-new-line)). Its list floats
 over the pane, so nothing under it moves; `↑` and `↓` walk it, `⏎` picks,
 and `esc`, a press outside it or a second press on the field shut it.
 
@@ -1310,6 +1313,33 @@ again and the new commands appear. **Read again** checks the line and
 
 To change an existing station’s group, use **Served by** on the drawer’s
 Group tab. Edit default routes under [Yard](#yard) in Routing.
+
+### A new line
+
+If you're the operator on the yard's machine, **New line…** beside the
+flow's name gives the depot a line of its own, and a pick of a depot with
+`no flow` in the depot picker gives it its first. The form stands in the
+track's place, with a name (letters, digits and dashes) and what the line
+starts as: `backlog → new → merged`, or a copy of any flow in the yard's
+store, with its stage files. It says which flow the depot follows now, and
+under the fields why a name can't be used: a flow of the yard or of a
+depot's repository has it already. Esc or Cancel brings the track back.
+
+**Make line**, or Enter in the name, writes at once, as you: `yardr flow
+set`, a `flow set-stage` for each stage file of a copy, then `yardr depot
+flow`, which points the depot at the new flow. Build then opens it, where +
+and × finish it. The depot's flows for a bead type of their own stay as
+they are, and so do the routes: a station with no route in the depot is
+served by the yard's default for its name, where there is one. If yardr
+refuses, for example because an open bead is in a stage the new line
+lacks, the toast gives its reason, the form keeps what you typed and the
+new flow is taken out again.
+
+**Undo** in the toast points the depot back at the flow it followed, or at
+none, removes the new flow and opens the one that was open before. The
+stage files of a copy stay in the yard's folder, where a later flow of the
+same name would find them. Nothing is undone where the depot was pointed
+at another flow meanwhile.
 
 ## Pages
 

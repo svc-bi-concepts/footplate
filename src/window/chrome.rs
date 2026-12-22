@@ -1084,6 +1084,7 @@ impl Footplate {
         self.build_plus = None;
         self.build_rename = None;
         self.build_worker = None;
+        self.build_new_line = None;
         self.usage_open = false;
         self.build_delete = None;
         self.build_cards = None;
@@ -3863,6 +3864,15 @@ impl Footplate {
                         })),
                 )
             })
+            .when_some(notice.restore_line.clone(), |el, made| {
+                let undo = cx.listener(move |this, _, _, cx| this.undo_new_line(&made, cx));
+                el.child(
+                    card_kit_button("toast undo line".into(), true)
+                        .outline()
+                        .label("Undo")
+                        .on_click(undo),
+                )
+            })
             .when(notice.fault, |el| {
                 el.child(
                     card_kit_button("toast close".into(), true)
@@ -5076,6 +5086,9 @@ impl Footplate {
         }
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
+        }
+        if self.new_line_form().is_some() && !self.sheet_open() {
+            return self.build_cancel_new_line(window, cx);
         }
         if self.build_plus.is_some() && !self.sheet_open() {
             return self.build_cancel_plus(window, cx);

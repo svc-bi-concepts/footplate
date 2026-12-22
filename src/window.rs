@@ -560,6 +560,9 @@ pub struct Footplate {
     /// Build stands drawn.
     #[cfg(debug_assertions)]
     build_depots_asked: bool,
+    /// The line arrived before the shot's local yardr was ready.
+    #[cfg(debug_assertions)]
+    build_new_line_pending: bool,
     #[cfg(debug_assertions)]
     build_delete_posed: bool,
     /// Build's command editor, while one is open: the group whose `cmd` it
@@ -573,6 +576,8 @@ pub struct Footplate {
     /// The renaming of the picked stage, while its name's field stands.
     build_rename: Option<build::BuildRename>,
     build_worker: Option<build::WorkerEdit>,
+    /// The form of a new line for a depot, while it stands.
+    build_new_line: Option<build::BuildNewLine>,
     /// Whether the flow head's usage panel floats from its chip.
     usage_open: bool,
     /// The depot whose changes Save laid out as cards, while that view
@@ -1459,11 +1464,14 @@ impl Footplate {
             #[cfg(debug_assertions)]
             build_depots_asked: false,
             #[cfg(debug_assertions)]
+            build_new_line_pending: false,
+            #[cfg(debug_assertions)]
             build_delete_posed: false,
             build_cmd: None,
             build_plus: None,
             build_rename: None,
             build_worker: None,
+            build_new_line: None,
             usage_open: false,
             build_cards: None,
             build_hot: None,
@@ -31841,6 +31849,261 @@ yardr.dev
             assert!(!v.usage_open);
             assert_eq!(v.agents_entry, YardEntry::Providers);
         });
+    }
+
+    /// A depot with no flow gets its first line from the depot picker, as a
+    /// copy of a store flow, and a depot with one a new line from New line….
+    /// A refusal leaves the form as typed and no flow behind, and Undo points
+    /// the depot back, removes the flow and opens the one that was open.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn build_gives_a_depot_a_new_line_and_undo_takes_it_back(cx: &mut TestAppContext) {
+        use crate::setup::standin;
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // The yard's flows, with `made` as the own flow of a depot where given.
+        let flows = |made: Option<(usize, &str)>| {
+            let mut flows: Value = serde_json::from_str(&panel_flows()).unwrap();
+            let depots = flows["result"]["depots"].as_array_mut().unwrap();
+            depots.push(json!({"name": "notes", "kind": "dir", "travelling": 0,
+                "flows": [], "elsewhere": []}));
+            depots.push(json!({"name": "torn", "kind": "dir", "travelling": 0,
+                "flows": [], "elsewhere": [], "error": "its flows could not be read"}));
+            if let Some((at, name)) = made {
+                let flow = json!({"name": name, "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "", "human": false, "lamp": "none", "beads": []}]});
+                let own = depots[at]["flows"].as_array_mut().unwrap();
+                match own.is_empty() {
+                    true => own.push(flow),
+                    false => own[0] = flow,
+                }
+            }
+            flows.to_string()
+        };
+        let line = |depot: &str, name: &str| {
+            json!({"result": {"depot": depot, "kind": "dir", "crew": [], "flows": [
+                {"name": name, "type": "", "source": "store", "stages": [
+                    panel_stage("backlog", &["new"], None, None),
+                    panel_stage("new", &["merged"], None, None),
+                    panel_stage("merged", &[], None, None)]}]}})
+            .to_string()
+        };
+        yard.answer("Flows", &flows(None));
+        let old = panel_line(&numbered("the check", 12)).to_string();
+        yard.answer_for("Line", "depot", "yardr", &old);
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+
+        // A window with no yardr of the yard's machine makes no line.
+        assert!(!drawn(cx, "build new line"));
+        click_on(cx, "build depot");
+        assert!(drawn(cx, "build depot yardr") && !drawn(cx, "build depot notes"));
+        cx.simulate_keystrokes("escape");
+
+        // The shot can receive the line before the switch finds yardr.
+        #[cfg(debug_assertions)]
+        view.update_in(cx, |v, window, cx| {
+            v.shot_new_line("build-new-line", window, cx);
+            assert!(v.build_new_line.is_none());
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let program = standin::make(dir.path());
+        let file = dir.path().join("new.md");
+        std::fs::write(&file, "Build it.\n").unwrap();
+        let rules = json!({"name": "default", "stages": ["new", "merged"],
+            "transitions": {"new": ["merged"]}, "terminal": ["merged"]});
+        let copied = json!({"flow": rules, "stage_files": {"new": file}});
+        let follows = |name: &str| json!([{"flow": {"name": name}, "source": {"kind": "store"}}]);
+        for (command, answer) in [
+            (
+                "flow-list",
+                json!([{"name": "default", "source": "store"},
+                {"name": "landing", "source": "repo yardr@abcdef0"}]),
+            ),
+            ("flow-show.1", copied.clone()),
+            ("flow-show.2", json!([])),
+            ("flow-show.3", copied),
+            ("flow-show.4", json!([])),
+            ("flow-show.5", follows("notes-line")),
+            ("flow-show.6", follows("default")),
+            ("flow-show.7", follows("short")),
+            ("flow-set", json!({"name": "notes-line"})),
+            ("flow-set-stage", json!({})),
+        ] {
+            standin::answers(&program, command, 0, &answer);
+        }
+        standin::answers(
+            &program,
+            "depot-flow",
+            1,
+            &json!({"error": "open beads in draft: n-1"}),
+        );
+        // As yardr answers them: `flow rm` prints nothing, and `depot flow`
+        // a sentence.
+        let says = |command: &str, words: &str| {
+            let answers = dir.path().join("answers");
+            std::fs::write(answers.join(format!("{command}.json")), words).unwrap();
+            std::fs::write(answers.join(format!("{command}.status")), "0").unwrap();
+        };
+        says("flow-rm", "");
+
+        view.update(cx, |v, cx| {
+            v.switch_program = Some(program.clone());
+            v.switch_path = Some("/usr/bin:/bin".into());
+            v.env.yard = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        #[cfg(debug_assertions)]
+        {
+            wait(cx, "the pending new line shot", |cx| drawn(cx, "new line"));
+            cx.simulate_keystrokes("escape");
+            wait(cx, "the shot opens only once", |cx| {
+                drawn(cx, "build stage new")
+            });
+        }
+
+        // The depot with no flow is listed now, one whose flows could not be
+        // read is not, and a pick opens the form in the track's place.
+        click_on(cx, "build depot");
+        wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
+        assert!(!drawn(cx, "build depot torn"));
+        click_on(cx, "build depot notes");
+        wait(cx, "the form", |cx| drawn(cx, "new line"));
+        assert!(!drawn(cx, "build stage new"));
+        // Esc brings the track back, and nothing was written.
+        cx.simulate_keystrokes("escape");
+        wait(cx, "the track", |cx| {
+            drawn(cx, "build stage new") && !drawn(cx, "new line")
+        });
+        click_on(cx, "build depot");
+        wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
+        click_on(cx, "build depot notes");
+        wait(cx, "the form", |cx| drawn(cx, "new line"));
+        let name = |text: &str, cx: &mut VisualTestContext| {
+            let text = text.to_string();
+            view.update_in(cx, move |v, window, cx| {
+                let field = v.build_new_line.as_ref().unwrap().field.clone();
+                field.update(cx, |f, cx| f.set_value(text, window, cx));
+            });
+            cx.run_until_parked();
+        };
+        // `flow set` would replace a flow of the name, and one of a
+        // repository would be stood in front of.
+        for taken in ["default", "landing", "no spaces"] {
+            name(taken, cx);
+            wait(cx, taken, |cx| drawn(cx, "new line held"));
+        }
+        name("notes-line", cx);
+        assert!(!drawn(cx, "new line held"));
+        click_on(cx, "new line starts");
+        wait(cx, "the flows to copy", |cx| {
+            drawn(cx, "new line copy default")
+        });
+        assert!(!drawn(cx, "new line copy landing"));
+        click_on(cx, "new line copy default");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.build_new_line.as_ref().unwrap().copy, "default")
+        });
+
+        // Refused at the last step: the flow goes again, the form stays.
+        click_on(cx, "new line make");
+        wait(cx, "the refusal", |cx| drawn(cx, "toast fault"));
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "Not made: open beads in draft: n-1."
+            );
+            let form = v.new_line_form().unwrap();
+            assert_eq!(form.field.read(cx).value(), "notes-line");
+        });
+        let tail = "[--json] [--actor=jo] [--]";
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                format!("[depot] [flow] {tail} [notes] [notes-line]"),
+                format!("[flow] [rm] {tail} [notes-line]"),
+            ]
+        );
+
+        says("depot-flow", "depot notes → flow notes-line\n");
+        yard.answer("Flows", &flows(Some((1, "notes-line"))));
+        yard.answer_for("Line", "depot", "notes", &line("notes", "notes-line"));
+        let before = calls.len();
+        click_on(cx, "new line make");
+        wait(cx, "the new line", |cx| {
+            drawn(cx, "build stage backlog") && drawn(cx, "toast undo line")
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(model.notice.text, "notes follows notes-line now.");
+            assert_eq!(
+                model.selected(),
+                Some(&Selected::Flow(
+                    "notes".into(),
+                    "notes-line".into(),
+                    String::new()
+                ))
+            );
+            assert!(v.build_new_line.is_none());
+        });
+        let calls = standin::calls(&program);
+        let made: Vec<&str> = calls[before..]
+            .iter()
+            .map(|call| call.split(" [-").next().unwrap())
+            .collect();
+        assert_eq!(
+            made,
+            [
+                "[flow] [list]",
+                "[flow] [show]",
+                "[flow] [show]",
+                "[flow] [set]",
+                "[flow] [set-stage]",
+                "[depot] [flow]"
+            ]
+        );
+        assert!(calls[before + 4].ends_with(&format!("{tail} [notes-line] [new]")));
+        let written = std::fs::read(dir.path().join("flow")).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&written).unwrap(), rules);
+
+        yard.answer("Flows", &flows(None));
+        click_on(cx, "toast undo line");
+        wait(cx, "yardr's line again", |cx| {
+            drawn(cx, "build stage review") && !drawn(cx, "toast undo line")
+        });
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                format!("[depot] [flow] [--clear] {tail} [notes]"),
+                format!("[flow] [rm] {tail} [notes-line]"),
+            ]
+        );
+
+        // yardr has a flow: the new one, the smallest, takes over from it,
+        // and Undo points the depot back at it.
+        click_on(cx, "build new line");
+        wait(cx, "the form", |cx| drawn(cx, "new line"));
+        name("short", cx);
+        yard.answer("Flows", &flows(Some((0, "short"))));
+        yard.answer_for("Line", "depot", "yardr", &line("yardr", "short"));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the short line", |cx| {
+            drawn(cx, "build stage backlog") && drawn(cx, "toast undo line")
+        });
+        let written = std::fs::read_to_string(dir.path().join("flow")).unwrap();
+        assert_eq!(written, model::smallest_flow_json());
+        yard.answer("Flows", &flows(None));
+        yard.answer_for("Line", "depot", "yardr", &old);
+        click_on(cx, "toast undo line");
+        wait(cx, "the default line", |cx| drawn(cx, "build stage review"));
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[calls.len() - 2],
+            format!("[depot] [flow] {tail} [yardr] [default]")
+        );
     }
 
     #[gpui::test]

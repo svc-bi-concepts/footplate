@@ -77,8 +77,10 @@ pub(crate) struct BuildCmd {
 }
 
 mod add;
+mod newline;
 mod worker;
 pub(crate) use add::BuildPlus;
+pub(crate) use newline::BuildNewLine;
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;
@@ -117,6 +119,7 @@ impl Footplate {
             self.build_cmd = None;
             self.build_plus = None;
             self.build_rename = None;
+            self.build_new_line = None;
             self.build_delete = None;
             self.build_cards = None;
         }
@@ -146,32 +149,34 @@ impl Footplate {
     }
 
     /// At the start of each frame where Build stands: the depot picker's
-    /// kit Select made where missing, given the depots with flows and the
-    /// shown depot, and opened where the `build-depots` shot asked it open.
+    /// kit Select made where missing, given its depots and the shown one (or
+    /// the one a new line is made for), and opened where the `build-depots`
+    /// shot asked it open.
     pub(crate) fn sync_build_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet_open() {
             return;
         }
         self.sync_worker(window, cx);
         self.sync_add(window, cx);
-        let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
+        #[cfg(debug_assertions)]
+        if self.build_new_line_pending && self.makes_lines() {
+            self.shot_new_line("build-new-line", window, cx);
+        }
+        self.sync_new_line(window, cx);
+        let making = self.new_line_form().map(|form| form.depot.clone());
+        let makes = self.makes_lines();
+        let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
             model.building().then(|| {
-                let depot = match model.selected() {
-                    Some(Selected::Flow(depot, _, _)) => depot.clone(),
+                let depot = match (making, model.selected()) {
+                    (Some(depot), _) => depot,
+                    (None, Some(Selected::Flow(depot, _, _))) => depot.clone(),
                     _ => String::new(),
                 };
-                (Self::build_depot_choices(model), depot)
+                (Self::build_depot_choices(model, makes), depot)
             })
         }) else {
             return;
         };
-        let items: Vec<Choice> = depots
-            .into_iter()
-            .map(|name| {
-                let selector = format!("build depot {name}");
-                Choice::new(name.clone(), name, selector)
-            })
-            .collect();
         let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
             Picker::new(
                 searchable,
@@ -210,10 +215,11 @@ impl Footplate {
         let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
         self.build_worker.as_ref().is_some_and(|edit| {
             focused(&edit.fields.group) || focused(&edit.fields.cmd) || edit.fields.list_open(cx)
-        }) || self
-            .build_cmd
-            .as_ref()
-            .is_some_and(|edit| focused(&edit.field))
+        }) || self.new_line_focused(window, cx)
+            || self
+                .build_cmd
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
             || self.build_plus.as_ref().is_some_and(|edit| {
                 focused(&edit.field)
                     || focused(&edit.fields.group)
@@ -674,14 +680,20 @@ impl Footplate {
         )
     }
 
-    /// A pick in the depot picker opens that depot's own flow in Build,
-    /// where it has one: the flow with no type, else its first.
+    /// A pick in the depot picker opens that depot's own flow in Build (the
+    /// flow with no type, else its first), or the form of its first line
+    /// where it has none.
     pub(crate) fn build_pick_depot(
         &mut self,
         depot: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let flowless = |model: &Model| model.depot(depot).is_some_and(|d| d.flows.is_empty());
+        if self.model.as_ref().is_some_and(flowless) {
+            return self.build_open_new_line(depot, window, cx);
+        }
+        self.build_new_line = None;
         let Some(to) = self.model.as_ref().and_then(|model| {
             let flows = &model.depot(depot)?.flows;
             let flow = flows
@@ -699,24 +711,38 @@ impl Footplate {
         self.select(to, window, cx);
     }
 
-    /// The depots Build's depot picker offers, in its list's order: those
-    /// with a flow to draw.
-    pub(crate) fn build_depot_choices(model: &Model) -> Vec<String> {
+    /// The depots Build's depot picker offers, in the served order: those
+    /// with a flow to draw and, where the window `makes` lines, those with
+    /// none, which say so. A depot whose flows could not be read is not one
+    /// with none.
+    pub(crate) fn build_depot_choices(model: &Model, makes: bool) -> Vec<Choice> {
         (model.depots().iter())
-            .filter(|depot| !depot.flows.is_empty())
-            .map(|depot| depot.name.clone())
+            .filter_map(|depot| {
+                let name = depot.name.clone();
+                let selector = format!("build depot {name}");
+                let choice = Choice::new(name.clone(), name, selector);
+                match depot.flows.is_empty() {
+                    false => Some(choice),
+                    true => (makes && depot.error.is_empty()).then(|| choice.note("no flow")),
+                }
+            })
             .collect()
     }
 
     /// The depot picker in Build's head, in the crumbs' place: the kit's
-    /// Select over the depots that have a flow to draw.
+    /// Select over `build_depot_choices`, its list wider than its field so
+    /// that a depot's `no flow` stands beside its name.
     pub(crate) fn build_depot_picker(&self, depot: &str) -> impl IntoElement + use<> {
         div()
             .w(rems(7.5))
             .flex_none()
             .debug_selector(|| "build depot".to_string())
             .when_some(self.build_depot_picker.as_ref(), |el, picker| {
-                el.child(kit_select(picker).placeholder(depot.to_string()))
+                el.child(
+                    kit_select(picker)
+                        .menu_width(rems(13.))
+                        .placeholder(depot.to_string()),
+                )
             })
     }
 
@@ -757,6 +783,15 @@ impl Footplate {
                 .overflow_y_scroll()
                 .track_scroll(&self.decision)
                 .child(quiet("build operator", "Build is the operator's.".into()))
+                .into_any_element();
+        }
+        // The form of a new line stands in the track's place, which may be
+        // another depot's.
+        if let Some(form) = self.new_line_form() {
+            return body
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .child(self.build_new_line_block(model, form, pane, palette, cx))
                 .into_any_element();
         }
         let Some(line) = model.line_read_for(depot) else {
@@ -815,7 +850,8 @@ impl Footplate {
         // Where the flow's stage files come from, with its Copy flows into
         // yard….
         let source = self.flow_source_line(depot, flow, "build source", palette, cx);
-        let name = build_name(flow, folded, source, palette);
+        let new_line = self.build_new_line_button(depot, cx);
+        let name = build_name(flow, folded, source, new_line, palette);
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
@@ -3172,11 +3208,12 @@ pub(crate) fn sheet_from(
 /// The line's name and what it holds, which stand over the track and over
 /// the sheet, and under them where its stage files come from (`source`, the
 /// flow's top line, which has the copy's confirmation under it where that
-/// stands open).
+/// stands open). New line… stands at the name's right.
 fn build_name(
     flow: &LineFlow,
     folded: usize,
     source: Option<gpui::Div>,
+    new_line: Option<Button>,
     palette: Palette,
 ) -> gpui::Div {
     div()
@@ -3187,13 +3224,21 @@ fn build_name(
         .gap_1()
         .child(
             div()
-                .debug_selector(|| "build name".to_string())
-                .min_w_0()
-                .truncate()
-                .overflow_hidden()
-                .text_size(rems(TYPE_QUESTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(model::line_flow_heading(flow)),
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(|| "build name".to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .overflow_hidden()
+                        .text_size(rems(TYPE_QUESTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(model::line_flow_heading(flow)),
+                )
+                .children(new_line),
         )
         .child(
             div()
