@@ -251,6 +251,34 @@ fn tab_stays_in_the_invite_form(cx: &mut TestAppContext) {
     assert_eq!(on(cx), [true, false], "round to the name");
 }
 
+/// The labels of the Invite form stand on one line at the largest text size,
+/// as at the usual one, clear of their fields.
+#[gpui::test]
+fn the_invite_form_s_labels_grow_with_the_text(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_the_yard(&yard, cx);
+    click_on(cx, "row teammates");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("n");
+    wait(cx, "the form", |cx| drawn(cx, "teammates invite panel"));
+    let columns = |cx: &mut VisualTestContext| {
+        let label = |cx: &mut VisualTestContext, name: &str| {
+            bounds_of(cx, &format!("teammates invite label {name}"))
+        };
+        let (name, address) = (label(cx, "Name"), label(cx, "Address"));
+        assert_eq!(name.size.height, address.size.height, "one line each");
+        assert!(address.right() < bounds_of(cx, "teammates invite email").left());
+        address.size.width
+    };
+    let usual = columns(cx);
+    view.update(cx, |v, cx| {
+        v.settings.text = 20;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(columns(cx) > usual * 1.4);
+}
+
 /// ⌘Z on a page of People & Access is the last answer, as it is over a card,
 /// and undoes no group's save.
 #[gpui::test]

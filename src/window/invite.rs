@@ -21,6 +21,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::{EDIT_LABEL, EDIT_TALL, form, kit_hang, popped, switch_control};
 use super::keys::{MAC, spell};
+use super::metrics::grown;
 use super::ui::{self, input as kit_input, set_input_value, tip_of, tipped};
 use crate::api::Invite;
 use crate::model::{self, Effect, Selected, Width};
@@ -382,9 +383,9 @@ impl Footplate {
                 .items_center()
                 .gap_2p5()
                 .child(
-                    div()
+                    grown(EDIT_LABEL)
+                        .debug_selector(move || format!("teammates invite label {label}"))
                         .flex_none()
-                        .w(px(EDIT_LABEL))
                         .text_size(rems(TYPE_LABEL))
                         .child(label),
                 )
