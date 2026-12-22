@@ -949,3 +949,65 @@ fn words_with_no_pick_wait_for_one_on_a_page(cx: &mut TestAppContext) {
     view.update_in(cx, |v, window, cx| v.select(mail, window, cx));
     assert_eq!(typed(&view, cx), "a letter begun");
 }
+
+/// A question whose decline was begun in Decide is declined on its bead's page
+/// too: its card has the way back to that in its answer's place, holds none of
+/// the words, and Return leads there and answers nothing. A pick leaves the
+/// decline, here as there, and the words are the card's to answer with.
+#[gpui::test]
+fn a_card_that_is_being_declined_answers_nothing_on_a_page(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(3), queued(4)], "bead-a", cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1200.)));
+    yard.answer("AnswerAsk", "{}");
+    click_on(cx, "inline open bead-a 4");
+    wait(cx, "the card", |cx| drawn(cx, "decline bead-a 4"));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("not mine to take");
+    to_page(&view, "bead-a", cx);
+    assert!(drawn(cx, "inline decline bead-a 4") && drawn(cx, "inline declining bead-a 4"));
+    assert!(!drawn(cx, "send bead-a 4") && !drawn(cx, "words bead-a 4"));
+    assert!(drawn(cx, "send bead-a 3"), "the other card answers");
+    for width in [624., 1280.] {
+        cx.simulate_resize(gpui::size(px(width), px(1200.)));
+        cx.run_until_parked();
+        let card = bounds_of(cx, "inline card bead-a 4");
+        let (act, said) = ("inline decline bead-a 4", "inline declining bead-a 4");
+        for part in [act, said] {
+            let at = bounds_of(cx, part);
+            assert!(
+                card.left() < at.left() && at.right() < card.right(),
+                "{part}, {width}"
+            );
+        }
+    }
+
+    for by_key in [true, false] {
+        match by_key {
+            true => {
+                view.update_in(cx, |v, window, cx| {
+                    let card = v.inline_cards[&("bead-a".to_string(), 4)].focus.clone();
+                    window.focus(&card, cx)
+                });
+                cx.simulate_keystrokes("enter");
+            }
+            false => click_on(cx, "inline decline bead-a 4"),
+        }
+        wait(cx, "the decline", |cx| {
+            drawn(cx, "send decline bead-a 4") && typed(&view, cx) == "not mine to take"
+        });
+        assert!(yard.asked("AnswerAsk").is_empty());
+        to_page(&view, "bead-a", cx);
+    }
+
+    click_on(cx, "pick bead-a 4 2");
+    cx.run_until_parked();
+    assert_eq!(words_on(&view, 4, cx), "not mine to take");
+    click_on(cx, "send bead-a 4");
+    wait(cx, "the answer", |_| {
+        yard.asked("AnswerAsk")
+            == [json!({"bead": "bead-a", "ask": 4, "option": 2,
+                "words": "not mine to take", "actor": "jo"})]
+    });
+}

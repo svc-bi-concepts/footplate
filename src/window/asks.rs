@@ -295,6 +295,9 @@ impl Footplate {
         let mut previous = std::mem::take(&mut self.inline_cards);
         for (a, words) in model.inline_cards(rows) {
             let at = (a.bead.clone(), a.ask);
+            // What was written to decline an ask is no words for a pick: it
+            // waits for the decline, which Decide has.
+            let words = words && !model.declines(&at.0, at.1);
             let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
                 focus: cx.focus_handle(),
                 reveal: Rc::default(),
@@ -357,6 +360,19 @@ impl Footplate {
                     .detach();
                     field
                 });
+            }
+            // Typed here while the decline was with the yard, which has not
+            // taken it: it waits after the decline's words, with the keys on
+            // the card.
+            if !words && let Some(field) = card.words.take() {
+                let typed = field.read(cx).value().to_string();
+                if !typed.is_empty() {
+                    let kept = self.ask_words.remove(&at).unwrap_or_default();
+                    (self.ask_words).insert(at.clone(), draft::rejoin(kept, typed));
+                }
+                if field.focus_handle(cx).is_focused(window) {
+                    window.focus(&card.focus, cx);
+                }
             }
             self.inline_cards.insert(at, card);
         }
@@ -3501,6 +3517,7 @@ impl Footplate {
             || self.form_over()
             || self.reconnecting()
             || self.write_sending(&bead, ask).is_some()
+            || self.declines(&bead, ask)
         {
             return;
         }
@@ -5212,7 +5229,7 @@ impl Footplate {
     /// as in Decide, it shows the command first until it was in view from its
     /// start to its end, a page at a time, and the card promises no less here.
     fn approve_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
-        if self.card_held() {
+        if self.card_held() || self.declines(&bead, ask) {
             return;
         }
         let Some(card) = self.inline_cards.get(&(bead.clone(), ask)) else {
@@ -5330,6 +5347,10 @@ impl Footplate {
                 match action {
                     InlineAction::Open => this.open_inline(&bead, seq, window, cx),
                     InlineAction::Pick(n) if !run => this.choose_for(bead.clone(), seq, *n, cx),
+                    // What the card offers then ([`Footplate::inline_declining`]).
+                    InlineAction::Answer if this.declines(&bead, seq) => {
+                        this.open_inline(&bead, seq, window, cx)
+                    }
                     InlineAction::Answer if !run => this.answer_inline(bead.clone(), seq, cx),
                     InlineAction::Approve if run => this.approve_inline(bead.clone(), seq, cx),
                     InlineAction::Number => {
@@ -5577,6 +5598,9 @@ impl Footplate {
                     })
                 }),
         };
+        if inline && self.declines(&bead_id, ask_seq) {
+            return self.inline_declining(&bead_id, ask_seq, palette, cx);
+        }
         if inline {
             // The same keys as Decide, but only with focus in this card.
             let run = ask.run.is_some();
@@ -5794,6 +5818,43 @@ impl Footplate {
             .children(later)
             .child(decline)
             .children(options)
+    }
+
+    /// What a card in a letter or on a bead's page has in its answer's place
+    /// while a decline of the ask waits for its words in Decide: the way back
+    /// to that. An answer or an approval from here would be the opposite of
+    /// what was begun there. A pick leaves the decline here as it does there.
+    fn inline_declining(
+        &self,
+        bead: &str,
+        ask: u64,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let at = bead.to_string();
+        let go = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            this.open_inline(&at, ask, window, cx)
+        });
+        let (id, label) = (format!("inline decline {bead} {ask}"), decline_label(false));
+        self.clear_of_toast(div())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(card_act(
+                id,
+                label.to_string(),
+                true,
+                tip_of(OPEN_IN_DECIDE, Some(spell("enter", MAC))),
+                Some(go),
+            ))
+            .child(
+                div()
+                    .debug_selector(|| format!("inline declining {bead} {ask}"))
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child(DECLINE_BEGUN),
+            )
     }
 
     /// A run ask's question lines, the asker's words each as written, in
@@ -7728,6 +7789,10 @@ pub(crate) const CARD_DROP: &str = "card drop";
 
 /// The way from a card under a letter to the card itself.
 const OPEN_IN_DECIDE: &str = "Open in Decide";
+
+/// What a card in a letter says of its question where a decline of it was
+/// begun in Decide and has not gone.
+const DECLINE_BEGUN: &str = "You began to decline this";
 
 /// What the filled act says once a decline's words were asked for.
 const SEND_DECLINE: &str = "Send Decline";
