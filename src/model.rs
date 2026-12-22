@@ -3284,6 +3284,15 @@ impl Model {
             })
     }
 
+    /// Decide shows one of its lists from here on: a card of the history that
+    /// stands in the pane is shut. A waiting card stays the open row under
+    /// the list, as Esc leads back to it.
+    pub fn shut_decided(&mut self) {
+        if matches!(self.selected, Some(Selected::Decided(_, _))) {
+            self.selected = None;
+        }
+    }
+
     /// The window shows another yard from here on: the open row is shut,
     /// and what arrives opens none. What it holds stays as it is, and goes
     /// on with the yard; what went wrong last was said while it showed.

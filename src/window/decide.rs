@@ -687,7 +687,8 @@ impl Footplate {
     }
 
     /// Shows a section of the column in the pane: the open waiting card (the
-    /// first opens where none is), or the asks put aside, or today's answers.
+    /// first opens where none is), or the asks put aside, or today's answers,
+    /// over a card of theirs that stands there.
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
         self.providers_menu = None;
@@ -701,6 +702,10 @@ impl Footplate {
             self.card_opened();
             return;
         }
+        self.change(cx, |m| {
+            m.shut_decided();
+            Vec::new()
+        });
         cx.notify();
     }
 

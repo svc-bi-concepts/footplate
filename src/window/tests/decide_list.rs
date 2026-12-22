@@ -334,6 +334,59 @@ fn done_stands_while_something_is_done(cx: &mut TestAppContext) {
     assert!(drawn(cx, "decided toggle"));
 }
 
+/// A press on one of Done's places shows its list whatever card stands in
+/// the pane: one opened from the same list, from the other or from a toast.
+/// What was typed on that card is there when it is opened again.
+#[gpui::test]
+fn a_place_of_done_shows_its_list_over_an_open_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    queue["result"]["decided"] = json!([
+        {"bead": "bead-d", "bead_title": "Old business", "ask": 2,
+         "question": "Done?", "asker": "yardmaster", "state": "answered",
+         "option": 1, "option_label": "Yes", "since": now},
+        {"bead": "bead-e", "bead_title": "Later", "ask": 6,
+         "question": "Shall it wait?", "asker": "yardmaster",
+         "state": "put aside", "since": now}
+    ]);
+    yard.answer("UserAsks", &queue.to_string());
+    // Each reads, so that no fault takes Esc.
+    for bead in ["bead-a", "bead-b", "bead-c", "bead-d", "bead-e"] {
+        let read = json!({"result": {"id": bead, "title": "Old business"}});
+        yard.answer_for("Bead", "bead", bead, &read.to_string());
+    }
+    let (view, cx) = on_decide(&yard, "decide aside", cx);
+    let (aside, answered) = ("decide done bead-e 6", "decide done bead-d 2");
+    click_on(cx, "decide aside");
+    wait(cx, "what was put aside", |cx| drawn(cx, aside));
+    click_on(cx, aside);
+    wait(cx, "its card", |cx| {
+        open_row(&view, cx) == Some(Selected::Decided("bead-e".into(), 6)) && !drawn(cx, aside)
+    });
+    view.update(cx, |v, cx| {
+        v.set_line_in_window("not before May".into(), None, cx)
+    });
+    // Back to the list it came from, then to the other from a card.
+    click_on(cx, "decide aside");
+    wait(cx, "the list again", |cx| drawn(cx, aside));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.keys_view()),
+        KeysView::DecideHistory
+    );
+    click_on(cx, aside);
+    wait(cx, "the card again", |cx| !drawn(cx, aside));
+    assert_eq!(typed(&view, cx), "not before May");
+    click_on(cx, "decide answered");
+    wait(cx, "today's answers", |cx| drawn(cx, answered));
+    // Esc goes on from the list to the waiting cards, as it does.
+    cx.simulate_keystrokes("escape");
+    wait(cx, "a waiting card", |cx| {
+        matches!(open_row(&view, cx), Some(Selected::Decision(_)))
+    });
+}
+
 /// A choice's segments fill each line of the column before the next, in
 /// order, and every one of them stands on some line.
 #[test]
