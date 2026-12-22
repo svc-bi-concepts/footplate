@@ -32104,6 +32104,94 @@ yardr.dev
             calls[calls.len() - 2],
             format!("[depot] [flow] {tail} [yardr] [default]")
         );
+
+        // A yard where no depot has a flow has no Build to open: Lines'
+        // Overview has the way in, though a bead travels in no stage of it.
+        let bare = |made: Option<&str>| {
+            let mut flows: Value =
+                serde_json::from_str(&flows(made.map(|name| (1, name)))).unwrap();
+            flows["result"]["depots"][0]["flows"] = json!([]);
+            flows.to_string()
+        };
+        let overview = |v: &mut Footplate, answer: &str, cx: &mut Context<Footplate>| {
+            let flows: Value = serde_json::from_str(answer).unwrap();
+            let flows = serde_json::from_value(flows["result"].clone()).unwrap();
+            v.change(cx, |m| {
+                m.flows(flows);
+                m.select(Selected::Arrivals)
+            });
+        };
+        let served = flows(None);
+        view.update(cx, |v, cx| overview(v, &served, cx));
+        cx.run_until_parked();
+        assert!(drawn(cx, "panel") && !drawn(cx, "first line"));
+        yard.answer("Flows", &bare(None));
+        view.update(cx, |v, cx| overview(v, &bare(None), cx));
+        wait(cx, "the way in", |cx| drawn(cx, "first line"));
+        // Only a window that may make lines has it.
+        view.update(cx, |v, cx| {
+            v.switch_program = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "panel") && !drawn(cx, "first line"));
+        view.update(cx, |v, cx| {
+            v.switch_program = Some(program.clone());
+            cx.notify();
+        });
+        wait(cx, "the way in again", |cx| drawn(cx, "first line"));
+        click_on(cx, "build new line");
+        wait(cx, "the form", |cx| drawn(cx, "new line"));
+        assert!(!drawn(cx, "panel"));
+        cx.simulate_keystrokes("escape");
+        wait(cx, "the Overview", |cx| {
+            drawn(cx, "first line") && !drawn(cx, "new line")
+        });
+        click_on(cx, "build new line");
+        wait(cx, "the form", |cx| drawn(cx, "new line"));
+        // It is the first depot's, and turns to another with the name kept.
+        // The name's letters are text over the Overview too.
+        cx.simulate_input("first");
+        click_on(cx, "build depot");
+        wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
+        assert!(drawn(cx, "build depot yardr") && !drawn(cx, "build depot torn"));
+        click_on(cx, "build depot notes");
+        view.read_with(cx, |v, cx| {
+            let form = v.new_line_form().unwrap();
+            assert_eq!(form.depot, "notes");
+            assert_eq!(form.field.read(cx).value(), "first");
+        });
+        standin::answers(&program, "flow-show.8", 0, &json!([]));
+        standin::answers(&program, "flow-show.9", 0, &follows("first"));
+        yard.answer("Flows", &bare(Some("first")));
+        yard.answer_for("Line", "depot", "notes", &line("notes", "first"));
+        click_on(cx, "new line make");
+        wait(cx, "the first line", |cx| {
+            drawn(cx, "build stage backlog") && drawn(cx, "toast undo line")
+        });
+        yard.answer("Flows", &bare(None));
+        // Undo goes back to the Overview from the Arrivals board as well.
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.set_departures(true);
+                m.select(Selected::Arrivals)
+            })
+        });
+        cx.run_until_parked();
+        assert!(!drawn(cx, "build stage backlog") && !drawn(cx, "panel"));
+        click_on(cx, "toast undo line");
+        wait(cx, "the Overview again", |cx| {
+            drawn(cx, "first line") && !drawn(cx, "toast undo line")
+        });
+        assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+        let calls = standin::calls(&program);
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                format!("[depot] [flow] [--clear] {tail} [notes]"),
+                format!("[flow] [rm] {tail} [first]"),
+            ]
+        );
     }
 
     #[gpui::test]

@@ -345,6 +345,8 @@ pub const STATES: &[&str] = &[
     "lines-board",
     "lines-context",
     "lines-served",
+    "lines-no-flow",
+    "lines-no-flow-form",
     "build-rest",
     "build-depots",
     "build-twelve",
@@ -2906,6 +2908,8 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-board"
         | "lines-context"
         | "lines-served"
+        | "lines-no-flow"
+        | "lines-no-flow-form"
         | "build-rest"
         | "build-depots"
         | "build-twelve"
@@ -5746,6 +5750,18 @@ fn populate(yard: &Yard, state: &str) {
         };
         yard.answer("Flows", &served.to_string());
     }
+    if matches!(state, "lines-no-flow" | "lines-no-flow-form") {
+        // A yard set up and not yet given a line: its depots, no flow.
+        let depot = |name: &str, kind: &str| json!({"name": name, "kind": kind, "travelling": 0, "flows": [], "elsewhere": []});
+        yard.answer("Arrivals", r#"{"result": {"rows": []}}"#);
+        yard.answer(
+            "Flows",
+            &json!({"result": {"travelling": 0, "unassigned": [], "depots": [
+                depot("yardr", "git"), depot("footplate", "git"), depot("drafts", "dir"),
+            ]}})
+            .to_string(),
+        );
+    }
     if state == "lines-board" {
         // The board this state shoots: footplate's pull-request flow
         // with one bead past triage, two terminals, and two landings,
@@ -8007,6 +8023,14 @@ mod tests {
                             ("yd-r9pn", "Serve the landings"),
                             ("yd-points", "Oil the points"),
                         ],
+                        "{state}"
+                    );
+                }
+                "lines-no-flow" | "lines-no-flow-form" => {
+                    assert!(loaded.arrivals.rows.is_empty(), "{state}");
+                    assert_eq!(loaded.flows.depots.len(), 3, "{state}");
+                    assert!(
+                        loaded.flows.depots.iter().all(|d| d.flows.is_empty()),
                         "{state}"
                     );
                 }

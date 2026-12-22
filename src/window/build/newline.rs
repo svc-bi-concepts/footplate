@@ -2,9 +2,11 @@
 //! started as the smallest line or as a copy of a store flow, with the depot
 //! pointed at it. It writes at once, as Add and Delete do, through the
 //! switch's yardr as the local operator, and Build then opens it, where +
-//! and × finish it. The toast's Undo points the depot back at the flow it
-//! followed and removes the new one; stage files a copy brought stay on
-//! disk, since yardr has no command that removes one.
+//! and × finish it. Where no depot has a flow, no line can be opened in
+//! Build, so Lines' Overview has the way in and the form stands there. The
+//! toast's Undo points the depot back at the flow it followed and removes
+//! the new one; stage files a copy brought stay on disk, since yardr has no
+//! command that removes one.
 use std::fs;
 
 use super::*;
@@ -15,11 +17,11 @@ use crate::setup::{ListedFlow, Yardr};
 const SMALLEST: &str = "backlog → new → merged";
 
 /// The form of a new line, while it stands in the pane in place of the
-/// track.
+/// track, or of the Overview's panel where the yard has no line.
 pub(crate) struct BuildNewLine {
     pub(crate) depot: String,
-    /// The flow that was open when the form opened: the form stands only
-    /// while it is, and Undo opens it again.
+    /// The flow that was open when the form opened, or the Overview: the
+    /// form stands only while it is, and Undo opens it again.
     over: Selected,
     pub(crate) field: Entity<InputState>,
     /// The store flow to copy, empty for the smallest line.
@@ -53,6 +55,17 @@ fn name_held(name: &str, flows: &[ListedFlow]) -> Result<(), String> {
         true => Err(format!("There is already a flow called {name}.")),
         false => Ok(()),
     }
+}
+
+/// The depot the Overview's New line… is for: the first whose flows were
+/// read, where no depot has any. A yard with a flow has Build's own.
+fn first_line_depot(model: &Model) -> Option<&str> {
+    let depots = model.depots();
+    if depots.iter().any(|depot| !depot.flows.is_empty()) {
+        return None;
+    }
+    let read = depots.iter().find(|depot| depot.error.is_empty())?;
+    Some(&read.name)
 }
 
 /// Makes the flow `name` and points `depot` at it. The depot is pointed
@@ -122,17 +135,23 @@ impl Footplate {
         self.model.as_ref().is_some_and(Model::is_operator) && self.switch_yardr().is_some()
     }
 
-    /// The form, while the flow it was opened over is open in Build.
+    /// The form, while the flow it was opened over is open in Build, or the
+    /// Overview it was opened over stands.
     pub(crate) fn new_line_form(&self) -> Option<&BuildNewLine> {
-        let model = self.model.as_ref().filter(|model| model.building())?;
-        self.build_new_line
-            .as_ref()
-            .filter(|form| model.selected() == Some(&form.over))
+        let model = self.model.as_ref()?;
+        self.build_new_line.as_ref().filter(|form| {
+            model.selected() == Some(&form.over)
+                && match form.over {
+                    Selected::Arrivals => !model.departures(),
+                    _ => model.building(),
+                }
+        })
     }
 
     /// New line…, and a pick of a depot with no flow: opens the form for
     /// `depot` with the focus in its name, and asks the yard's yardr for
-    /// the flows there are.
+    /// the flows there are. A form that stands turns to `depot` and keeps
+    /// what was typed.
     pub(super) fn build_open_new_line(
         &mut self,
         depot: &str,
@@ -142,8 +161,12 @@ impl Footplate {
         if !self.makes_lines() {
             return;
         }
-        if let Some(form) = self.new_line_form().filter(|form| form.depot == depot) {
-            return window.focus(&form.field.focus_handle(cx), cx);
+        if self.new_line_form().is_some()
+            && let Some(form) = &mut self.build_new_line
+        {
+            form.depot = depot.to_string();
+            window.focus(&form.field.focus_handle(cx), cx);
+            return cx.notify();
         }
         let (Some(over), Some(yardr)) = (
             self.model.as_ref().and_then(|m| m.selected().cloned()),
@@ -372,8 +395,50 @@ impl Footplate {
         })
     }
 
-    /// The form, in the track's place.
-    pub(super) fn build_new_line_block(
+    /// The Overview's way to the yard's first line, where no depot has a
+    /// flow and this window may make one.
+    pub(crate) fn first_line_block(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let button = self.build_new_line_button(first_line_depot(model)?, cx)?;
+        Some(
+            div()
+                .debug_selector(|| "first line".to_string())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .text_color(palette.faint)
+                        .child("No depot has a flow yet."),
+                )
+                .child(button),
+        )
+    }
+
+    /// What the form is for. Over the Overview, which has no depot picker
+    /// in its head, a yard of several depots picks one here.
+    fn new_line_title(&self, model: &Model, form: &BuildNewLine) -> Div {
+        let title = div().font_weight(FontWeight::MEDIUM);
+        let picks = form.over == Selected::Arrivals
+            && Self::build_depot_choices(model, self.makes_lines()).len() > 1;
+        match picks {
+            true => title
+                .flex()
+                .items_center()
+                .gap_2()
+                .child("New line for")
+                .child(self.build_depot_picker(&form.depot)),
+            false => title.child(format!("New line for {}", form.depot)),
+        }
+    }
+
+    /// The form, in the track's place or the Overview's.
+    pub(crate) fn build_new_line_block(
         &self,
         model: &Model,
         form: &BuildNewLine,
@@ -409,11 +474,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("New line for {}", form.depot)),
-            )
+            .child(self.new_line_title(model, form))
             .child(
                 div()
                     .flex()
@@ -478,7 +539,8 @@ fn follows_now(depot: &str, own: Option<&Flow>) -> String {
 #[cfg(debug_assertions)]
 impl Footplate {
     /// The form for the drafts depot, which has no flow, and what making it
-    /// leaves: the depot's line in Build, with Undo in the toast.
+    /// leaves: the depot's line in Build, with Undo in the toast. On a yard
+    /// with no flow the form stands over the Overview.
     pub(crate) fn shot_new_line(&mut self, shot: &str, w: &mut Window, cx: &mut Context<Self>) {
         if shot == "build-new-line" {
             // The line and the switch are read independently. Retry on the

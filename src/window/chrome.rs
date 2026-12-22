@@ -251,6 +251,12 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("build-depots") {
             this.build_depots_asked = true;
         }
+        // The form of a yard's first line opens over the Overview once the
+        // switch has found the yardr that makes it.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-no-flow-form") {
+            this.build_new_line_pending = true;
+        }
         // The voice shot stands a session in the yardmaster's conversation
         // once the yard is read (below), against a stand-in for OpenAI's
         // socket and devices that open nothing: it reaches no OpenAI, and
@@ -8566,6 +8572,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-departures")
         | Ok("lines-arrivals")
         | Ok("lines-context")
+        | Ok("lines-no-flow" | "lines-no-flow-form")
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),

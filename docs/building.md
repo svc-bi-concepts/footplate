@@ -714,6 +714,9 @@ stats, each moving flow a track of stations with its beads' chips, the quiet
 flows as one line each), `lines-lamps` (the same yard with footplate open
 in the tree, two beads worked in default and another person's turn in
 contributors.pr),
+`lines-no-flow` (the Overview of a yard with three depots and no flow, with
+its way to a first line), `lines-no-flow-form` (the form of that line over
+the Overview, with the depot picker in its title),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
 stage, the empty stages folded), `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,

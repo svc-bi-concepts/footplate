@@ -740,7 +740,8 @@ impl Footplate {
 
     /// The arrivals pane: the panel of tracks, or the departures
     /// board under the head's toggle. The head carries the travelling
-    /// words, the panel's summary where it stands, and the toggle.
+    /// words, the panel's summary where it stands, and the toggle. The
+    /// form of the yard's first line stands in the panel's place.
     pub(crate) fn talk_arrivals(
         &self,
         model: &Model,
@@ -751,9 +752,17 @@ impl Footplate {
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
         let head = self.arrivals_head(model, palette, cx);
-        let body = match model.departures() {
-            true => self.departures_board(model, palette, cx).into_any_element(),
-            false => self
+        let body = match (self.new_line_form(), model.departures()) {
+            (Some(form), _) => div()
+                .id("first line form")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .child(self.build_new_line_block(model, form, pane_width, palette, cx))
+                .into_any_element(),
+            (None, true) => self.departures_board(model, palette, cx).into_any_element(),
+            (None, false) => self
                 .panel(model, pane_width, rem, palette, cx)
                 .into_any_element(),
         };
@@ -1046,6 +1055,9 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4();
+        let first_line = self.first_line_block(model, palette, cx);
+        let lineless = first_line.is_some();
+        body = body.children(first_line);
         // A head pill's filter keeps the depots with a matching flow or
         // Elsewhere bead, and any depot whose flows could not be read, so
         // that an unreadable depot is never hidden by it.
@@ -1101,7 +1113,7 @@ impl Footplate {
                         .child(format!("Nothing {}.", filter.words())),
                 );
             }
-            _ if empty => {
+            _ if empty && !lineless => {
                 body = body.child(match model.flows_too_old() {
                     true => lines_too_old(palette),
                     false => div().text_color(palette.faint).child("None in transit."),

@@ -1394,8 +1394,8 @@ pub struct Notice {
 }
 
 /// A depot's new line, as its Undo needs it: the flow made, the one the
-/// depot was pointed at before (none where it was pointed at none) and the
-/// flow that was open in Build.
+/// depot was pointed at before (none where it was pointed at none) and what
+/// was open: a flow in Build, or the Overview.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRestore {
     pub depot: String,
@@ -4612,12 +4612,18 @@ impl Model {
 
     /// Opens a flow in Build, where Lines still stands and the yard's flows
     /// as last read have it: the line of its depot is read anew where the
-    /// one held was read before the flow was made.
+    /// one held was read before the flow was made. The Undo of the yard's
+    /// first line goes back to the Overview, which only opens.
     pub fn open_line(&mut self, to: Selected) -> Vec<Effect> {
-        let Selected::Flow(depot, name, _) = &to else {
+        if self.mode != Mode::Timetable {
             return Vec::new();
+        }
+        let Selected::Flow(depot, name, _) = &to else {
+            // The Arrivals board shares the Overview's row.
+            self.departures = false;
+            return self.select(to);
         };
-        if self.mode != Mode::Timetable || !self.flow_stands(&to) {
+        if !self.flow_stands(&to) {
             return Vec::new();
         }
         let (depot, name) = (depot.clone(), name.clone());

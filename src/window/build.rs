@@ -148,10 +148,10 @@ impl Footplate {
         cx.notify();
     }
 
-    /// At the start of each frame where Build stands: the depot picker's
-    /// kit Select made where missing, given its depots and the shown one (or
-    /// the one a new line is made for), and opened where the `build-depots`
-    /// shot asked it open.
+    /// At the start of each frame where Build or the form of a new line
+    /// stands: the depot picker's kit Select made where missing, given its
+    /// depots and the shown one (or the one a new line is made for), and
+    /// opened where the `build-depots` shot asked it open.
     pub(crate) fn sync_build_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet_open() {
             return;
@@ -166,7 +166,7 @@ impl Footplate {
         let making = self.new_line_form().map(|form| form.depot.clone());
         let makes = self.makes_lines();
         let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
-            model.building().then(|| {
+            (model.building() || making.is_some()).then(|| {
                 let depot = match (making, model.selected()) {
                     (Some(depot), _) => depot,
                     (None, Some(Selected::Flow(depot, _, _))) => depot.clone(),
@@ -201,10 +201,11 @@ impl Footplate {
         self.build_depot_picker = Some(picker);
     }
 
-    /// Whether Build's depot picker list stands open and in view.
+    /// Whether Build's depot picker list stands open and in view, in its
+    /// head or in the form of a new line.
     pub(crate) fn build_depot_open(&self, cx: &App) -> bool {
         !self.sheet_open()
-            && self.model.as_ref().is_some_and(Model::building)
+            && (self.model.as_ref().is_some_and(Model::building) || self.new_line_form().is_some())
             && (self.build_depot_picker.as_ref()).is_some_and(|picker| picker.is_open(cx))
     }
 
@@ -709,6 +710,8 @@ impl Footplate {
             return cx.notify();
         };
         self.select(to, window, cx);
+        // The form over the Overview may stand while a depot gets a flow.
+        self.change(cx, |m| m.set_flow_view(FlowView::Build));
     }
 
     /// The depots Build's depot picker offers, in the served order: those

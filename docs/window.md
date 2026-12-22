@@ -1325,6 +1325,12 @@ store, with its stage files. It says which flow the depot follows now, and
 under the fields why a name can't be used: a flow of the yard or of a
 depot's repository has it already. Esc or Cancel brings the track back.
 
+Where no depot has a flow yet, there is no line to open in Build. Lines'
+Overview then says "No depot has a flow yet." over a **New line…** of its
+own, for the same operator, and the form stands in the Overview. With more
+than one depot, the form's title is a depot picker, and a pick keeps the
+name you typed.
+
 **Make line**, or Enter in the name, writes at once, as you: `yardr flow
 set`, a `flow set-stage` for each stage file of a copy, then `yardr depot
 flow`, which points the depot at the new flow. Build then opens it, where +
@@ -1336,7 +1342,8 @@ lacks, the toast gives its reason, the form keeps what you typed and the
 new flow is taken out again.
 
 **Undo** in the toast points the depot back at the flow it followed, or at
-none, removes the new flow and opens the one that was open before. The
+none, removes the new flow and opens the one that was open before, or the
+Overview after the yard's first line. The
 stage files of a copy stay in the yard's folder, where a later flow of the
 same name would find them. Nothing is undone where the depot was pointed
 at another flow meanwhile.

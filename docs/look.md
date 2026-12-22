@@ -417,7 +417,9 @@ on the reader. Each quiet flow is one line of its path (`a › b › T1
 / T2`, the backlog left out) with its backlog; the Elsewhere line
 stands where beads stand in no stage of the depot's flows. The beads
 travelling with no flow stand in their own section with its line,
-which opens their list. Stations share the card's width down to 82
+which opens their list. Where no depot has a flow, the panel opens instead
+with `No depot has a flow yet.`, faint, over an outline `New line…`, in a
+window that may make one. Stations share the card's width down to 82
 (`TRACK_STATION`), past which the track scrolls sideways.
 
 A station's node is 14 wide: the plain crew dot, the hollow people
