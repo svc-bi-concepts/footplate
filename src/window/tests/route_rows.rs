@@ -535,12 +535,13 @@ fn another_route_s_panel_never_drops_the_one_that_waits(cx: &mut TestAppContext)
         });
         assert_eq!(editing(&view, cx).as_deref(), Some("r-3"), "{other}");
         assert_eq!(links(cx), changed, "{other}");
-        assert_eq!(
-            said(&view, cx),
-            "finish or cancel this edit first",
-            "{other}"
-        );
-        view.update(cx, |v, cx| v.notice(String::new(), cx));
+        // Said in the panel, which would cover a notice.
+        assert!(drawn(cx, "agents edit said"), "{other}");
+        let foot = view.update(cx, |v, _| {
+            v.agents_route_editing.as_mut().unwrap().said.take()
+        });
+        let words = "Finish or cancel this edit first".to_string();
+        assert_eq!(foot, Some((words, false)), "{other}");
     }
 
     click_on(cx, "agents entry groups");

@@ -56,9 +56,9 @@ pub(crate) const DELETE_KEY: &str = "secondary-backspace";
 /// The key that opens New Route…, which the key hint bar names.
 pub(crate) const NEW_KEY: &str = "n";
 
-/// What is said where another route's panel stands with a change in it and
-/// is shown in place of the one asked for.
-const FINISH_FIRST: &str = "finish or cancel this edit first";
+/// What a route's panel says at its foot where it stands with a change in it
+/// and is shown in place of the one asked for.
+const FINISH_FIRST: &str = "Finish or cancel this edit first";
 
 /// What a link's group picker says before a group is picked.
 const NO_GROUP: &str = "Choose Group";
@@ -609,18 +609,20 @@ impl Footplate {
     /// The panel that holds a change is shown at its stage in place of the
     /// one `asked` for, a route's or none for a new one: one stands at a
     /// time, and nothing typed is dropped for another's opening. It says so
-    /// where it is not the one asked for. Whether there was one.
+    /// at its foot, which a notice would stand under, where it is not the one
+    /// asked for; what the yard refused of it stays there. Whether there was
+    /// one.
     fn waiting_route_shown(&mut self, asked: Option<&str>, cx: &mut Context<Self>) -> bool {
         if !self.route_edit_changed(cx) {
             return false;
         }
-        let Some(draft) = self.agents_route_editing.as_ref() else {
+        let Some(draft) = self.agents_route_editing.as_mut() else {
             return false;
         };
-        let (stage, id) = (draft.stage.clone(), draft.id().map(str::to_string));
-        if id.as_deref() != asked {
-            self.notice(FINISH_FIRST.to_string(), cx);
+        if draft.id() != asked && draft.said.is_none() {
+            draft.said = Some((FINISH_FIRST.to_string(), false));
         }
+        let (stage, id) = (draft.stage.clone(), draft.id().map(str::to_string));
         self.agents_stage = Some(stage);
         self.agents_row_to = true;
         self.agents_band = None;
