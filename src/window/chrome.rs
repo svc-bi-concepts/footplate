@@ -1603,7 +1603,9 @@ impl Footplate {
         let mut at = self.rows.offset();
         at.y = px(0.) - kept.list(mode);
         self.rows.set_offset(at);
-        let typed = self.typed_for(to.as_ref());
+        // Beside Build that is the draft to the yardmaster.
+        let row = self.model.as_ref().and_then(Self::line_row);
+        let typed = self.typed_for(row.as_ref());
         self.set_line(typed, cx);
         self.new_below = 0;
         self.scroll_to_newest();

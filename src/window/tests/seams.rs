@@ -271,6 +271,30 @@ fn a_session_s_screen_goes_with_its_yard(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "screen overlay"));
 }
 
+/// Words half written to the yardmaster beside Build are there again when
+/// the person comes back from another yard.
+#[gpui::test]
+fn the_words_beside_build_are_there_after_another_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    near.answer("Flows", &panel_flows());
+    near.answer("Line", &panel_line(&numbered("the check", 12)).to_string());
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    to_build(&view, cx);
+    view.update_in(cx, |v, window, cx| {
+        assert!(v.model.as_ref().unwrap().beside());
+        window.focus(&v.line.focus_handle(cx), cx);
+    });
+    cx.simulate_input("Make it two");
+    to_second(&view, cx);
+    assert_eq!(typed(&view, cx), "");
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "Build again", |cx| drawn(cx, "build stage new"));
+    assert_eq!(typed(&view, cx), "Make it two");
+}
+
 /// Another yard's Decide opens on what waits there, whatever list the last
 /// yard's was left on, and its keys are its card's: neither that list nor an
 /// Invite form left open holds them. The form opens empty the next time.
