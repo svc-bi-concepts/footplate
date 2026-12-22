@@ -561,6 +561,151 @@ fn an_open_pages_follows_the_yard(cx: &mut TestAppContext) {
     assert!(drawn(cx, "page version 3") && drawn(cx, "page row pg-next"));
 }
 
+/// A comment the yard refuses once the person has gone on is told of where
+/// they are: in the toast, naming its page. Under its own page it is said as
+/// before, and in no toast.
+#[gpui::test]
+fn a_comment_refused_out_of_view_is_told_of(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    yard.answer_for("Bead", "bead", "pg-old", &old_page(&"ef".repeat(32)));
+    let (view, cx, _) = at_pages(&yard, None, cx);
+    yard.answer(
+        "AddNote",
+        r#"{"error": {"code": "error", "message": "the page is retired"}}"#,
+    );
+    let told = "Your comment on Weekly summary was not sent: the page is retired";
+    let notice = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
+    };
+    click_on(cx, "page comment box");
+    cx.simulate_input("For the summary");
+    click_on(cx, "page comment send");
+    wait(cx, "the refusal", |cx| drawn(cx, "page comment said"));
+    assert_eq!(notice(&view, cx), "");
+    // Gone on to another page, and then out of the place, before the answer.
+    for shut in [false, true] {
+        view.update_in(cx, |v, window, cx| {
+            v.send_comment(cx);
+            assert!(v.pages.sending);
+            match shut {
+                true => v.toggle_pages(window, cx),
+                false => v.open_page("pg-old".into(), cx),
+            }
+        });
+        wait(cx, "the refusal told of", |cx| notice(&view, cx) == told);
+        assert!(drawn(cx, "notice"));
+        assert!(!drawn(cx, "page comment said"));
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.notice = model::Notice::default();
+                Vec::new()
+            })
+        });
+        click_on(
+            cx,
+            if shut {
+                "pages tile"
+            } else {
+                "page row pg-new"
+            },
+        );
+        wait(cx, "said on its page", |cx| drawn(cx, "page comment said"));
+        assert_eq!(comment_typed(&view, cx), "For the summary");
+    }
+}
+
+/// Leaves the Pages place and comes back to it.
+fn reopened(cx: &mut VisualTestContext) {
+    click_on(cx, "pages tile");
+    assert!(!drawn(cx, "page head"));
+    click_on(cx, "pages tile");
+}
+
+/// What the place stays on because a newer one came while it was read is let
+/// go of with it: opened again it shows the newest, and a press of the page's
+/// row its newest version. A page shared with the person heads the list by
+/// itself.
+#[gpui::test]
+fn pages_opened_again_show_the_newest(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx, page) = at_pages(&yard, None, cx);
+    let event = |seq: u64, bead: &str, kind: &str| {
+        json!({"seq": seq, "kind": kind, "actor": "yardmaster", "bead": bead, "data": {}})
+            .to_string()
+    };
+    let (image, file) = (fetch::sha256(&png()), "12".repeat(32));
+    let mut read: serde_json::Value =
+        serde_json::from_str(&page_bead(&page, &image, &file, &[])).unwrap();
+    let mut versions = |n: usize| {
+        let notes = read["result"]["notes"].as_array_mut().unwrap();
+        let mut version = notes[1].clone();
+        version["seq"] = json!(10 + n);
+        notes.push(version);
+        read.to_string()
+    };
+    yard.answer_for("Bead", "bead", "pg-new", &versions(3));
+    yard.emit(&event(31, "pg-new", "noted"));
+    wait_reread(cx, "the third version", |cx| drawn(cx, "page pick 3"));
+    assert!(drawn(cx, "page version 2"));
+    click_on(cx, "page row pg-new");
+    assert!(drawn(cx, "page version 3"));
+
+    yard.answer_for("Bead", "bead", "pg-new", &versions(4));
+    yard.emit(&event(32, "pg-new", "noted"));
+    wait_reread(cx, "the fourth version", |cx| drawn(cx, "page pick 4"));
+    assert!(drawn(cx, "page version 3"));
+    reopened(cx);
+    assert!(drawn(cx, "page version 4"));
+
+    // Nobody picked a page, and one shared with them comes to head the list.
+    view.update(cx, |v, _| v.pages.picked = None);
+    let mut rows: serde_json::Value = serde_json::from_str(&page_rows()).unwrap();
+    rows["result"].as_array_mut().unwrap().push(json!(
+        {"id": "pg-old-shared", "title": "Landing times", "originator": "ada", "version": 1,
+         "published_at": "2026-12-04T09:30:00Z", "author": "ada", "shared": true}));
+    yard.answer("Pages", &rows.to_string());
+    yard.answer_for("Bead", "bead", "pg-old-shared", &old_page(&page));
+    yard.emit(&event(33, "pg-old-shared", "page_shared"));
+    wait_reread(cx, "the shared page", |cx| {
+        drawn(cx, "page row pg-old-shared")
+    });
+    let shown = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.page_shown());
+    assert_eq!(shown(cx).as_deref(), Some("pg-new"));
+    reopened(cx);
+    assert_eq!(shown(cx).as_deref(), Some("pg-old-shared"));
+    // One the person picked stands as they left it.
+    click_on(cx, "page row pg-new");
+    click_on(cx, "page pick 1");
+    reopened(cx);
+    assert_eq!(shown(cx).as_deref(), Some("pg-new"));
+    assert!(drawn(cx, "page version 1"));
+}
+
+/// A page's file the yard could not give as it went away is asked for again
+/// as it is back, with nothing pressed.
+#[gpui::test]
+fn a_page_s_file_is_read_as_the_yard_is_back(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Conversation", r#"{"result": []}"#);
+    yard.answer("Pages", &page_rows());
+    let page = fetch::sha256(PAGE_HTML);
+    let read = page_bead(&page, &fetch::sha256(&png()), &"12".repeat(32), &[]);
+    yard.answer_for("Bead", "bead", "pg-new", &read);
+    let (view, cx) = opened(&yard, &[], cx);
+    let (web, _seen) = proved_web();
+    view.update(cx, |v, _| v.means.web = web);
+    wait(cx, "the yard read", |cx| {
+        view.read_with(cx, |v, _| v.model.is_some() && v.down.is_none())
+    });
+    click_on(cx, "pages tile");
+    wait(cx, "the file refused", |cx| drawn(cx, "page bytes failed"));
+    yard.blob(&page, PAGE_HTML);
+    let state = session::load(&yard.client(), "jo").unwrap();
+    view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+    wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+}
+
 /// Which events the place reads again for, and what.
 #[test]
 fn an_event_reads_again_only_what_it_is_of() {
@@ -572,6 +717,15 @@ fn an_event_reads_again_only_what_it_is_of() {
     assert_eq!(page_news("noted", "yd-1", shown, false), (false, false));
     assert_eq!(page_news("crew_status", "", None, false), (false, false));
     assert_eq!(page_news("created", "", shown, false), (false, false));
+    // One not listed yet, or no longer to be.
+    assert_eq!(
+        page_news("page_shared", "pg-3", shown, false),
+        (false, true)
+    );
+    assert_eq!(
+        page_news("page_unshared", "pg-new", shown, true),
+        (true, true)
+    );
 }
 
 /// A page followed at its newest stays where the person reads as a newer

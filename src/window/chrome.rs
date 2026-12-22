@@ -2637,7 +2637,7 @@ impl Footplate {
                 // The Pages place, where it stands, missed what the yard
                 // said of its pages meanwhile.
                 if !fresh {
-                    self.pages_follow(true, true, cx);
+                    self.pages_resumed(cx);
                 }
                 // What arrived while the yard was away.
                 self.news(cx);

@@ -697,14 +697,17 @@ pub(crate) fn comments(page: &Bead) -> Vec<&BeadNote> {
 /// Whether an event of the yard, of the kind `kind` about the bead `bead`,
 /// has the sheet read the page `shown` again, and whether the list: what
 /// happens to the page shown changes both, what happens to another page the
-/// sheet knows (`known`) or a bead just made changes the list alone, and
-/// nothing else is the sheet's.
+/// sheet knows (`known`), a bead just made and a page shared change the list
+/// alone, and nothing else is the sheet's.
 pub(crate) fn page_news(kind: &str, bead: &str, shown: Option<&str>, known: bool) -> (bool, bool) {
     if bead.is_empty() {
         return (false, false);
     }
     let here = shown == Some(bead);
-    (here, here || known || kind == "created")
+    // A page shared, or no longer, is one its reader may have or not have in
+    // the list from now on, whether or not it was listed before.
+    let of_pages = kind == "created" || kind.starts_with("page_");
+    (here, here || known || of_pages)
 }
 
 /// The version to stay on as the page is read again with nobody having
@@ -792,6 +795,10 @@ pub(crate) struct Pages {
     /// The version picked among the shown page's, by its number from 1;
     /// none is the current one.
     pub(crate) version: Option<usize>,
+    /// The page, and the version, stand picked because a newer one came
+    /// while they were read, and not because the person picked them: opened
+    /// again, the sheet shows the newest.
+    pub(crate) stayed: Stayed,
     pub(crate) view_as: ViewAs,
     /// The note box under the page.
     pub(crate) comment: Option<Entity<TextareaState>>,
@@ -852,6 +859,13 @@ pub(crate) struct Pages {
     pub(crate) shot_posed: u8,
 }
 
+/// What the sheet stays on for the person who is reading it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stayed {
+    page: bool,
+    version: bool,
+}
+
 /// What the yard's events have the sheet read again while it stands: at
 /// most once in [`READ_INTERVAL`], whatever a burst of them asks.
 #[derive(Default)]
@@ -902,6 +916,13 @@ impl Footplate {
         self.agents_open = false;
         self.sheet_changed(cx);
         if opening {
+            let stayed = std::mem::take(&mut self.pages.stayed);
+            if stayed.page {
+                self.pages.picked = None;
+            }
+            if stayed.page || stayed.version {
+                self.pages.version = None;
+            }
             self.pages_box(window, cx);
             self.read_pages(cx);
             self.pages.view_as = ViewAs::Unasked;
@@ -1024,6 +1045,7 @@ impl Footplate {
                     Err(err) => Listed::Failed(err.to_string()),
                 };
                 if heard && let Some(id) = this.page_shown() {
+                    this.pages.stayed.page |= this.pages.picked.is_none();
                     this.pages.picked = Some(id);
                 }
                 this.pages.list_asked.1 = asked;
@@ -1089,6 +1111,16 @@ impl Footplate {
         }
     }
 
+    /// The yard answers again: the sheet missed what it said of its pages
+    /// meanwhile, and a page's file it could not give while it was away is
+    /// asked for again, as a picture is.
+    pub(crate) fn pages_resumed(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.pages.bytes, Some((_, Bytes::Failed(_)))) {
+            self.pages.bytes = None;
+        }
+        self.pages_follow(true, true, cx);
+    }
+
     /// Makes the reads the events asked for. A sheet shut meanwhile reads
     /// all of it as it opens again.
     fn pages_followed(&mut self, cx: &mut Context<Self>) {
@@ -1124,7 +1156,8 @@ impl Footplate {
     /// it, and reads it: one the yard does not answer for the window's user
     /// shows as missing.
     pub(crate) fn open_page(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.pages.picked.as_ref() != Some(&id) {
+        let stayed = std::mem::take(&mut self.pages.stayed);
+        if self.pages.picked.as_ref() != Some(&id) || stayed.version {
             self.pages.version = None;
         }
         self.pages.picked = Some(id.clone());
@@ -1163,6 +1196,7 @@ impl Footplate {
                     && let Some(n) = stay_on(this.pages.version, before, versions(page).len())
                 {
                     this.pages.version = Some(n);
+                    this.pages.stayed.version = true;
                 }
                 this.pages.page_asked.1 = number;
                 this.pages.page = Some((id, read));
@@ -1196,6 +1230,7 @@ impl Footplate {
     /// Shows the version `n` of the shown page.
     pub(crate) fn pick_version(&mut self, n: usize, cx: &mut Context<Self>) {
         self.pages.version = Some(n);
+        self.pages.stayed.version = false;
         self.page_pictures(cx);
         cx.notify();
     }
@@ -1313,7 +1348,9 @@ impl Footplate {
 
     /// Sends what the note box holds as a comment on the page shown: one
     /// note with no files. The yard takes it to whoever published the page.
-    /// What it refuses stays in that page's box, with its words under it.
+    /// What it refuses stays in that page's box, with its words under it, and
+    /// is told of in the toast where the person has gone on to another page,
+    /// place or yard.
     /// What it took leaves the box where it still stands there: words typed
     /// since, on this page or another, stay.
     pub(crate) fn send_comment(&mut self, cx: &mut Context<Self>) {
@@ -1321,7 +1358,10 @@ impl Footplate {
             return;
         };
         let words = field.read(cx).value().trim().to_string();
-        let Some(id) = self.page_read().map(|page| page.id.clone()) else {
+        let Some((id, title)) = self
+            .page_read()
+            .map(|page| (page.id.clone(), page.title.clone()))
+        else {
             return;
         };
         if words.is_empty() || self.pages.sending {
@@ -1330,10 +1370,24 @@ impl Footplate {
         self.pages.sending = true;
         self.pages.said.remove(&id);
         let (bead, text) = (id.clone(), words.clone());
-        self.ask(
+        let (opening, session) = (self.opening, self.session);
+        self.ask_in(
+            session,
             cx,
             move |client, me| client.add_note(&bead, &text, me, &[]),
             move |this, answer, cx| {
+                // Another yard is open: this one's pages were let go of with
+                // it, and what it refused is the one thing left to say.
+                let here = this.opening == opening;
+                let unseen =
+                    !here || !this.pages.open || this.page_shown().as_deref() != Some(id.as_str());
+                if unseen && let Err(err) = &answer {
+                    let said = format!("Your comment on {title} was not sent: {err}");
+                    this.notice_in(session, said, cx);
+                }
+                if !here {
+                    return;
+                }
                 this.pages.sending = false;
                 match answer {
                     Ok(()) => {
