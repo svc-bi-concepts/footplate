@@ -1273,6 +1273,12 @@ impl Footplate {
         let Some(held) = self.held.remove(yard) else {
             return;
         };
+        // The first run is of the yard that is left: it fills the window, and
+        // would stand over the one that opens, whichever way that one came
+        // (the switcher, or a yard added or removed in the settings).
+        if let Some(first_run) = self.first_run.clone().filter(|_| yard != self.yard) {
+            first_run.update(cx, |first_run, cx| first_run.leave(cx));
+        }
         self.leave_yard(yard, keep, cx);
         self.put(held);
         self.arrive(cx);
@@ -6756,11 +6762,14 @@ impl Footplate {
             // The switch stood aside while the first run owned fetching:
             // what it made is read now.
             this.refresh_switch(cx);
-            // The line has the keys, as when a yard is switched to.
-            let (handle, focus) = (this.handle, this.line.focus_handle(cx));
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-            });
+            // The line has the keys, as when a yard is switched to; a sheet
+            // that stands over the first run keeps them.
+            if !this.sheet_open() {
+                let (handle, focus) = (this.handle, this.line.focus_handle(cx));
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+                });
+            }
             if let Ended::Talking { yardmaster } = ended {
                 this.wanted_row = Some(Selected::Conversation(yardmaster.clone()));
                 this.seek_wanted(cx);

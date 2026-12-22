@@ -391,6 +391,8 @@ fn place_of(step: Step, steps: Option<&[Step]>) -> String {
         steps.and_then(|steps| Some((steps.iter().position(|one| *one == step)?, steps.len())));
     match at {
         Some((at, of)) => format!("Step {} of {of}", at + 1),
+        // What the machine has is the second step however many follow.
+        None if step == Step::Needs => "Step 2".to_string(),
         None => "Step 1".to_string(),
     }
 }
@@ -520,6 +522,9 @@ pub struct FirstRun {
     /// it was drawn for last.
     scroll: ScrollHandle,
     scrolled: Option<Step>,
+    /// What was said and what runs, which scrolls where yardr had much to
+    /// say in a low window.
+    news: ScrollHandle,
     focus: FocusHandle,
     /// The window this is drawn in: a field the login asks for has the
     /// keys when it comes, which is with no key or click of its own.
@@ -606,6 +611,9 @@ impl FirstRun {
             Ok("work") => {
                 this.step = Step::Bead;
                 this.made = "essays".to_string();
+            }
+            Ok("refused") => {
+                this.said = Some("yardr init: the directory /Users/jo/.yardr holds files that are not a yard's: config.old, notes.txt and 14 more.\nMove them somewhere else, or name another directory for the yard with --home.\nNothing was written.\nThe same words are in /Users/jo/.yardr/log/init.log, with the whole list of the files and when each was written last.".to_string());
             }
             _ => {}
         }
@@ -759,6 +767,7 @@ impl FirstRun {
             left: false,
             scroll: ScrollHandle::new(),
             scrolled: None,
+            news: ScrollHandle::new(),
             focus: cx.focus_handle(),
             handle,
         }
@@ -779,6 +788,7 @@ impl FirstRun {
         }
         self.busy = Some(busy.to_string());
         self.said = None;
+        self.news.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let came = cx.background_executor().spawn(async move { work() }).await;
@@ -1918,16 +1928,22 @@ impl FirstRun {
                 }
             }
             Step::Needs => {
-                let check = kept(ui::button_bezel("setup check", "Check Again"))
-                    .disabled(self.busy.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
-                    .into_any_element();
+                let look = cx.listener(|this, _, _, cx| this.check_again(cx));
                 let Some(doctor) = &self.doctor else {
+                    // The check got no answer: to look again is all there is
+                    // to do.
                     if self.busy.is_none() {
-                        acts.push(check);
+                        acts.push(
+                            self.onward("setup check", "Check Again", Some(look))
+                                .into_any_element(),
+                        );
                     }
                     return shown;
                 };
+                let check = kept(ui::button_bezel("setup check", "Check Again"))
+                    .disabled(self.busy.is_some())
+                    .on_click(look)
+                    .into_any_element();
                 body.push(faint(
                     "A yard needs git, herdr, which runs each agent, and one harness, the agent program itself.",
                 ));
@@ -2596,12 +2612,13 @@ impl Render for FirstRun {
         // over the buttons, in view however far the body is scrolled.
         let news = self.busy.is_some() || self.said.is_some() || self.again_in.is_some();
         let news = news.then(|| {
-            div()
+            let news = div()
                 .id("setup news")
-                .flex_none()
-                .max_h(most * 0.35)
+                .debug_selector(|| "setup news".to_string())
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
-                .pt_3()
+                .track_scroll(&self.news)
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -2622,7 +2639,14 @@ impl Render for FirstRun {
                         .flex_none()
                         .text_color(palette.faint)
                         .child(format!("Looking again in {left}s"))
-                }))
+                }));
+            div()
+                .flex_none()
+                .max_h(most * 0.35)
+                .pt_3()
+                .flex()
+                .flex_col()
+                .child(ui::scrolls(news, &self.news).child(more_below(self.news.clone(), palette)))
         });
         let foot = self.foot(acts, cx);
         form(div())
@@ -2801,6 +2825,7 @@ mod tests {
         );
 
         assert_eq!(place_of(Yardr, None), "Step 1");
+        assert_eq!(place_of(Needs, None), "Step 2");
         let all = steps(Some(&there), true).unwrap();
         assert_eq!(place_of(Start, Some(&all)), "Step 4 of 4");
         // A step the count has not got is not counted wrong.

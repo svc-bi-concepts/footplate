@@ -311,3 +311,99 @@ fn tab_goes_round_the_step_and_space_picks(cx: &mut TestAppContext) {
     assert_eq!(step_of(&view, cx), Some(firstrun::Step::Yard));
     assert_eq!(setup_typed(&view, cx, "your name"), "jo");
 }
+
+/// A yard that is added in the settings while a first run stands under them
+/// opens as one that is switched to does: the first run is left, and is not
+/// what closing the settings shows. The settings keep the keys.
+#[cfg(unix)]
+#[gpui::test]
+fn a_yard_added_in_the_settings_is_not_covered_by_the_first_run(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _) = at_yard(&dir, &standin::doctor_ready(), cx);
+    type_setup(&view, cx, "your name", "Jo Deed");
+    click_on(cx, "settings");
+    let socket = dir.path().join("second/yard.sock");
+    view.update_in(cx, |v, window, cx| {
+        let set = |field: &Entity<gpui_kit::component::input::InputState>,
+                   text: &str,
+                   window: &mut Window,
+                   cx: &mut Context<Footplate>| {
+            field.update(cx, |field, cx| field.set_value(text, window, cx));
+        };
+        v.adding = Some(Adding::Near);
+        set(&v.yard_name.clone(), "second", window, cx);
+        set(&v.socket.clone(), socket.to_str().unwrap(), window, cx);
+        v.add_near(cx);
+    });
+    cx.run_until_parked();
+    assert!(settings_open(&view, cx));
+    view.update_in(cx, |v, window, cx| {
+        assert_eq!(v.yard, "second", "{:?}", v.yard_said);
+        assert!(v.first_run.is_none());
+        let left = v.first_run_left.as_ref().unwrap().read(cx);
+        assert_eq!(left.typed_in("your name", cx), "Jo Deed");
+        assert!(!v.line.focus_handle(cx).is_focused(window));
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&view, cx));
+    assert!(!drawn(cx, "setup step"));
+}
+
+/// A check that got no answer leaves one thing to do, and its button does it.
+#[cfg(unix)]
+#[gpui::test]
+fn a_check_with_no_answer_is_made_again_by_its_one_button(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    use firstrun::Step;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (means, program, _) = stand_in_means(dir.path(), true);
+    standin::answers(&program, "doctor", 1, &json!({"error": "the disk is full"}));
+    let (view, cx) = no_yard(dir.path(), cx);
+    view.update(cx, |v, _| v.means = means);
+    click_on(cx, "way here");
+    at_step(&view, cx, Step::Needs);
+    assert!(!setup_said(&view, cx).is_empty());
+    assert!(!drawn(cx, "setup go on") && !drawn(cx, "setup back"));
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    click_on(cx, "setup check");
+    wait(cx, "the way on", |cx| drawn(cx, "setup go on"));
+    assert!(!drawn(cx, "setup check"));
+}
+
+/// A long refusal in the smallest window leaves the step its room and the
+/// foot in view, and all of it can be scrolled to.
+#[cfg(unix)]
+#[gpui::test]
+fn a_long_refusal_scrolls_over_the_foot(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _) = at_yard(&dir, &standin::doctor_ready(), cx);
+    cx.simulate_resize(gpui::size(
+        px(metrics::WINDOW_MIN),
+        px(metrics::WINDOW_MIN_H),
+    ));
+    let first_run = view.read_with(cx, |v, _| v.first_run.clone().unwrap());
+    first_run.update(cx, |first_run, cx| {
+        first_run.said = Some(vec!["a line that yardr said"; 30].join("\n"));
+        cx.notify();
+    });
+    frames(cx);
+    let (news, foot) = (bounds_of(cx, "setup news"), bounds_of(cx, "setup foot"));
+    assert!(news.bottom() <= foot.top() + px(1.), "{news:?} {foot:?}");
+    assert!(foot.bottom() <= px(metrics::WINDOW_MIN_H));
+    assert!(news.size.height > px(80.), "{news:?}");
+    assert!(bounds_of(cx, "setup body").size.height > px(80.));
+    assert!(bounds_of(cx, "setup said").bottom() > news.bottom());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: news.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    frames(cx);
+    let said = bounds_of(cx, "setup said");
+    assert!(said.bottom() <= news.bottom() + px(1.), "{said:?} {news:?}");
+}
