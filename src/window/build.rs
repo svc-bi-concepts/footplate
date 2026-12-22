@@ -44,8 +44,8 @@ use super::metrics::{
 use super::motion;
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph,
-    plus_glyph, select as kit_select, terminal_glyph_at, text_measured,
+    self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, person_glyph, plus_glyph,
+    select as kit_select, terminal_glyph_at, text_measured,
 };
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
@@ -2491,9 +2491,10 @@ impl Footplate {
                                 .text_color(palette.faint)
                                 .child(words),
                         )
-                        .child(div().flex().flex_row().child({
+                        // Set back by its own padding, as `build filed`'s are.
+                        .child(div().ml(px(-12.)).flex().child({
                             let depot = depot.to_string();
-                            kit_link("build cmd moved clear".to_string(), "Clear").on_click(
+                            ui::button_plain("build cmd moved clear", "Clear").on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     this.build_forget(&depot, Some(key.clone()), cx)
                                 }),
@@ -3172,8 +3173,9 @@ impl Footplate {
                         .text_color(palette.faint)
                         .child(words),
                 )
-                .child(div().flex().flex_row().child(
-                    kit_link("build flow moved clear".to_string(), "Clear").on_click(cx.listener(
+                // Set back by its own padding, as `build filed`'s are.
+                .child(div().ml(px(-12.)).flex().child(
+                    ui::button_plain("build flow moved clear", "Clear").on_click(cx.listener(
                         move |this, _, _, cx| this.build_forget(&depot, Some(key.clone()), cx),
                     )),
                 )),
