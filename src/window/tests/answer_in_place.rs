@@ -516,6 +516,61 @@ fn a_page_leads_back_to_the_mail_or_the_card_it_was_opened_from(cx: &mut TestApp
     });
 }
 
+/// The yard's notices and a card that is dealt with are led back to as well,
+/// the card in the list it was opened from.
+#[gpui::test]
+fn a_page_leads_back_to_the_notices_and_to_a_card_dealt_with(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut aside = queued(4);
+    aside["state"] = json!("put aside");
+    aside["by"] = json!("jo");
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": [], "decided": [aside]}}).to_string(),
+    );
+    yard.answer("Bead", &bead_three());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    let page_from = |from: &Selected, name: &str, cx: &mut VisualTestContext| {
+        assert_eq!(open_row(&view, cx).as_ref(), Some(from));
+        to_page(&view, "bead-a", cx);
+        assert_eq!(back_of(&view, cx), (from.clone(), name.to_string()));
+        click_on(cx, "bead back");
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx).as_ref(), Some(from));
+        assert!(!drawn(cx, "bead page"));
+    };
+    view.update_in(cx, |v, window, cx| v.select(Selected::Yard, window, cx));
+    page_from(&Selected::Yard, "Yard Notices", cx);
+
+    wait(cx, "what is dealt with", |cx| {
+        view.read_with(cx, |v, _| v.model.as_ref().unwrap().put_aside().len() == 1)
+    });
+    view.update_in(cx, |v, window, cx| {
+        v.open_answer("bead-a".into(), 4, window, cx);
+    });
+    cx.run_until_parked();
+    page_from(&Selected::Decided("bead-a".into(), 4), "Decide", cx);
+    let section = view.read_with(cx, |v, _| v.decide_section);
+    assert_eq!(section, super::decide::DecideSection::Aside);
+}
+
+/// Before a yard is taken off the list the question says that what is
+/// written for it goes, and the words on a card in a letter or on a page are
+/// written for it as the line's are.
+#[gpui::test]
+fn words_on_a_card_are_counted_before_a_yard_goes(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = page_of(&yard, &[queued(4)], "bead-a", cx);
+    let unsent =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.holds_unsent(&v.yard, cx));
+    assert!(!unsent(cx));
+    click_on(cx, "words bead-a 4");
+    cx.simulate_input("not on Friday");
+    assert!(unsent(cx));
+}
+
 /// So does the ask that its card opened in Decide, and one that a letter's
 /// card did, for as long as it is open.
 #[gpui::test]

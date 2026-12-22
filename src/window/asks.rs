@@ -154,6 +154,12 @@ impl InlineCard {
         self.focus == *focus || [number, words].iter().flatten().any(|f| f == focus)
     }
 
+    /// Whether words are typed on it.
+    pub(super) fn has_words(&self, cx: &gpui::App) -> bool {
+        let words = self.words.as_ref();
+        words.is_some_and(|field| !field.read(cx).value().trim().is_empty())
+    }
+
     /// The words typed on it.
     #[cfg(test)]
     pub(super) fn typed(&self, cx: &gpui::App) -> String {

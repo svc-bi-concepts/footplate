@@ -7483,7 +7483,7 @@ impl Footplate {
 
     /// Whether anything is written for the yard called `name` and not sent:
     /// what goes with it where it is forgotten ([`Footplate::forget_yard`]).
-    fn holds_unsent(&self, name: &str, cx: &App) -> bool {
+    pub(crate) fn holds_unsent(&self, name: &str, cx: &App) -> bool {
         let open = name == self.yard;
         let (words, files) = match open {
             true => (Some(&self.ask_words), Some(&self.note_files)),
@@ -7493,6 +7493,7 @@ impl Footplate {
             || words.is_some_and(|words| words.values().any(|words| !words.trim().is_empty()))
             || files.is_some_and(|files| files.values().any(|files| !files.is_empty()))
             || (open && !self.line.read(cx).value().trim().is_empty())
+            || (open && self.inline_cards.values().any(|card| card.has_words(cx)))
     }
 
     /// Takes the yard called `name` off the list, with what the window
