@@ -1,40 +1,41 @@
 # footplate
 
 A native chat window onto a yardr yard (Rust, gpui). Product behaviour:
-`README.md` is the front door (what it is, installing) and `docs/` the
-manual: `docs/yards.md` (what it talks to, setting a yard up, starting it),
-`docs/window.md` (the window, the settings, notifications),
-`docs/look.md` (the palette, type scale, spacing and row and card
-patterns), `docs/windows.md` (Windows) and `docs/building.md` (building,
-releasing, the icon, the code). Design notes: `docs/design/`. The yard's side of the
-protocol (`docs/api.md`, `docs/setup.md`, `docs/doctor.md`) lives in the
-yardr repository, not here. `.yardr/depot.md` holds the yard's rules for
-builders.
+`README.md` is the front door (what it is, installing) and `docs/` the manual:
+`docs/yards.md` (what it talks to, setting a yard up, starting it),
+`docs/window.md` (the window, the settings, notifications), `docs/look.md`
+(the palette, type scale, spacing and row and card patterns),
+`docs/windows.md` (Windows) and `docs/building.md` (building, releasing, the
+icon, the code). Design notes: `docs/design/`. The yard's side of the protocol
+(`docs/api.md`, `docs/setup.md`, `docs/doctor.md`) lives in the yardr
+repository, not here. `.yardr/depot.md` holds the yard's rules for builders.
 
-Before changing what the window shows, and when reviewing such a change, read `.claude/skills/footplate-screen/SKILL.md`.
+Before changing what the window shows, and when reviewing such a change, read
+`.claude/skills/footplate-screen/SKILL.md`.
 
 ## Layout
 
 Top level: `src/` the program, `vendor/gpui-pre-apple/` the pinned Apple
-renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the Windows stack size and
-the Mac Lines Mach helper), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
-`scripts/` release, screenshot, hand-out/back and shell-test helpers,
-`assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
-the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
-in `security_paths`, the paths whose change always has the security review,
-and `.github/` the Windows jobs (build and test, which the gate does not try,
-and the release's Windows zip), the Linux job (build and test, which the gate
-does not try either, or the Linux page cage proof where a run asks) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
-packages (`footplate-bin` from a release, `footplate-git` from the newest
+renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the
+Windows stack size and the Mac Lines Mach helper), `rust-toolchain.toml` (Rust
+1.100.1, which gpui-pre needs), `scripts/` release, screenshot, hand-out/back
+and shell-test helpers, `assets/` icons, the Linux polkit action and the Linux
+desktop entry, `docs/` the manual, `docs/design/` the decision notes,
+`.yardr/` the yard's gate and, in `security_paths`, the paths whose change
+always has the security review, and `.github/` the Windows jobs (build and
+test, which the gate does not try, and the release's Windows zip), the Linux
+job (build and test, which the gate does not try either, or the Linux page
+cage proof where a run asks) and the AUR's (`aur.yml`), `packaging/arch/` the
+Arch packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
 throwaway programs that try a provider or a dependency before the product
-takes it, each its own cargo package and its own workspace,
-so that neither the gate nor a release sees it: `spikes/voice-harness/` is the
-GPT-Live voice session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run
-by a person with a key (its `RUN.md` has the command); it is deleted when
-`src/voice.rs` and `src/audio.rs` take what it proved. `spikes/mac-frames/`
-is the Mac Lines frame transport proof (footplate-607m). Its `RUN.md`
-describes the local gpui patch, Signalbox checkout and measurements.
+takes it, each its own cargo package and its own workspace, so that neither
+the gate nor a release sees it: `spikes/voice-harness/` is the GPT-Live voice
+session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run by a person
+with a key (its `RUN.md` has the command); it is deleted when `src/voice.rs`
+and `src/audio.rs` take what it proved. `spikes/mac-frames/` is the Mac Lines
+frame transport proof (footplate-607m). Its `RUN.md` describes the local gpui
+patch, Signalbox checkout and measurements.
 
 The window, its state and the yard:
 
@@ -53,11 +54,12 @@ The window, its state and the yard:
   `Render`: first the `sync_*` steps, which bring what outlives a frame (the
   kit's fields, menus and dialogs, the conversation's list, a page's web view,
   the system's menus) in step with the model, then the one match that picks
-  the place the window shows, which `layout.rs` draws. Window tests are at its
-  foot and in `src/window/tests/`, a file for each part of the window. The
-  rest is in `src/window/`. What every view is drawn with stands in `ui.rs`,
-  `metrics.rs`, `words.rs` and `motion.rs`, and what every key and command
-  goes through in `keys.rs`, `commands.rs` and `acts.rs`:
+  the place the window shows, which `layout.rs` draws. A field that is drawn
+  no longer gives the window its keys, so that no key is lost. Window tests
+  are at its foot and in `src/window/tests/`, a file for each part of the
+  window. The rest is in `src/window/`. What every view is drawn with stands
+  in `ui.rs`, `metrics.rs`, `words.rs` and `motion.rs`, and what every key and
+  command goes through in `keys.rs`, `commands.rs`, `acts.rs` and `layer.rs`:
   - `src/window/access.rs`: People & Access, the Yard view's pages of who may
     reach the yard and what its agents may call: Teammates (`talk_teammates`,
     every user of `Users` joined to `Teammates` by name, `model::roster`),
@@ -79,33 +81,37 @@ The window, its state and the yard:
     the Yard view its last change of a group or a route, and everywhere else,
     People & Access with it, a standing toast's Undo, Build's last write where
     Build shows, or the last answer opened again. `undo_stands` names for the
-    Edit menu what it would reverse, which that answer is not. What stands
-    over the panes takes the commands from what is under it (`covered`).
-    `sync_app_menus` tells the system the window's title and a Mac its menus,
-    each only when it changed.
+    Edit menu what it would reverse, which that answer is not. A command of
+    what is in view asks `layer.rs` whether something stands over it
+    (`covered`, `card_in_view`). `sync_app_menus` tells the system the
+    window's title and a Mac its menus, each only when it changed.
   - `src/window/add_yard.rs`: what is asked for a yard, as the kit's `Dialog`
     over the window (`yard_dialog`): adding one, and pairing this device with
     one of the list or signing in to it. `Adding` says which, and a `YardForm`
     its fields and its button; another name for a yard is typed in its own row
     of the settings (`in_dialog`). `open_add_yard` is every Add Yard…: the
-    File menu's, the switcher's, the settings' and the away screen's. The ways
-    to add one stand over the fields (`ways`; Windows has no yard of its own):
-    a name and an address stay from one way to another, a code and a password
-    never do, nor outlive the dialog (`leave_adding`). `ask_yard` is the one
-    door to it, and `sync_adding` keeps the keys in it whatever opens under it
-    and gives them back once it has shut. A press outside shuts nothing. A
-    refusal is said at the fields or, once they have been left, where the
-    person is by then. What the fields send is `yards.rs`'s.
+    File menu's, the switcher's, the settings' and the away screen's; where
+    the environment names the one yard it opens Settings' Yards, which says
+    so. The ways to add one stand over the fields (`ways`; Windows has no yard
+    of its own): a name and an address stay from one way to another, a code
+    and a password never do, nor outlive the dialog (`leave_adding`).
+    `ask_yard` is the one door to it, and `sync_adding` keeps the keys in it
+    whatever opens under it and gives them back once it has shut. A press
+    outside shuts nothing. What a pairing, a sign-in or a yard's removal came
+    to is said where the person is by then: at the fields, in Settings' Yards,
+    on the away screen or in the toast (`yard_came_to`). What the fields send
+    is `yards.rs`'s.
   - `src/window/agents.rs`: the rail's Yard tile and the view it opens (the
     Agents view of the code, whose names and selectors keep the word), and the
     pieces its pages and the window's floats share. The view stands in the
     settings' place, the yard away or not (`agents_shown`, `toggle_agents`),
     as a list column (`agents_list`, with Routing's stages under their entry,
     `stage_row`) and the chosen entry's pane (`talk_agents`, `pane_body`,
-    `pane_frame`); its entries are `yard.rs`'s. Its keys answer in
-    `keys::AGENTS_CONTEXT`, but on the pages whose fields take letters
-    (`key_context` in `layout.rs`), and Tab walks the rows of a page and then
-    the entries (`step_agents`, `walked_names`).
+    `pane_frame`); its entries are `yard.rs`'s. Tab walks the rows of a page
+    and then the entries (`step_agents`, `walked_names`). A page that is left
+    drops what its last act left, but an Edit panel or a route's with a change
+    in it, or its save under way, waits for its page to be back (`leave_page`,
+    `group_panel_shown`).
 
     A page is a table: `page_group` and `page_row` in a `RowState`, its
     columns' widths by `share_out`. One press walks to a row (`press_row`),
@@ -123,9 +129,9 @@ The window, its state and the yard:
     `GroupFields`) sends the changed keys alone (`group_edit`,
     `Client::put_group_settings`), held to what was read and weighed past an
     effort or a limit; its one undo (`undo_group_save`) goes once a Groups
-    read differs (`drop_stale_undo`).
-    `effort_levels` is a table of each harness kind's levels as yardr's
-    harness files list them, which the yard does not send.
+    read differs (`drop_stale_undo`). `effort_levels` is a table of each
+    harness kind's levels as yardr's harness files list them, which the yard
+    does not send.
 
     "Routing" (`routing_page`) is one stage's yard defaults: the routes of
     `Model::routes` with no depot that name an agent group (`agent_route`,
@@ -140,11 +146,11 @@ The window, its state and the yard:
     (`open_menu_spec`, `sync_menus`, `menu_at_layer`); `confirm_popover` asks
     before what cannot be undone, `why_panel` says what did not go,
     `edit_shell` frames an edit. Each hangs from its control's bounds of the
-    last frame (`PanelSpots`) by `kit_hang` and the ones beside it.
-    `sync_dialogs` stands About, Feedback and what is asked for a yard
-    (`add_yard.rs`) as the kit's `Dialog`. What an entry says and counts, and
-    how its rows stand in a width, are plain functions of the reads, tested
-    with no screen.
+    last frame (`PanelSpots`) by `kit_hang` and the ones beside it, inside the
+    window and under a Mac's traffic lights. `sync_dialogs` stands About,
+    Feedback and what is asked for a yard (`add_yard.rs`) as the kit's
+    `Dialog`. What an entry says and counts, and how its rows stand in a
+    width, are plain functions of the reads, tested with no screen.
   - `src/window/app_menu.rs`: the window's own menu, on the systems with no
     menu bar: a button at the rail's top (F10), and under it the rows a Mac
     has in its bar, from the same table. A pick gives the keys back to what
@@ -165,10 +171,11 @@ The window, its state and the yard:
     draws the card in one order wherever it stands: in Decide's pane, in a
     conversation or on its bead's page (`InlineCard`, `inline_decision_card`).
     In the last two each card has fields and keys of its own
-    (`Model::inline_cards`, `sync_inline_fields`), and F6 walks from one to
-    the next (`step_inline`). A decided one is `talk_decided`'s. The same file
-    has the decided history (a page at a time, a row for more), and what the
-    buttons of `access.rs`'s pages do (`remove_teammate`,
+    (`Model::inline_cards`, `sync_inline_fields`), F6 walks from one to the
+    next (`step_inline`), and a card stands on while its bead or its mail is
+    read again (`Model::card_reading`). A decided one is `talk_decided`'s. The
+    same file has the decided history (a page at a time, a row for more), and
+    what the buttons of `access.rs`'s pages do (`remove_teammate`,
     `open_phone_pairing`, `close_phone_pairing`).
 
     What the cards do (answer, note, approve, give, decline, put aside) is one
@@ -176,13 +183,28 @@ The window, its state and the yard:
     its call got no answer (`Unsure`, the yard may have taken it), by ask and
     with the `Write` it is, so the card says so, in no word of failure, and
     takes no second write of any kind. `write_failed_in` starts that wait or
-    says the yard's refusal; `Model::settle_writes` ends it from each whole
-    queue read (`settled_in`) and `Model::settle_notes` from each bead read,
-    since a note leaves the ask open; `taken_in` takes back out what the
-    window kept of a write the yard took. The words of a refused or unsure
-    write come back to the line, and stay while the yard is not known to have
-    taken them. A give's value is kept in the secret field and `secret_typed`
-    alone (`give_kept`), never in the line, and leaving the card forgets it.
+    says the yard's refusal, on the card and, where that is not in view, in
+    the toast; `Model::settle_writes` ends it from each whole queue read
+    (`settled_in`) and `Model::settle_notes` from each bead read, since a note
+    leaves the ask open. A give's value is kept in the secret field and
+    `secret_typed` alone (`give_kept`), never in the line, and leaving the
+    card forgets it.
+
+    What is typed stays with the ask it was typed on, whatever opens, answers
+    or refuses meanwhile: the open card's words in the line, the others' in
+    `Footplate::ask_words`, an inline card's in its own field (`ask_turned` in
+    `chrome.rs`, `keep_inline_words`, `words_kept`). The words of a refused or
+    unsure write come back to their ask (`words_back`) until the yard is known
+    to have taken them (`taken_in`, `words_gone`).
+
+    A press never answers the card that opened under it. A card that opened by
+    itself, as the yard took the one before it, takes no answer for
+    `Means::card_hold`, nor while a sentence is still typed, and the key that
+    is down does nothing until it is let go (`card_turns`, `card_held`,
+    `typing_on`, `hold_key` in `go_to.rs`). A card the person opened answers
+    at once (`card_opened`). The key that approves a run shows its command
+    first where that was not in view to its end: `decide.rs` has it for the
+    pane, `approve_inline` for a letter's card.
 
     A run ask's block is its command, its help line and each file it carries
     behind one tap. The commands the yard runs after its own (`follows`) stand
@@ -200,11 +222,11 @@ The window, its state and the yard:
     is a bead whole: its title (`bead_title`), its asks (`bead_asks`), its
     body and its notes, newest first (`bead_body`). As a page it stands under
     the pane's head with the way back to where it was opened from
-    (`Model::bead_back`), answers its open asks where it stands, and ends with
-    `waiting.rs`'s moves. In the drawer beside another row it has none of
-    these, and an ask opens in Decide, as a secret, an identity and a sign-in
-    code do from the page too (`model::inline_option_ask`). `expanded_body` is
-    what a card in Decide says of its bead.
+    (`Model::bead_opened_from`), answers its open asks where it stands, and
+    ends with `waiting.rs`'s moves. In the drawer beside another row it has
+    none of these, and an ask opens in Decide, as a secret, an identity and a
+    sign-in code do from the page too (`model::inline_option_ask`).
+    `expanded_body` is what a card in Decide says of its bead.
 
     `talk_conversation` draws a conversation in a `Thread`: the pane, or the
     yardmaster's column beside Build, the same conversation with the same
@@ -234,7 +256,12 @@ The window, its state and the yard:
     (`build_panel`), or a page of its own at the floor (`build_page`), with
     the texts it reads folded at eight lines (`build_read`). An Edit on a
     stage file or a prompt opens `stagefile.rs`'s editor in a sheet
-    (`build_sheet`, `build_prompt_sheet`, in `build_layer`).
+    (`build_sheet`, `build_prompt_sheet`, in `build_layer`), and what a stage
+    file's save left stands under its read here too (`build_restore`).
+
+    The line stays in view while it is read again after a write, and nothing
+    is written from it until that read is there (`line_held`, `line_stale`); a
+    read that failed says so over it with Try Again (`line_failed_row`).
 
     A change goes one of two ways. What the local operator does to the stages
     of a store flow is written at once: `build_set_flow` runs the switch's
@@ -248,6 +275,11 @@ The window, its state and the yard:
     `build_changes` counts them in the head, Review… (`build_review`) lays
     them out as cards, and Send to Yardmaster (`build_mail`) mails once with
     all of them (`file_line_mail`).
+
+    The three forms are files of their own. Each stays as it was typed, its
+    fields off, until the yard answers, and a refusal is said in it, or in the
+    toast where it shows no longer or half of the change was made
+    (`write_station`, `station_answered` in `add.rs`).
     - `src/window/build/add.rs`: the "+" between two stages: the inline form
       (`BuildPlus`), the ready-made stages (`ReadyStages`) and what an Add
       writes (`Addition::apply`): the group, one route for each depot that has
@@ -274,38 +306,42 @@ The window, its state and the yard:
     `lit`), the list column (`column_of`, `list_body`, `row_shell`, the shell
     of every list row; `list_building` is the yardmaster's conversation in its
     place while Build is open), the settings (`talk_settings`, a section list
-    and its pane), the drawers and the toast.
+    and its pane), the drawers and the toast. A row opened from elsewhere is
+    brought in view (`select`, `row_in_view`), and one that is pressed leaves
+    the list where it stands (`row_pressed`). `read_failed` is what stands
+    where a read failed, with Try Again, and `fault_line` a refusal at what it
+    is of.
 
     The yard: `told` takes in what it says; `Footplate::run_in` performs the
     `Effect`s the model asks for, each a call by the yard's client, its answer
-    to that yard's model wherever that yard is by then. `change` and
-    `change_in` apply a change of the model to the view; `sync_mail` tells the
-    conversation's list what its rows are (a splice of what changed, or a
-    reset for another conversation), and `keep_place`, `reach_top` and `jump`
-    move it. A view that stands in the list is counted in what the list
-    measures: rows are measured as they come into view and a view and more
-    beyond it (`MAIL_OVERDRAW`), so a place is exact over the ground the view
-    has covered.
+    to that yard's model wherever that yard is by then. `leave_yard` holds the
+    open yard aside with where it stood and what was typed for it, and shuts
+    what is of it alone (a session's screen, a picture, the drawers); `arrive`
+    shows the next one as it was left. `change` and `change_in` apply a change
+    of the model to the view; `sync_mail` tells the conversation's list what
+    its rows are (a splice of what changed, or a reset for another
+    conversation), and `keep_place`, `reach_top` and `jump` move it. A view
+    that stands in the list is counted in what the list measures: rows are
+    measured as they come into view and a view and more beyond it
+    (`MAIL_OVERDRAW`), so a place is exact over the ground the view has
+    covered.
 
     `sync_room` tells the model at each frame whether the window has room for
     the column beside Build (`Model::set_room`, `Model::beside`), and keeps
     where the context drawer stands (`Footplate::context_room`). Where that is
     a page the pane is not drawn, so the window has the keys of its line or
-    card meanwhile (`sync_page_keys`).
-    `Model::thread` is the conversation the window shows, the open row's or
-    that column's: everything that reads, marks read, types in or sends to
-    "the open conversation" goes through it (`line_row` is the row the line's
-    draft belongs to).
+    card meanwhile (`sync_page_keys`). `Model::thread` is the conversation the
+    window shows, the open row's or that column's: everything that reads,
+    marks read, types in or sends to "the open conversation" goes through it
+    (`line_row` is the row the line's draft belongs to).
 
     Esc is one table, `leave_step` over a `LeaveState`: one press leaves one
-    thing, and never drops the text typed in an editor, which is Cancel's to
-    drop. What a new layer, popover or field needs is an arm there and its row
-    in `src/window/tests/leave_order.rs`. A toast (`notice_toast`) keeps clear
-    of what a person acts on: a row of buttons is drawn through
-    `clear_of_toast`, and a foot that stays in view is wrapped in
-    `foot_clear`. A fault waits for Esc or Close; a success goes after its
-    `ToastTimer`, and its act (`NoticeAct`) is done by `perform_notice_act`.
-    The yard log's own notices are `YardNotice`.
+    thing that is in view, and never drops the text typed in an editor, which
+    is Cancel's to drop. A toast (`notice_toast`) keeps clear of what a person
+    acts on: a row of buttons is drawn through `clear_of_toast`, and a foot
+    that stays in view is wrapped in `foot_clear`. A fault waits for Esc or
+    Close; a success goes after its `ToastTimer`, and its act (`NoticeAct`) is
+    done by `perform_notice_act`. The yard log's own notices are `YardNotice`.
   - `src/window/commands.rs`: the window's commands in one table, `TABLE`:
     each one's title, its place in the menus, its key and which systems show
     it. The Mac's menu bar and Dock menu (`menu_bar`, `gpui_menus`, `dock`),
@@ -341,39 +377,46 @@ The window, its state and the yard:
 
     The pane (`talk_decide`) draws only the picked card, from its top
     (`open_band`; `asks.rs` draws the card itself), and a card taller than the
-    pane keeps its answer row pinned at the foot (`decide_foot`,
-    `pinned_foot`, `recheck_foot`). `open_card` and `DecideCard::selected`
-    keep each ask of a bead distinct. Under an ask's card stand what the work
-    is and what happened to it (`band_activity`). A parked card has its line
-    only once a note is asked for (`i`) or needed (`noting_move`); its moves
-    are `waiting.rs`'s. The Put Aside and Answered lists have a key context of
+    pane keeps its answer row pinned at the foot, with why the yard refused it
+    (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`). A run's
+    row pinned over a command that was not in view to its end leads there
+    instead of approving, and so does the key (`command_unread`,
+    `show_command`). `open_card` and `DecideCard::selected` keep each ask of a
+    bead distinct. Under an ask's card stand what the work is and what
+    happened to it (`band_activity`). A parked card has its line only once a
+    note is asked for (`i`) or needed (`noting_move`); its moves are
+    `waiting.rs`'s. The Put Aside and Answered lists have a key context of
     their own (`decide_history_list`), since the last waiting card may still
     be selected under them; a row there opens `Selected::Decided`. A card the
-    yard took (`Model::taken`) offers Change (`Model::open_change`), or on a
+    yard took (`Model::taken`) offers Change… (`Model::open_change`), or on a
     closed bead `model::DEFAULT_STANDS`; a refused pick on an ask with a
     default reads it again (`Model::write_refused`).
-  - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
-    by `sync_dialogs` in `agents.rs`), opened from the menus and the settings;
-    what it sends is `src/feedback.rs`'s.
+  - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
+    by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
+    opened from the menus and the settings; what it sends is
+    `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set Up a Yard Here", which fills
     the window one step at a time (`Step`, `steps`: a machine that needs no
     terminal line has no such step); each step is a command of the yardr on
-    this machine, made through `src/setup.rs`. It also holds `Means`: every
-    door from the window to the system (the browser, the clock, the web view,
-    voice, the tray, the title strip, motion, where the window opens,
-    `SystemAct`), which a test's window has shut or a stand-in behind. A new
-    call to the system goes through it.
+    this machine, made through `src/setup.rs`. Finish Later leaves it, and the
+    away screen's Continue Setup goes on with it (`set_up_here`,
+    `continues_setup` in `chrome.rs`). It also holds `Means`: every door from
+    the window to the system (the browser, the clock, the web view, voice, the
+    tray, the title strip, motion, where the window opens, `SystemAct`), which
+    a test's window has shut or a stand-in behind. A new call to the system
+    goes through it.
   - `src/window/go_to.rs`: Go to…: one field over the window, and under it
     every place there is to go (`places_to_go`: the rail's places, the asks,
     the crew, the lines' flows, the other yards, the Yard view's pages and the
     settings' sections), as they were when it opened. What is typed narrows
     and orders them (`matching`, `rank`: plain functions). A row does what a
     press elsewhere does and nothing of its own (`go_to`): an ask's opens its
-    card and answers nothing. The Return that went is dead until it is let go
-    (`hold_return`, `return_released`), since a system repeats a held key and
-    the next one would answer that card. The sheet shuts when what it stood
-    over is left (`sync_go_to`), gives the keys back to what had them, and
-    opens over nothing that asks for an answer (`can` in `acts.rs`).
+    card and answers nothing. The sheet shuts when what it stood over is left
+    (`sync_go_to`), gives the keys back to what had them, and opens over
+    nothing that asks for an answer (`can` in `acts.rs`). `hold_key` is here:
+    a key that did its work is dead until it is let go (`key_released`), since
+    a system repeats a held key and the next one would answer what opened
+    under it.
   - `src/window/group_prompt.rs`: a group's prompt edited from the Agent
     Groups page: Edit Prompt… in a row's ⋯ menu (`edit_group_prompt`), or in
     the group's Edit panel, which keeps what was changed in it and stands
@@ -408,28 +451,41 @@ The window, its state and the yard:
     (`src/window/tests/ledger.rs`): a key a person has is not taken away, and
     a painted page keeps its own from one bound everywhere (`NoAction` in
     `PAGE_WEB_CONTEXT`).
+  - `src/window/layer.rs`: what stands over the panes, or in their place, and
+    has the keys, in one table (`Layer`, `layers_standing`), the nearest to
+    the person first, which is the order Esc leaves them in. A key answers
+    what is in view and nothing under it, so whatever asks "is something over
+    this" asks here (`layer_over`, `stands`). `acts_rest` has each of the
+    root's acts rest under a layer it is not of, ahead of every listener of
+    the window's; `layer_context` is the context the keys answer in where the
+    layer has but one; and a field that kept the focus under Keyboard
+    Shortcuts, the usage panel or the question before a stop takes no key
+    (`field_rests`). A drawer beside a pane and the toast are no layers.
   - `src/window/layout.rs`: what stands in the window, a function for each
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
     from left to right with the rail first, but for the first run, which fills
-    the window; `key_context`, the context the keys answer in, by what is open
-    and where the focus is, the first arm that holds; and `layers`, what
-    stands over the place, the later over the earlier. The dialogs stand in a
-    layer of the kit's.
+    the window; `key_context`, the context the keys answer in: the layer's own
+    (`layer.rs`), else by the place and where the focus is, the first arm that
+    holds; `keys_held`, which stands for a field that is not drawn for a while
+    and comes back, so that what is typed meanwhile is no card's key; and
+    `layers`, what stands over the place, the later over the earlier. The
+    dialogs stand in a layer of the kit's.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
     Served-by picker (`line_served`) names the stage's rule, its scope and
-    filters first; a pick only marks (`Footplate::line_served_marks`), and
-    Send mails the route card of a depot's own rule, the set-aside of a
-    yard-wide one, or a route card for a stage no rule serves
-    (`file_served_pick`, with `model::line_route_mail` and its neighbours
-    composing each). `file_line_mail` is the door for any filing, Build's too;
-    the hand-off and the yardmaster's answer stand as `LineFiled`
-    (`line_filed_row`, `filed_said`, `line_hears`). No approval is drawn here:
-    every approval is Decide's. Each filing carries the `on` line of the view
-    it was made in: `context_on` in `context.rs` for the picker, `build_on` in
-    `build.rs` for Build's. The debug build's shot posing of Build and of the
-    drawer's stage file review is here too (`shot_line_window`,
-    `shot_line_edit`, `shot_build_changes`).
+    filters first, and each group with what works it (`serve_label`); a pick
+    only marks (`Footplate::line_served_marks`), and Send mails the route card
+    of a depot's own rule, the set-aside of a yard-wide one, or a route card
+    for a stage no rule serves (`file_served_pick`, with
+    `model::line_route_mail` and its neighbours composing each).
+    `file_line_mail` is the door for any filing, Build's too; the hand-off and
+    the yardmaster's answer stand as `LineFiled` (`line_filed_row`,
+    `filed_said`, `line_hears`). No approval is drawn here: every approval is
+    Decide's. Each filing carries the `on` line of the view it was made in:
+    `context_on` in `context.rs` for the picker, `build_on` in `build.rs` for
+    Build's. The debug build's shot posing of Build and of the drawer's stage
+    file review is here too (`shot_line_window`, `shot_line_edit`,
+    `shot_build_changes`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, and the plain functions that say what a width
     holds: whether the list stands (`list_shown`), where a context drawer does
@@ -452,7 +508,10 @@ The window, its state and the yard:
     newest first (`newest_first`), and the page shown beside it, read by
     `Client::page` as the window's user, so that a page not theirs reads as
     missing. A page's `versions` are its notes with files and its `comments`
-    its notes with none; the note box sends `AddNote` (`send_comment`).
+    its notes with none; the note box sends `AddNote` (`send_comment`), and
+    what is typed in it is the shown page's own (`sync_page_draft`). While it
+    stands the yard's events read the list and the page again (`pages_hear`,
+    at most once in `READ_INTERVAL`), and the page being read stays shown.
 
     What draws a kept page here is `Engine` (`engine_here`, asked through
     `Means::web`): a Mac on `webview::PROVED_WEBKIT` or Windows on
@@ -513,7 +572,8 @@ The window, its state and the yard:
   - `src/window/providers.rs`: the Yard view's Providers page: a row for each
     provider that a group or crew member burns (`blocks`), its name and plan,
     its usage windows, its harnesses, who burns it, its ⋯ and its switch
-    (`ledger_row`), with what needs the person whole under it (`cause_row`);
+    (`ledger_row`), with what needs the person whole under it (`cause_row`)
+    and the step that mends it, Try Again for an agent that listed no models;
     then the kinds not in use that the yard can bring in (`offer_words`) and
     one line for those it cannot (`idle_line`). `ledger_layout` says whether a
     row stands on one line or stacks. A need no provider's row shows is a row
@@ -547,11 +607,12 @@ The window, its state and the yard:
     `PutRoute` with `weighed` (no card, no unlock: the panel is the gate).
     Edit Links… and New Route… float `route_panel` (a `RouteDraft` of
     `LinkDraft`s, with New Route…'s `RouteFilters`), and Delete Route… asks by
-    `confirm_popover`. Save sends `route_call`'s `set` held to the chain read
-    or `add`, Delete `delete_call`'s `rm`. A refusal stays at the panel's
-    foot, or for a delete or an undo at the route's row (`route_fault`), or in
-    a line of its own where the route has no row (`route_failed_line`). The
-    answer stands in the model (`Model::route_put_read`), and one undo is kept
+    `confirm_popover`, naming the route by what it takes (`delete_question`).
+    Save sends `route_call`'s `set` held to the chain read or `add`, Delete
+    `delete_call`'s `rm`. A refusal stays at the panel's foot, or for a delete
+    or an undo at the route's row (`route_fault`), or in a line of its own
+    where the route has no row (`route_failed_line`). The answer stands in the
+    model (`Model::route_put_read`), and one undo is kept
     (`Footplate::agents_route_saved`), which ⌘Z makes once by `undo_call` and
     which a Routes read that differs drops (`drop_stale_route_undo`). The
     chain read and written (`chain_of`, `route_of`), the calls and the undo
@@ -636,7 +697,7 @@ The window, its state and the yard:
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, `Counts`), how the open yard stands and what mends it
     (`SwitchState`, `Status`, `Fix`), and what the switch and the settings are
-    asking or doing.
+    asking (`Removal`) or doing.
   - `src/window/ui.rs`: the pieces every view is drawn with, so that a head, a
     row or a button is one thing: `pane_head`, `group` with `group_row`,
     `setting_row` with `setting_note` (what a control costs or consents to:
@@ -684,20 +745,21 @@ The window, its state and the yard:
     `Model::stage_help`).
   - `src/window/words.rs`: the window's words for its rows (what its heads and
     counts say), and the colours and shapes that say what waits and for whom
-    (`lamp_color`, `lamp_shape`).
+    (`lamp_color`, `lamp_shape`). What is pressed is in Title Case
+    (`title_case`), and a line of the window's own begins with a capital
+    (`capital`, `begun`), but not what the yard or a program said.
+    `src/window/tests/labels.rs` reads the sources for both.
   - `src/window/yard.rs`: the Yard view's own. `YardEntry` names the entries,
     in three groups (`grouped`), and the window lists one where a row of it is
-    drawn (`listed` over `Facts`): Providers, Agent Groups and Routing where
-    the yard answers and serves Providers, Teammates and Grants for the
-    operator's window while the yard answers or reconnects, Pair a Phone where
-    it is offered besides (`Model::pair_offered`), Agents & You and Connection
-    for every window, the yard away or not, Telemetry where the yard answers
-    and offers it, Start at Login for a yard of this machine whose system has
-    a service manager. The entry shown is the picked one, else the first
-    listed (`shown`). `yard_head` is the open yard's head over every list
-    column, which opens the switcher, and `yard_lead` its button in a pane's
-    head where no list stands. `yard_view` is the view `layout.rs` stands in
-    the window.
+    drawn (`listed` over `Facts`): for the operator, while the yard answers or
+    reconnects, Providers, Agent Groups, Routing, Teammates and Grants, and
+    Pair a Phone and Telemetry where it offers them; for every window, the
+    yard away or not, Agents & You and Connection; and Start at Login for a
+    yard of this machine whose system has a service manager. The entry shown
+    is the picked one, else the first listed (`shown`). `yard_head` is the
+    open yard's head over every list column, which opens the switcher, and
+    `yard_lead` its button in a pane's head where no list stands. `yard_view`
+    is the view `layout.rs` stands in the window.
 
     The plain settings pages are here: `agents_you_page` (the operator's style
     and the line about them, read and saved through the yardr of the yard's
@@ -711,13 +773,15 @@ The window, its state and the yard:
   - `src/window/yards.rs`: the yards' views: the switcher and its rows, how
     the open yard stands (`switch_now`, `status_row`, and `perform_fix`, the
     one place a fix is done wherever its button stands), Settings' Yards, a
-    row for each yard with its ⋯ (`yard_card`), start at login (`login_card`,
-    `set_login`), what the fields of `add_yard.rs` send (`pair`, `sign_in`)
-    and what asks for them again (`pair_again`, `sign_in_again`), the away
-    screen (`away`: why the yard is away, `away_as`, and what may be done,
-    with the act that rights it filled, `away_acts`), and the yard row's
-    notices (`talk_yard`), a hook delivery's with `Read whole` for the
-    operator's window alone, which draws `asks.rs`'s `outside_block`.
+    row for each yard with its ⋯ (`yard_card`), whose Remove… asks first
+    (`removal`), start at login (`login_card`, `set_login`), what the fields
+    of `add_yard.rs` send (`pair`, `sign_in`) and what asks for them again
+    (`pair_again`, `sign_in_again`; `pair_label` says Pair Device… until this
+    device has a token), the away screen (`away`: why the yard is away,
+    `away_as`, and what may be done, with the act that rights it filled,
+    `away_acts`), and the yard row's notices (`talk_yard`), a hook delivery's
+    with `Read Whole` for the operator's window alone, which draws `asks.rs`'s
+    `outside_block`.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
   them and keeps only the text and its SGR styling.
@@ -737,15 +801,21 @@ The window, its state and the yard:
   depends on the crew's state, the beads and the time, which change with no
   mail.
 
+  A yard lost and found is `Model::resumed` (`src/window/tests/seams.rs`):
+  what the person had open, picked, folded and filtered stands as it stood.
+  The row, a card's pick while its ask is the same (`carry_picks`), a flow's
+  view, the context drawer and the prompt editor (`stand_beside`), and the
+  line they read, which is drawn and not written from until it is read again
+  (`carry_line`, `Model::line_now`).
+
   The person's queue is read in two widths (`Width`, which `Effect::Asks`
   carries): the open asks alone, which the state, every event's reread and the
   return timer make, and the whole queue, whose decided history is seeded by
   one read in the background after a yard's first state (`Model::seed`, which
   both Up arms in `src/window/chrome.rs` append) and read again where it shows
   and by the person's own writes. The history stands as the last whole read
-  left it, through a yard lost and found (`Model::resumed`), and is judged by
-  a stamp of its own (`Read::Decided`): a whole read takes seconds, and an
-  open read made after it answers first.
+  left it, and is judged by a stamp of its own (`Read::Decided`): a whole read
+  takes seconds, and an open read made after it answers first.
 
   A line's rules: where a flow's stage files come from and whether they edit
   in place (`StageSource`), where a store flow differs from the repository's
@@ -759,9 +829,9 @@ The window, its state and the yard:
   `role_file_body`). Build's track folds stages into one stop only once the
   pane has no room for them (`build_runs`, `build_stops`), and draws the
   outcomes by `build_routes`. Its proposed commands (`Change`) are held per
-  depot and survive a reconnect: `build_cards` lays them out,
-  `build_save_mail` words the mail and `line_read` checks what landed. A
-  direct write of a stage bypasses that list.
+  depot: `build_cards` lays them out, `build_save_mail` words the mail and
+  `line_read` checks what landed. A direct write of a stage bypasses that
+  list.
 
   A stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or delivery
@@ -775,77 +845,60 @@ The window, its state and the yard:
   `Model::code_wanted` asks for it once with each opening of the row, whatever
   the window runs as; `login_code_read` stands the answer or the refusal's
   line on the card; `codes_held` lets go of every code but the open row's open
-  cards'. `Model::resumed` carries none over a yard lost and found, which asks
-  again under a new count (`code_generation`), so that an answer meant for the
-  model before it stands for nothing.
+  cards'. `Model::resumed` carries none, and asks again under a new count
+  (`code_generation`), so that an answer meant for the model before it stands
+  for nothing.
 
   The Yard view's reads are asked together by `Model::ask_agents`: as the
   window becomes the operator's, as the yard is read whole and as the view
   opens. The yard runs its agents to answer `Providers`, for up to 20 seconds,
   so no event asks that one (`Model::ask_providers`); a sign-in removed on the
-  Providers page does. It answers `ProviderStatus`, `Groups` and `Routes` from
-  its store, so those are read again on the events that change them
-  (`Model::status_changed`, `Model::groups_changed`): one read at once, and
-  one more when it is back if events came meanwhile. An answer older than the
-  newest ask is dropped by its generation, and `Model::resumed` carries the
-  last read over a yard lost and found. `providers_needing` is the one list of
-  what needs the person, a `Need` for each cause: a lost sign-in, then a
-  used-up window (`window_used_up`, held against the time it is asked at),
-  then a kind whose agent lists no models. The Yard tile's dot, the entry's
-  and the rows all read it; a paused group is none, since the person paused
-  it.
+  Providers page and its Try Again do. It answers `ProviderStatus`, `Groups`
+  and `Routes` from its store, so those are read again on the events that
+  change them (`Model::status_changed`, `Model::groups_changed`): one read at
+  once, and one more when it is back if events came meanwhile. An answer older
+  than the newest ask is dropped by its generation, and `Model::resumed`
+  carries the last read. `providers_needing` is the one list of what needs the
+  person, a `Need` for each cause: a lost sign-in, then a used-up window
+  (`window_used_up`, held against the time it is asked at), then a kind whose
+  agent lists no models. The Yard tile's dot, the entry's and the rows all
+  read it; a paused group is none, since the person paused it.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
   socket (unix alone) or at an address over TCP+TLS; HTTP hand-written, no
-  client library. `Client::user_open_asks` reads the open asks alone and
-  reads `UserAsks` instead on the yard's whole words `no such method
-  UserOpenAsks`, nothing kept of the yard being old.
+  client library. `docs/yards.md` has a row for each call: when it is made,
+  what it answers and what a yard from before it says. What a caller here must
+  know beside that:
+
+  `Client::user_open_asks` reads `UserAsks` instead on the yard's whole words
+  `no such method UserOpenAsks`, nothing kept of the yard being old.
   `Client::identity_held_payloads` and `Client::hook_payload` are the
   operator's two reads of what a stranger sent (`HookPayload` is a base64
-  string of the body's bytes). `Client::login_code` is the read of a code
-  card's sign-in code (`OpenAsk::shows_code`), which the yard holds in
-  memory: nothing of its answer is quoted in an error. `Client::providers`
-  is the operator's read of
-  the yard's harness kinds, with who runs each, the provider each of those
-  burns, the maker of each provider word and the models its agent lists
-  (`Providers`). `Client::provider_status` is the operator's read of what
-  the yard's store holds of them, which runs nothing and is cheap: each
-  provider's plan and usage windows with when the daemon told them, which
-  source reads each kind's limits, the groups paused and the kinds signed
-  out (`ProviderStatus`). `Client::groups` and `Client::routes` are the operator's reads of every
-  group of the yard (its runner, the config keys the Agents view reads, its
-  limit, a manual group's members: `Group`) and of every route (`Route`: its
-  filters, its first group and the others after it, `RouteLink`, where the
-  name `WAIT` ends the chain; `Route::links` yields the chain, and a route
-  with no depot is a yard default; `now`, a `LinkNow` for each link up to
-  the one that takes, cannot be judged or waits, its state a string, empty
-  from a yard before it), both of the store and cheap.
-  `Client::provider_step` asks the yard for a step of a harness kind
-  (`ProviderCard`): `install` and `sign_in` file a card and answer its bead
-  and ask, `off`, `on` and `remove` act at once, the last with `weighed`.
-  `Client::put_group_settings` changes a group at once
-  with no card (`PutGroupSettings`: keys set and unset, its limit, each
-  over what was read, `weighed` where more than a limit or an effort moves)
-  and answers it as it was and is (`GroupChange`); the Agent Groups switch
-  sends its limit alone. `Client::ready_stages` is the operator's read of
-  the reusable stages of every line the yard knows, each with
-  its stage file and its line's group (`ReadyStage`). `Client::file_bead`
-  files a task for the person in the depot a project names (`FileBead`) and
-  answers the bead: the window files a depot's own role file's new text with
-  it. `Client::put_blob`
-  gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole with `PutBlob`, and
-  a larger one in parts with `PutBlobPart`, so that each call fits the 1 MiB
-  a call through the edge is bounded to: in order, each from where the last
-  answer said the yard holds the file to, resent once from the count in the
-  words of a part refused for starting past it, and the file whole where the
-  yard says `no such method PutBlobPart`. The edge's 413 for a call past 1
-  MiB reads as a refusal with the code `too_large` (`Error::too_large`,
-  `edge_too_large`), which `src/window/rail.rs` puts in the words of
-  `model::over_edge` for the attachment it marks. `Client::mail` takes the
-  `on` line a window says of what it showed (`model::on_line` joins its
-  parts: the view's name, then depot, flow, stage and bead, empty ones left
-  out) and sends it as `Mail`'s `on`; a yard from before the argument
-  refuses it by name (`no_mail_on`) and is sent the same call once more
-  without it, so the mail goes either way. `mail_peer` and notes carry none.
+  string of the body's bytes), and nothing of what `Client::login_code`
+  answers is quoted in an error. `Client::providers` has the yard run its
+  agents and can take 20 seconds; `provider_status`, `groups` and `routes` are
+  answered from its store and cheap. A `Route` with no depot is a yard
+  default; `Route::links` yields its chain, where the name `WAIT` ends it, and
+  `now` is a `LinkNow` for each link up to the one that takes, cannot be
+  judged or waits, empty from a yard before it. `Client::provider_step`
+  (`ProviderCard`) files a card for `install` and `sign_in`, and acts at once
+  for `off`, `on` and `remove`. `Client::put_group_settings`
+  (`PutGroupSettings`) changes a group at once with no card, each key over
+  what was read, and answers it as it was and is (`GroupChange`).
+
+  `Client::put_blob` gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole
+  with `PutBlob`, and a larger one in parts with `PutBlobPart`, so that each
+  call fits the 1 MiB a call through the edge is bounded to: in order, each
+  from where the last answer said the yard holds the file to, resent once from
+  the count in the words of a part refused for starting past it, and the file
+  whole where the yard says `no such method PutBlobPart`. The edge's 413 for a
+  call past 1 MiB reads as a refusal with the code `too_large`
+  (`Error::too_large`, `edge_too_large`), which `src/window/rail.rs` puts in
+  the words of `model::over_edge` for the attachment it marks. `Client::mail`
+  takes the `on` line a window says of what it showed (`model::on_line` joins
+  its parts: the view's name, then depot, flow, stage and bead, empty ones
+  left out); a yard from before the argument refuses it by name (`no_mail_on`)
+  and is sent the same call once more without it. `mail_peer` and notes carry
+  none.
 - `src/session.rs`: follows one yard on a thread: login, initial state (the
   queue open alone), stream, retry, the wait before which ends where the
   person asks for the yard now (`FollowControl::try_now`).
@@ -870,51 +923,48 @@ The window, its state and the yard:
   own, never a member's (the edge hands out a member's code, so no PAKE
   on it seals that device) and never a direct yard's.
 - `src/voice.rs`: the voice session's rules, as plain functions and one small
-  book, tested on any system: the request the spoken sentences stand for (every
-  request since the last delegation, in order, noise tags and greetings cut),
-  which answer the voice is given to speak and under which delegation's id,
-  the queue its speech waits in and
-  drops (the server's padding let go, a holdoff that counts what it throws
-  away) and holds: the stream arrives at the pace of the clock, so without a
-  hold the queue ahead of the speaker is empty by design and a chunk a tick
-  late is silence in the middle of a word, at the start of every stretch and
-  at every stall. A stretch therefore waits for `MARGIN` of audio to stand
-  queued (or that much of the speaker's own time to go with some queued) and
-  waits again whenever the queue runs short or is dropped; `MARGIN` is 300 ms,
-  mckean's pick after hearing Android's 200 ms on his phone. Its doc says what
-  smaller holds showed on a seeded link played through `Render`
-  (`tests::measure_the_margin` prints the table), and a queue made with no
-  margin plays at once, which the older tests stand on. The queue counts what
-  the session's audio did, which the
-  session writes to the log twice, once when it stands (the format asked and
-  the one resolved, the margin) and once when it ends (chunks and their gaps,
-  the pace as audio against the clock, the times the speaker ran out inside
-  speech, what the hold cost): numbers and the module's own words, never the
-  provider's text. What `session.started` says the audio came out as is read
-  by `parse` (`Resolved`) and checked before `Update::Started`, which is what
-  the window opens the devices on: a session whose audio is not PCM at 24 kHz
-  is refused in words and closed so that it does not bill, and one that says
-  nothing, or leaves a field out, plays as asked. The module also holds the
-  instructions and the state words, the voices GPT-Live offers
-  (`VOICES`, which the Voice settings' picker lists and a session is started
-  in, from OpenAI's reference), and the events of OpenAI's GPT-Live, which
-  this is the one module to speak (no provider trait, and no setting to
-  choose another provider). Below the rules, the live socket itself: a
-  hand-written WebSocket over `src/api.rs`'s TLS (its upgrade's accept key is
-  the one SHA-1 in the tree, `sha1_smol`), and the session's one thread in the
-  `FollowControl` manner, which owns the microphone's frames in and the
-  speaker's queue out; the devices that plug into those ends are
-  `src/audio.rs`'s, and the window's one composer button (voice, send or
-  stop, by what the box holds and whether a session stands), which starts
-  and ends the session, and the speaking of the open conversation's
-  answers to it, are in `src/window/bead.rs`. The caption, the meter, the
-  idle rule and the gap that ends the person's utterance are plain
-  functions here too, and the thread tells that gap by a `Clock` it is
-  handed (`gated_start_by`), which a test holds, so that no load can bring
-  the gap on between two of its steps. `stand_in` serves `src/fake.rs`'s
-  `Live` on a loopback WebSocket, for the tests and the voice shot.
+  book, tested on any system, and below them the live socket. The book says
+  which request the spoken sentences stand for (every request since the last
+  delegation, in order, noise tags and greetings cut) and which answer the
+  voice is given to speak, under which delegation's id. The queue its speech
+  waits in lets the server's padding go and drops by a holdoff that counts
+  what it throws away. The stream arrives at the pace of the clock, so with
+  nothing held a chunk a tick late is silence in the middle of a word: each
+  stretch waits for `MARGIN` (300 ms) of audio to stand queued, or that much
+  of the speaker's own time to go with some queued, and waits again whenever
+  the queue runs short or is dropped. Its doc says what smaller holds showed
+  on a seeded link (`tests::measure_the_margin` prints the table); a queue
+  made with no margin plays at once.
+
+  The session writes to the log twice, once when it stands (the format asked
+  and the one resolved, the margin) and once when it ends (chunks and their
+  gaps, the pace as audio against the clock, the times the speaker ran out
+  inside speech, what the hold cost): numbers and the module's own words,
+  never the provider's text. What `session.started` says the audio came out as
+  is read by `parse` (`Resolved`) and checked before `Update::Started`, on
+  which the window opens the devices: a session whose audio is not PCM at 24
+  kHz is refused in words and closed so that it does not bill, and one that
+  says nothing, or leaves a field out, plays as asked.
+
+  The module has the instructions and the state words, the voices GPT-Live
+  offers (`VOICES`, from OpenAI's reference, which the Voice settings' picker
+  lists) and the events of OpenAI's GPT-Live, which it alone speaks: no
+  provider trait, and no setting to choose another provider. The live socket
+  is a hand-written WebSocket over `src/api.rs`'s TLS (its upgrade's accept
+  key is the one SHA-1 in the tree, `sha1_smol`) on the session's one thread,
+  in the `FollowControl` manner, which owns the microphone's frames in and the
+  speaker's queue out. The devices at those ends are `src/audio.rs`'s; the
+  composer's button and the speaking of the open conversation's answers are in
+  `src/window/bead.rs`. The caption, the meter, the idle rule and the gap that
+  ends the person's utterance are plain functions here too, and the thread
+  tells that gap by a `Clock` it is handed (`gated_start_by`), which a test
+  holds, so that no load can bring the gap on between two of its steps.
+  `stand_in` serves `src/fake.rs`'s `Live` on a loopback WebSocket, for the
+  tests and the voice shot.
 - `src/yard.rs`: picks which yard opens (socket or address, token files,
-  hosted sessions); tokens live beside the settings, never in them.
+  hosted sessions); tokens live beside the settings, never in them, and so
+  does the voice's key, whose file is looked for and not read
+  (`voice_key_stands`) until a session starts.
 - `src/settings.rs`: what the window keeps between runs, one JSON file in the
   platform config dir (`%APPDATA%\footplate` on Windows), written whole and
   moved into place at each change (`replace`); the window changes it through
@@ -925,16 +975,17 @@ Text and drawing helpers:
 
 - `src/draft.rs`: what is written and not sent yet, per conversation; neither
   calls nor draws.
-- `src/save.rs`: a picture or a mail's file saved to a file, as plain functions tested with a
-  temp folder: the Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`),
-  the name it goes under (the file's own, held to the yard's rule for names
-  that `src/draft.rs` keeps and, on Windows, to what that system keeps a file
-  under: no device's name, `:` or `< > " | ? *`, else its hash and format),
-  and the write, which creates each file or fails, so that no file is
-  overwritten and no link followed, and numbers a taken name (`name (2).png`:
-  a file, a folder or a link to one stands there). The folder is
-  `Means::downloads`; under test it is none, so a test never writes the
-  person's own Downloads, and one that saves points it at a temp folder.
+- `src/save.rs`: a picture or a mail's file saved to a file, as plain
+  functions tested with a temp folder: the Downloads folder
+  (`XDG_DOWNLOAD_DIR`, else `~/Downloads`), the name it goes under (the file's
+  own, held to the yard's rule for names that `src/draft.rs` keeps and, on
+  Windows, to what that system keeps a file under: no device's name, `:` or
+  `< > " | ? *`, else its hash and format), and the write, which creates each
+  file or fails, so that no file is overwritten and no link followed, and
+  numbers a taken name (`name (2).png`: a file, a folder or a link to one
+  stands there). The folder is `Means::downloads`; under test it is none, so a
+  test never writes the person's own Downloads, and one that saves points it
+  at a temp folder.
 - `src/select.rs`: a message's text with mouse selection, one at a time; the
   line the window's text stands on (`LEADING`, `LEADING_READ` for what is
   read, `line_of`, the room a mark beside a line is centred in); and
@@ -987,231 +1038,192 @@ Platform surface:
   of its one top line (`HEIGHT`) and where a Mac's traffic lights stand in it,
   and on macOS, where the content reaches up into it, the drag and
   double-click on the window's top strip, which gpui has no call for there.
-- `src/webview.rs`: a kept page drawn in the system's web view, held to
-  the page cage (design footplate-yk75, sections 3.2 to 3.4 and 3.6). The
-  rules are plain functions tested on any system: the cage as a `Cage` the
-  caller passes (`Cage::PAGE`: yardr's `scriptedPolicy` and
-  `scriptedHeaders` with `no-store`, `SCRIPTED_HEADERS`, pinned word for
-  word by a test; the content rule list's JSON, `PAGE_RULES`; the
-  navigation rule `navigation(url, first_load)`: the first load of
-  `PAGE_URL` loads, an `https:`, `http:` or `mailto:` address is handed to
-  the caller to ask the person about, the rest refused), the scheme's
-  `answer` (the document at `yardr-page://page/`, anything else 404),
-  `ask_ready` (an asked address takes a press after `ASK_HOLD`), and
-  `PROVED_WEBKIT` with `web_view_allowed(macos, webkit)`, an exact match of
-  both; `PROVED_WEBVIEW2` (158.0.4370.61) with `webview2_allowed(runtime)`,
-  an exact match of the WebView2 runtime's full version, and `proved_runtime_line`;
-  and WebView2's pieces (`browser_arguments`: the dead proxy, WebRTC's UDP
-  only through it, no background network; `user_data_folder`, and `stale_folders`, the
+- `src/webview.rs`: a kept page drawn in the system's web view, held to the
+  page cage (design footplate-yk75, sections 3.2 to 3.4 and 3.6). The rules
+  are plain functions tested on any system: the cage as a `Cage` the caller
+  passes (`Cage::PAGE`: yardr's `scriptedPolicy` and `scriptedHeaders` with
+  `no-store`, `SCRIPTED_HEADERS`, pinned word for word by a test; the content
+  rule list's JSON, `PAGE_RULES`; the navigation rule `navigation(url,
+  first_load)`: the first load of `PAGE_URL` loads, an `https:`, `http:` or
+  `mailto:` address is handed to the caller to ask the person about, the rest
+  refused), the scheme's `answer` (the document at `yardr-page://page/`,
+  anything else 404), `ask_ready` (an asked address takes a press after
+  `ASK_HOLD`), and `PROVED_WEBKIT` with `web_view_allowed(macos, webkit)`, an
+  exact match of both; `PROVED_WEBVIEW2` (158.0.4370.61) with
+  `webview2_allowed(runtime)`, an exact match of the WebView2 runtime's full
+  version, and `proved_runtime_line`; and WebView2's pieces
+  (`browser_arguments`: the dead proxy, WebRTC's UDP only through it, no
+  background network; `user_data_folder`, and `stale_folders`, the
   `process-<pid>` folders of runs gone that a run's first view removes, its
-  own removed on `BrowserProcessExited`; `header_block`, `reason`, `pixels`, `script_text`). Behind
-  `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
-  a subview of a raw AppKit handle at a `Rect` in window points (`place`,
-  `hide`), with the nine belts (the headers on a real `NSHTTPURLResponse`
-  from the `Scheme` handler; no script message handler or user script; a
-  non-persistent store per view; the rule list compiled before the one load;
-  the dead proxy, a loopback port bound and never answered, set through
-  Network's `nw_proxy_config` looked up with dlsym on macOS 14 and later;
-  the `Delegate`'s navigation rule, no new window, capture denied, no open
-  panel, no fullscreen, no download), what it tells (`Event`, with when,
+  own removed on `BrowserProcessExited`; `header_block`, `reason`, `pixels`,
+  `script_text`). Behind `cfg(target_os = "macos")`, `WebView`: a `WKWebView`
+  made as a subview of a raw AppKit handle at a `Rect` in window points
+  (`place`, `hide`), with the nine belts (the headers on a real
+  `NSHTTPURLResponse` from the `Scheme` handler; no script message handler or
+  user script; a non-persistent store per view; the rule list compiled before
+  the one load; the dead proxy, a loopback port bound and never answered, set
+  through Network's `nw_proxy_config` looked up with dlsym on macOS 14 and
+  later; the `Delegate`'s navigation rule, no new window, capture denied, no
+  open panel, no fullscreen, no download), what it tells (`Event`, with when,
   `told`), and `this_mac`, the macOS version and the WebKit framework's
   `CFBundleVersion`. It names no gpui type. Kept by its caller, never in a
-  global: the Pages pane holds it (`pages.rs`), and `keys_back` and
-  `events` are what it asks of it besides `place` and `hide`. A debug build adds what the
-  proof needs (`evaluate`, `hover_at`, `click_at`, `snapshot`,
-  `window_number`, `proxy`). Behind `cfg(windows)`, the same `WebView`
-  over WebView2 (webview2-com, its loader linked statically, so no DLL
-  ships): a controller over the window's `HWND` made in an InPrivate profile
-  of its own, `yardr-page` registered as a scheme and every request answered
-  by `answer` through `WebResourceRequested`, web messages, host objects,
-  dev tools, menus, accelerators, autofill and reputation checks off,
+  global: the Pages pane holds it (`pages.rs`), and `keys_back` and `events`
+  are what it asks of it besides `place` and `hide`. A debug build adds what
+  the proof needs (`evaluate`, `hover_at`, `click_at`, `snapshot`,
+  `window_number`, `proxy`). Behind `cfg(windows)`, the same `WebView` over
+  WebView2 (webview2-com, its loader linked statically, so no DLL ships): a
+  controller over the window's `HWND` made in an InPrivate profile of its own,
+  `yardr-page` registered as a scheme and every request answered by `answer`
+  through `WebResourceRequested`, web messages, host objects, dev tools,
+  menus, accelerators, autofill and reputation checks off,
   `NavigationStarting` by the navigation rule (`WebView2Navigation` lets
   `NavigationCompleted` restore `PAGE_URL` once after a cancelled navigation
   fails, up to `MAX_PAGE_RESTORES` times per view for user navigations and
-  `MAX_SCRIPT_RESTORES` separately for scripts, since WebView2
-  158 can leave a blank page), frames' navigations, new
-  windows, downloads, external schemes and screen capture refused,
-  permissions denied, the dead proxy one loopback port for the process;
-  `this_runtime` reads the runtime's version (None where there is none).
+  `MAX_SCRIPT_RESTORES` separately for scripts, since WebView2 158 can leave a
+  blank page), frames' navigations, new windows, downloads, external schemes
+  and screen capture refused, permissions denied, the dead proxy one loopback
+  port for the process; `this_runtime` reads the runtime's version (None where
+  there is none).
 - `src/wpe.rs`: what a Linux system has for drawing a kept page (design
   footplate-fpfs): the system's WPE WebKit, opened at run time by `dlopen`
   through libc (`libWPEWebKit-2.0.so.1`; nothing linked or bundled, and a
-  system without it starts as before), read once a run by `here` on a
-  thread `main` starts: its version, whether WPEPlatform is there, `ID` of
-  `/etc/os-release`, whether `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is
-  set, whether a variable turns WebKit's remote inspector on
-  (`INSPECTOR_VARIABLES`, `inspector_on`), and `build_hash`, a SHA-256 over the files that carry the cage as the
-  loader resolved them (`hashed_paths`: WebKit, its processes and injected
-  bundle, libsoup, libgio, and the `bwrap` and `xdg-dbus-proxy` WebKit was
-  built to start, `built_path`), none where a file cannot be read; the log
-  keeps a line of it (`found_line`). `wpe_allowed` matches a hash against a
-  list given (`PROVED_WPE`: `ProvedWpe`, a build, its packages' `label`, the
-  bead and the link's two residue counts, which `proved_wpe_line` prints)
-  and the passes this machine's own proof kept (`Kept`, the same with the
-  proof it passed, `proof_hash`: the fixture, `scripts/page-layout.c`, the
-  proof's and the cage's code (`PROOF_CODE`) and the version, and the day) under the proof that runs now.
-  The kept passes are `KEPT_FILE` (`proved-wpe`) in the log's folder
-  (`state_folder`), one `kept_line` each, `kept_parse` taking a line whole or
-  not at all, written by `keep` to a file beside it and moved over it. A
-  build on neither is proved by `proof_here`, which `prove_if_unproved`
-  starts on `main`'s thread after `here` (or logs the kept pass), once a run
-  on a thread of its own: `proof_read` reads what the proof needs (the kernel's user-namespace
-  switches, `/dev/net/tun`, `cc`, the `wpe-platform-2.0` headers),
-  `proof_blocked` says the first that is missing (`Blocked`, its `words`),
-  else `footplate --page-proof --keep <folder>` (`PAGE_PROOF`) runs as a
-  child by `run_child` with `PROOF_DEADLINE`, `proof_ended` reads how it
-  ended (its last `PROOF_WHY` line where it did not pass), and a pass counts
-  only once the file, read again, lets this process's hash draw; the log
-  keeps a line of it, and no failure is kept. `window/pages.rs`'s
-  `linux_held` and `proving_held`
-  turn what was read into the pane's sentence (`Held`'s Linux rows). The
-  rules are plain functions tested on any system; the reads are behind
-  `cfg(target_os = "linux")`. It also holds the page thread (`page`, design
-  sections 3.2, 3.3 and 3.5): one thread for every WPE call of the process
-  (WebKit takes the first thread that calls it for its main one), with a
-  `GMainContext` of its own pushed as its default and a 16 MiB stack, which
-  takes orders on an `async_channel` (woken by `g_main_context_wakeup`) and
-  dispatches GLib between them. GLib, GObject, Gio, libsoup, WPE and WebKit
-  are reached through `dlsym` on that one handle, in a table of their C
-  functions (`Api`). Four GObject types of footplate's own subclass
-  `WPEDisplay`, `WPEView`, `WPEToplevel` and `WPEInputMethodContext` through
-  `g_type_register_static`,
-  over `#[repr(C)]` copies of the 2.54 class structs, refused where GObject's
-  size of a parent's class differs (the instance takes the parent's size as
-  GObject says it, since WebKit's is past its header's); the display answers
-  `connect`, `create_view`, `get_keymap`, `get_clipboard` and
-  `create_input_method_context` (the subclass, which sets no
-  `filter_key_event`, so WPE filters no key with it; its `committed` signal is
-  how text reaches the page, `commit`, and its `preedit-*` signals with
-  `get_preedit_string` the text in progress, `preedit`, `preedit_signals`;
-  `set_cursor_area` tells the pane the caret), the view `render_buffer` and
-  `set_cursor_from_name`. The display's `WPEClipboard` is watched
-  (`notify::change-count`): a change reaches the system's clipboard as
-  `Event::Copied` only where the copy rule (`CopyWatch`, armed by a copy key
-  of `clip_key` forwarded, for `COPY_HOLD`) carries it, and a paste key's
-  `Input::Clipboard` fills it (`fill`). A
-  `PageView` (the pane's handle) opens a page under a `Cage` and holds an
-  id; dropping it closes the view. In go a size, a frame drawn, shown or
-  not, and `Input` (`Ask`), which `post` makes WPE's events of (the press
-  count WPE's own, a release's none), the view's focus or a commit; out
-  come `Event`s: a `Frame` (the SHM buffer copied once by
-  `packed` into B, G, R, A bytes, the buffer released at once and said
-  rendered only when the pane says it drew the frame), an asked address, the
-  cursor's name, `Stopped` (`web-process-terminated`) and `Failed`. Each
-  view carries section 3.5's belts: the `yardr-page` scheme answered by
-  `webview::answer`, no script, handler or extension directory, an
-  ephemeral network session, `PAGE_RULES` compiled into
-  `$XDG_RUNTIME_DIR/footplate/content-rules` (`rules_folder`) before the
-  page loads, the dead proxy (`proxy_uri`, a loopback port bound and never
-  accepted on), `decide-policy` by `decide` over `webview::navigation`, no
-  `create`, permissions denied, the file chooser cancelled, fullscreen
-  refused, WebRTC and media off, downloads cancelled, WebKit's context menu
-  answered with none; no view opens where
-  WebKit's sandbox is turned off or its remote inspector on. WebKit aborts the process where its
-  sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
-  `page::check`, answered first in `src/main.rs`) paints an empty document
-  under the cage and exits 0 at its first frame, and a run starts it as a
-  child once (`sandbox_failed`, which `pages.rs`'s `engine_here` asks only
-  where a page would otherwise draw) through `run_child`: a program, its
-  flags and a deadline, in a process group of its own, answered as a
-  `ChildRun` (exit status, signal, whether it timed out, its last lines),
-  which the proof run on this machine takes as well. A debug build's
-  `footplate --page-draw <html> <png> <scale>` runs that check, then draws
-  the file at 1280 by 800 and writes the last frame as a PNG, and every
-  build's `footplate --page-layout` (`PAGE_LAYOUT`, `page::layout`) prints
-  the sizes and offsets of the copied structs and the instance sizes
-  `g_type_query` reads, which `scripts/page-layout.c` prints from the
-  installed headers. `page::probe` is what the proof asks of a view:
-  `evaluate`, posted pointer events (`pointer`), the dead proxy's listener
-  and the downloads' counts, in every build and answered only in a process
-  the proof marked (`set_proving`), so a window's page thread evaluates no
-  script and posts no input of its own; and, a debug build's alone,
-  `Breaks`, belts the proof takes off. The input's rules are plain
-  functions: `Input`, the `MODIFIER_*` and `BUTTON_*` of `WPEEvent.h`,
-  `keysym` (gpui's key name and character to an XKB keysym by `NAMED_KEYS`)
-  and `scroll` (gpui's pixels and lines to WPE's deltas).
-- `src/view_cage.rs` is the Mac Lines view launcher and proof. Before the window,
-  `--view-proof` starts the host and `--view-cage` its Seatbelt trampoline.
-  The host waits for the status pipe and checks the child's sandbox before
-  giving it the request. `scripts/test-view-cage-mac.py` drives both profiles
-  with `scripts/view-cage-mac.c` and the GPU profile with Signalbox.
-- `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope,
-  platform, checksum and paths, and stages a Lines view before replacing
-  its package. Only debug builds can use a demo key. Launching is separate
-  from installing. On Linux `Plugin::launch` calls `Plugin::command` to
-  check the package again and unpack it for this launch. `linux::command`
-  builds the bubblewrap arguments from the manifest, stage and device
-  names. Only the worker runs `linux::check`'s namespace probe. The pane
-  and Settings read its cached result through `supported`. A change of the
-  installed views waits up to half a second for their lock (`LOCK_WAIT`). The watchdog's
-  `View` holds the stage until it reaps the child.
-  On Apple silicon `Plugin::launch` takes the view's
+  system without it starts as before). `here` reads it once a run on a thread
+  `main` starts: its version, whether WPEPlatform is there, `ID` of
+  `/etc/os-release`, whether WebKit's sandbox is turned off by the environment
+  or its remote inspector on (`INSPECTOR_VARIABLES`), and `build_hash`, a
+  SHA-256 over the files that carry the cage as the loader resolved them
+  (`hashed_paths`), none where one cannot be read. The rules are plain
+  functions tested on any system; the reads are behind `cfg(target_os =
+  "linux")`. `window/pages.rs`'s `linux_held` and `proving_held` turn what was
+  read into the pane's sentence.
+
+  A build draws where `wpe_allowed` finds its hash on the compiled list
+  (`PROVED_WPE`) or among the passes this machine's own proof kept (`Kept`)
+  under the proof that runs now (`proof_hash`). The passes are `KEPT_FILE` in
+  the log's folder (`state_folder`), a `kept_line` each. A build on neither is
+  proved once a run by `proof_here`, on a thread of its own: `proof_blocked`
+  says the first thing the proof needs and lacks, else `footplate --page-proof
+  --keep <folder>` runs as a child with `PROOF_DEADLINE`, and a pass counts
+  only once the file, read again, lets this process's hash draw. The log keeps
+  a line of each end, and no failure is kept.
+
+  It also holds the page thread (`page`, design sections 3.2, 3.3 and 3.5):
+  one thread for every WPE call of the process (WebKit takes the first thread
+  that calls it for its main one), with a `GMainContext` of its own and a 16
+  MiB stack, which takes orders on an `async_channel` and dispatches GLib
+  between them. The C functions are reached through `dlsym` in one table
+  (`Api`). Four GObject types of footplate's own subclass `WPEDisplay`,
+  `WPEView`, `WPEToplevel` and `WPEInputMethodContext` over `#[repr(C)]`
+  copies of the 2.54 class structs, refused where GObject's size of a parent's
+  class differs. Text reaches the page by the input method's `committed`
+  signal alone (it sets no `filter_key_event`). What the page copies reaches
+  the system's clipboard only where the copy rule carries it (`CopyWatch`),
+  and a paste key's `Input::Clipboard` fills the page's.
+
+  A `PageView` (the pane's handle) opens a page under a `Cage`, and dropping
+  it closes the view. In go a size, a frame drawn, shown or not, and `Input`
+  (`Ask`); out come `Event`s: a `Frame` (the buffer copied once by `packed`,
+  and said rendered only when the pane says it drew it), an asked address, the
+  cursor's name, `Stopped` and `Failed`. Each view carries section 3.5's
+  belts: the `yardr-page` scheme answered by `webview::answer`, no script,
+  handler or extension directory, an ephemeral network session, `PAGE_RULES`
+  compiled (`rules_folder`) before the page loads, the dead proxy
+  (`proxy_uri`, a loopback port bound and never accepted on), `decide` over
+  `webview::navigation`, no new view, permissions denied, the file chooser
+  cancelled, no fullscreen, WebRTC, media or context menu, downloads
+  cancelled. No view opens where WebKit's sandbox is turned off or its remote
+  inspector on.
+
+  WebKit aborts the process where its sandbox cannot start, so `footplate
+  --page-check` (`page::check`, answered first in `src/main.rs`) paints an
+  empty document under the cage, and a run starts it as a child once
+  (`sandbox_failed`), only where a page would otherwise draw. `run_child` runs
+  it and the proof: a deadline, a process group of its own, and a `ChildRun`
+  for how it ended. A debug build's `footplate --page-draw <html> <png>
+  <scale>` writes a file's last frame as a PNG, and `footplate --page-layout`
+  prints the sizes and offsets of the copied structs, which
+  `scripts/page-layout.c` prints from the installed headers. `page::probe` is
+  what the proof asks of a view, answered only in a process the proof marked
+  (`set_proving`), so a window's page thread evaluates no script and posts no
+  input of its own; `Breaks`, a debug build's alone, are belts the proof takes
+  off. The input's rules are plain functions: `keysym` (gpui's key to an XKB
+  keysym by `NAMED_KEYS`), `scroll`, and the `MODIFIER_*` and `BUTTON_*` of
+  `WPEEvent.h`.
+- `src/view_cage.rs` is the Mac Lines view launcher and proof. Before the
+  window, `--view-proof` starts the host and `--view-cage` its Seatbelt
+  trampoline. The host waits for the status pipe and checks the child's
+  sandbox before giving it the request. `scripts/test-view-cage-mac.py` drives
+  both profiles with `scripts/view-cage-mac.c` and the GPU profile with
+  Signalbox.
+- `src/plugins.rs` checks the signed catalog, `FPLVIEW1` envelope, platform,
+  checksum and paths, and stages a Lines view before replacing its package.
+  Only debug builds can use a demo key. Launching is separate from installing.
+  On Linux `Plugin::launch` calls `Plugin::command` to check the package again
+  and unpack it for this launch. `linux::command` builds the bubblewrap
+  arguments from the manifest, stage and device names. Only the worker runs
+  `linux::check`'s namespace probe. The pane and Settings read its cached
+  result through `supported`. A change of the installed views waits up to half
+  a second for their lock (`LOCK_WAIT`). The watchdog's `View` holds the stage
+  until it reaps the child. On Apple silicon `Plugin::launch` takes the view's
   lease, checks the signed payload again and verifies the sealed tree and
-  bundle before `view_cage::launch`. The watchdog owns the cage through
-  child exit and cache cleanup. The lease outlives both.
-- `src/view_install.rs` installs a Mac view once in its own read-only directory
-  beside the envelope, swapping on update. It shares quarantine, sealing
-  and code checks with the install proof (footplate-g4cn).
+  bundle before `view_cage::launch`. The watchdog owns the cage through child
+  exit and cache cleanup. The lease outlives both.
+- `src/view_install.rs` installs a Mac view once in its own read-only
+  directory beside the envelope, swapping on update. It shares quarantine,
+  sealing and code checks with the install proof (footplate-g4cn).
   `--view-install` uses `plugins` and adds a `SecStaticCodeCheckValidity`
-  check against the view's
-  code requirement (`requirement`). It expands once, read-only, into a
-  directory of the view's own, or on each launch. It quarantines or not, and
-  starts the view through `view_cage::launch`. It times each step from the
-  download to the first frame read whole. `scripts/proof-view-install-mac.sh`
-  runs its four arms and the Metal cache cold and warm.
-  On Linux the same flag takes a local package or URL. It uses
+  check against the view's code requirement (`requirement`). It expands once,
+  read-only, into a directory of the view's own, or on each launch. It
+  quarantines or not, and starts the view through `view_cage::launch`. It
+  times each step from the download to the first frame read whole.
+  `scripts/proof-view-install-mac.sh` runs its four arms and the Metal cache
+  cold and warm. On Linux the same flag takes a local package or URL. It uses
   `plugins::proof_install` to store and launch with the supplied key.
-  `scripts/proof-view-linux.sh` signs `scripts/view-cage-linux.c` for
-  both profiles, checks a Signalbox frame, the missing-bubblewrap refusal
-  (debug builds only) and stage cleanup. `scripts/test-view-linux.sh`
-  drives the script with stand-ins in the gate.
-- `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
-  build): the page cage's proof, on a Mac and Windows
-  run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from
-  `src/main.rs`: `src/fixtures/page-cage.html` (grown from yd-hqz1's
-  script-test.html) drawn in `WebView` in a plain gpui window at a
-  `canvas`'s bounds, its script rows read, its link rows driven (a script's
-  click, a click handler, a mouse click posted, two addresses a quarter
-  second apart), and every lookup (the mDNS group, under a random `.local`
-  label: no `sudo`; on Windows LLMNR's groups too, and a row's host joined
-  to the label by a dash, `Listeners::joint`, which Windows' resolver puts
-  on the mDNS group where it sends three labels to the DNS server alone; a
-  Windows run whose groups are all deaf goes on and fails by name,
-  `no_control`), connection (a TCP listener per row, and the dead
-  proxy's port, with the `CONNECT` line each sent) and datagram (the STUN
-  row's UDP listener) counted, each listener checked to hear first. It
-  passes on every row held and every count zero but the two accepted
+  `scripts/proof-view-linux.sh` signs `scripts/view-cage-linux.c` for both
+  profiles, checks a Signalbox frame, the missing-bubblewrap refusal (debug
+  builds only) and stage cleanup. `scripts/test-view-linux.sh` drives the
+  script with stand-ins in the gate.
+- `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux build):
+  the page cage's proof. On a Mac and Windows `scripts/test-page-cage.sh` runs
+  it through `FOOTPLATE_PAGE_CAGE` from `src/main.rs`:
+  `src/fixtures/page-cage.html` drawn in `WebView` in a plain gpui window, its
+  script rows read and its link rows driven (a script's click, a click
+  handler, a mouse click posted, two addresses a quarter second apart). Every
+  lookup, connection and datagram is counted, each listener checked to hear
+  first: the mDNS group under a random `.local` label (on Windows LLMNR's
+  groups too, and a row's host joined to the label by a dash,
+  `Listeners::joint`, which its resolver puts on the group), a TCP listener
+  per row, the dead proxy's port with the `CONNECT` line each sent, and the
+  STUN row's UDP listener. A Windows run whose groups are all deaf goes on and
+  fails by name (`no_control`).
+
+  It passes on every row held and every count zero but the two accepted
   residues (`Residue`: the STUN datagrams and a link's activation's
-  connections, recorded and no gate) and prints the line for
-  `PROVED_WEBKIT` or `PROVED_WEBVIEW2` with both counts (`Engine` is which).
-  On Windows `script_links` runs each pair in `LINK_PAIRS` in a fresh
-  `WebView::link_pair` before the real clicks. The proof alone fills a
-  different timer in the fixture for the first restore. All views share
-  the listeners and proxy and contribute their events and message counts;
-  it shoots the window, or the web view's own picture where the screen
-  cannot be shot (on Windows, always that picture). The `windows` job of
+  connections, recorded and no gate) and prints the line for `PROVED_WEBKIT`
+  or `PROVED_WEBVIEW2` with both counts. On Windows `script_links` runs each
+  pair in `LINK_PAIRS` in a fresh `WebView::link_pair` before the real clicks.
+  It shoots the window, or the web view's own picture where the screen cannot
+  be shot (on Windows, always that picture). The `windows` job of
   `.github/workflows/windows.yml` runs it where a run asks (`page_cage`),
   keeping its output, and never fails on it. The rows, the residues, the
-  resolver's answer (`no_such_name`), the proxy's lines (`proxied_target`)
-  and the verdict (`Seen`, `Verdict`) are shared by every engine; on Linux
-  (`Engine::Wpe`) a STUN datagram gates and a link's residue is two counts,
-  at the link rows' listeners and at the dead proxy, which the line for
-  `PROVED_WPE` carries. `src/cage_proof/linux.rs` is Linux's run, `footplate
-  --page-proof [--keep <folder>] [<shot>]` (`run_from`, `proof_args`), which
-  `scripts/test-page-cage-linux.sh` starts and so does `wpe::proof_here`,
-  answered in `src/main.rs` before any thread: `HOME`, `XDG_DOWNLOAD_DIR` and
-  the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
+  resolver's answer (`no_such_name`), the proxy's lines (`proxied_target`) and
+  the verdict (`Seen`, `Verdict`) are shared by every engine; on Linux
+  (`Engine::Wpe`) a STUN datagram gates and a link's residue is two counts, at
+  the link rows' listeners and at the dead proxy, which the line for
+  `PROVED_WPE` carries.
+
+  `src/cage_proof/linux.rs` is Linux's run, `footplate --page-proof [--keep
+  <folder>] [<shot>]`, which `scripts/test-page-cage-linux.sh` starts and so
+  does `wpe::proof_here`, answered in `src/main.rs` before any thread: `HOME`
+  and the rest in a temporary folder, `src/netns.rs`'s namespace and sink, a
   resolver on `127.0.0.1:53` counting every lookup, each control heard, the
-  layout check (`layout_check`, `layout_matches`: `wpe::LAYOUT_CHECK`
-  compiled by `cc` against `pkg-config`'s flags, against `footplate
-  --page-layout`, each a child; no compiler or headers is no pass), then
-  `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and its
-  links by posted pointer events, the packages' versions (`packages`) and,
-  where named, the PNG of its last frame. A pass with `--keep` is kept there
-  (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and the verdict's first
-  failing line (`Verdict::why`) or the error last. A debug build's
-  `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off
-  (`proxy`, `route`, `download-policy`, `download`) to show it fail.
+  layout check (`layout_check`: `scripts/page-layout.c` compiled by `cc` and
+  run against `footplate --page-layout`; no compiler or headers is no pass),
+  then `wpe::page`'s view with no window, its rows by `probe`'s `evaluate` and
+  its links by posted pointer events. A pass with `--keep` is kept there
+  (`wpe::keep`); any other end prints `wpe::PROOF_WHY` and why last
+  (`Verdict::why`). A debug build's `FOOTPLATE_PAGE_CAGE_BREAK` takes belts
+  off (`proxy`, `route`, `download-policy`, `download`) to show it fail.
   `.github/workflows/linux.yml`'s `page-cage` job runs the script in a
   container of the image a run names (`page_cage`, Arch's for x86_64).
 - `src/netns.rs` (Linux builds, and tests): the namespace the Linux
@@ -1322,19 +1334,23 @@ Setup, release and tests:
   pieces of `ui.rs`, and what a width holds is asked of `metrics.rs`. A foot
   that stays in view is wrapped in `foot_clear`, and a row of buttons in
   `clear_of_toast`, so that no toast covers them.
-- A new popover, sheet or form: a popover hangs by `kit_hang` and has its
-  ground and its entrance from `popped` (`src/window/agents.rs`), a sheet or
-  drawer enters by `motion::enter`, and a form that is answered before
-  anything else is the kit's `Dialog`, stood by `sync_dialogs`
-  (`src/window/agents.rs`); then an arm of `leave_step`
-  (`src/window/chrome.rs`) for what Esc leaves, with its row in
-  `src/window/tests/leave_order.rs`, and a line of `over_panes`
-  (`src/window/acts.rs`) where what is under it takes no command.
+- A new popover, sheet, menu or question: a popover hangs by `kit_hang` and
+  has its ground and its entrance from `popped` (`src/window/agents.rs`), a
+  sheet or drawer enters by `motion::enter`, and a form that is answered
+  before anything else is the kit's `Dialog`, stood by `sync_dialogs`
+  (`src/window/agents.rs`). Then its row in `layers_standing` and its arm in
+  `layer_context` (`src/window/layer.rs`), which take the keys from what is
+  under it; its place in `under` of `src/window/tests/keys_rest.rs`, which
+  does not compile without it; an arm of `leave_step` (`src/window/chrome.rs`)
+  for what Esc leaves, with its row in `src/window/tests/leave_order.rs`; and
+  a line of `over_panes` (`src/window/acts.rs`) where Go to… is not to open
+  over it.
 - A new command: its action in `src/window.rs`, its row in `commands::TABLE`,
   its key in `keys::extra`, and its arms in `can` and `perform` of
   `src/window/acts.rs`. A control that does the same takes its tooltip from
-  `commands::tip`. A key of one view alone is bound in `bind_keys` and named
-  in `keys::rows`.
+  `commands::tip`. A key of one view alone is bound in `bind_keys`, named in
+  `keys::rows`, and rests under what stands over the view by its line in
+  `acts_rest` (`src/window/layer.rs`).
 - A first-run step: the command in `src/setup.rs`, the screen in
   `src/window/firstrun.rs` (a `Step`, and its place in `steps`).
 - A setting: `src/settings.rs`, its row in `src/window/chrome.rs` (one of a
@@ -1400,30 +1416,27 @@ Setup, release and tests:
   `scripts/codesign-retry.sh` and `scripts/notarize.sh` with the release.
   The commands are in `docs/building.md`, as is the install proof,
   `scripts/proof-view-install-mac.sh`.
-- View builds: `.yardr/flows/type/view.flow` and `scripts/view-stage`
-  build a named source commit for Apple silicon and Linux x86-64 in Docker.
-  After signing and notarizing the Mac app, `pack --unsigned --linux` leaves
-  both ZIPs and one catalog for mckean to sign on his laptop. Verify checks
-  the signature and calls `finish` before checking the unpacked app.
+- View builds: `.yardr/flows/type/view.flow` and `scripts/view-stage` build a
+  named source commit for Apple silicon and Linux x86-64 in Docker. After
+  signing and notarizing the Mac app, `pack --unsigned --linux` leaves both
+  ZIPs and one catalog for the holder of the catalog's key to sign. Verify
+  checks the signature and calls `finish` before checking the unpacked app.
   See `docs/building.md`, "Cutting a view with the yard".
-- A bead's branch to a person's own machine and back: `scripts/hand-out`
-  makes `yard/<bead>` at the base where the depot has none, moves one that
-  nobody committed on (its head an ancestor of the base, and not the base) up
-  to the base as it is then, in its worktree where git has it checked out and
-  by its ref where not, once the remote has been looked at, pushes it to
-  `HAND_REMOTE` (default `origin`) never forced, and notes the head and the
-  commands that fetch and fast-forward it; `scripts/hand-back` fetches it again
-  and takes it as a fast-forward only, in the branch's worktree where git has
-  it checked out and by its ref where not, and fails on a head that is not one, on a dirty
-  worktree and on a remote without the branch. Each is the cmd of an exec
-  group and ends in the flow's `done` or `failed`, or holds the bead where it
-  names neither, as `scripts/release-stage` does. `scripts/test-hand.sh`
-  runs them against a bare remote and a stand-in yardr. The flow that uses
-  them is `.yardr/flows/type/hand.flow` (type `hand`, its stage files in
-  `.yardr/flows/type/hand/`; the card at `hand` answers done, to hand-back, or
-  shelve, back to backlog, so that the next hand-out starts a branch with no
-  commits of the person's from the base as it is then); the groups and routes
-  are the yard's, not this repository's.
+- A bead's branch to a person's own machine and back: `scripts/hand-out` makes
+  `yard/<bead>` at the base, or moves up to it a branch that nobody committed
+  on, pushes it to `HAND_REMOTE` (default `origin`) never forced, and notes
+  the head and the commands that fetch and fast-forward it;
+  `scripts/hand-back` fetches it again and takes it as a fast-forward only,
+  and fails on a head that is not one, on a dirty worktree and on a remote
+  without the branch. Both work in the branch's worktree where git has it
+  checked out and by its ref where not. Each is the cmd of an exec group and
+  ends in the flow's `done` or `failed`, or holds the bead where it names
+  neither, as `scripts/release-stage` does. `scripts/test-hand.sh` runs them
+  against a bare remote and a stand-in yardr. The flow that uses them is
+  `.yardr/flows/type/hand.flow` (type `hand`, its stage files in
+  `.yardr/flows/type/hand/`): the card at `hand` answers done, to hand-back,
+  or shelve, back to backlog, so that the next hand-out starts from the base
+  as it is then. The groups and routes are the yard's, not this repository's.
 - A bead worked by a person on their own machine: `.yardr/flows/by-hand.flow`
   is a named flow a bead takes by a pin (`yardr bead update <id> --meta
   flow=by-hand`), its stage files in `.yardr/flows/by-hand/`. Its `work` is
@@ -1480,20 +1493,21 @@ Setup, release and tests:
   reason in a comment above the gate.
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
-  where what only debug builds and tests use is dead, `cargo test`,
-  `cargo build`). When nothing compiled changed since `$YARDR_BASE` (else
-  `origin/main`): nothing under `src/`, `assets/`, `vendor/gpui-pre-apple/`
-  or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.yardr/test`
-  or `scripts/test-gate.sh`, no file named in `src/` or `build.rs`, and no
-  deleted file, it prints a skip line and exits 0 without seeding, running
-  cargo or writing the cache (a missing base, git failure or empty diff runs
-  in full). A pass ends by cleaning footplate out of the worktree's
-  `target` (build again before you run a binary there), and the warm cache
-  keeps the dependencies only. Landing runs the base copy of that script,
-  not yours. It runs on a Mac; `.github/workflows/windows.yml` runs `cargo
-  build` and `cargo test` on Windows, and builds the release's Windows zip
-  there; `.github/workflows/linux.yml` runs the two on Debian 13. Neither
-  runs on a push: `docs/building.md` has the command that starts one and
+  where what only debug builds and tests use is dead, `cargo test`, `cargo
+  build`). When nothing compiled changed since `$YARDR_BASE` (else
+  `origin/main`): nothing under `src/`, `assets/`, `vendor/gpui-pre-apple/` or
+  `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain.toml`, `.yardr/test` or `scripts/test-gate.sh`, no file
+  named in `src/` or `build.rs`, and no deleted file, it prints a skip line
+  and exits 0 without seeding, running cargo or writing the cache (a missing
+  base, git failure or empty diff runs in full). A pass ends by cleaning
+  footplate out of the worktree's `target` (build again before you run a
+  binary there), and the warm cache keeps the dependencies only. Landing runs
+  the base copy of that script, not yours. It runs on a Mac;
+  `.github/workflows/windows.yml` runs `cargo build` and `cargo test` on
+  Windows, and builds the release's Windows zip there;
+  `.github/workflows/linux.yml` runs the two on Debian 13. Neither runs on a
+  push: `docs/building.md` has the command that starts one and
   `.yardr/depot.md` says when a run is due.
 
 ## Do not touch
