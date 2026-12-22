@@ -36,16 +36,16 @@ use super::firstrun::Clock;
 use super::keys::{self, MAC, spell};
 use super::metrics::{
     ATTACHMENT, BUILD_COLUMN, CONTROL_H, CONTROL_ROW_H, IMAGE_HEIGHT, IMAGE_MARGIN, IMAGE_WIDTH,
-    LETTER_ACTIONS, LETTER_GUTTER, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL,
-    RADIUS_FLOAT, READING_WIDTH, drawer_fits, letter_beside_fits, letter_trail_fits, picture_size,
+    LETTER_ACTIONS, LETTER_TRAIL, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_FLOAT,
+    READING_WIDTH, drawer_fits, letter_beside_fits, letter_trail_fits, picture_size,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{
-    self, Level, MarkShape, button_plain, button_symbol, code_block, empty_state, floating, in_row,
-    kit_link, pane_head, send_held, set_textarea_value_at_end, status_mark,
+    self, Level, MarkShape, button_bezel, button_plain, button_symbol, code_block, empty_state,
+    floating, in_row, kit_link, pane_head, send_held, set_textarea_value_at_end, status_mark,
     textarea as kit_textarea, tip_of, tip_words, tipped_row,
 };
 use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
@@ -60,7 +60,7 @@ use crate::model::{
 };
 use crate::save;
 use crate::select::{self, Tooltip};
-use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_READ};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_READ, TYPE_TITLE};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 
 /// The two thumbs of another's letter: the word its selector ends in, the
@@ -1020,7 +1020,7 @@ impl Footplate {
     /// (`appearance == false`), the kit still pads the editor horizontally by
     /// `Size::default().input_px()`, so the wrapper pulls out by that inset to
     /// keep the text's left edge lined up with the frame's content as on main.
-    fn composer_box_with(&self, appearance: bool, cx: &Context<Self>) -> Div {
+    pub(crate) fn composer_box_with(&self, appearance: bool, cx: &Context<Self>) -> Div {
         let line = self.line.clone();
         let line_down = self.line.clone();
         let weak = cx.weak_entity();
@@ -2978,14 +2978,18 @@ impl Footplate {
         let bead = ask.bead.clone();
         let ask_seq = ask.ask;
         div()
-            .pl(rems(LETTER_GUTTER))
-            .pt_2()
+            .mt_2()
+            .p_4()
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
             .flex()
             .flex_col()
             .gap_1()
             .child(
                 div()
-                    .text_sm()
+                    .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(ask_preview_head(
                         &ask.kind,
@@ -2994,25 +2998,24 @@ impl Footplate {
                         !ask.default.is_empty(),
                     )),
             )
+            .child(
+                div()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ask.question.clone()),
+            )
             .when(!ask.default.is_empty(), |el| {
                 el.child(
                     div()
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(ask.default.clone()),
                 )
             })
-            .child(div().child(ask.question.clone()))
             .child(
-                div().flex().flex_row().child(
-                    KitButton::new(SharedString::from(format!("open card {bead} {ask_seq}")))
-                        .outline()
-                        .label("Open card")
-                        .debug_selector({
-                            let bead = bead.clone();
-                            move || format!("open card {bead} {ask_seq}")
-                        })
-                        .text_color(palette.text_accent)
+                div().pt_1().flex().flex_row().child(
+                    button_bezel(format!("open card {bead} {ask_seq}"), "Open in Decide")
+                        .tab_stop(false)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_reference(
                                 select::RefTarget::Ask {
@@ -3086,7 +3089,12 @@ impl Footplate {
                 .into_any_element()
             }
             Some((i, MailPart::Ask)) => match model.mail_card(rows, i, ctx) {
-                Some(ask) => reading_row(self.inline_ask(0, &ask, palette, cx), false),
+                Some(ask) => {
+                    // The room under a card with no letter of its own, as
+                    // much as over it.
+                    let card = self.inline_ask(0, &ask, palette, cx);
+                    reading_row(div().pb_2().child(card).into_any_element(), false)
+                }
                 None => div().into_any_element(),
             },
             Some((k, part)) => {

@@ -80,8 +80,10 @@ fn paints_under_the_pointer(cx: &mut VisualTestContext, selector: &str, tip: &st
         );
         (f32::from(line.width), f32::from(rem))
     });
-    // The ground and each edge of its border are a quad.
-    let wide = |width: &f32| *width >= words && *width <= words + 2. * rem;
+    // The ground and each edge of its border are a quad. A command's tip
+    // sets its key apart and its words smaller, and wraps past a width.
+    let least = (0.75 * words).min(17.5 * rem);
+    let wide = |width: &f32| *width >= least && *width <= words + 2. * rem;
     assert!(
         !gained.is_empty() && gained.iter().all(wide),
         "{selector}: a tooltip of {words} and its padding, not {gained:?}"
@@ -141,9 +143,9 @@ fn the_setting_decides_and_the_stand_in_s_default_is_on(cx: &mut TestAppContext)
     assert!(!view.read_with(cx, |v, _| v.hints()));
 }
 
-/// Decide with hints off: no bar at the pane's foot, no "all keys" link,
-/// and no cap in a card's button, which is its words alone and says its key
-/// under the pointer. The card has the bar's height, `?` still opens the
+/// Decide with hints off: no bar at the pane's foot and no "all keys" link.
+/// A card's button is its words alone with hints on and off, and says its
+/// key under the pointer either way. The card has the bar's height, `?` still opens the
 /// cheatsheet, which lists what the bar named, and with hints on again the
 /// pane stands exactly as it did.
 #[gpui::test]
@@ -186,16 +188,18 @@ fn decide_draws_no_bar_cap_or_keys_link_with_hints_off_and_the_card_has_the_bar_
     assert_eq!(bar.size.height, px(agents::FOOT_HIGH));
     assert_eq!(bands.bottom(), bar.top());
     assert_eq!(bar.bottom(), pane.bottom());
-    let capped = buttons.map(|id| bounds_now(cx, id));
-    // A cap says the key, so no button says it under the pointer; Decline
-    // says there what it always said.
-    for id in ["send bead-a 3", "ask bead-a 3", "later bead-a 3"] {
-        assert_eq!(tip_of(cx, id), None, "{id}");
+    let stood = buttons.map(|id| bounds_now(cx, id));
+    // Each says its key under the pointer; Decline what it always said
+    // there after it.
+    let says = [
+        format!("Answer ({ENTER})"),
+        "Ask About This (A)".to_string(),
+        "Put Aside (X)".to_string(),
+        format!("Decline\u{2026} (D) \u{b7} {}", ask::DECLINE_IS_NO_PICK),
+    ];
+    for (id, said) in buttons.iter().zip(&says) {
+        assert_eq!(tip_of(cx, id).as_ref(), Some(said), "{id}");
     }
-    assert_eq!(
-        tip_of(cx, "decline bead-a 3").as_deref(),
-        Some(ask::DECLINE_IS_NO_PICK)
-    );
 
     // Off: neither the bar nor a key of it, nor the link.
     hints_set(&view, cx, false);
@@ -210,34 +214,11 @@ fn decide_draws_no_bar_cap_or_keys_link_with_hints_off_and_the_card_has_the_bar_
     assert_eq!(off.bottom(), bar.bottom());
     assert_eq!(off.bottom(), bounds_now(cx, "decide pane").bottom());
     assert!(off.bottom() > bar.top());
-    // Each button is its words: where it stood, narrower by its cap.
-    for (id, capped) in buttons.iter().zip(&capped) {
-        let plain = bounds_now(cx, id);
-        assert_eq!(plain.top(), capped.top(), "{id}");
-        assert!(
-            plain.size.width < capped.size.width,
-            "{id} kept its cap: {plain:?} {capped:?}"
-        );
+    // The buttons stand as they stood, and say what they said.
+    for ((id, stood), said) in buttons.iter().zip(&stood).zip(&says) {
+        assert_eq!(bounds_now(cx, id), *stood, "{id}");
+        assert_eq!(tip_of(cx, id).as_ref(), Some(said), "{id}");
     }
-    assert_eq!(bounds_now(cx, buttons[0]).left(), capped[0].left());
-    // Its key is under the pointer: the act's words, then the key as the
-    // cap spelled it; Decline's ahead of what it always said.
-    assert_eq!(
-        tip_of(cx, "send bead-a 3"),
-        Some(format!("Answer: 1 \u{b7} Move them now ({ENTER})"))
-    );
-    assert_eq!(
-        tip_of(cx, "ask bead-a 3").as_deref(),
-        Some("Ask about this (A)")
-    );
-    assert_eq!(
-        tip_of(cx, "later bead-a 3").as_deref(),
-        Some("Put aside (X)")
-    );
-    assert_eq!(
-        tip_of(cx, "decline bead-a 3").as_deref(),
-        Some("Decline (D) \u{b7} Say no to all options. The asker finds another way.")
-    );
     // Every key still acts, and `?` still opens the cheatsheet, which
     // lists each key the bar named.
     assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Card);
@@ -264,8 +245,8 @@ fn decide_draws_no_bar_cap_or_keys_link_with_hints_off_and_the_card_has_the_bar_
     hints_set(&view, cx, true);
     assert_eq!(bounds_of(cx, "decide bands"), bands);
     assert_eq!(bounds_now(cx, "decide keys"), bar);
-    for (id, capped) in buttons.iter().zip(&capped) {
-        assert_eq!(bounds_now(cx, id), *capped, "{id}");
+    for (id, stood) in buttons.iter().zip(&stood) {
+        assert_eq!(bounds_now(cx, id), *stood, "{id}");
     }
     assert!(drawn(cx, "keys hint card"));
 }
@@ -387,9 +368,9 @@ fn a_parked_bead_s_moves_in_lines_draw_no_keys_line_and_the_pick_says_enter(
     assert_eq!(tip_of(cx, "waiting move bead-q 1"), None);
 }
 
-/// An open ask's card under the mail that names it with hints off: its
-/// answer has no cap, the words of its keys beside it go, and "In Decide"
-/// has no cap; the answer and the link say their keys under the pointer,
+/// An open ask's card under the mail that names it with hints off: the
+/// words of its keys beside its answer go. The answer and the way into
+/// Decide are their words either way and say their keys under the pointer,
 /// and the keys still act.
 #[gpui::test]
 fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
@@ -418,18 +399,12 @@ fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
         bounds_of(cx, "send bead-a 4"),
         bounds_of(cx, "inline open bead-a 4"),
     );
-    assert_eq!(tip_of(cx, "send bead-a 4"), None);
-    assert_eq!(tip_of(cx, "inline open bead-a 4"), None);
 
     hints_set(&view, cx, false);
     assert!(!drawn(cx, "inline keys bead-a 4"));
     assert!(drawn(cx, "inline card bead-a 4"));
     let plain = bounds_of(cx, "send bead-a 4");
-    assert_eq!(plain.left(), send.left());
-    assert!(
-        plain.size.width < send.size.width,
-        "the answer kept its cap: {plain:?} {send:?}"
-    );
+    assert_eq!(plain, send);
     // The link stands where it stood, at the head's right end.
     assert_eq!(bounds_of(cx, "inline open bead-a 4").right(), link.right());
     let tip = tip_of(cx, "send bead-a 4").expect("the answer's key");
@@ -439,9 +414,9 @@ fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
     );
     assert_eq!(
         tip_of(cx, "inline open bead-a 4").as_deref(),
-        Some("In Decide (O)")
+        Some("Open in Decide (O)")
     );
-    paints_under_the_pointer(cx, "inline open bead-a 4", "In Decide (O)");
+    paints_under_the_pointer(cx, "inline open bead-a 4", "Open in Decide (O)");
     // F6 still walks to the card and `o` still opens it in Decide.
     cx.simulate_keystrokes("f6 o");
     assert_eq!(
@@ -450,8 +425,8 @@ fn an_inline_card_draws_no_cap_or_key_words_and_its_controls_say_their_keys(
     );
     // Its buttons there paint what they say, Decline the words it always
     // had after its key.
-    paints_under_the_pointer(cx, "later bead-a 4", "Put aside (X)");
-    let decline = format!("Decline (D) \u{b7} {}", ask::DECLINE_IS_NO_PICK);
+    paints_under_the_pointer(cx, "later bead-a 4", "Put Aside (X)");
+    let decline = format!("Decline\u{2026} (D) \u{b7} {}", ask::DECLINE_IS_NO_PICK);
     paints_under_the_pointer(cx, "decline bead-a 4", &decline);
 }
 
@@ -499,10 +474,10 @@ fn a_secret_card_keeps_what_it_promises_of_the_value_where_its_keys_stood(cx: &m
     assert!(drawn(cx, "keys hint card"));
 }
 
-/// A run ask's card with hints off: Approve, Ask about this, Put aside and
-/// Decline are their words, each saying its key under the pointer, Approve
-/// its own key and never Enter alone, which a quiet line under them says;
-/// the bar goes and the keys still act.
+/// A run ask's card with hints on and off: Approve, Ask About This, Put
+/// Aside and Decline… are their words, each saying its key under the
+/// pointer, Approve its own key and never Enter alone, which a quiet line
+/// under them says; the bar goes with the hints and the keys still act.
 #[gpui::test]
 fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     cx: &mut TestAppContext,
@@ -519,29 +494,23 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
         "decline bead-s 7",
     ];
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
-    assert!(!drawn(cx, "promise card"));
+    let promised = bounds_of(cx, "promise card");
     // The bar names Approve's own key first, as it does on a run ask.
     let approve_key = decide::bar_keys(model::CardKind::Run, 0, true, keys::MAC)
         .remove(0)
         .code;
     assert!(drawn(cx, &format!("decide key {approve_key}")));
-    let capped = buttons.map(|id| bounds_of(cx, id));
-    for id in buttons {
-        assert_eq!(tip_of(cx, id), None, "{id}");
-    }
+    let stood = buttons.map(|id| bounds_of(cx, id));
 
     hints_set(&view, cx, false);
     assert!(!drawn(cx, "decide keys") && !drawn(cx, "keys hint card"));
-    for (id, capped) in buttons.iter().zip(&capped) {
-        let plain = bounds_of(cx, id);
-        assert!(
-            plain.size.width < capped.size.width,
-            "{id} kept its cap: {plain:?} {capped:?}"
-        );
+    for (id, stood) in buttons.iter().zip(&stood) {
+        assert_eq!(bounds_of(cx, id), *stood, "{id}");
     }
+    assert_eq!(bounds_of(cx, "promise card"), promised);
     let approve = tip_of(cx, "approve bead-s 7").expect("Approve's key");
     assert!(
-        approve.starts_with("Approve in ")
+        approve.starts_with("Approve")
             && approve.ends_with(match keys::MAC {
                 true => "(\u{2318}\u{21b5})",
                 false => "(Ctrl+Enter)",
@@ -550,17 +519,17 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     );
     assert_eq!(
         tip_of(cx, "ask bead-s 7").as_deref(),
-        Some("Ask about this (A)")
+        Some("Ask About This (A)")
     );
     assert_eq!(
         tip_of(cx, "later bead-s 7").as_deref(),
-        Some("Put aside (X)")
+        Some("Put Aside (X)")
     );
     // A run ask has no pick for a decline to be mistaken for: its Decline
     // says its key and no more.
     assert_eq!(
         tip_of(cx, "decline bead-s 7").as_deref(),
-        Some("Decline (D)")
+        Some("Decline\u{2026} (D)")
     );
     // The bar named the key that approves, which is not Enter: with no bar
     // the card says so under its moves, and Enter approves nothing still.
@@ -576,17 +545,17 @@ fn a_run_card_s_moves_are_their_words_and_say_their_keys_under_the_pointer(
     );
 
     hints_set(&view, cx, true);
-    for (id, capped) in buttons.iter().zip(&capped) {
-        assert_eq!(bounds_of(cx, id), *capped, "{id}");
+    for (id, stood) in buttons.iter().zip(&stood) {
+        assert_eq!(bounds_of(cx, id), *stood, "{id}");
     }
-    assert!(!drawn(cx, "promise card"));
+    assert_eq!(bounds_of(cx, "promise card"), promised);
 }
 
 /// A run ask's card taller than the pane, with hints off: its moves stand
 /// at the pane's foot while its own are below the fold, and what the card
 /// promises of Enter stands under them there, not below the fold with the
-/// card's own line. Scrolled to its end the card has the one line, under
-/// its own moves. With hints on the copy is the moves alone.
+/// card's own line, with hints on too. Scrolled to its end the card has the
+/// one line, under its own moves.
 #[gpui::test]
 fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -599,7 +568,7 @@ fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut
     wait(cx, "the pinned moves", |cx| {
         pinned(&view, cx) && drawn(cx, "pinned approve bead-s 7")
     });
-    assert!(!drawn(cx, "promise pinned"));
+    assert!(drawn(cx, "promise pinned"));
 
     hints_set(&view, cx, false);
     wait(cx, "the pinned promise", |cx| drawn(cx, "promise pinned"));
@@ -698,25 +667,19 @@ fn a_decided_pick_card_s_keys_line_goes_whole_and_decline_says_its_key(cx: &mut 
     cx.simulate_keystrokes("escape 2");
     assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
 
-    // The one put aside answers early: its Decline has no cap.
+    // The one put aside answers early: its Decline says its key too.
     hints_set(&view, cx, true);
     open_decided(&view, cx, "bead-d", 13);
     wait(cx, "the put aside", |cx| drawn(cx, "decline bead-d 13"));
-    let capped = bounds_of(cx, "decline bead-d 13");
-    assert_eq!(
-        tip_of(cx, "decline bead-d 13").as_deref(),
-        Some(ask::DECLINE_IS_NO_PICK)
-    );
+    let said = Some(format!(
+        "Decline\u{2026} (D) \u{b7} {}",
+        ask::DECLINE_IS_NO_PICK
+    ));
+    let stood = bounds_of(cx, "decline bead-d 13").size;
+    assert_eq!(tip_of(cx, "decline bead-d 13"), said);
     hints_set(&view, cx, false);
-    let plain = bounds_of(cx, "decline bead-d 13");
-    assert!(
-        plain.size.width < capped.size.width,
-        "Decline kept its cap: {plain:?} {capped:?}"
-    );
-    assert_eq!(
-        tip_of(cx, "decline bead-d 13").as_deref(),
-        Some("Decline (D) \u{b7} Say no to all options. The asker finds another way.")
-    );
+    assert_eq!(bounds_of(cx, "decline bead-d 13").size, stood);
+    assert_eq!(tip_of(cx, "decline bead-d 13"), said);
 }
 
 /// The Yard view's Providers, Agent groups and Routing pages with hints

@@ -752,6 +752,10 @@ pub struct Footplate {
     toast_timer: Option<chrome::ToastTimer>,
     /// Answer buttons and the composer laid out in this frame.
     toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    /// Where the top of the open card's options stood in the last frame, in
+    /// the window: what Decide's pinned foot asks of them
+    /// (`decide::Foot`).
+    decide_options_top: std::rc::Rc<Cell<Option<f32>>>,
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
@@ -1619,6 +1623,7 @@ impl Footplate {
             late: None,
             toast_timer: None,
             toast_avoid: Default::default(),
+            decide_options_top: Default::default(),
             answer_wanted: None,
             filed_from: None,
             switching: None,
@@ -2095,11 +2100,10 @@ fn expanded_text_key(card_key: u64, section: &str, index: usize, text: &str) -> 
 mod tests {
     use super::ask::{
         ANSWER_WORDS, Approval, DECLINE_IS_NO_PICK, HARNESS_GOES, LOGIN_GOES, PAIRING_GIVES,
-        SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label, approve_move_label,
-        approve_unlock_label, asked_age, card_head, decided_keys, description_line, fenced,
-        give_label, give_unlock_label, lever_plate, lever_words, recommended_line, run_keys,
-        run_runs, run_texts, secret_keys, texts_label, typeback_line, typeback_mismatch,
-        words_send,
+        SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label, approve_unlock_label,
+        asked_age, decided_keys, description_line, fenced, give_label, give_unlock_label,
+        lever_plate, recommended_line, run_keys, run_runs, run_texts, secret_keys, texts_label,
+        typeback_line, typeback_mismatch, words_send,
     };
     use super::bead::{Button, ROWS_BEFORE_MAIL};
     use super::firstrun::SystemAct;
@@ -2316,27 +2320,14 @@ mod tests {
     fn the_card_names_the_recommendation_its_age_and_its_head_once() {
         assert_eq!(
             recommended_line("the test passed"),
-            "recommended: the test passed"
+            "Recommended: the test passed"
         );
-        assert_eq!(recommended_line(""), "recommended");
-        // The recommendation stands on its lever's plate, outlined and
-        // never filled; the one fill on a card is its Answer button.
+        assert_eq!(recommended_line(""), "Recommended");
         assert_eq!(lever_plate(2), "2");
         assert_eq!(lever_plate(11), "11");
-        assert_eq!(
-            lever_words("Move them now", "the change is ready"),
-            (
-                "Move them now".to_string(),
-                "— the change is ready".to_string()
-            )
-        );
-        // A run card's Approve move names its yard beside its key chip,
-        // and unlocking first where the unlock stands in front.
-        assert_eq!(approve_move_label("home", false), "Approve in home");
-        assert_eq!(
-            approve_move_label("home", true),
-            "Approve in home after unlocking"
-        );
+        // A run card's Approve names its yard, and unlocking first where
+        // the unlock stands in front.
+        assert_eq!(approve_label("home"), "Approve in home");
         assert_eq!(asked_age("now"), "asked now");
         assert_eq!(asked_age("2h"), "asked 2h");
         assert_eq!(asked_age(""), "");
@@ -2377,7 +2368,7 @@ mod tests {
         assert_eq!(approval(true, false, true), Approval::Nowhere);
         assert_eq!(
             approve_unlock_label("plantime"),
-            "Approve in plantime after unlocking"
+            "Approve in plantime After Unlocking"
         );
         assert_eq!(
             typeback_line(7, "approve"),
@@ -2422,9 +2413,9 @@ mod tests {
         // Where the Mac's unlock stands in front, it says so instead.
         assert_eq!(
             give_unlock_label(&secret, 0),
-            "Give CRM_TOKEN after unlocking"
+            "Give CRM_TOKEN After Unlocking"
         );
-        assert_eq!(give_unlock_label(&secret, 2), "Give after unlocking");
+        assert_eq!(give_unlock_label(&secret, 2), "Give After Unlocking");
         let one = api::Secret {
             env: vec!["PUSHOVER_TOKEN".to_string()],
             ..Default::default()
@@ -5688,7 +5679,7 @@ mod tests {
         assert!(drawn(cx, &format!("ask image {pic_b}")));
         // A tile's long words wrap, and its mark stands on a line of its
         // own under them, at their left, never beside them.
-        let words = bounds_of(cx, "pick words bead-pic 12 1");
+        let words = bounds_of(cx, "pick leads bead-pic 12 1");
         let mark = bounds_of(cx, "recommended bead-pic 12 1");
         let default_mark = bounds_of(cx, "default bead-pic 12 1");
         let line = cx.update(|window, _| window.line_height());
@@ -5978,7 +5969,7 @@ mod tests {
         assert!(drawn(cx, "send bead-wt 27"));
         assert!(!drawn(cx, "approve elsewhere bead-wt 27"));
 
-        // Clicking a preview's Open card still opens Decide on that ask.
+        // Clicking a preview's Open in Decide opens Decide on that ask.
         click_on(cx, "open card bead-id 24");
         assert_eq!(
             open_row(&view, cx),
@@ -6030,8 +6021,8 @@ mod tests {
             Some(Selected::Conversation("yardmaster".into()))
         );
         assert!(drawn(cx, "toast done"));
-        click_on(cx, "toast take back");
-        wait(cx, "Take back opens Answered from chat", |cx| {
+        click_on(cx, "toast show");
+        wait(cx, "Show opens Answered from chat", |cx| {
             open_row(&view, cx) == Some(Selected::Decided("bead-s".into(), 7))
         });
         assert_eq!(yard.asked("ApproveAsk").len(), 1);
@@ -14576,7 +14567,7 @@ yardr.dev
         assert!(drawn(cx, "ask bead-a 3"));
         assert_eq!(
             placeholder(&view, cx),
-            "Words with the pick, or alone as a note (I)"
+            "Words with the pick, or alone as a note"
         );
 
         // The `a` key opens the yardmaster with the card named first in
@@ -14668,7 +14659,7 @@ yardr.dev
 
         // The words field says what holds on a foreign card, and each key
         // stands on its control: asking about this is how to talk instead.
-        assert_eq!(placeholder(&view, cx), "Words with the pick (I)");
+        assert_eq!(placeholder(&view, cx), "Words with the pick");
         assert!(drawn(cx, "ask bead-f@north 3"));
         assert!(drawn(cx, "later bead-f@north 3"));
         assert!(drawn(cx, "decline bead-f@north 3"));
@@ -14762,7 +14753,7 @@ yardr.dev
         assert!(drawn(cx, "send bead-u 3"));
         assert_eq!(
             placeholder(&view, cx),
-            "Words with the pick, or alone as a note (I)"
+            "Words with the pick, or alone as a note"
         );
 
         // The key says so too, and opens no conversation: the card stays
@@ -45706,7 +45697,7 @@ yardr.dev
 
         assert!(drawn(cx, "toast done"));
         assert!(!drawn(cx, "toast fault"));
-        assert!(drawn(cx, "toast take back"));
+        assert!(drawn(cx, "toast show"));
         let colors = palette(cx);
         view.read_with(cx, |v, _| {
             let n = &v.model.as_ref().unwrap().notice;
@@ -46573,7 +46564,7 @@ yardr.dev
             v.run(vec![model::Effect::Asks(model::Width::Whole)], cx)
         });
         wait(cx, "the failed run", |cx| drawn(cx, "toast fault"));
-        assert!(!drawn(cx, "toast take back"));
+        assert!(!drawn(cx, "toast take back") && !drawn(cx, "toast show"));
         let colors = palette(cx);
         view.read_with(cx, |v, _| {
             let n = &v.model.as_ref().unwrap().notice;
@@ -46885,18 +46876,11 @@ yardr.dev
     fn a_run_ask_is_approved_in_the_yard_its_card_names_after_a_switch_too(
         cx: &mut TestAppContext,
     ) {
-        assert_eq!(card_head("plantime", "k3vd", "2h"), "plantime · k3vd · 2h");
         assert_eq!(
             run_runs("plantime", "mckean"),
             "When you approve, the yard runs this as mckean on plantime, and nothing else:"
         );
-        assert_eq!(
-            approve_label("plantime"),
-            match keys::MAC {
-                true => "Approve in plantime (⌘↵)",
-                false => "Approve in plantime (Ctrl+Enter)",
-            }
-        );
+        assert_eq!(approve_label("plantime"), "Approve in plantime");
 
         let dir = tempfile::tempdir().unwrap();
         let near = Yard::start();
@@ -49302,7 +49286,7 @@ yardr.dev
                 .clone();
             give_unlock_label(&secret, 0)
         });
-        assert_eq!(label, "Give BOOKS_TOKEN after unlocking");
+        assert_eq!(label, "Give BOOKS_TOKEN After Unlocking");
         assert!(!label.contains(VALUE));
 
         // Given, the decided card gives again from the same button.
@@ -51282,7 +51266,6 @@ yardr.dev
             view.read_with(cx, |v, _| v.decision.bounds()),
         );
         assert!(band.size.height > pane.size.height, "{band:?} {pane:?}");
-        assert!(drawn(cx, "decide thumb"));
         // Its foot is below the pane: the answer row stands pinned, with the
         // next card's line over it.
         assert!(pinned(&view, cx));
@@ -51314,7 +51297,11 @@ yardr.dev
             assert!(words.right() <= band.right(), "{n}: {words:?} {band:?}");
         }
         let line = cx.update(|window, _| window.line_height());
-        assert!(bounds_of(cx, "pick words yd-p1js 31590 1").size.height > line);
+        for n in 1..=4 {
+            let leads = bounds_of(cx, &format!("pick leads yd-p1js 31590 {n}"));
+            assert!(leads.right() <= band.right(), "{n}: {leads:?} {band:?}");
+        }
+        assert!(bounds_of(cx, "pick leads yd-p1js 31590 1").size.height > line);
         // In a row the mark keeps its column at the right of the words,
         // level with their first line.
         let (words, mark) = (

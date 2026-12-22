@@ -11,13 +11,14 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 
+use super::commands::{self, Id};
 use super::keys::{MAC, spell};
-use super::metrics::HEAD_INSET;
-use super::ui::{key_tip, key_tip_before, key_tipped};
+use super::metrics::{HEAD_INSET, ROW_ONE};
+use super::ui::{Tip, button_bezel, button_filled, key_tip, key_tipped, tipped};
 use super::{APPROVE_KEY, Footplate};
 use crate::api::{self, BlobRef};
-use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::theme::{Palette, TYPE_META};
+use crate::model::{self, CardKind, DecidedDetail, DecisionAsk, NoticeAct, Show};
+use crate::theme::{Palette, TYPE_BODY, TYPE_META};
 
 /// A section's head in the left list, in the one shape every list's group
 /// head has ([`group_head`]): its title and count quiet at the meta size.
@@ -207,11 +208,11 @@ pub(crate) fn lever_plate(number: u64) -> String {
 }
 
 /// The word at the right end of the recommended lever's row, in the accent.
-pub(crate) const RECOMMENDED: &str = "recommended";
+pub(crate) const RECOMMENDED: &str = "Recommended";
 
 /// The word at the right end of the row of an option the yard takes if
 /// nobody answers in time, beside `recommended`, quiet.
-pub(crate) const DEFAULT_MARK: &str = "default";
+pub(crate) const DEFAULT_MARK: &str = "Default";
 
 /// What opens the options of a card the yard took by default, to pick again.
 pub(crate) const CHANGE_WORDS: &str = "Change";
@@ -300,18 +301,12 @@ pub(crate) fn fold_label(left: usize, open: bool) -> String {
     }
 }
 
-/// What a lever says beside its key plate: the yard's words for the
-/// choice and its consequence. The number lives on the plate alone.
-pub(crate) fn lever_words(label: &str, consequence: &str) -> (String, String) {
-    (label.to_string(), format!("— {consequence}"))
-}
-
 /// The recommended option's mark under its own row, with its why: the one
 /// place the card names the recommendation.
 pub(crate) fn recommended_line(why: &str) -> String {
     match why.is_empty() {
-        true => "recommended".to_string(),
-        false => format!("recommended: {why}"),
+        true => RECOMMENDED.to_string(),
+        false => format!("{RECOMMENDED}: {why}"),
     }
 }
 
@@ -441,24 +436,17 @@ pub(crate) fn run_runs(yard: &str, user: &str) -> String {
     format!("When you approve, the yard runs this as {user} on {yard}, and nothing else:")
 }
 
-/// The header of a card: the yard it is of first, then the bead and how
-/// long it waits or which ask it is. No card is read without its yard.
-/// The yard's dot stands before it, in its colour.
-pub(crate) fn card_head(yard: &str, bead: &str, rest: &str) -> String {
-    format!("{yard} · {bead} · {rest}")
-}
-
 /// What the control that approves a run ask reads: the yard its command
-/// runs in, and its key.
+/// runs in. Its key stands beside the words ([`approve_act`]).
 pub(crate) fn approve_label(yard: &str) -> String {
-    key_tip(&format!("Approve in {yard}"), &spell(APPROVE_KEY, MAC))
+    format!("Approve in {yard}")
 }
 
 /// What the control that approves a weighty run ask reads where
 /// the Mac's unlock stands in front of it: the yard, and that unlocking
 /// comes first.
 pub(crate) fn approve_unlock_label(yard: &str) -> String {
-    format!("Approve in {yard} after unlocking")
+    format!("Approve in {yard} After Unlocking")
 }
 
 /// How the card's approval goes: straight to the yard, through the Mac's
@@ -767,12 +755,6 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
     format!("1-{} change your pick", detail.options.len())
 }
 
-/// The button that sends a card, exactly as Enter does: `Give NAME` on a
-/// secret ask, `Answer ↵` or `Send ↵` where words alone go, `Answer: 1 ·
-/// Move them now ↵` with an option (`Change to: 2 · …` on a dealt with).
-/// Disabled while its field is empty: drawn faint, and no click. A pick
-/// button is never disabled: a pick alone sends. The option is the pick,
-/// else the recommendation, which stands preselected.
 /// A card button that stays out of tab order so clicks that leave the card
 /// open keep focus where it stood.
 pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
@@ -782,49 +764,125 @@ pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
         .tab_stop(false)
 }
 
-pub(crate) fn send_button(
+/// One act of a card's answer row, its words alone: the filled one is what
+/// Return does on the card, the rest stand beside it. It keeps out of the
+/// tab order, so that a click leaves the keys where they stood, and with no
+/// `click` it stands disabled, as a held or waited card's acts do. `tip` is
+/// where its key is said.
+pub(crate) fn card_act(
     id: String,
-    text: String,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
+    label: String,
+    filled: bool,
+    tip: Tip,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
-    card_kit_button(id, enabled)
-        .primary()
-        .label(text)
-        .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
+    let button = match filled {
+        true => button_filled(id.clone(), label),
+        false => button_bezel(id.clone(), label),
+    };
+    tipped(
+        button
+            .max_w_full()
+            .disabled(click.is_none())
+            .tab_stop(false)
+            .when_some(click, |el, click| el.on_click(click)),
+        &id,
+        tip,
+    )
 }
 
-/// The button that approves a run ask, exactly as its key does, which it
-/// names with the yard that runs the command: `Approve in plantime (⌘↵)`.
-/// Where the Mac's unlock stands in front, it says so instead:
-/// `Approve in plantime after unlocking`. Disabled while an approval is
-/// with the yard.
-pub(crate) fn approve_button(
+/// The act that approves a run, filled, with its key beside its words
+/// whatever the window says of keys elsewhere: Return alone approves
+/// nothing, so the card says what does. Where the system's unlock stands in
+/// front, the words say that it comes first.
+pub(crate) fn approve_act(
     id: String,
     yard: &str,
     unlock: bool,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
+    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let label = match unlock {
         true => approve_unlock_label(yard),
         false => approve_label(yard),
     };
-    card_kit_button(id, enabled)
-        .primary()
-        .label(label)
-        .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
+    card_act(id, label, true, commands::tip(Id::CardApprove), click).child(
+        div()
+            .flex_none()
+            .text_size(rems(TYPE_BODY))
+            .opacity(0.8)
+            .child(spell(APPROVE_KEY, MAC)),
+    )
 }
 
-/// What a run card's Approve move reads beside its key chip:
-/// the yard that runs the command, and unlocking first where the Mac's
-/// unlock stands in front. The chip carries the key, so the label names
-/// no key: `Approve in home`, chipped `⌘↵`.
-pub(crate) fn approve_move_label(yard: &str, unlock: bool) -> String {
-    match unlock {
-        true => format!("Approve in {yard} after unlocking"),
-        false => format!("Approve in {yard}"),
+/// What a card's quiet line says before the bead and the ask: who asks,
+/// what kind of card it is, and its depot.
+pub(crate) fn asked_line(asker: &str, run: bool, bead: &str) -> String {
+    let kind = match run {
+        true => CardKind::Run,
+        false => CardKind::Question,
+    };
+    [asker, kind.word(), &model::bead_depot(bead)]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Where a card that was filed from another pane says it came from.
+pub(crate) fn from_words(from: &Show) -> &'static str {
+    match from {
+        Show::Teammates => "from Teammates",
+        _ => "from Providers",
     }
+}
+
+/// What the notice of an answer offers: the pane the card was filed from,
+/// where it was; that very answer again, where another pick replaces it;
+/// and else a look at what was answered. `decided` is the ask among the
+/// decided, once the answer is in.
+pub(crate) fn answer_act(
+    from: Option<&Show>,
+    decided: Option<&DecidedDetail>,
+    bead: &str,
+    ask: u64,
+) -> NoticeAct {
+    let (bead, ask) = (bead.to_string(), ask);
+    match (from, decided) {
+        (Some(from), _) => NoticeAct::Show(from.clone()),
+        (None, Some(decided))
+            if !decided.options.is_empty()
+                && decided.state == "answered"
+                && decided.ran.is_none()
+                && !decided_keys(decided).is_empty() =>
+        {
+            NoticeAct::Change { bead, ask }
+        }
+        _ => NoticeAct::Show(Show::Answer { bead, ask }),
+    }
+}
+
+/// How many of a question's options its pinned foot repeats.
+pub(crate) const PINNED_OPTIONS: usize = 4;
+
+/// Whether a question's options stand in the pinned foot over its answer:
+/// only where there are some, where none of the card's own is in view above
+/// the foot, and where the whole foot is under half the pane. `options` is
+/// how many there are, `under` how far down the pane the card's first
+/// option is and `rest` the height of the foot without them, in pixels.
+pub(crate) fn pins_options(options: usize, under: f32, rest: f32, pane: f32) -> bool {
+    let rows = options.min(PINNED_OPTIONS) + usize::from(options > PINNED_OPTIONS);
+    let foot = rest + rows as f32 * ROW_ONE;
+    options > 0 && foot < pane / 2. && under > pane - rest - ROW_ONE
+}
+
+/// The least pane, in pixels, whose pinned foot has Put Aside. In a narrower
+/// one it would wrap the row to a third line over the card's own words; it
+/// stands in the card's menu, in the card's own row and on its key.
+const ASIDE_LEAST: f32 = 320.;
+
+/// Whether the pinned foot of a pane `pane` wide has Put Aside.
+pub(crate) fn pins_aside(pane: f32) -> bool {
+    pane >= ASIDE_LEAST
 }
 
 /// One move of an open card's row: its label with its key on a chip
@@ -873,13 +931,13 @@ pub(crate) fn keyed_move_button(
     )
 }
 
-/// What Decline says under the pointer on a card that is no run ask's:
-/// that declining is no pick, after its key where the window draws no key
-/// hints and the button has no chip to say it.
-pub(crate) fn decline_tip(hints: bool) -> String {
-    match hints {
-        true => DECLINE_IS_NO_PICK.to_string(),
-        false => key_tip_before("Decline", &spell("d", MAC), DECLINE_IS_NO_PICK),
+/// What Decline says under the pointer: its key, and on a card that is no
+/// run ask's that declining is no pick.
+pub(crate) fn decline_tip(run: bool) -> Tip {
+    let tip = commands::tip(Id::CardDecline);
+    match run {
+        true => tip,
+        false => tip.help(DECLINE_IS_NO_PICK),
     }
 }
 
@@ -937,8 +995,8 @@ pub(crate) fn give_label(secret: &api::Secret, typed: usize) -> String {
 /// first.
 pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
     match secret.env.get(typed) {
-        Some(name) => format!("Give {name} after unlocking"),
-        None => "Give after unlocking".to_string(),
+        Some(name) => format!("Give {name} After Unlocking"),
+        None => "Give After Unlocking".to_string(),
     }
 }
 
@@ -947,9 +1005,8 @@ pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
 /// either way: it goes in its call as ever.
 pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) -> Button {
     let text = if shown { "Hide" } else { "Show" };
-    card_kit_button(id, true)
-        .outline()
-        .label(text)
+    button_bezel(id, text)
+        .tab_stop(false)
         .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
 }
 
@@ -1254,15 +1311,83 @@ mod tests {
         assert_eq!(run_keys(Approval::Direct), "enter alone approves nothing");
     }
 
-    /// Decline says that it is no pick under the pointer, as ever; where
-    /// the window draws no key hints its key comes first, since the button
-    /// has no chip to say it.
+    /// Decline says that it is no pick under the pointer, beside its key; a
+    /// run ask has no options to say no to.
     #[test]
-    fn decline_says_its_key_ahead_of_its_warning_where_no_hint_is_drawn() {
-        assert_eq!(decline_tip(true), DECLINE_IS_NO_PICK);
-        assert_eq!(
-            decline_tip(false),
-            format!("Decline (D) · {DECLINE_IS_NO_PICK}")
+    fn decline_says_its_key_and_that_it_is_no_pick() {
+        let tip = commands::tip(Id::CardDecline);
+        assert_eq!(decline_tip(true), tip);
+        assert_eq!(decline_tip(false), tip.help(DECLINE_IS_NO_PICK));
+        assert_ne!(decline_tip(true), decline_tip(false));
+    }
+
+    /// A question's options stand in the pinned foot only while none of the
+    /// card's own is in view over it, and while the whole foot leaves more
+    /// than half of the pane to the card.
+    #[test]
+    fn the_foot_repeats_the_options_only_while_none_shows_and_half_the_pane_is_left() {
+        // A pane of 800 with a foot of 84 besides: four rows make 212.
+        assert!(pins_options(4, 800., 84., 800.));
+        assert!(
+            pins_options(9, 800., 84., 800.),
+            "a fifth row shows them all"
         );
+        // The first option shows over the foot: it is not said twice.
+        assert!(!pins_options(4, 600., 84., 800.));
+        // A low pane keeps the card.
+        assert!(!pins_options(4, 420., 84., 420.));
+        assert!(pins_options(2, 420., 84., 420.));
+        assert!(!pins_options(0, 800., 84., 800.));
+        assert!(pins_aside(481.) && !pins_aside(291.));
+    }
+
+    /// The quiet line leaves out what the yard did not say.
+    #[test]
+    fn a_card_says_who_asks_what_and_where() {
+        assert_eq!(
+            asked_line("yardmaster", false, "yardr-1a2b"),
+            "yardmaster · question · yardr"
+        );
+        assert_eq!(asked_line("", true, "yardr-1a2b"), "run · yardr");
+    }
+
+    /// Another pick is offered on an answer that takes one, and a look on
+    /// every other; a card filed from a pane leads back to it.
+    #[test]
+    fn an_answer_offers_another_pick_or_a_look_or_the_way_back() {
+        let look = NoticeAct::Show(Show::Answer {
+            bead: "bead-t".into(),
+            ask: 7,
+        });
+        let again = NoticeAct::Change {
+            bead: "bead-t".into(),
+            ask: 7,
+        };
+        let picked = DecidedDetail {
+            state: "answered".into(),
+            options: vec![Default::default(), Default::default()],
+            ..Default::default()
+        };
+        assert!(!decided_keys(&picked).is_empty());
+        assert_eq!(answer_act(None, Some(&picked), "bead-t", 7), again);
+        assert_eq!(answer_act(None, None, "bead-t", 7), look);
+        let declined = DecidedDetail {
+            state: "declined".into(),
+            ..picked.clone()
+        };
+        assert_eq!(answer_act(None, Some(&declined), "bead-t", 7), look);
+        let words = DecidedDetail {
+            options: Vec::new(),
+            ..picked.clone()
+        };
+        assert_eq!(answer_act(None, Some(&words), "bead-t", 7), look);
+        for from in [Show::Providers, Show::Teammates] {
+            assert_eq!(
+                answer_act(Some(&from), Some(&picked), "bead-t", 7),
+                NoticeAct::Show(from)
+            );
+        }
+        assert_eq!(from_words(&Show::Providers), "from Providers");
+        assert_eq!(from_words(&Show::Teammates), "from Teammates");
     }
 }

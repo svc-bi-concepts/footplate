@@ -869,40 +869,6 @@ pub(crate) enum Lamp {
     Next,
 }
 
-/// A pill of the pane's head: a count in a small outline `Tag`, quiet; with
-/// the green lamp before it for what is in use, or in the accent for what
-/// needs the person.
-pub(crate) fn pill(
-    selector: &'static str,
-    words: String,
-    green: bool,
-    needs: bool,
-    palette: Palette,
-) -> Div {
-    let fg = match needs {
-        true => palette.text_accent,
-        false => palette.faint,
-    };
-    let border = match needs {
-        true => tint_edge(palette),
-        false => palette.strong,
-    };
-    let tag = Tag::custom(palette.ground.into(), fg.into(), border.into())
-        .outline()
-        .rounded_full()
-        .small()
-        .gap_1p5()
-        .whitespace_nowrap()
-        .when(green, |el| {
-            el.child(div().flex_none().size(px(7.)).rounded_full().bg(palette.ok))
-        })
-        .child(words);
-    div()
-        .debug_selector(move || selector.to_string())
-        .flex_none()
-        .child(tag)
-}
-
 /// A count of things as a pill says it: `1 group`, `2 groups`.
 pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
     match n {

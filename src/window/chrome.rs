@@ -6024,9 +6024,9 @@ impl Footplate {
                 .decision_detail(bead, &chrono::Utc::now())
                 .and_then(|d| d.asks.into_iter().find(|a| a.ask == ask))
                 .is_some_and(|a| a.chosen != 0),
-            Some(Selected::Decided(bead, ask)) => model
-                .decided_detail(bead, *ask, &chrono::Local)
-                .is_some_and(|d| d.chosen != 0),
+            // A put-aside card stands with its recommended option as the
+            // answer: only a pick of the person's own is one to leave.
+            Some(Selected::Decided(bead, ask)) => model.choice_made(bead, *ask),
             _ => false,
         }
     }
@@ -6104,12 +6104,7 @@ impl Footplate {
                 }
                 cx.notify();
             }
-            LeaveStep::Declining => {
-                self.declining = None;
-                self.shown(cx);
-                window.focus(&self.focus.clone(), cx);
-                cx.notify();
-            }
+            LeaveStep::Declining => self.leave_decline(window, cx),
             // What is typed stays, and the window has the keys.
             LeaveStep::Filter | LeaveStep::Field | LeaveStep::Number | LeaveStep::Line => {
                 window.focus(&self.focus.clone(), cx)

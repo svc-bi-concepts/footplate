@@ -1482,7 +1482,6 @@ pub enum NoticeAct {
     /// That very answer is opened again, where another pick replaces it.
     Change { bead: String, ask: u64 },
     /// Nothing can be changed any more: go and look.
-    #[cfg_attr(not(test), allow(dead_code))]
     Show(Show),
 }
 
@@ -1508,7 +1507,6 @@ pub enum Undo {
 /// Where a Show leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Show {
-    #[cfg_attr(not(test), allow(dead_code))]
     Answer {
         bead: String,
         ask: u64,
@@ -1668,7 +1666,7 @@ pub struct YardNotice {
 }
 
 /// One option of a card, numbered from 1, `you decide` last.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CardOption {
     pub number: u64,
     pub label: String,
@@ -1790,7 +1788,7 @@ pub struct DecisionDetail {
 
 /// One dealt with, as the open row shows it: the card with its pick, and
 /// the same options to pick again from there.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecidedDetail {
     pub bead: String,
     pub title: String,
@@ -7369,6 +7367,32 @@ impl Model {
         }
     }
 
+    /// Whether the person picked on the ask themselves, or ticked: what its
+    /// recommendation stands as is no pick.
+    pub fn choice_made(&self, bead: &str, ask: u64) -> bool {
+        let at = (bead.to_string(), ask);
+        self.chosen.get(&at).is_some_and(|n| *n != 0) || self.ticked.contains_key(&at)
+    }
+
+    /// Whether the open ask's card shows a sign-in code.
+    pub fn shows_code(&self, bead: &str, ask: u64) -> bool {
+        (self.open.iter()).any(|a| a.bead == bead && a.ask == ask && a.shows_code)
+    }
+
+    /// What the window says once the yard took its own answer: what was
+    /// picked, in the options' words, or that it was answered.
+    pub fn answered_line(&self, bead: &str, ask: u64, picks: &[u64]) -> String {
+        let labels: Vec<String> = (self.bead_ask(bead, ask).into_iter())
+            .flat_map(|full| (1..).zip(&full.options))
+            .filter(|(number, _)| picks.contains(number))
+            .map(|(_, option)| plain(&option.label))
+            .collect();
+        match labels.is_empty() {
+            true => "Answered".to_string(),
+            false => format!("Answered: {}", labels.join(", ")),
+        }
+    }
+
     /// Leaves the pick: nothing is chosen, and the boxes of an ask that
     /// takes several stand as they did at the start.
     pub fn clear_choice(&mut self, bead: &str, ask: u64) {
@@ -12916,10 +12940,10 @@ fn approval_state(ran: &Ran, command: &str) -> String {
 /// A queue read supplies the state line and the result separately.
 pub fn ran_notice(ask: &DecidedAsk, ran: &Ran) -> Notice {
     let command = ran_command(ask, ran);
-    approval_notice(ran, command, None).with(NoticeAct::Change {
+    approval_notice(ran, command, None).with(NoticeAct::Show(Show::Answer {
         bead: ask.bead.clone(),
         ask: ask.ask,
-    })
+    }))
 }
 
 fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>) -> Notice {

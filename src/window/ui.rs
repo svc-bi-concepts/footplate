@@ -195,7 +195,12 @@ pub(crate) fn lamp_glyph(color: Rgba) -> impl IntoElement {
 
 /// A semaphore arm, diagonal on its post: decisions' glyph, stop or go.
 pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+    semaphore_glyph_at(RAIL_GLYPH, color)
+}
+
+/// The semaphore at `size` pixels: larger over Decide's empty pane.
+pub(crate) fn semaphore_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut path = gpui::PathBuilder::stroke(px(2. * s));
         glyph_line(&mut path, o, s, 6., 21., 6., 4.);
         glyph_line(&mut path, o, s, 6., 5., 17., 11.);
@@ -447,12 +452,6 @@ pub(crate) fn key_tip(words: &str, key: &str) -> String {
     format!("{words} ({key})")
 }
 
-/// [`key_tip`] for a button that has words of its own under the pointer:
-/// the act and its key first, then those words as they stood.
-pub(crate) fn key_tip_before(words: &str, key: &str, tip: &str) -> String {
-    format!("{} · {tip}", key_tip(words, key))
-}
-
 #[cfg(test)]
 thread_local! {
     static KEY_TIPS: std::cell::RefCell<std::collections::HashMap<String, String>> =
@@ -467,13 +466,6 @@ thread_local! {
 pub(crate) fn key_tipped(button: Button, id: &str, tip: String) -> Button {
     key_tip_kept(id, &tip);
     button.tooltip(tip)
-}
-
-/// [`key_tipped`] for what is no kit button: a link's row, whose key
-/// stood on a cap beside it.
-pub(crate) fn key_tipped_row(row: Stateful<Div>, id: &str, tip: String) -> Stateful<Div> {
-    key_tip_kept(id, &tip);
-    row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 /// Keeps for a test what `id` says under the pointer; nothing in a build
@@ -2250,12 +2242,6 @@ mod tests {
         assert_eq!(
             key_tip("Approve in home", "\u{2318}\u{21b5}"),
             "Approve in home (\u{2318}\u{21b5})"
-        );
-        // A button with words of its own under the pointer keeps them,
-        // after the act and its key.
-        assert_eq!(
-            key_tip_before("Decline", "D", "Say no to all options."),
-            "Decline (D) \u{b7} Say no to all options."
         );
     }
 }

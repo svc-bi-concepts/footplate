@@ -2,10 +2,9 @@
 //! fit a pane or a drawer beside them. In pixels where the frame stands
 //! fixed, in rems where the words in it set the size.
 
-use gpui::{Div, Pixels, Rems, div, prelude::*, px, rems};
+use gpui::{Div, Pixels, div, prelude::*, px, rems};
 
 use super::providers;
-use crate::select;
 use crate::titlebar;
 
 /// How high an image of a mail stands in the conversation, whatever its own
@@ -114,15 +113,6 @@ pub(crate) const LAMP_LINE_OFFSET: f32 = 5.;
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;
 
-/// A lever's measures, in pixels where the frame stands fixed and rems
-/// where its words do: the key plate's least height is the control's
-/// (32, the tokens' `--control-h`), its radius the control's (6), the
-/// card's the card's (10). A lever row is one option of an ask card: its
-/// plate, its label and its consequence, outlined where it stands
-/// chosen or recommended, never filled (the one-fill rule: a card's
-/// only fill is its Answer or Approve button). A card's moves are one
-/// row of buttons with key chips, at the control's height and radius.
-pub(crate) const LEVER_H: f32 = 32.;
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
 pub(crate) const RADIUS_CARD: f32 = 10.;
 
@@ -131,18 +121,6 @@ pub(crate) const RADIUS_CARD: f32 = 10.;
 /// is rounder by no more than the gap between them: its radius is the outer
 /// one less that gap.
 pub(crate) const RADIUS_FLOAT: f32 = 12.;
-
-/// The kit's smallest button, in rems (its `h_5`): 20 at the usual text size.
-pub(crate) const KIT_BUTTON_XSMALL: f32 = 1.25;
-
-/// The margin over and under a button `high` rems high that stands beside
-/// one line of text of `size` rems: what the button reaches past the line is
-/// given back, so that its label is level with the words, in a row aligned
-/// at its top as in one aligned at its middle, and the row keeps the line's
-/// own height.
-pub(crate) fn on_line(high: f32, size: f32) -> Rems {
-    (select::line_of(size) - rems(high)) / 2.
-}
 
 /// The rail's width in pixels, fixed: room for a label under each
 /// icon, as the review has it.
@@ -745,15 +723,6 @@ pub(crate) const MAIL_OVERDRAW: f32 = 1500.;
 /// that stands far down are not all measured).
 pub(crate) const MAIL_NEAR_TOP: usize = 12;
 
-/// How far a letter's body stands in from the reading column's left,
-/// in rems: past the head's clock, so the clock's place is a gutter
-/// the letter's own time stands in while the pointer is on it. The
-/// clock says five characters at the text size; 3.5 rems clears the
-/// widest of them with room past it, and the words stand roughly
-/// under the sender's name. In rems because the clock in it is: a
-/// gutter in pixels cut the time at the larger text sizes.
-pub(crate) const LETTER_GUTTER: f32 = 3.5;
-
 /// The row of a letter's actions under it, in pixels, where the column has no
 /// room for them beside its words ([`letter_trail_fits`]): its room is kept
 /// whether they show or not, so that nothing moves as the pointer comes and
@@ -827,6 +796,7 @@ pub(crate) const ASK_TEXT_H: f32 = 240.;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::select;
 
     #[test]
     fn flow_pane_width_tracks_the_list_cap() {
@@ -889,20 +859,6 @@ mod tests {
                     (0. ..group / 2.).contains(&spare),
                     "at {text} px on a screen of {scale} the head has {spare} to spare"
                 );
-            }
-        }
-    }
-
-    /// The kit's small buttons beside a line of text: with the margin they
-    /// are given, each takes the line's own height and no more.
-    #[test]
-    fn a_small_button_beside_a_line_takes_the_line_s_height() {
-        for high in [CONTROL_ROW_H / 16., KIT_BUTTON_XSMALL] {
-            for size in [0.75, 0.8125] {
-                let margin = on_line(high, size).0;
-                assert!(margin < 0., "{high} is no taller than a line of {size}");
-                let taken = high + 2. * margin;
-                assert!((taken - select::line_of(size).0).abs() < 1e-6);
             }
         }
     }

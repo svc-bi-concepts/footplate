@@ -139,7 +139,7 @@ fn an_ask_s_card_and_its_pinned_foot_stand_in_the_mail_s_width(cx: &mut TestAppC
     cx.simulate_resize(gpui::size(px(1920.), px(800.)));
     let column = [
         "decide open yd-p1js 31590",
-        "decide pinned",
+        "decide pinned column",
         "decide activity",
     ];
     for text in [settings::TEXT, 18] {
@@ -256,7 +256,8 @@ fn an_open_card_and_its_pinned_foot_stand_on_the_pane_s_ground(cx: &mut TestAppC
     cx.simulate_resize(gpui::size(px(1280.), px(800.)));
     to_the_long_ask(&view, cx);
     let ground = [palette(cx).ground.into()];
-    assert_eq!(fills(cx, "decide open yd-p1js 31590"), ground);
+    // The card has no ground of its own: the pane's shows through.
+    assert_eq!(fills(cx, "decide open yd-p1js 31590"), Vec::new());
     assert_eq!(fills(cx, "decide pinned"), ground);
 }
 

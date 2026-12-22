@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
-    MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
-    rems, rgba,
+    AnyElement, BoxShadow, ClipboardItem, Context, Div, Entity, ExternalPaths, Focusable,
+    FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString, StyledText, Window, div, img,
+    prelude::*, px, relative, rems, rgba,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, Sizable as _,
+    button::Button,
     checkbox::Checkbox,
     input::{
         Copy as InputCopy, Cut as InputCut, Enter, InputEvent, InputState, RopeExt as _,
@@ -24,37 +25,38 @@ use gpui_kit::component::{
 
 use super::Expanded;
 use super::Footplate;
-use super::ask::group_head;
+use super::agents::{dots_control, kit_hang, menu_frame};
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
     CODE_READING, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL,
-    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label,
-    approval, approval_words, approve_button, approve_move_label, ask_file_name, ask_line,
-    card_head, decided_keys, decline_tip, description_line, fenced, fold_head, fold_label,
-    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run,
-    keyed_move_button, lever_plate, lever_words, pair_door, read_label, recommended_line, run_keys,
-    run_promises, run_runs, run_texts, secret_goes, secret_keys, secret_promises, send_button,
-    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
-    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
+    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_act,
+    answer_label, approval, approval_words, approve_act, ask_file_name, ask_line, asked_line,
+    card_act, decided_keys, decline_tip, description_line, fenced, fold_head, fold_label,
+    follow_head, from_words, give_label, give_unlock_label, group_head, inline_fold_label,
+    is_device_pair_run, lever_plate, pair_door, pins_aside, read_label, recommended_line, run_keys,
+    run_promises, run_runs, run_texts, secret_goes, secret_keys, secret_promises, several_label,
+    show_button, teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user,
+    texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::chrome::LeaveStep;
-use super::decide::{column_press, place_row, segment_lines};
+use super::commands::{self, Id};
+use super::decide::{about_title, column_press, place_row, segment_lines, whole_label};
 use super::expanded_text_key;
-use super::keys::{self, APPROVE_FIELD_CONTEXT, APPROVE_KEY, MAC, spell};
+use super::keys::{self, APPROVE_FIELD_CONTEXT, MAC, spell};
 use super::metrics::{
-    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, HEAD_INSET, KIT_BUTTON_XSMALL,
-    LAMP_LINE_OFFSET, LEVER_H, LIST, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
-    THREAD_PIC_H, THREAD_PIC_W, on_line,
+    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, GROUP_GAP, HEAD_INSET, LAMP_LINE_OFFSET,
+    LIST, PANE_SIDE, RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK,
+    THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
-use super::ui::{MarkShape, button_bezel, button_filled, button_plain, setting_note, status_mark};
 use super::ui::{
-    fold_chevron, input as kit_input, key_tip, key_tipped, key_tipped_row, keys_row, kit_link,
-    outcome_glyph, promise_row, segmented, send_held, set_input_masked, set_input_placeholder,
-    set_input_value, set_textarea_placeholder, textarea as kit_textarea, tip_of, tip_words,
-    tipped_row,
+    MarkShape, button_bezel, button_filled, button_plain, button_symbol, empty_state, focus_ring,
+    fold_chevron, group, group_row, in_row, input as kit_input, key_tip, keys_row, kit_link,
+    measure, outcome_glyph, promise_row, scrolls, section_label, segmented, semaphore_glyph_at,
+    send_held, set_input_masked, set_input_placeholder, set_input_value, set_textarea_placeholder,
+    setting_note, status_mark, textarea as kit_textarea, tip_of, tip_words, tipped_row,
 };
 use super::words::{decided_words, lamp_dot, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -67,7 +69,8 @@ use crate::model::{
 };
 use crate::select::{self};
 use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE, yard_color,
+    LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_READ,
+    TYPE_TITLE, veiled, yard_color,
 };
 use crate::unlock;
 
@@ -216,6 +219,7 @@ impl Footplate {
                         TextareaState::new(window, cx)
                             .auto_grow(1, 8)
                             .submit_on_enter(true)
+                            .placeholder("Words with the pick")
                     });
                     let (bead, ask) = at.clone();
                     cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
@@ -272,6 +276,11 @@ impl Footplate {
             Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::beside) => {
                 composer_words(Thread::Column, model::YARDMASTER, None, false, false)
             }
+            Some(Selected::Decided(ref bead, ask))
+                if self.declining.as_ref() == Some(&(bead.clone(), ask)) =>
+            {
+                why_decline(MAC)
+            }
             Some(Selected::Decision(_)) => {
                 let asking = self
                     .model
@@ -279,22 +288,17 @@ impl Footplate {
                     .and_then(|m| m.current_ask())
                     .is_some_and(|current| Some(&current) == self.declining.as_ref());
                 if asking {
-                    format!(
-                        "Why decline? {} sends, {} leaves",
-                        keys::name("enter", MAC),
-                        keys::name("escape", MAC)
-                    )
+                    why_decline(MAC)
                 } else if self.current_options_empty() {
                     let sends = keys::name("enter", MAC);
-                    let wanted = format!("Words wanted: {sends} sends the answer");
-                    key_tip(&wanted, &spell("i", MAC))
+                    format!("Words wanted: {sends} sends the answer")
                 } else if self.current_foreign() {
                     // The yard refuses a plain note on another yard's
                     // bead: words go with a pick, and talking to the asker
                     // is "ask about this" below.
-                    key_tip("Words with the pick", &spell("i", MAC))
+                    "Words with the pick".to_string()
                 } else {
-                    key_tip("Words with the pick, or alone as a note", &spell("i", MAC))
+                    "Words with the pick, or alone as a note".to_string()
                 }
             }
             Some(Selected::Decided(_, _)) => "Words with the pick".to_string(),
@@ -720,13 +724,12 @@ impl Footplate {
         approval(weighty, self.unlock_available(), elsewhere)
     }
 
-    /// What an open run card says of Enter while the window draws no key
-    /// hints. The card never drew its keys line: the bar named the key
-    /// that approves, which is not Enter. With no bar, what the card
-    /// promises of Enter stands under its moves, and under their copy at
-    /// the pane's foot, quiet, as a decided run card's does: Enter answers
-    /// every other card, and must not be taken to run a command. None on
-    /// another card, or where this one cannot be approved from here.
+    /// What an open run card says of Enter, whether or not the window draws
+    /// key hints: a promise is none. It stands under the card's acts and
+    /// under their copy at the pane's foot, quiet, as a decided run card's
+    /// does: Enter answers every other card, and must not be taken to run a
+    /// command. None on another card, or where this one cannot be approved
+    /// from here.
     pub(crate) fn run_promise(
         &self,
         bead: &str,
@@ -735,8 +738,19 @@ impl Footplate {
         palette: Palette,
     ) -> Option<Div> {
         let promises = run_promises(self.card_approval(bead, ask.ask));
-        (ask.run.is_some() && !self.hints() && !promises.is_empty())
+        (ask.run.is_some() && !promises.is_empty())
             .then(|| promise_row(promises, selector, palette))
+    }
+
+    /// What the number typed back on the ask's card is for, where the card
+    /// takes one: the pinned answer row has the field beside it.
+    pub(crate) fn card_gate(&self, bead: &str, ask: &DecisionAsk) -> Option<&'static str> {
+        let gated = !ask.weight.is_empty()
+            && !(ask.run.is_some()
+                && self
+                    .approve_elsewhere
+                    .contains(&(bead.to_string(), ask.ask)));
+        (gated && self.card_approval(bead, ask.ask) == Approval::TypeBack).then(|| gate_verb(ask))
     }
 
     /// Where the ask's card stands with the yard for a write, while it is
@@ -756,7 +770,7 @@ impl Footplate {
         Some(
             div()
                 .debug_selector(|| format!("{} {} {bead} {ask}", write.name(), sending.name()))
-                .text_xs()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(write.words(sending)),
         )
@@ -975,6 +989,7 @@ impl Footplate {
         let at = (bead.clone(), ask);
         let left = self.secret_left;
         let names: Vec<String> = values.iter().map(|(name, _)| name.clone()).collect();
+        let from = self.filed_here(session, &bead, ask);
         self.write_out_in(
             session,
             &at,
@@ -1012,7 +1027,8 @@ impl Footplate {
                 Ok(given) => {
                     this.change_in(session, cx, |m| m.gave(&bead, ask, &given.given));
                     this.schedule_return_in(session, cx);
-                    this.done_in(session, model::given_line(&given), cx);
+                    let said = model::Notice::done(model::given_line(&given));
+                    this.answered_in(session, from, (bead, ask), said, cx);
                 }
                 Err(stopped) => {
                     if stopped.lost {
@@ -1187,6 +1203,7 @@ impl Footplate {
         }
         // The card says the approval is with the yard, and takes no second
         // one, until the yard says what came of it.
+        let from = self.filed_here(session, &bead, ask);
         self.write_out_in(session, &at, Write::Approval, cx);
         // The approval is the yard's it was pressed in: what came of it is
         // that yard's, and is said there, wherever the window is by then.
@@ -1208,10 +1225,10 @@ impl Footplate {
                 match approved {
                     Ok(mut approved) => {
                         this.change_in(session, cx, |m| m.approved(&bead, ask, &approved));
-                        let ran = model::approved_parts(&approved).with(NoticeAct::Change {
-                            bead: bead.clone(),
-                            ask,
-                        });
+                        // What ran cannot be taken back: its notice leads to
+                        // it, or to the pane the card was filed from.
+                        let act = answer_act(from.as_ref(), None, &bead, ask);
+                        let ran = model::approved_parts(&approved).with(act);
                         this.schedule_return_in(session, cx);
                         // A pairing approval shows its QR screen in that
                         // sitting alone, instead of the notice line.
@@ -1252,6 +1269,31 @@ impl Footplate {
                 }
             },
         );
+    }
+
+    /// The pane the ask's card was filed from, where it is the open yard's
+    /// and still the open card: its answer leads back there.
+    fn filed_here(&self, session: u64, bead: &str, ask: u64) -> Option<model::Show> {
+        (session == self.session && self.card() == Some((bead.to_string(), ask)))
+            .then(|| self.filed_from.clone())
+            .flatten()
+    }
+
+    /// Says that the yard took this window's answer `at`, with what can be
+    /// done about it now ([`answer_act`]).
+    fn answered_in(
+        &mut self,
+        session: u64,
+        from: Option<model::Show>,
+        at: (String, u64),
+        said: model::Notice,
+        cx: &mut Context<Self>,
+    ) {
+        let (bead, ask) = at;
+        let decided =
+            (self.model_in(session)).and_then(|m| m.decided_detail(&bead, ask, &chrono::Local));
+        let act = answer_act(from.as_ref(), decided.as_ref(), &bead, ask);
+        self.say_in(session, said.with(act), cx);
     }
 
     /// The write of the ask's card goes out to the yard of the following
@@ -2125,6 +2167,7 @@ impl Footplate {
         }
         let (call_bead, call_words, call_picks) = (bead.clone(), words.clone(), picks.clone());
         let identity = self.yard_identity(&yard);
+        let from = self.filed_here(session, &bead, ask);
         // Keep every pick: after a lost reply, the queue must distinguish
         // this answer from one that shares only its first pick.
         let option = picks.first().copied().unwrap_or(0);
@@ -2147,6 +2190,9 @@ impl Footplate {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.picked(&bead, ask, &picks, &words));
                     this.schedule_return_in(session, cx);
+                    let said = (this.model_in(session))
+                        .map_or_else(String::new, |m| m.answered_line(&bead, ask, &picks));
+                    this.answered_in(session, from, (bead, ask), model::Notice::done(said), cx);
                 }
                 Err(err) => {
                     if this.yard_identity(&yard) != identity {
@@ -2321,6 +2367,7 @@ impl Footplate {
         let call_bead = bead.clone();
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
         let identity = self.yard_identity(&yard);
+        let from = self.filed_here(session, &bead, ask);
         self.write_out_in(session, &at, Write::Later, cx);
         self.ask_through(
             cx,
@@ -2329,6 +2376,8 @@ impl Footplate {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.deferred(&bead, ask));
                     this.schedule_return_in(session, cx);
+                    let said = model::Notice::done("Put aside".to_string());
+                    this.answered_in(session, from, (bead, ask), said, cx);
                 }
                 Err(err) => {
                     // Words are put back only into the yard they were
@@ -2375,6 +2424,7 @@ impl Footplate {
         let (call_bead, call_words) = (bead.clone(), words.clone());
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
         let identity = self.yard_identity(&yard);
+        let from = self.filed_here(session, &bead, ask);
         self.write_out_in(session, &at, Write::Decline, cx);
         self.ask_through(
             cx,
@@ -2383,6 +2433,8 @@ impl Footplate {
                 Ok(()) => {
                     this.change_in(session, cx, |m| m.declined(&bead, ask, &words));
                     this.schedule_return_in(session, cx);
+                    let said = model::Notice::done("Declined".to_string());
+                    this.answered_in(session, from, (bead, ask), said, cx);
                 }
                 Err(err) => {
                     if this.yard_identity(&yard) != identity {
@@ -2656,6 +2708,15 @@ impl Footplate {
         self.declining = Some((bead, ask));
         self.shown_in_window(Some(window), cx);
         window.focus(&self.line.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Leaves a decline that waits for its words, as Esc does: the card is
+    /// answered with its pick again, and what was typed stays.
+    pub(crate) fn leave_decline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.declining = None;
+        self.shown(cx);
+        window.focus(&self.focus.clone(), cx);
         cx.notify();
     }
 
@@ -3621,7 +3682,7 @@ impl Footplate {
                 .text_size(rems(TYPE_META))
                 .child(
                     div()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(note.author.clone()),
                 )
                 .child(div().text_color(palette.faint).child(clock));
@@ -3696,7 +3757,7 @@ impl Footplate {
                 let hash = file.hash.clone();
                 move || format!("thread image {hash}")
             })
-            .cursor_pointer()
+            .active(|style| style.bg(veiled(palette.pressed, palette.side)))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
         let line = |text: String| {
             div()
@@ -3897,7 +3958,7 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
+            .active(|style| style.bg(veiled(palette.pressed, palette.side)))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -3973,6 +4034,7 @@ impl Footplate {
         };
         let inline = place == CardPlace::Inline;
         let current = ask.current && !inline;
+        let pinned = !inline && self.model.as_ref().is_some_and(|m| self.decide_pinned(m));
         // The option Enter and the button answer: the pick, else the
         // recommendation, which stands preselected. An ask that takes
         // several answers with its boxes instead.
@@ -3981,14 +4043,13 @@ impl Footplate {
             (false, 0) => ask.recommend,
             (false, chosen) => chosen,
         };
-        // The Ask card's frame: flat on the pane, as the pick draws it. The
-        // pane rules one card off from the next; everything the card says
-        // stands inside it.
+        // The card stands flat on the pane, a column to read; under a letter
+        // it is one block of the conversation.
         let mut card = div()
             .when(inline, |el| {
                 el.debug_selector(|| format!("inline card {bead_id} {ask_seq}"))
                     .mt_2()
-                    .p_3()
+                    .p_4()
                     .rounded(px(RADIUS_CARD))
                     .border_1()
                     .border_color(palette.line)
@@ -3999,47 +4060,56 @@ impl Footplate {
             })
             .flex()
             .flex_col()
-            .gap_2p5();
+            .gap_3();
         // How the card approves: nowhere where the yard takes no approval
         // from this window, after the ask's number is typed back where a
         // weighty card has no gate.
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
-        // The yard's weight first, each class's line as the terminal
-        // prints it, in rust: a weighty card reads apart from a routine
-        // one, and never in red.
-        for (n, weight) in ask.weight.iter().enumerate() {
-            let line = model::weight_line(&weight.class, &weight.line);
-            card = card.child(
-                div()
-                    .debug_selector(|| format!("weight {bead_id} {ask_seq} {n}"))
-                    .text_color(palette.text_accent)
-                    .child(select::text(
-                        expanded_text_key(card_key, "weight", n, &line),
-                        line,
-                        &self.selection,
-                    )),
-            );
-        }
-        // The door a pairing card's approval crosses, beside the yard's
-        // weight: the approver reads it before the approval goes.
+        // What the approval weighs and the door it crosses come before
+        // everything else: both are read before the approval goes.
+        card = card.children(self.weight_lines(&bead_id, ask_seq, card_key, &ask.weight));
         let pairs = sends && ask.run.as_ref().is_some_and(is_device_pair_run);
-        if pairs && let Some(client) = self.client.as_ref() {
-            let line = pair_door(client.sealed(), client.is_remote());
-            card = card.child(
-                div()
-                    .debug_selector(|| format!("door {bead_id} {ask_seq}"))
-                    .text_color(palette.text_accent)
-                    .child(select::text(
-                        expanded_text_key(card_key, "door", 0, line),
-                        line.to_string(),
-                        &self.selection,
-                    )),
-            );
+        if pairs {
+            card = card.children(self.door_line(&bead_id, ask_seq, card_key));
         }
-        // The question, with how long it waits beside it. The yard and the
-        // bead stand once in the head above, not again on every card.
+        // Then one quiet line: who asks, what kind of card it is, its depot,
+        // the bead and the ask, and how long it waits. The card's menu stands
+        // at its end, and under a letter the way into Decide.
+        let mut end = ask.waits.clone();
+        if !inline && let Some(from) = &self.filed_from {
+            end = match end.is_empty() {
+                true => from_words(from).to_string(),
+                false => format!("{end} · {}", from_words(from)),
+            };
+        }
+        let trail = match inline {
+            true => {
+                let open = format!("inline open {bead_id} {ask_seq}");
+                let bead_open = bead_id.clone();
+                let row = div()
+                    .id(SharedString::from(format!("{open} row")))
+                    .flex_none();
+                tipped_row(row, &open, tip_of("Open in Decide", Some(spell("o", MAC))))
+                    .child(kit_link(open, OPEN_IN_DECIDE).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.open_inline(&bead_open, ask_seq, window, cx)
+                        },
+                    )))
+                    .into_any_element()
+            }
+            false => self.card_menu(cx).into_any_element(),
+        };
+        let asked = asked_line(&ask.asker, ask.run.is_some(), &bead_id);
+        card = card.child(self.quiet_line(
+            (&bead_id, ask_seq),
+            card_key,
+            asked,
+            end,
+            Some(trail),
+            palette,
+        ));
         let asker_marked = ask.run.is_some();
         let question = if asker_marked {
             self.marked_question(
@@ -4057,73 +4127,22 @@ impl Footplate {
             )
             .into_any_element()
         };
-        // Over the question, the line that names the bead and the ask, to
-        // select and copy, and who asks. The bead whole stands under the
-        // card (Decide's activity), not in it.
-        let asked_meta = if inline && !ask.waits.is_empty() {
-            format!("{} · {}", super::ask::asked_age(&ask.waits), ask.asker)
-        } else {
-            ask.asker.clone()
+        // The question at its own size on the card the pane is for, and at
+        // the title's under a letter. It keeps its least width, but inside
+        // the asker's frame, whose bar and inset take some of the card's:
+        // there the frame holds it, and its words wrap within.
+        let size = match current {
+            true => TYPE_QUESTION,
+            false => TYPE_TITLE,
         };
-        let bead_open = bead_id.clone();
-        let line = ask_line(&bead_id, ask_seq);
-        let line_key = expanded_text_key(card_key, "ask", 0, &line);
-        card = card.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_baseline()
-                .gap_x_2()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(
-                    div()
-                        .debug_selector(|| format!("ask line {bead_id} {ask_seq}"))
-                        .min_w_0()
-                        .child(select::verbatim(line_key, line, &self.selection)),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
-                        .flex_grow(1.)
-                        .child(asked_meta),
-                )
-                .when(inline, |el| {
-                    // The link's key on its cap, or under the pointer where
-                    // the window draws no key hints.
-                    let hints = self.hints();
-                    let key = spell("o", MAC);
-                    let open = format!("inline open {bead_id} {ask_seq}");
-                    let row = div()
-                        .id(SharedString::from(format!("{open} row")))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .children(hints.then(|| Kbd::label(key.clone())));
-                    let row = match hints {
-                        true => row,
-                        false => key_tipped_row(row, &open, key_tip("In Decide", &key)),
-                    };
-                    el.child(row.child(kit_link(open, "In Decide".to_string()).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_inline(&bead_open, ask_seq, window, cx)
-                        }),
-                    )))
-                }),
-        );
-        // The question. The current ask's stands at the question size, the
-        // card the pane is for; the rest at the title size, as the pick's
-        // second question does.
-        // A question keeps its least width, but inside the asker's frame,
-        // whose bar and inset take some of the card's: there the frame holds
-        // it, and its words wrap within.
         let question = div()
             .map(|el| match asker_marked {
                 true => el.min_w_0(),
                 false => el.min_w(px(ASK_QUESTION_MIN)),
             })
             .debug_selector(|| format!("question {bead_id} {ask_seq}"))
-            .text_size(rems(if current { TYPE_QUESTION } else { TYPE_TITLE }))
+            .text_size(rems(size))
+            .line_height(rems(size * LINE_QUESTION))
             .font_weight(FontWeight::SEMIBOLD)
             .child(question);
         // A run ask's question and supplied context are marked as the
@@ -4147,7 +4166,8 @@ impl Footplate {
             card = card.child(
                 div()
                     .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
-                    .text_size(rems(TYPE_BODY))
+                    .text_size(rems(TYPE_READ))
+                    .line_height(rems(TYPE_READ * LINE_READ))
                     .child(select::text(
                         expanded_text_key(card_key, "context", line, text),
                         text.clone(),
@@ -4183,8 +4203,9 @@ impl Footplate {
         } else if ask.options.is_empty() {
             card = card.child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("words wanted"),
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.faint)
+                    .child("Words wanted"),
             );
         } else {
             card = card.child(self.ask_options(&bead_id, ask, answered, place, palette, cx));
@@ -4229,12 +4250,11 @@ impl Footplate {
                 card =
                     card.child(self.approve_elsewhere_lines(&bead_id, ask_seq, command, palette));
             } else if matches!(approval, Approval::TypeBack) {
-                let verb = match (&ask.secret, &ask.identity, &ask.run) {
-                    (Some(_), _, _) => "give",
-                    (None, Some(_), _) | (None, None, None) => "pick",
-                    (None, None, Some(_)) => "approve",
-                };
-                card = card.child(self.typeback_lines(&bead_id, ask_seq, verb, palette, cx));
+                let verb = gate_verb(ask);
+                // While the answer row is pinned the field stands there, and
+                // its room is kept here, so that nothing moves by it.
+                card =
+                    card.child(self.typeback_lines(&bead_id, ask_seq, verb, !pinned, palette, cx));
             } else if !sends && ask.secret.is_some() {
                 card = card.child(self.approve_elsewhere_lines(
                     &bead_id,
@@ -4255,7 +4275,7 @@ impl Footplate {
                         .flex()
                         .flex_col()
                         .on_action(|_: &Enter, _, _| {})
-                        .child(kit_textarea(field)),
+                        .child(kit_textarea(field).bg(palette.raised)),
                 );
             }
             card = card.when(
@@ -4265,7 +4285,7 @@ impl Footplate {
                         // A secret's field stands beside its toggle: Show draws
                         // what is typed as typed, for a look, Hide draws marks
                         // again.
-                        let boxed = self.secret_box(format!("secret {bead_id} {ask_seq}"));
+                        let boxed = self.secret_box(format!("secret {bead_id} {ask_seq}"), palette);
                         let toggle =
                             show_button(format!("show {bead_id} {ask_seq}"), self.secret_shown, cx);
                         card.child(
@@ -4277,10 +4297,11 @@ impl Footplate {
                                 .child(toggle),
                         )
                     } else {
-                        card.child(
-                            self.composer_box(cx)
-                                .debug_selector(|| format!("words {bead_id} {ask_seq}")),
-                        )
+                        card.child(self.note_field(
+                            format!("words {bead_id} {ask_seq}"),
+                            palette,
+                            cx,
+                        ))
                     }
                 },
             );
@@ -4300,7 +4321,7 @@ impl Footplate {
                     )
                     .children(draft::reasons(files).into_iter().map(|why| {
                         div()
-                            .text_sm()
+                            .text_size(rems(TYPE_BODY))
                             .text_color(palette.warn)
                             .child(format!("! {why}"))
                     }));
@@ -4312,7 +4333,7 @@ impl Footplate {
                 card = card.child(
                     div()
                         .debug_selector(|| format!("refused {bead_id} {ask_seq}"))
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.warn)
                         .child(format!("! {why}")),
                 );
@@ -4331,7 +4352,7 @@ impl Footplate {
                 card = card.child(
                     div()
                         .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(why.clone()),
                 );
@@ -4370,19 +4391,255 @@ impl Footplate {
             card = card.children(self.run_promise(&bead_id, ask, "promise card", palette));
         } else {
             let bead_click = bead_id.clone();
-            card = card.child(
-                div()
-                    .id(SharedString::from(format!("current {bead_id} {ask_seq}")))
-                    .text_sm()
-                    .text_color(palette.text_accent)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            card = card.child(div().flex().child(
+                kit_link(format!("current {bead_id} {ask_seq}"), "Decide This One").on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.select_ask(bead_click.clone(), ask_seq, cx)
-                    }))
-                    .child("decide this one"),
-            );
+                    }),
+                ),
+            ));
         }
         card
+    }
+
+    /// The yard's weight, each class's line as the terminal prints it, over
+    /// everything the card says: a weighty card reads apart from a routine
+    /// one by its first line, in the text's colour and never in red.
+    fn weight_lines(
+        &self,
+        bead: &str,
+        ask: u64,
+        card_key: u64,
+        weight: &[api::AskWeight],
+    ) -> Vec<Div> {
+        (weight.iter().enumerate())
+            .map(|(n, weight)| {
+                let line = model::weight_line(&weight.class, &weight.line);
+                consequence_line(format!("weight {bead} {ask} {n}")).child(select::text(
+                    expanded_text_key(card_key, "weight", n, &line),
+                    line,
+                    &self.selection,
+                ))
+            })
+            .collect()
+    }
+
+    /// The door a pairing card's approval crosses, with the yard's weight:
+    /// the approver reads it before the approval goes.
+    fn door_line(&self, bead: &str, ask: u64, card_key: u64) -> Option<Div> {
+        let client = self.client.as_ref()?;
+        let line = pair_door(client.sealed(), client.is_remote());
+        Some(
+            consequence_line(format!("door {bead} {ask}")).child(select::text(
+                expanded_text_key(card_key, "door", 0, line),
+                line.to_string(),
+                &self.selection,
+            )),
+        )
+    }
+
+    /// A card's one quiet line: `asked` (who asks, the kind, the depot), the
+    /// bead and the ask as one text to select and copy, and `end` after it.
+    /// It wraps where the card is narrower, and `trail` keeps its place at
+    /// the line's end.
+    fn quiet_line(
+        &self,
+        at: (&str, u64),
+        card_key: u64,
+        asked: String,
+        end: String,
+        trail: Option<AnyElement>,
+        palette: Palette,
+    ) -> Div {
+        let (bead, ask) = at;
+        let line = ask_line(bead, ask);
+        let key = expanded_text_key(card_key, "ask", 0, &line);
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_x(px(3.))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("asked {bead} {ask}"))
+                            .min_w_0()
+                            .child(format!("{asked} ·")),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| format!("ask line {bead} {ask}"))
+                            .min_w_0()
+                            .child(select::verbatim(key, line, &self.selection)),
+                    )
+                    .when(!end.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| format!("asked end {bead} {ask}"))
+                                .min_w_0()
+                                .child(format!("· {end}")),
+                        )
+                    }),
+            )
+            .children(trail)
+    }
+
+    /// The ⋯ at the end of the open card's quiet line, which its menu hangs
+    /// from by a click or by its key.
+    pub(crate) fn card_menu(&self, cx: &mut Context<Self>) -> Div {
+        let key = self.open_card_menu_key();
+        let open = key.as_deref().is_some_and(|key| self.menu_at_dots(key));
+        let menu = (key.as_deref())
+            .and_then(|key| self.open_menu_for(key))
+            .map(|menu| menu_frame(format!("{CARD_MENU} list"), menu, cx));
+        let control = dots_control(
+            CARD_MENU.to_string(),
+            open,
+            cx.listener(|this, _, _, cx| this.toggle_card_menu(cx)),
+        );
+        kit_hang(control, CARD_MENU.to_string(), &self.panel_spots, menu)
+    }
+
+    /// The field for the words of a card, in a quiet frame: the caret says
+    /// that it has the keys, and a file held over the window lights it, since
+    /// that is where it lands.
+    pub(crate) fn note_field(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
+        let ring = palette.accent;
+        let tint = palette.tint;
+        self.clear_of_toast(self.composer_box_with(false, cx))
+            .debug_selector(move || selector)
+            .mx_0()
+            .rounded(px(RADIUS_CONTROL))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.raised)
+            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                style.bg(tint).shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), ring.into()).spread_radius(px(2.)),
+                ])
+            })
+    }
+
+    /// One option of a card: its number on a plate, its label, what it leads
+    /// to under it, and why it is the recommended one. The picked one stands
+    /// on the ground of what is open, its plate filled as the button that
+    /// answers with it is.
+    fn option_row(&self, row: OptionRow, palette: Palette) -> gpui::Stateful<Div> {
+        let OptionRow {
+            bead,
+            ask,
+            n,
+            label,
+            consequence,
+            chosen,
+            boxed,
+            marks,
+            marks_under,
+            why,
+            under,
+            first,
+            last,
+            alone,
+        } = row;
+        let pick_id = format!("pick {bead} {ask} {n}");
+        let words_id = format!("pick words {bead} {ask} {n}");
+        let plate_id = format!("pick plate {bead} {ask} {n}");
+        let why_id = format!("recommended why {bead} {ask}");
+        let base = match alone {
+            // Beside others a tile is a card of its own.
+            true => {
+                let selector = pick_id.clone();
+                div()
+                    .id(SharedString::from(pick_id))
+                    .debug_selector(move || selector)
+                    .flex_1()
+                    .px_3()
+                    .py(px(10.))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(palette.line)
+                    .bg(palette.raised)
+                    .flex()
+                    .gap_3()
+            }
+            false => group_row(pick_id, first, palette).py(px(10.)),
+        };
+        base.items_start()
+            // A group clips its rows to a square, so the ones at its ends
+            // round their own fill.
+            .when(!alone && first, |el| el.rounded_t(px(RADIUS_CARD - 1.)))
+            .when(!alone && last, |el| el.rounded_b(px(RADIUS_CARD - 1.)))
+            .when(chosen, |el| el.bg(palette.open))
+            .hover(|style| style.bg(palette.under_pointer(chosen)))
+            .active(|style| style.bg(palette.pressed))
+            // The box takes no click of its own: a press on it is the
+            // row's, which ticks it.
+            .when(boxed, |el| {
+                let tick = format!("tick {bead} {ask} {n}");
+                el.child(
+                    div().flex_none().py(px(1.)).child(
+                        Checkbox::new(SharedString::from(tick.clone()))
+                            .checked(chosen)
+                            .tab_stop(false)
+                            .debug_selector(move || tick.clone()),
+                    ),
+                )
+            })
+            .child(number_plate(n, chosen, palette).debug_selector(move || plate_id))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .debug_selector(move || words_id)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(rems(TYPE_LABEL))
+                                    .line_height(px(PLATE))
+                                    .child(label),
+                            )
+                            .when(!marks_under && !marks.is_empty(), |el| {
+                                el.child(option_marks(&bead, ask, n, &marks, palette))
+                            }),
+                    )
+                    .when(!consequence.is_empty(), |el| {
+                        let leads = format!("pick leads {bead} {ask} {n}");
+                        el.child(
+                            div()
+                                .debug_selector(move || leads)
+                                .text_size(rems(TYPE_BODY))
+                                .text_color(palette.faint)
+                                .child(consequence),
+                        )
+                    })
+                    .when(marks_under && !marks.is_empty(), |el| {
+                        el.child(option_marks(&bead, ask, n, &marks, palette))
+                    })
+                    .children(why.map(|why| {
+                        div()
+                            .debug_selector(move || why_id)
+                            .text_size(rems(TYPE_BODY))
+                            .child(why_text(&why, palette))
+                    }))
+                    .children(under),
+            )
     }
 
     /// The shared options block of an open ask card, drawn identically by
@@ -4411,7 +4668,7 @@ impl Footplate {
                         let id = format!("several {bead_id} {ask_seq}");
                         move || id.clone()
                     })
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(PICK_SEVERAL),
             );
@@ -4428,199 +4685,83 @@ impl Footplate {
         let marks_under = layout == OptionLayout::Tiles;
         let mut levers: Vec<(bool, AnyElement)> = Vec::new();
         for option in &ask.options[..shown] {
-            // A lever: its key plate, its label and its consequence. The
-            // chosen lever alone is outlined in the accent, never filled:
-            // the card's one filled control is its Answer button below (the
-            // one-fill rule). The recommended one is chosen until another is
-            // picked, so two outlines never stand at once. Every plate holds
-            // its number alone, so the labels line up; the recommended
-            // lever's plate is in the accent, the word "recommended" stands
-            // at its row's right (in a tile, on a line under its words),
-            // and its why under its label, inside the lever. On an ask that
-            // takes several each lever holds a box before its plate, and
-            // every ticked one is outlined: every recommended one at the
-            // start. The why stands once, under the
-            // first recommended, which is `recommend`.
+            // The recommended one is chosen until another is picked, and its
+            // why stands under it: once, on an ask that takes several.
             let n = option.number;
             let recommended = match ask.several {
                 true => ask.recommended.contains(&n),
                 false => ask.recommend != 0 && n == ask.recommend,
             };
-            // The option the yard takes if nobody answers in time: marked
-            // beside `recommended`, and never chosen for the person.
-            let defaulted = ask.default.contains(&n);
             let chosen = match ask.several {
                 true => ask.ticked.contains(&n),
                 false => n == answered,
             };
-            let (label, consequence) = lever_words(&option.label, &option.consequence);
-            let bead_click = bead_id.to_string();
-            let why =
-                (recommended && n == ask.recommend && !ask.why.is_empty()).then(|| ask.why.clone());
             marked |= recommended;
-            // The option's file, inside the lever under its label: a tile's
-            // picture takes the lever's width.
+            let mut marks: Vec<Mark> = Vec::new();
+            if recommended {
+                marks.push(Mark::Recommended);
+            }
+            // The option the yard takes if nobody answers in time, which is
+            // never chosen for the person.
+            if ask.default.contains(&n) {
+                marks.push(Mark::Default);
+            }
+            // The option's file, inside the row under its words: a tile's
+            // picture takes the row's width.
             let file = option
                 .file
                 .as_ref()
                 .map(|file| self.ask_file(file, layout == OptionLayout::Tiles, palette, cx));
-            let pick_id = format!("pick {bead_id} {ask_seq} {n}");
-            let words_id = format!("pick words {bead_id} {ask_seq} {n}");
-            let plate_id = format!("pick plate {bead_id} {ask_seq} {n}");
-            let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
-            let def_id = format!("default {bead_id} {ask_seq} {n}");
-            let why_id = format!("recommended why {bead_id} {ask_seq}");
-            // The marks, `recommended` then `default`: none where the
-            // option is neither.
-            let mut marks: Vec<Div> = Vec::new();
-            if recommended {
-                marks.push(
-                    div()
-                        .debug_selector(move || rec_id.clone())
-                        .flex_none()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.text_accent)
-                        .child(RECOMMENDED),
-                );
-            }
-            if defaulted {
-                marks.push(
-                    div()
-                        .debug_selector(move || def_id.clone())
-                        .flex_none()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(DEFAULT_MARK),
-                );
-            }
-            levers.push((
-                file.is_some(),
-                div()
-                    .id(SharedString::from(pick_id.clone()))
-                    .debug_selector(move || pick_id.clone())
-                    .cursor_pointer()
-                    .rounded(px(RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(match chosen {
-                        true => palette.accent,
-                        false => rgba(0x00000000),
-                    })
-                    .px_2()
-                    .py_1()
-                    .min_h(px(LEVER_H))
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap_2()
-                    .when(!chosen, |el| {
-                        el.hover(|style| style.border_color(palette.line))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| match place {
-                        CardPlace::Decide => this.pick_for(bead_click.clone(), ask_seq, n, cx),
-                        CardPlace::Inline => this.choose_for(bead_click.clone(), ask_seq, n, cx),
-                    }))
-                    // The box takes no click of its own: a press on it is
-                    // the lever's, which ticks it.
-                    .when(ask.several, |el| {
-                        el.child(
-                            div().flex_none().py_1().child(
-                                Checkbox::new(SharedString::from(format!(
-                                    "tick {bead_id} {ask_seq} {n}"
-                                )))
-                                .checked(chosen)
-                                .tab_stop(false)
-                                .debug_selector({
-                                    let tick = format!("tick {bead_id} {ask_seq} {n}");
-                                    move || tick.clone()
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .debug_selector(move || plate_id.clone())
-                            .flex_none()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(match chosen || recommended {
-                                true => palette.accent,
-                                false => palette.line,
-                            })
-                            .text_size(rems(TYPE_META))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(match recommended {
-                                true => palette.text_accent,
-                                false => palette.faint,
-                            })
-                            .child(lever_plate(n)),
-                    )
-                    .child(
-                        // The plate's own padding over the words, so that
-                        // their first line is level with its number and
-                        // with the box.
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pt_0p5()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            // The words wrap on their own. In a row the
-                            // marks keep their column at the right; in a
-                            // tile, too narrow for that, a mark beside the
-                            // wrapped words reads as part of the sentence,
-                            // so they stand on a line of their own under
-                            // them.
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_start()
-                                    .gap_2()
-                                    // One text, the label in its weight and
-                                    // the consequence after it, so that the
-                                    // words wrap inside the band as one
-                                    // paragraph: as two boxes the
-                                    // consequence took a line of its own and
-                                    // ran past the band.
-                                    .child(
-                                        div()
-                                            .debug_selector(move || words_id.clone())
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(rems(TYPE_LABEL))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(lever_text(&label, &consequence, palette)),
-                                    )
-                                    .when(!marks_under, |el| {
-                                        el.children(std::mem::take(&mut marks))
-                                    }),
-                            )
-                            .when(marks_under && !marks.is_empty(), |el| {
-                                el.child(div().flex().flex_row().gap_2().children(marks))
-                            })
-                            .children(why.map(|why| {
-                                div()
-                                    .debug_selector(move || why_id.clone())
-                                    .text_size(rems(TYPE_META))
-                                    .child(why_text(&why, palette))
-                            }))
-                            .children(file),
-                    )
-                    .into_any_element(),
-            ));
+            let filed = file.is_some();
+            let bead_click = bead_id.to_string();
+            let row = self
+                .option_row(
+                    OptionRow {
+                        bead: bead_id.to_string(),
+                        ask: ask_seq,
+                        n,
+                        label: option.label.clone(),
+                        consequence: option.consequence.clone(),
+                        chosen,
+                        boxed: ask.several,
+                        marks,
+                        marks_under,
+                        why: (recommended && n == ask.recommend && !ask.why.is_empty())
+                            .then(|| ask.why.clone()),
+                        under: file.map(IntoElement::into_any_element),
+                        first: levers.is_empty(),
+                        last: levers.len() + 1 == shown,
+                        alone: layout != OptionLayout::Rows,
+                    },
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| match place {
+                    CardPlace::Decide => this.pick_for(bead_click.clone(), ask_seq, n, cx),
+                    CardPlace::Inline => this.choose_for(bead_click.clone(), ask_seq, n, cx),
+                }));
+            levers.push((filed, row.into_any_element()));
         }
-        // Rows stand one under another as ever. Tiles and texts stand side
+        // Rows stand in one group. Tiles and texts stand side
         // by side, each its share of the card and no narrower than a tile,
         // so a narrow pane stacks them; a lever with no file (`you decide`)
         // takes the whole width.
+        if place == CardPlace::Decide {
+            let top = self.decide_options_top.clone();
+            block = block.relative().child(
+                gpui::canvas(
+                    move |bounds, _, _| top.set(Some(f32::from(bounds.top()))),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
         match layout {
             OptionLayout::Rows => {
-                for (_, lever) in levers {
-                    block = block.child(lever);
-                }
+                block = block.child(
+                    group(&format!("options {bead_id} {ask_seq}"), palette)
+                        .children(levers.into_iter().map(|(_, lever)| lever)),
+                );
             }
             OptionLayout::Tiles | OptionLayout::Texts => {
                 let named = match layout {
@@ -4674,8 +4815,7 @@ impl Footplate {
         if ask.recommend != 0 && !marked {
             block = block.child(
                 div()
-                    .ml_6()
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(recommended_line(&ask.why)),
             );
@@ -4716,7 +4856,7 @@ impl Footplate {
         let reveal = state.reveal.clone();
         card.id(("inline", select::key((&bead, seq))))
             .track_focus(&state.focus)
-            .focus(|style| style.border_color(palette.accent))
+            .map(|el| focus_ring(el, palette))
             .relative()
             .when(reveal.get(), |el| {
                 el.child(
@@ -4775,8 +4915,6 @@ impl Footplate {
         let bead_id = detail.bead.clone();
         let ask_seq = detail.ask;
         let card_key = select::key((mail_seq, bead_id.clone(), ask_seq));
-        let line = ask_line(&bead_id, ask_seq);
-        let line_key = expanded_text_key(card_key, "ask", 0, &line);
         let state = match detail.taken_line.is_empty() {
             true => detail.state_line.clone(),
             false => detail.taken_line.clone(),
@@ -4792,7 +4930,7 @@ impl Footplate {
         div()
             .debug_selector(|| format!("inline decided {bead_id} {ask_seq}"))
             .mt_2()
-            .p_3()
+            .p_4()
             .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(palette.line)
@@ -4801,27 +4939,14 @@ impl Footplate {
             .flex_col()
             .gap_1p5()
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_x_2()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(
-                        div()
-                            .debug_selector(|| format!("ask line {bead_id} {ask_seq}"))
-                            .min_w_0()
-                            .child(select::verbatim(line_key, line, &self.selection)),
-                    )
-                    .child(div().flex_1().child(detail.asker.clone()))
-                    .child(
-                        kit_link(
-                            format!("inline open {bead_id} {ask_seq}"),
-                            "In Decide".to_string(),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                self.quiet_line(
+                    (&bead_id, ask_seq),
+                    card_key,
+                    asked_line(&detail.asker, detail.run.is_some(), &bead_id),
+                    String::new(),
+                    Some(
+                        kit_link(format!("inline open {bead_id} {ask_seq}"), OPEN_IN_DECIDE)
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_reference(
                                     select::RefTarget::Ask {
                                         bead: bead_open.clone(),
@@ -4831,9 +4956,11 @@ impl Footplate {
                                     window,
                                     cx,
                                 )
-                            },
-                        )),
+                            }))
+                            .into_any_element(),
                     ),
+                    palette,
+                ),
             )
             .child(
                 div()
@@ -4863,7 +4990,6 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .text_size(rems(TYPE_BODY))
-                            .font_weight(FontWeight::MEDIUM)
                             .child(select::text(
                                 expanded_text_key(card_key, "state", 0, &state),
                                 state,
@@ -4875,7 +5001,7 @@ impl Footplate {
                 el.child(
                     div()
                         .pl(px(ROW_MARK + 8.))
-                        .text_size(rems(TYPE_META))
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .child(select::text(
                             expanded_text_key(card_key, "words", 0, &words),
@@ -4887,12 +5013,13 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// A card's answer row: Answer (or Give, or Approve) filled with its
-    /// key, Ask about this, Put aside and Decline beside it, each with its
-    /// key, and where the write stands with the yard. The band draws it at
-    /// its foot, and the pane again at its own foot while the band's foot is
-    /// below the fold; that copy's controls are named with `prefix`, so that
-    /// the two are told apart.
+    /// A card's answer row: what Return does filled (Answer, Give, or a
+    /// run's Approve with the key that is its own), then Ask About This, Put
+    /// Aside and Decline, and where the write stands with the yard. The row
+    /// wraps and none of the four folds. The card draws it at its foot, and
+    /// the pane again at its own foot while the card's is below the fold;
+    /// that copy's controls are named with `prefix`, so that the two are told
+    /// apart.
     pub(crate) fn card_answers(
         &self,
         detail: &DecisionDetail,
@@ -5001,7 +5128,7 @@ impl Footplate {
             let (id, label, enabled) = if run {
                 (
                     format!("approve {bead_id} {ask_seq}"),
-                    approve_move_label(&self.yard, approval == Approval::Unlock),
+                    String::new(),
                     self.approving.is_none(),
                 )
             } else {
@@ -5024,7 +5151,10 @@ impl Footplate {
                     }
                 })
             });
-            let key = if run { APPROVE_KEY } else { "enter" };
+            let act = match run {
+                true => approve_act(id, &self.yard, approval == Approval::Unlock, click),
+                false => card_act(id, label, true, commands::tip(Id::CardAnswer), click),
+            };
             let hint = |key: &'static str, word: &'static str| {
                 div()
                     .flex()
@@ -5035,7 +5165,7 @@ impl Footplate {
                     .child(Kbd::label(spell(key, MAC)))
                     .child(word)
             };
-            // The card's own keys beside its move are key hints, and
+            // The card's own keys beside its act are key hints, and
             // nothing else: drawn only while the window draws them. The
             // cheatsheet has them where it does not.
             let hints = self.hints();
@@ -5045,7 +5175,7 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(keyed_move_button(id, label, key, true, hints, click).small())
+                .child(act)
                 .when(hints, |el| {
                     el.child(
                         hint("f6", "card")
@@ -5063,20 +5193,6 @@ impl Footplate {
                 );
         }
         let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
-        // A pick, words or secret card's row draws no Ask control where
-        // the asker cannot be written to: the line saying so stands
-        // under the row, where it wraps, as a run card's does.
-        let hints = self.hints();
-        let ask_about = unwritable.is_none().then(|| {
-            keyed_move_button(
-                format!("{prefix}ask {bead_id} {ask_seq}"),
-                "Ask about this".to_string(),
-                "a",
-                false,
-                hints,
-                Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
-            )
-        });
         // While the yard is reconnecting the card's answers are held
         // as the conversation's sends are: the buttons stand
         // disabled, with the reason beside them, and the keys hold
@@ -5085,112 +5201,95 @@ impl Footplate {
         // yard, offers no second one: the controls stand disabled (the
         // keys do nothing), and the words under them say what the card
         // waits for.
-        let moves_row = ask.run.is_some();
-        if moves_row {
-            // A run card's four moves in one row of buttons, with key
-            // chips while the window draws its key hints: Approve filled,
-            // the rest outlined. One fill holds, and a held or waited
-            // card's moves take no second write.
-            let approve_enabled = sends && self.approving.is_none() && !held && !waiting;
-            let approve_click =
-                approve_enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
-            let ask_click = unwritable
-                .is_none()
-                .then(|| cx.listener(|this, _, window, cx| this.ask_about_now(window, cx)));
-            let later_click = (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx)));
-            let decline_click =
-                (!waiting).then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx)));
-            self.clear_of_toast(div())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_0p5()
-                .child(keyed_move_button(
-                    format!("{prefix}approve {bead_id} {ask_seq}"),
-                    approve_move_label(&self.yard, matches!(approval, Approval::Unlock)),
-                    APPROVE_KEY,
-                    true,
-                    hints,
-                    approve_click,
-                ))
-                .child(keyed_move_button(
-                    format!("{prefix}ask {bead_id} {ask_seq}"),
-                    "Ask about this".to_string(),
-                    "a",
-                    false,
-                    hints,
-                    ask_click,
-                ))
-                .child(keyed_move_button(
-                    format!("{prefix}later {bead_id} {ask_seq}"),
-                    PUT_ASIDE.to_string(),
-                    "x",
-                    false,
-                    hints,
-                    later_click,
-                ))
-                .child(keyed_move_button(
-                    format!("{prefix}decline {bead_id} {ask_seq}"),
-                    "Decline".to_string(),
-                    "d",
-                    false,
-                    hints,
-                    decline_click,
-                ))
+        let run = ask.run.is_some();
+        let at = format!("{bead_id} {ask_seq}");
+        // A decline that waits for its words is what Return sends now, so it
+        // is the one filled act, and beside it the way back out of it.
+        let declining = self.declining.as_ref() == Some(&(bead_id.clone(), ask_seq));
+        let filled = if declining {
+            let click = (!line_empty && !held && !waiting)
+                .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+            Some(card_act(
+                format!("{prefix}send decline {at}"),
+                SEND_DECLINE.to_string(),
+                true,
+                tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
+                click,
+            ))
+        } else if run {
+            let click = (sends && self.approving.is_none() && !held && !waiting)
+                .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+            Some(approve_act(
+                format!("{prefix}approve {at}"),
+                &self.yard,
+                approval == Approval::Unlock,
+                click,
+            ))
         } else {
-            // A pick, words or secret card's moves in one row with the
-            // run card's: Answer filled, with its key on a chip while the
-            // window draws its key hints, the rest outlined. Give shows
-            // no key, as before.
-            self.clear_of_toast(div())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .when_some(answer, |el, (id, text, enabled)| {
-                    let click = (enabled && !held && !waiting)
-                        .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(keyed_move_button(id, text, "enter", true, hints, click))
-                })
-                .when_some(give, |el, (id, text, enabled)| {
-                    el.child(send_button(id, text, enabled && !held && !waiting, cx))
-                })
-                .when(held, |el| el.child(send_held(palette)))
-                // Under the control, as the held words are: where the
-                // write stands with the yard, until it says.
-                .when_some(
-                    self.sending_words(&bead_id, ask_seq, palette),
-                    |el, words| el.child(words),
-                )
-                .children(ask_about)
-                .child(keyed_move_button(
-                    format!("{prefix}later {bead_id} {ask_seq}"),
-                    PUT_ASIDE.to_string(),
-                    "x",
-                    false,
-                    hints,
-                    (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx))),
-                ))
-                .child({
-                    let id = format!("{prefix}decline {bead_id} {ask_seq}");
-                    keyed_move_button(
-                        id.clone(),
-                        "Decline".to_string(),
-                        "d",
-                        false,
-                        hints,
-                        (!waiting).then(|| {
-                            cx.listener(|this, _, window, cx| this.decline_now(window, cx))
-                        }),
-                    )
-                    // Declining is not a pick, and a run ask has no
-                    // pick to take it for: only another ask's button
-                    // says so, after its key where it has no chip.
-                    .when(ask.run.is_none(), |el| {
-                        key_tipped(el, &id, decline_tip(hints))
-                    })
-                })
-        }
+            answer.or(give).map(|(id, label, enabled)| {
+                let click = (enabled && !held && !waiting)
+                    .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+                card_act(id, label, true, commands::tip(Id::CardAnswer), click)
+            })
+        };
+        // An asker with no conversation has no way to be asked: the card
+        // says so under the row.
+        let ask_about = unwritable.is_none().then(|| {
+            card_act(
+                format!("{prefix}ask {at}"),
+                commands::command(Id::CardAskAbout).title.to_string(),
+                false,
+                commands::tip(Id::CardAskAbout),
+                Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
+            )
+        });
+        // Not measured yet, the pane has room for it.
+        let pane = f32::from(self.decision.bounds().size.width);
+        let shows = prefix.is_empty() || pane == 0. || pins_aside(pane);
+        let later = shows.then(|| {
+            card_act(
+                format!("{prefix}later {at}"),
+                PUT_ASIDE.to_string(),
+                false,
+                commands::tip(Id::CardPutAside),
+                (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx))),
+            )
+        });
+        let decline = match declining {
+            true => card_act(
+                format!("{prefix}keep {at}"),
+                "Cancel".to_string(),
+                false,
+                tip_of("Cancel", Some(spell("escape", MAC))),
+                Some(cx.listener(|this, _, window, cx| this.leave_decline(window, cx))),
+            ),
+            false => card_act(
+                format!("{prefix}decline {at}"),
+                decline_label(ask.secret.is_some()).to_string(),
+                false,
+                decline_tip(run),
+                (!waiting).then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx))),
+            ),
+        };
+        self.clear_of_toast(div())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(filled)
+            // Beside the control, as the held words are: where the write
+            // stands with the yard, until it says. A run card says both
+            // under its row.
+            .when(held && !run, |el| el.child(send_held(palette)))
+            .when_some(
+                (!run)
+                    .then(|| self.sending_words(&bead_id, ask_seq, palette))
+                    .flatten(),
+                |el, words| el.child(words),
+            )
+            .children(ask_about)
+            .children(later)
+            .child(decline)
     }
 
     /// A run ask's question lines, the asker's words each as written, in
@@ -5267,14 +5366,17 @@ impl Footplate {
             .gap_2p5()
             .children(question)
             .children(context.iter().enumerate().map(|(line, text)| {
-                div().text_size(rems(TYPE_BODY)).child(self.asker_words(
-                    card_key,
-                    "context",
-                    line,
-                    format!("{id} {line}"),
-                    text,
-                    asker,
-                ))
+                div()
+                    .text_size(rems(TYPE_READ))
+                    .line_height(rems(TYPE_READ * LINE_READ))
+                    .child(self.asker_words(
+                        card_key,
+                        "context",
+                        line,
+                        format!("{id} {line}"),
+                        text,
+                        asker,
+                    ))
             }));
         div()
             .flex()
@@ -5320,7 +5422,7 @@ impl Footplate {
         let quiet = |words: &str, what: &str| {
             div()
                 .debug_selector(|| format!("{id} {what}"))
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(words.to_string())
                 .into_any_element()
@@ -5343,7 +5445,7 @@ impl Footplate {
             model::Outside::Refused(why) => vec![
                 div()
                     .debug_selector(|| format!("{id} refused"))
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .child(format!("! {why}"))
                     .into_any_element(),
@@ -5386,9 +5488,9 @@ impl Footplate {
         }
         let mut block = div()
             .debug_selector(|| id.to_string())
-            .px_3()
-            .py_2p5()
-            .rounded_md()
+            .px_4()
+            .py_3()
+            .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(palette.line)
             .bg(palette.side)
@@ -5398,7 +5500,7 @@ impl Footplate {
             .child(
                 div()
                     .debug_selector(|| format!("{id} label"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(kind.label()),
             );
@@ -5413,7 +5515,6 @@ impl Footplate {
                 div()
                     .debug_selector(|| format!("{id} head"))
                     .text_size(rems(TYPE_BODY))
-                    .font_weight(FontWeight::MEDIUM)
                     .child(select::verbatim(
                         select::key((id, "head", &head)),
                         head.clone(),
@@ -5482,7 +5583,7 @@ impl Footplate {
         let quiet = |words: String, what: &str| {
             div()
                 .debug_selector(|| format!("code {bead} {ask} {what}"))
-                .text_size(rems(TYPE_META))
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(words)
         };
@@ -5509,7 +5610,8 @@ impl Footplate {
                     .gap_3()
                     .child(said)
                     .child(
-                        kit_link(format!("code copy {bead} {ask}"), CODE_COPY.to_string())
+                        in_row(button_bezel(format!("code copy {bead} {ask}"), CODE_COPY))
+                            .tab_stop(false)
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.copy_code(&at, ask, cx)),
                             ),
@@ -5529,7 +5631,7 @@ impl Footplate {
             .child(
                 div()
                     .debug_selector(|| format!("code {bead} {ask} head"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(CODE_HEAD),
             )
@@ -5627,7 +5729,7 @@ impl Footplate {
                 reach = reach.child(
                     div()
                         .debug_selector(|| line.clone())
-                        .text_xs()
+                        .text_size(rems(TYPE_BODY))
                         .child(select::text(key, line.clone(), &self.selection)),
                 );
             }
@@ -5637,7 +5739,7 @@ impl Footplate {
         lines.child(
             div()
                 .debug_selector(|| goes.to_string())
-                .text_xs()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(goes),
         )
@@ -5693,7 +5795,7 @@ impl Footplate {
             head = head.child(
                 div()
                     .debug_selector(|| format!("teammate correction {bead} {ask}"))
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(select::text(
                         expanded_text_key(card_key, "teammate correction", 0, TEAMMATE_CORRECTION),
@@ -5730,17 +5832,16 @@ impl Footplate {
             true => run_runs(&self.yard, user),
             false => RUN_PROPOSED.to_string(),
         };
-        // The block is the yard's, drawn as a terminal's snippet on the
-        // pane's ground so that it stands apart from the card and from the
-        // asker's frame over it.
+        // The block is the yard's, raised off the pane so that it stands
+        // apart from the asker's frame over it.
         let mut block = div()
             .debug_selector(|| format!("run {bead} {ask}"))
-            .px_3()
-            .py_2p5()
-            .rounded_md()
+            .px_4()
+            .py_3()
+            .rounded(px(RADIUS_CARD))
             .border_1()
-            .border_color(palette.strong)
-            .bg(palette.ground)
+            .border_color(palette.line)
+            .bg(palette.raised)
             .flex()
             .flex_col()
             .gap_2();
@@ -5770,12 +5871,14 @@ impl Footplate {
             block = block.child(
                 div()
                     .debug_selector(|| format!("run description {bead} {ask}"))
-                    .text_xs()
+                    .text_size(rems(TYPE_BODY))
                     .child(select::text(key, line, &self.selection)),
             );
         }
-        block = block.child(self.block_end("run", (bead, ask), &run_texts(run), palette, cx));
-        block
+        let texts = run_texts(run);
+        block.when(!texts.is_empty(), |block| {
+            block.child(self.block_end("run", (bead, ask), &texts, palette, cx))
+        })
     }
 
     /// A command of the yard's whole, in mono at the code size, after a
@@ -5805,6 +5908,10 @@ impl Footplate {
             .flex_row()
             .items_start()
             .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(px(RADIUS_CONTROL))
+            .bg(palette.code)
             .child(
                 div()
                     .flex_none()
@@ -5815,12 +5922,12 @@ impl Footplate {
             )
             .child(command_line)
             .child(
-                Button::new(SharedString::from(copy_id.clone()))
-                    .ghost()
-                    .xsmall()
-                    .my(on_line(KIT_BUTTON_XSMALL, TYPE_CODE))
-                    .debug_selector(move || copy_id.clone())
-                    .child("Copy")
+                in_row(button_symbol(copy_id, IconName::Copy, tip_of("Copy", None)))
+                    .tab_stop(false)
+                    // Its square stands in the block's own padding, so that a
+                    // line of text and not the button sets the block's height.
+                    .my(px(-4.))
+                    .mr(px(-4.))
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
                     }),
@@ -5845,12 +5952,12 @@ impl Footplate {
         let card_key = select::key((bead, ask));
         let mut block = div()
             .debug_selector(|| format!("follows {bead} {ask}"))
-            .px_3()
-            .py_2p5()
-            .rounded_md()
+            .px_4()
+            .py_3()
+            .rounded(px(RADIUS_CARD))
             .border_1()
-            .border_color(palette.strong)
-            .bg(palette.ground)
+            .border_color(palette.line)
+            .bg(palette.raised)
             .flex()
             .flex_col()
             .gap_2()
@@ -5879,26 +5986,23 @@ impl Footplate {
                 ));
             for (line, does) in follow.does.iter().enumerate() {
                 let does = model::plain(does);
-                item = item.child(div().text_xs().child(select::text(
+                item = item.child(div().text_size(rems(TYPE_BODY)).child(select::text(
                     select::key((card_key, "follow does", ix, line, &does)),
                     does,
                     &self.selection,
                 )));
             }
-            // Its weight as the card's own head says it, in rust, and never
-            // in red.
+            // Its weight as the card's own first lines say it.
             for (w, weight) in follow.weight.iter().enumerate() {
                 let line = model::weight_line(&weight.class, &weight.line);
                 item = item.child(
-                    div()
-                        .debug_selector(|| format!("follow weight {bead} {ask} {n} {w}"))
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.text_accent)
-                        .child(select::text(
+                    consequence_line(format!("follow weight {bead} {ask} {n} {w}")).child(
+                        select::text(
                             select::key((card_key, "follow weight", ix, w, &line)),
                             line,
                             &self.selection,
-                        )),
+                        ),
+                    ),
                 );
             }
             block = block.child(item);
@@ -5930,16 +6034,16 @@ impl Footplate {
         if !texts.is_empty() {
             let bead_click = bead.to_string();
             end = end.child(
-                div()
-                    .id(SharedString::from(format!("texts {bead} {ask}")))
-                    .debug_selector(|| format!("texts {bead} {ask}"))
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .cursor_pointer()
+                div().flex().child(
+                    kit_link(
+                        format!("texts {bead} {ask}"),
+                        texts_label(texts.len(), texts_shown),
+                    )
+                    .text_size(rems(TYPE_BODY))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.texts_for(bead_click.clone(), ask, cx)
-                    }))
-                    .child(texts_label(texts.len(), texts_shown)),
+                    })),
+                ),
             );
         }
         if texts_shown {
@@ -5947,7 +6051,7 @@ impl Footplate {
                 end = end
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(rems(TYPE_BODY))
                             .text_color(palette.faint)
                             .child(text.heading.clone()),
                     )
@@ -6015,15 +6119,27 @@ impl Footplate {
     /// words. The approval or the give sends `weighed` only where the
     /// field holds exactly the ask's number. The number is no secret: it
     /// is the ask's own, drawn as typed. The approval's key approves from
-    /// the field too.
+    /// the field too. `here` is false for the card's own copy while the
+    /// pane's foot has the field.
     pub(crate) fn typeback_lines(
         &self,
         bead: &str,
         ask: u64,
         verb: &str,
-        _palette: Palette,
+        here: bool,
+        palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
+        // Where the field stands elsewhere its room is kept, empty.
+        if !here {
+            return div()
+                .invisible()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(typeback_line(ask, verb))
+                .child(div().h_8());
+        }
         let input = self.number_field(bead, ask).cloned();
         let bead_click = bead.to_string();
         div()
@@ -6038,7 +6154,11 @@ impl Footplate {
                     .on_action(cx.listener(move |this, _: &super::Approve, _, cx| {
                         this.approve_for(bead_click.clone(), ask, cx);
                     }))
-                    .children(input.as_ref().map(kit_input)),
+                    .children(
+                        input
+                            .as_ref()
+                            .map(|field| kit_input(field).bg(palette.raised)),
+                    ),
             )
     }
 
@@ -6056,43 +6176,56 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let head = self.decide_pane_head("Decide", None, palette, cx);
         let Some(detail) = model.decided_detail(bead, ask, &chrono::Local) else {
-            return pane
-                .items_center()
-                .justify_center()
-                .text_color(palette.faint)
-                .child("It is gone from the decided.");
+            return pane.child(head).child(empty_state(
+                "decide gone",
+                semaphore_glyph_at(32., palette.faint).into_any_element(),
+                "Nothing to Show",
+                "It is gone from the decided.",
+                None,
+                palette,
+            ));
         };
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
+        let column = |body: Div| {
+            scrolls(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(detail.title.clone()),
+                    .id("decided")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.decision)
+                    .px(px(PANE_SIDE))
+                    .py(px(GROUP_GAP))
+                    .child(measure(READING_WIDTH, true, body)),
+                &self.decision,
             )
+        };
+        // The card's quiet line names its yard, with the yard's dot: it is
+        // opened from histories and links of other views too.
+        let yard = div()
+            .debug_selector(|| format!("in {} {bead} {ask}", self.yard))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
             .child(
                 div()
-                    .debug_selector(|| format!("in {} {bead} {ask}", self.yard))
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard))
-                            .flex_none()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(yard_color(&self.yard, palette.dark)),
-                    )
-                    .child(card_head(&self.yard, &detail.bead, &format!("ask {ask}"))),
-            );
+                    .debug_selector(|| format!("in {} {bead} {ask} dot", self.yard))
+                    .flex_none()
+                    .size(px(ROW_LAMP))
+                    .rounded_full()
+                    .bg(yard_color(&self.yard, palette.dark)),
+            )
+            .child(self.yard.clone());
+        let quiet = self.quiet_line(
+            (bead, ask),
+            select::key((bead, ask)),
+            asked_line(&detail.asker, detail.run.is_some(), bead),
+            String::new(),
+            Some(yard.into_any_element()),
+            palette,
+        );
         // A pairing approval's sitting stands where its decided card
         // does: the QR screen, or its ended state.
         if let Some(sitting) = self
@@ -6101,29 +6234,16 @@ impl Footplate {
             .filter(|sitting| sitting.card() == (bead.to_string(), ask))
         {
             let body = self.approval_pairing_body(bead, ask, sitting, palette, cx);
-            return pane.child(head).child(
-                div()
-                    .id("decided")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.decision)
-                    .p_4()
-                    .child(body),
-            );
+            return pane.child(head).child(column(
+                div().flex().flex_col().gap_3().child(quiet).child(body),
+            ));
         }
-        // The decided card's frame: raised and bordered, as an open
-        // card's. Everything the card says stands inside it.
+        // The card stands flat on the pane, as an open one does.
         let mut body = div()
             .debug_selector(|| format!("decided card {bead} {ask}"))
             .flex()
             .flex_col()
-            .gap_2p5()
-            .p_4()
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised);
+            .gap_3();
         // The question, and what was decided with who and when.
         let card_key = select::key((bead, ask));
         let asker_marked = detail.run.is_some();
@@ -6143,43 +6263,20 @@ impl Footplate {
             )
             .into_any_element()
         };
-        // The yard's weight first, each class's line as the terminal
-        // prints it, in rust: a weighty card reads apart from a routine
-        // one, and never in red.
-        for (n, weight) in detail.weight.iter().enumerate() {
-            let line = model::weight_line(&weight.class, &weight.line);
-            body = body.child(
-                div()
-                    .debug_selector(|| format!("weight {bead} {ask} {n}"))
-                    .text_color(palette.text_accent)
-                    .child(select::text(
-                        expanded_text_key(card_key, "weight", n, &line),
-                        line,
-                        &self.selection,
-                    )),
-            );
-        }
-        // The door a pairing card's approval crosses, beside the yard's
-        // weight: the approver reads it before the approval goes. A card
-        // that approves no more has no door to say.
+        // The weight and the door first, as on an open card. A card that
+        // approves no more has no door to say.
+        body = body.children(self.weight_lines(bead, ask, card_key, &detail.weight));
         let pairs = detail.run.as_ref().is_some_and(is_device_pair_run)
             && model.approving(bead, ask).is_some()
             && !self.approve_elsewhere.contains(&(bead.to_string(), ask));
-        if pairs && let Some(client) = self.client.as_ref() {
-            let line = pair_door(client.sealed(), client.is_remote());
-            body = body.child(
-                div()
-                    .debug_selector(|| format!("door {bead} {ask}"))
-                    .text_color(palette.text_accent)
-                    .child(select::text(
-                        expanded_text_key(card_key, "door", 0, line),
-                        line.to_string(),
-                        &self.selection,
-                    )),
-            );
+        if pairs {
+            body = body.children(self.door_line(bead, ask, card_key));
         }
+        body = body.child(quiet);
         let question = div()
             .debug_selector(|| format!("question {bead} {ask}"))
+            .text_size(rems(TYPE_QUESTION))
+            .line_height(rems(TYPE_QUESTION * LINE_QUESTION))
             .font_weight(FontWeight::SEMIBOLD)
             .child(question);
         body = body
@@ -6202,14 +6299,14 @@ impl Footplate {
                 // question, since the card answers as an open one does.
                 true if detail.answerable => div()
                     .debug_selector(|| format!("aside until {bead} {ask}"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(detail.state_line.clone()),
                 // The bead read replaced the stale state in the history:
                 // say that once, under the question.
                 true if detail.no_longer_aside => div()
                     .debug_selector(|| format!("no longer aside {bead} {ask}"))
-                    .text_size(rems(TYPE_META))
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .child(detail.state_line.clone()),
                 true => div()
@@ -6237,6 +6334,7 @@ impl Footplate {
             body = body.child(
                 div()
                     .debug_selector(|| format!("ran {bead} {ask}"))
+                    .text_size(rems(TYPE_BODY))
                     .child(printed),
             );
         }
@@ -6261,7 +6359,8 @@ impl Footplate {
                 body = body.child(
                     div()
                         .debug_selector(|| format!("context {bead} {ask} {line}"))
-                        .text_size(rems(TYPE_BODY))
+                        .text_size(rems(TYPE_READ))
+                        .line_height(rems(TYPE_READ * LINE_READ))
                         .child(select::text(
                             expanded_text_key(card_key, "context", line, text),
                             text.clone(),
@@ -6320,12 +6419,11 @@ impl Footplate {
                     bead.to_string(),
                     !self.reconnecting() && self.write_sending(bead, ask).is_none(),
                 );
-                body = body.child(div().flex().child(keyed_move_button(
+                body = body.child(div().flex().child(card_act(
                     format!("change {bead} {ask}"),
                     CHANGE_WORDS.to_string(),
-                    "enter",
                     false,
-                    self.hints(),
+                    tip_of(CHANGE_WORDS, Some(spell("enter", MAC))),
                     enabled.then(|| {
                         cx.listener(move |this, _, _, cx| {
                             this.open_change(change_bead.clone(), ask, cx)
@@ -6334,81 +6432,63 @@ impl Footplate {
                 )));
             }
             if !detail.options.is_empty() && !taken_back && !held_taken && !gone_aside {
-                for option in &detail.options {
-                    // The circle marks the pick; a newly chosen option is
-                    // the highlighted one, and the button says what it sends.
-                    // Every pick of an answer of several is marked, and
-                    // the boxes ticked again are outlined.
-                    let picked = detail.picks.contains(&option.number);
-                    let chosen = match detail.several {
-                        true => detail.ticked.contains(&option.number),
-                        false => option.number == detail.chosen,
+                // What was picked says so, and what is picked now is the
+                // highlighted one, which the button sends.
+                let rows: Vec<_> = (detail.options.iter().enumerate())
+                    .map(|(at, option)| {
+                        let n = option.number;
+                        let picked = detail.picks.contains(&n);
+                        // The words sent with the pick stand under it, under
+                        // the first of several.
+                        let words = (picked && n == detail.picked && !detail.words.is_empty())
+                            .then(|| {
+                                div()
+                                    .text_size(rems(TYPE_BODY))
+                                    .child(detail.words.clone())
+                                    .into_any_element()
+                            });
+                        self.option_row(
+                            OptionRow {
+                                bead: bead.to_string(),
+                                ask,
+                                n,
+                                label: option.label.clone(),
+                                consequence: option.consequence.clone(),
+                                chosen: match detail.several {
+                                    true => detail.ticked.contains(&n),
+                                    false => n == detail.chosen,
+                                },
+                                boxed: detail.several,
+                                marks: picked.then_some(Mark::Picked).into_iter().collect(),
+                                marks_under: false,
+                                why: None,
+                                under: words,
+                                first: at == 0,
+                                last: at + 1 == detail.options.len(),
+                                alone: false,
+                            },
+                            palette,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick(n, cx)))
+                    })
+                    .collect();
+                body = body.child(group(&format!("options {bead} {ask}"), palette).children(rows));
+                if detail.recommend != 0 {
+                    let which = match detail.recommended.len() > 1 {
+                        true => detail
+                            .recommended
+                            .iter()
+                            .map(u64::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        false => detail.recommend.to_string(),
                     };
-                    let marker = if picked { "●" } else { "○" };
-                    let pick = format!("{} {}. {}", marker, option.number, option.label);
-                    let consequence = format!("— {}", option.consequence);
-                    let n = option.number;
                     body = body.child(
                         div()
-                            .id(SharedString::from(format!("pick {bead} {ask} {n}")))
-                            .debug_selector(|| format!("pick {bead} {ask} {n}"))
-                            .cursor_pointer()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(rgba(0x00000000))
-                            .px_2()
-                            .py_1()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_baseline()
-                            // The chosen lever is outlined, never
-                            // filled: a card's one fill is its button.
-                            .when(chosen, |el| el.border_color(palette.accent))
-                            .when(!chosen, |el| {
-                                el.hover(|style| style.border_color(palette.line))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| this.pick(n, cx)))
-                            // One text, as the open card's levers are, so
-                            // that a long label and its consequence wrap
-                            // inside the card as one paragraph: as two
-                            // boxes with no least width the label ran past
-                            // the card's edge.
-                            .child(
-                                div()
-                                    .debug_selector(|| format!("pick words {bead} {ask} {n}"))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when(picked, |el| {
-                                        el.font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(palette.text_accent)
-                                    })
-                                    .when(!picked, |el| el.font_weight(FontWeight::MEDIUM))
-                                    .child(lever_text(&pick, &consequence, palette)),
-                            ),
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.faint)
+                            .child(format!("{RECOMMENDED}: {which}, {}", detail.why)),
                     );
-                    // The words sent with the pick stand under it, under
-                    // the first of several.
-                    if picked && n == detail.picked && !detail.words.is_empty() {
-                        body = body.child(div().child(detail.words.clone()));
-                    }
-                }
-                if detail.recommend != 0 {
-                    body = body.child(div().ml_6().text_xs().text_color(palette.faint).child(
-                        format!(
-                                "recommended: {}, {}",
-                                match detail.recommended.len() > 1 {
-                                    true => detail
-                                        .recommended
-                                        .iter()
-                                        .map(u64::to_string)
-                                        .collect::<Vec<_>>()
-                                        .join(", "),
-                                    false => detail.recommend.to_string(),
-                                },
-                                detail.why
-                            ),
-                    ));
                 }
             }
             // A put-aside question's follow-ons stand under its options,
@@ -6425,7 +6505,7 @@ impl Footplate {
                 && !taken_back
                 && matches!(approval, Approval::TypeBack)
             {
-                body = body.child(self.typeback_lines(bead, ask, "pick", palette, cx));
+                body = body.child(self.typeback_lines(bead, ask, "pick", true, palette, cx));
             }
             // A secret ask says what it asks for in the yard's line. A
             // weighty one with no gate takes its number back before its
@@ -6433,7 +6513,7 @@ impl Footplate {
             if let Some(secret) = &detail.secret {
                 body = body.child(self.secret_lines(bead, ask, secret, palette));
                 if giving.is_some() && matches!(approval, Approval::TypeBack) {
-                    body = body.child(self.typeback_lines(bead, ask, "give", palette, cx));
+                    body = body.child(self.typeback_lines(bead, ask, "give", true, palette, cx));
                 } else if giving.is_some() && !sends {
                     body = body.child(self.approve_elsewhere_lines(
                         bead,
@@ -6460,27 +6540,10 @@ impl Footplate {
                         model::approve_command(bead, ask),
                         palette,
                     ));
-                } else if approving && sends {
-                    if matches!(approval, Approval::TypeBack) {
-                        body = body.child(self.typeback_lines(bead, ask, "approve", palette, cx));
-                    }
-                    body = body.child(div().flex().child(approve_button(
-                        format!("approve {bead} {ask}"),
-                        &self.yard,
-                        matches!(approval, Approval::Unlock),
-                        self.approving.is_none()
-                            && !self.reconnecting()
-                            && self.write_sending(bead, ask).is_none(),
-                        cx,
-                    )));
+                } else if approving && sends && matches!(approval, Approval::TypeBack) {
+                    body = body.child(self.typeback_lines(bead, ask, "approve", true, palette, cx));
                 }
             }
-            // Where a write of the card among the decided stands with the
-            // yard (an approval put aside and approved from here, a pick
-            // changed, a value given again), under its control.
-            body = body.when_some(self.sending_words(bead, ask, palette), |body, words| {
-                body.child(words)
-            });
             // A line for words with the later pick, or the field of a
             // secret to give it again: a declined one takes none, one
             // taken back has neither, and no line for words stands where
@@ -6497,7 +6560,7 @@ impl Footplate {
                 if secret_field {
                     // A secret's field stands beside its toggle, as on an open
                     // card.
-                    let boxed = self.secret_box(format!("secret {bead} {ask}"));
+                    let boxed = self.secret_box(format!("secret {bead} {ask}"), palette);
                     let toggle = show_button(format!("show {bead} {ask}"), self.secret_shown, cx);
                     body.child(
                         div()
@@ -6508,10 +6571,7 @@ impl Footplate {
                             .child(toggle),
                     )
                 } else {
-                    body.child(
-                        self.composer_box(cx)
-                            .debug_selector(|| format!("words {bead} {ask}")),
-                    )
+                    body.child(self.note_field(format!("words {bead} {ask}"), palette, cx))
                 }
             });
             // Under it the button that sends the field, exactly as Enter
@@ -6523,7 +6583,7 @@ impl Footplate {
                 body = body.child(
                     div()
                         .debug_selector(|| format!("refused {bead} {ask}"))
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.warn)
                         .child(format!("! {why}")),
                 );
@@ -6587,38 +6647,77 @@ impl Footplate {
             // yard.
             let waiting = self.write_sending(bead, ask).is_some();
             let sendable = send.is_some() || (detail.run.is_some() && approving && sends);
-            body = body.when_some(send, |body, (id, text, enabled)| {
-                body.child(send_button(id, text, enabled && !held && !waiting, cx))
-            });
-            body = body.when(held && sendable, |body| body.child(send_held(palette)));
             // Answering early, it can be declined as an open card can: the
-            // same key and call.
-            let hints = self.hints();
-            body = body.when(detail.answerable, |body| {
-                let id = format!("decline {bead} {ask}");
-                body.child(
-                    div().flex().child(
-                        keyed_move_button(
-                            id.clone(),
-                            "Decline".to_string(),
-                            "d",
-                            false,
-                            hints,
-                            (!waiting).then(|| {
-                                cx.listener(|this, _, window, cx| this.decline_now(window, cx))
-                            }),
-                        )
-                        .when(detail.run.is_none(), |el| {
-                            key_tipped(el, &id, decline_tip(hints))
-                        }),
-                    ),
-                )
+            // same key and call, and once its words were asked for Return
+            // sends them.
+            let filled = match declining {
+                true => {
+                    let click = (!self.line.read(cx).value().is_empty() && !held && !waiting)
+                        .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+                    Some(card_act(
+                        format!("send decline {bead} {ask}"),
+                        SEND_DECLINE.to_string(),
+                        true,
+                        tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
+                        click,
+                    ))
+                }
+                false if detail.run.is_some() => (approving && sends).then(|| {
+                    let click = (self.approving.is_none() && !held && !waiting)
+                        .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+                    approve_act(
+                        format!("approve {bead} {ask}"),
+                        &self.yard,
+                        approval == Approval::Unlock,
+                        click,
+                    )
+                }),
+                false => send.map(|(id, text, enabled)| {
+                    let click = (enabled && !held && !waiting)
+                        .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
+                    card_act(id, text, true, commands::tip(Id::CardAnswer), click)
+                }),
+            };
+            let decline = detail.answerable.then(|| match declining {
+                true => card_act(
+                    format!("keep {bead} {ask}"),
+                    "Cancel".to_string(),
+                    false,
+                    tip_of("Cancel", Some(spell("escape", MAC))),
+                    Some(cx.listener(|this, _, window, cx| this.leave_decline(window, cx))),
+                ),
+                false => card_act(
+                    format!("decline {bead} {ask}"),
+                    decline_label(detail.secret.is_some()).to_string(),
+                    false,
+                    decline_tip(detail.run.is_some()),
+                    (!waiting)
+                        .then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx))),
+                ),
+            });
+            if filled.is_some() || decline.is_some() || (held && sendable) {
+                body = body.child(
+                    self.clear_of_toast(div())
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .children(filled)
+                        .when(held && sendable, |el| el.child(send_held(palette)))
+                        .children(decline),
+                );
+            }
+            // Where a write of the card among the decided stands with the
+            // yard (an approval put aside and approved from here, a pick
+            // changed, a value given again), under its control.
+            body = body.when_some(self.sending_words(bead, ask, palette), |body, words| {
+                body.child(words)
             });
             let run_approval = match approving {
                 true => approval,
                 false => Approval::Nowhere,
             };
-            if hints {
+            if self.hints() {
                 let keys = match detail.secret {
                     Some(_) if giving.is_some() => secret_keys(bead, ask, approval, false),
                     Some(_) => String::new(),
@@ -6647,18 +6746,26 @@ impl Footplate {
                     body = body.child(promise_row(promises, "promise decided", palette));
                 }
             }
-            let expand_label = if detail.expanded { "fold" } else { "expand" };
+            // The bead whole, one press or one key away, under its title.
             let bead_click = bead.to_string();
             body = body.child(
                 div()
-                    .id(SharedString::from(format!("expand {bead} {ask}")))
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.expand_for(bead_click.clone(), ask, cx)
-                    }))
-                    .child(key_tip(expand_label, &spell("e", MAC))),
+                    .flex()
+                    .flex_col()
+                    .child(section_label(
+                        "about",
+                        &about_title(bead, &detail.title),
+                        palette,
+                    ))
+                    .child(
+                        div().flex().child(
+                            kit_link(format!("expand {bead} {ask}"), whole_label(detail.expanded))
+                                .text_size(rems(TYPE_BODY))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.expand_for(bead_click.clone(), ask, cx)
+                                })),
+                        ),
+                    ),
             );
             if detail.expanded {
                 body = body.child(self.expanded_body(
@@ -6674,16 +6781,7 @@ impl Footplate {
                 ));
             }
         }
-        pane.child(head).child(
-            div()
-                .id("decided")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.decision)
-                .p_4()
-                .child(body),
-        )
+        pane.child(head).child(column(body))
     }
 
     /// A pairing approval's sitting on its decided card: the QR screen
@@ -6758,7 +6856,7 @@ impl Footplate {
                         .debug_selector(|| format!("pair qr {bead} {ask}"))
                         .with_fallback(move || {
                             div()
-                                .text_sm()
+                                .text_size(rems(TYPE_BODY))
                                 .text_color(faint)
                                 .child("the QR would not draw: type the code")
                                 .into_any_element()
@@ -6768,7 +6866,7 @@ impl Footplate {
             _ => {
                 open = open.child(
                     div()
-                        .text_sm()
+                        .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
                         .debug_selector(|| format!("pair qr unreadable {bead} {ask}"))
                         .child("the QR would not draw: type the code"),
@@ -6787,7 +6885,7 @@ impl Footplate {
         );
         open = open.child(
             div()
-                .text_sm()
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .debug_selector(|| format!("pair left {bead} {ask}"))
                 .child(model::pairing_left(&pairing.expires, &chrono::Utc::now())),
@@ -6796,7 +6894,7 @@ impl Footplate {
             open = open.child(
                 div()
                     .flex()
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| format!("pair ending {bead} {ask}"))
                     .child("Ending…"),
@@ -6804,10 +6902,7 @@ impl Footplate {
         } else {
             open = open.child(
                 div().flex().child(
-                    Button::new("pair end")
-                        .outline()
-                        .label("End")
-                        .debug_selector(|| format!("pair end {bead} {ask}"))
+                    button_bezel(format!("pair end {bead} {ask}"), "End")
                         .on_click(cx.listener(|this, _, _, cx| this.end_approval_pairing(cx))),
                 ),
             );
@@ -6815,7 +6910,7 @@ impl Footplate {
         if !end_refused.is_empty() {
             open = open.child(
                 div()
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.warn)
                     .debug_selector(|| format!("pair refused {bead} {ask}"))
                     .child(end_refused.to_string()),
@@ -6851,7 +6946,7 @@ impl Footplate {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .debug_selector(|| format!("pair ended {bead} {ask}"))
                     .child(match expired {
@@ -7473,14 +7568,14 @@ impl Footplate {
     /// would allow Copy/Cut, so this wrapper intercepts both and stops
     /// propagation; the kit's own `mask_toggle` stays off so the card's
     /// Show button is the one control.
-    fn secret_box(&self, selector: String) -> Div {
+    fn secret_box(&self, selector: String, palette: Palette) -> Div {
         div()
             .debug_selector(move || selector.clone())
             .when(self.secret_shown, |el| {
                 el.capture_action(|_: &InputCopy, _, cx| cx.stop_propagation())
                     .capture_action(|_: &InputCut, _, cx| cx.stop_propagation())
             })
-            .child(kit_input(&self.secret))
+            .child(kit_input(&self.secret).bg(palette.raised))
     }
 }
 
@@ -7712,38 +7807,153 @@ fn decided_lines(
 
 /// The small word the recommended option's reason begins with, as the
 /// frame has it.
-pub(crate) const WHY: &str = "why";
+pub(crate) const WHY: &str = "Why:";
 
 /// What the answer row's button that puts the ask aside reads (the `x`
 /// key), as the key hint bar and Decide's column say it.
-pub(crate) const PUT_ASIDE: &str = "Put aside";
+pub(crate) const PUT_ASIDE: &str = "Put Aside";
 
-/// A lever's words as one text: the label, then the consequence, quiet,
-/// after it. One text wraps as a paragraph does, its second line under the
-/// label's start. The label takes the weight and colour of the box that
-/// holds it (medium, or a decided card's pick in semibold and the accent),
-/// and the consequence keeps the regular weight under either.
-fn lever_text(label: &str, consequence: &str, palette: Palette) -> StyledText {
-    let text = format!("{label}  {consequence}");
-    let at = label.len();
-    StyledText::new(text.clone()).with_highlights([(
-        at..text.len(),
-        HighlightStyle {
-            color: Some(palette.faint.into()),
-            font_weight: Some(FontWeight::NORMAL),
-            ..Default::default()
-        },
-    )])
+/// The selector of the ⋯ on the open card's quiet line, and the spot its
+/// menu hangs from.
+pub(crate) const CARD_MENU: &str = "card menu";
+
+/// The way from a card under a letter to the card itself.
+const OPEN_IN_DECIDE: &str = "Open in Decide";
+
+/// What the filled act says once a decline's words were asked for.
+const SEND_DECLINE: &str = "Send Decline";
+
+/// What the line asks for once a decline waits for its words.
+fn why_decline(mac: bool) -> String {
+    format!(
+        "Why decline? {} sends, {} leaves",
+        keys::name("enter", mac),
+        keys::name("escape", mac)
+    )
 }
 
-/// The recommended option's reason: `why` in the accent, then the reason,
-/// wrapping under its start.
+/// The act that declines: it asks for words first, but on a secret's card,
+/// where words could be the value and none are taken.
+fn decline_label(secret: bool) -> &'static str {
+    match secret {
+        true => "Decline",
+        false => "Decline\u{2026}",
+    }
+}
+
+/// The leading of what is read at [`TYPE_READ`].
+pub(crate) const LINE_READ: f32 = 1.5;
+
+/// How high and how wide at the least an option's number plate is, in
+/// pixels, and so the first line of its words.
+const PLATE: f32 = 20.;
+
+/// What a weighty card's number is typed back to do.
+fn gate_verb(ask: &DecisionAsk) -> &'static str {
+    match (&ask.secret, &ask.identity, &ask.run) {
+        (Some(_), _, _) => "give",
+        (None, None, Some(_)) => "approve",
+        _ => "pick",
+    }
+}
+
+/// What an option is besides one of the choices.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    /// What the asker would pick.
+    Recommended,
+    /// What the yard takes if nobody answers.
+    Default,
+    /// What was picked, on a card that was answered.
+    Picked,
+}
+
+/// One option of a card, for [`Footplate::option_row`].
+struct OptionRow {
+    bead: String,
+    ask: u64,
+    n: u64,
+    label: String,
+    consequence: String,
+    chosen: bool,
+    /// The card takes several: a box stands before the plate.
+    boxed: bool,
+    marks: Vec<Mark>,
+    /// The marks stand under the words, where a tile has no room beside them.
+    marks_under: bool,
+    why: Option<String>,
+    /// What stands under the words: the option's file, or the words that went
+    /// with the pick.
+    under: Option<AnyElement>,
+    first: bool,
+    last: bool,
+    /// It is a card of its own beside others, and no row of a group.
+    alone: bool,
+}
+
+/// An option's number on its plate, filled as the button is where it is the
+/// one picked.
+pub(crate) fn number_plate(n: u64, chosen: bool, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(PLATE))
+        .h(px(PLATE))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_CONTROL))
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::SEMIBOLD)
+        .map(|el| match chosen {
+            true => el
+                .border_1()
+                .border_color(palette.button)
+                .bg(palette.button)
+                .text_color(palette.on_button),
+            false => el
+                .border_1()
+                .border_color(palette.line)
+                .text_color(palette.faint),
+        })
+        .child(lever_plate(n))
+}
+
+/// An option's marks, each a quiet word.
+fn option_marks(bead: &str, ask: u64, n: u64, marks: &[Mark], palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .line_height(px(PLATE))
+        .text_color(palette.faint)
+        .children(marks.iter().map(|mark| {
+            let (id, word) = match mark {
+                Mark::Recommended => (format!("recommended {bead} {ask} {n}"), RECOMMENDED),
+                Mark::Default => (format!("default {bead} {ask} {n}"), DEFAULT_MARK),
+                Mark::Picked => (format!("picked {bead} {ask} {n}"), "Picked"),
+            };
+            div().debug_selector(move || id).child(word)
+        }))
+}
+
+/// A line of what an approval weighs or crosses: read first and never quiet.
+fn consequence_line(selector: String) -> Div {
+    div()
+        .debug_selector(move || selector)
+        .text_size(rems(TYPE_BODY))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// The recommended option's reason after its quiet `Why:`, wrapping under
+/// its start.
 fn why_text(why: &str, palette: Palette) -> StyledText {
-    let text = format!("{WHY}  {why}");
+    let text = format!("{WHY} {why}");
     StyledText::new(text).with_highlights([(
         0..WHY.len(),
         HighlightStyle {
-            color: Some(palette.text_accent.into()),
+            color: Some(palette.faint.into()),
             ..Default::default()
         },
     )])

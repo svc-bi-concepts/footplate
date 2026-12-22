@@ -14,16 +14,18 @@ use gpui::{
 
 use super::Expanded;
 use super::Footplate;
-use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted, menu_on_right_press};
-use super::ask::answer_move_button;
+use super::agents::{MenuEntry, key_bar_fitted, menu_on_right_press};
+use super::ask::{Approval, PINNED_OPTIONS, answer_move_button, pins_options};
 use super::chrome::row_shell;
-use super::keys::{APPROVE_KEY, MAC, Row, row, spell};
+use super::keys::{APPROVE_KEY, MAC, Row, row};
 use super::metrics::{
-    HEAD_INSET, LIST_INSET, PANE_HEAD, PANE_SIDE, READING_WIDTH, ROW_LAMP, ROW_TWO, SUB_ROW_INDENT,
+    GROUP_GAP, HEAD_INSET, LIST_INSET, PANE_SIDE, RADIUS_CONTROL, READING_WIDTH, ROW_LAMP, ROW_ONE,
+    ROW_TWO, SUB_ROW_INDENT,
 };
-use super::providers::pill;
 use super::ui::{
-    button_plain, fold_chevron, in_row, key_tip, key_tipped, keys_hint, tip_words, tipped_row,
+    PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, key_tip,
+    key_tipped, keys_hint, kit_link, measure, pane_head, scrolls, section_label,
+    semaphore_glyph_at, tip_words, tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use super::words::lamp_dot;
@@ -33,24 +35,14 @@ use crate::model::{
     decide_line, decide_parked_line, decide_waits,
 };
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, veiled};
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_READ};
 use gpui_kit::component::button::Button;
 use std::collections::BTreeSet;
 
-/// A read-only band's height in Put aside and Answered.
-const BAND_CLOSED: f32 = 44.;
-/// The gap between two of those bands.
-const BAND_GAP: f32 = 6.;
-/// The open card's widest, in pixels at the usual text size: the reading
-/// width, since a card is read. What stands under it and the foot pinned over
-/// it have the same.
-const DECIDE_CARD_MAX: f32 = READING_WIDTH;
 /// The notes Activity shows under a card before "Show all".
 const ACTIVITY_SHOWN: usize = 3;
 /// Parked beads in the column before the remaining rows fold behind a link.
 const PARKED_FOLD: usize = 5;
-/// The pane's scroll thumb's width.
-const THUMB: f32 = 4.;
 
 /// Which of the column's sections the pane shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,34 +179,6 @@ pub(crate) fn body_lead(body: &str) -> (String, bool) {
         }
     }
     (lead.join("\n\n"), lead.len() < paragraphs.len())
-}
-
-/// A section's head under the card: its name in the label size, quiet.
-fn section_head(text: String, palette: Palette) -> Div {
-    div()
-        .text_size(rems(TYPE_LABEL))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.faint)
-        .child(text)
-}
-
-/// A quiet press that folds or opens a section.
-fn quiet_toggle(
-    id: &'static str,
-    text: String,
-    palette: Palette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .pt_1()
-        .cursor_pointer()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .hover(|style| style.text_color(palette.text))
-        .on_click(on_click)
-        .child(text)
 }
 
 /// The head over the asks, which a press folds.
@@ -479,7 +443,7 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool, mac: bool) -> 
     keys.push(row("pageup · pagedown", "scroll", mac));
     keys.push(row(".", "menu", mac));
     keys.push(row("e", "whole bead", mac));
-    keys.push(row("secondary-z", "take the answer back", mac));
+    keys.push(row("secondary-z", "change the last answer", mac));
     keys
 }
 
@@ -762,35 +726,17 @@ impl Footplate {
             self.decision.scroll_to_top_of_item(0);
         }
         self.decide_opened.set(opened);
-        let head = div()
-            .h(px(PANE_HEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_6()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .debug_selector(|| "decide head".to_string())
-                    .flex_none()
-                    .text_size(rems(TYPE_LABEL + 0.0625))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Decide"),
-            );
         let mut bands = div()
             .id("decision")
             .debug_selector(|| "decide bands".to_string())
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.decision)
             .px(px(PANE_SIDE))
-            .py_4()
+            .py(px(GROUP_GAP))
             .flex()
-            .flex_col()
-            // The card and what stands under it, centred in the pane.
-            .items_center();
+            .flex_col();
         let now = chrono::Utc::now();
         // A parked bead's note line is drawn once it was asked for, while it
         // holds words, and while the picked move needs them. Where it is not drawn the line keeps no keys
@@ -817,42 +763,25 @@ impl Footplate {
                 .child(self.open_band(model, &cards[at], noting, palette, cx))
                 .children(self.band_activity(model, &cards[at], palette, cx));
         }
-        if cards.is_empty() {
-            bands = bands.child(
-                div()
-                    .pt_8()
-                    .flex()
-                    .justify_center()
-                    .text_color(palette.faint)
-                    .child("Nothing to decide."),
-            );
-        }
+        // With nothing open the pane says what will stand here.
+        let empty = open.is_none().then(|| {
+            empty_state(
+                "decide empty",
+                semaphore_glyph_at(32., palette.faint).into_any_element(),
+                "Nothing Is Waiting",
+                "Questions from the yard appear here.",
+                None,
+                palette,
+            )
+        });
         // The pinned foot, while the open band's foot is below the fold: the
         // next card's line over the answer row, at the band's width.
-        let pinned = self.decide_pinned(model);
-        self.recheck_pinned(pinned, window, cx);
-        let foot = match (pinned, open) {
-            (true, Some(at)) => self.pinned_foot(model, &cards, at, palette, cx),
+        let standing = self.decide_foot(model, window);
+        self.recheck_foot(standing, window, cx);
+        let foot = match (standing.pinned, open) {
+            (true, Some(at)) => self.pinned_foot(model, &cards, at, standing, palette, cx),
             _ => None,
         };
-        // The thumb, only where the bands overrun the pane.
-        let max = f32::from(self.decision.max_offset().y);
-        let pane = self.decision.bounds();
-        let thumb = (max > 0.5).then(|| {
-            let view = f32::from(pane.size.height);
-            let total = view + max;
-            let length = (view * view / total).max(24.);
-            let at = -f32::from(self.decision.offset().y) / max * (view - length);
-            div()
-                .debug_selector(|| "decide thumb".to_string())
-                .absolute()
-                .right(px(3.))
-                .top(px(at.clamp(0., view - length)))
-                .w(px(THUMB))
-                .h(px(length))
-                .rounded(px(THUMB / 2.))
-                .bg(palette.strong)
-        });
         let keys = match open.map(|at| &cards[at]) {
             Some(card) => {
                 let options = match card.ask {
@@ -875,16 +804,11 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
-            .child(head)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(bands)
-                    .children(foot)
-                    .children(thumb),
-            )
+            .child(self.decide_pane_head("Decide", None, palette, cx))
+            .child(match empty {
+                Some(empty) => div().flex_1().min_h_0().child(empty),
+                None => scrolls(bands, &self.decision).children(foot),
+            })
             // The key hint bar is a key hint: where the window draws
             // none, the pane's body has its height.
             .children(self.hints().then(|| {
@@ -912,15 +836,60 @@ impl Footplate {
         )
     }
 
-    /// After the frame, asks again whether the answer row is pinned, with the
-    /// bounds that frame laid out, and draws again where it changed: a band
-    /// just opened or grown is measured only once it is drawn.
-    fn recheck_pinned(&self, drawn: bool, window: &Window, cx: &mut Context<Self>) {
+    /// What the pane's foot holds now ([`Foot`]), from the bounds the last
+    /// frame laid out.
+    pub(crate) fn decide_foot(&self, model: &Model, window: &Window) -> Foot {
+        if !self.decide_pinned(model) {
+            return Foot::default();
+        }
+        let pane = self.decision.bounds();
+        let high = f32::from(pane.size.height);
+        let next = high >= NEXT_LEAST;
+        let options = self.pinnable(model).is_some_and(|(options, gated)| {
+            let rest = foot_rest(
+                f32::from(window.rem_size()),
+                f32::from(pane.size.width),
+                next,
+                gated,
+            );
+            // None of the card's own rows shows where their place is not
+            // known yet: the frame after says.
+            let under =
+                (self.decide_options_top.get()).map_or(high, |top| top - f32::from(pane.top()));
+            pins_options(options, under, rest, high)
+        });
+        Foot {
+            pinned: true,
+            next,
+            options,
+        }
+    }
+
+    /// The options of the open card, where it is a question with some, and
+    /// whether it takes its number back.
+    fn pinnable(&self, model: &Model) -> Option<(usize, bool)> {
+        let cards = model.decide_cards();
+        let card = &cards[model.open_card(&cards)?];
+        let ask = card.ask?;
+        let full = model.bead_ask(&card.bead, ask)?;
+        let code = model.shows_code(&card.bead, ask);
+        (full.secret.is_none() && full.run.is_none() && !code).then(|| {
+            let gate = self.card_approval(&card.bead, ask);
+            (full.options.len(), gate == Approval::TypeBack)
+        })
+    }
+
+    /// After the frame, asks again what the foot holds, with the bounds that
+    /// frame laid out, and draws again where it changed: a card just opened
+    /// or grown is measured only once it is drawn.
+    fn recheck_foot(&self, drawn: Foot, window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        window.on_next_frame(move |_, cx| {
+        window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
-                    let now = this.model.as_ref().is_some_and(|m| this.decide_pinned(m));
+                    let now = (this.model.as_ref())
+                        .map(|m| this.decide_foot(m, window))
+                        .unwrap_or_default();
                     if now != drawn {
                         cx.notify();
                     }
@@ -929,85 +898,181 @@ impl Footplate {
         });
     }
 
-    /// The pinned foot: the next card's line (none on the last card), then
-    /// the open card's answer row, in the band's fill between its side
-    /// edges, with a shadow over it.
+    /// Decide's head: the yard first where no list stands to name it, the
+    /// title, and how many rows a list of it holds.
+    pub(crate) fn decide_pane_head(
+        &self,
+        title: &str,
+        count: Option<usize>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> PaneHead {
+        let mut head = pane_head("decide", title.to_string(), palette);
+        if let Some(yard) = self.yard_lead(palette, cx) {
+            head = head.lead(yard);
+        }
+        match count {
+            Some(count) => head.quiet(count.to_string()),
+            None => head,
+        }
+    }
+
+    /// The pinned foot: the next card's line (none on the last card), a
+    /// question's first options while none of its own is in view, and the
+    /// open card's answer row, across the pane's foot on the pane's own
+    /// ground, with a line and a shadow over it.
     fn pinned_foot(
         &self,
         model: &Model,
         cards: &[DecideCard],
         at: usize,
+        standing: Foot,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let answers = self.band_answers(model, &cards[at], "pinned ", palette, cx)?;
-        let mono = select::mono(cx);
-        let next = cards.get(at + 1).map(|next| {
-            let id = next.bead.clone();
-            div()
-                .id("decide next")
-                .debug_selector(|| "decide next".to_string())
-                .flex()
-                .items_center()
-                .gap_3()
-                .pb_2p5()
-                .mb_2p5()
-                .border_b_1()
-                .border_color(palette.line)
-                .cursor_pointer()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .hover(|style| style.text_color(palette.text))
-                .on_click(cx.listener(|this, _, _, cx| this.step_decide(1, cx)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(TYPE_CODE))
-                        .when_some(mono, |el, mono| el.font_family(mono))
-                        .child(id),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .overflow_hidden()
-                        .child(next.head.clone()),
-                )
-        });
-        // A strip across the pane's foot centres it under the card.
+        let options = (standing.options)
+            .then(|| self.pinned_options(model, &cards[at], palette, cx))
+            .flatten();
+        let next = (standing.next)
+            .then(|| cards.get(at + 1))
+            .flatten()
+            .map(|next| {
+                div()
+                    .id("decide next")
+                    .debug_selector(|| "decide next".to_string())
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .mx(px(-8.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(RADIUS_CONTROL))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .hover(|style| style.bg(palette.hover))
+                    .active(|style| style.bg(palette.pressed))
+                    .on_click(cx.listener(|this, _, _, cx| this.step_decide(1, cx)))
+                    .child(div().flex_none().child("Next"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(palette.text)
+                            .child(next.head.clone()),
+                    )
+                    .child(div().flex_none().child(format!(
+                        "{} \u{b7} {}",
+                        next.kind.word(),
+                        next.depot
+                    )))
+            });
         let pinned = div()
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
             .w_full()
-            .max_w(rems(DECIDE_CARD_MAX / 16.))
+            .px(px(PANE_SIDE))
+            .py_3()
             .bg(palette.ground)
-            .border_1()
-            .border_b_0()
-            .border_color(palette.strong)
-            .px_4()
-            .pt_3()
-            .pb_3p5()
-            .shadow(vec![gpui::BoxShadow {
-                color: palette.shadow.into(),
-                offset: gpui::point(px(0.), px(-10.)),
-                blur_radius: px(18.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .children(next)
-            .child(answers);
+            .border_t_1()
+            .border_color(palette.line)
+            .child(measure(
+                READING_WIDTH,
+                true,
+                div()
+                    .debug_selector(|| "decide pinned column".to_string())
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(next)
+                    .children(options)
+                    .child(answers),
+            ));
         // The toast stands clear of the whole foot, its edge with it.
         Some(
             self.clear_of_toast(div())
                 .absolute()
                 .bottom_0()
-                .left(px(PANE_SIDE))
-                .right(px(PANE_SIDE))
-                .flex()
-                .justify_center()
+                .left_0()
+                .right_0()
                 .child(pinned),
         )
+    }
+
+    /// A question's first options in the pinned foot, a line each: the plate
+    /// and the label, the picked one on the open ground. Show All goes to
+    /// the card's own, with what each leads to.
+    fn pinned_options(
+        &self,
+        model: &Model,
+        card: &DecideCard,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let ask = card.ask?;
+        let detail = model.decision_detail(&card.bead, &chrono::Utc::now())?;
+        let found = detail.asks.iter().find(|a| a.ask == ask)?;
+        let answered = match found.chosen {
+            0 => found.recommend,
+            chosen => chosen,
+        };
+        let all = found.options.len();
+        let rows = found.options.iter().take(PINNED_OPTIONS).map(|option| {
+            let n = option.number;
+            let chosen = match found.several {
+                true => found.ticked.contains(&n),
+                false => n == answered,
+            };
+            let id = format!("pinned pick {} {ask} {n}", card.bead);
+            let bead = card.bead.clone();
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id)
+                .h(px(ROW_ONE))
+                .mx(px(-8.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(px(RADIUS_CONTROL))
+                .when(chosen, |el| el.bg(palette.open))
+                .hover(|style| style.bg(palette.under_pointer(chosen)))
+                .active(|style| style.bg(palette.pressed))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.pick_for(bead.clone(), ask, n, cx)),
+                )
+                .child(super::asks::number_plate(n, chosen, palette))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(TYPE_LABEL))
+                        .child(option.label.clone()),
+                )
+        });
+        let more = (all > PINNED_OPTIONS).then(|| {
+            div().flex().child(
+                in_row(button_plain("decide show all", format!("Show All {all}")))
+                    .tab_stop(false)
+                    .ml(px(-8.))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_options(cx))),
+            )
+        });
+        Some(div().flex().flex_col().children(rows).children(more))
+    }
+
+    /// Scrolls the open card to its options.
+    pub(crate) fn show_options(&mut self, cx: &mut Context<Self>) {
+        let Some(top) = self.decide_options_top.get() else {
+            return;
+        };
+        let pane = f32::from(self.decision.bounds().top());
+        let mut at = self.decision.offset();
+        at.y = (at.y - px(top - pane - PANE_SIDE)).max(-self.decision.max_offset().y);
+        self.decision.set_offset(at);
+        cx.notify();
     }
 
     /// Opens the card `by` after the open one, as ↑↓ and the next card's
@@ -1270,18 +1335,32 @@ impl Footplate {
 
     /// The open card's menu, by `.`, where Decide shows the waiting cards.
     pub(crate) fn open_decide_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.decide_steps() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let cards = model.decide_cards();
-        if let Some(at) = model.open_card(&cards) {
-            self.providers_menu = Some(menu_key(&cards[at]));
+        if let Some(key) = self.open_card_menu_key() {
+            self.providers_menu = Some(key);
+            self.menu_point = None;
             self.menu_select_first = true;
             cx.notify();
         }
+    }
+
+    /// The key the open card's menu is kept open by, where Decide shows the
+    /// waiting cards and one is open.
+    pub(crate) fn open_card_menu_key(&self) -> Option<String> {
+        if !self.decide_steps() {
+            return None;
+        }
+        let model = self.model.as_ref()?;
+        let cards = model.decide_cards();
+        model.open_card(&cards).map(|at| menu_key(&cards[at]))
+    }
+
+    /// A press on the open card's ⋯: its menu opens, or shuts.
+    pub(crate) fn toggle_card_menu(&mut self, cx: &mut Context<Self>) {
+        let key = self.open_card_menu_key();
+        let open = key.as_deref().is_some_and(|key| self.menu_at_dots(key));
+        self.menu_point = None;
+        self.providers_menu = key.filter(|_| !open);
+        cx.notify();
     }
 
     /// The card whose menu stands open in Decide, if one does: the keys
@@ -1298,9 +1377,9 @@ impl Footplate {
             .find(|card| menu_key(card) == open)
     }
 
-    /// The open band: the card whole as Decide draws it, its answer row at
-    /// its foot, under a head line on a parked bead (an ask's card names its
-    /// bead and asker itself). `noting` draws a parked bead's note line.
+    /// The open card whole, flat on the pane in a column to read, its answer
+    /// row at its foot, under a quiet line on a parked bead (an ask's card
+    /// draws its own). `noting` draws a parked bead's note line.
     fn open_band(
         &self,
         model: &Model,
@@ -1311,35 +1390,35 @@ impl Footplate {
     ) -> AnyElement {
         let key = card_key(card);
         let now = chrono::Utc::now();
-        let mono = select::mono(cx);
-        let waits = model::waits(&card.since, &now);
-        let head = div()
-            .debug_selector({
-                let key = key.clone();
-                move || format!("decide open head {key}")
-            })
-            .flex()
-            .justify_between()
-            .gap_4()
-            .text_size(rems(TYPE_META))
-            .text_color(palette.faint)
-            .when_some(mono, |el, mono| el.font_family(mono))
-            .child(div().min_w_0().truncate().child(head_left(card)))
-            .child(div().flex_none().child(head_right(&waits)));
-        let mut band = band_shell(format!("decide band {key}"), Tone::Plain, palette)
+        let mut band = div()
             .debug_selector({
                 let key = key.clone();
                 move || format!("decide open {key}")
             })
             .w_full()
-            .max_w(rems(DECIDE_CARD_MAX / 16.))
-            .bg(palette.ground)
-            .border_color(palette.strong)
-            .px_4()
-            .pt_3p5()
-            .pb_4()
-            .gap_2()
-            .when(card.ask.is_none(), |band| band.child(head));
+            .flex()
+            .flex_col()
+            .gap_3();
+        // A parked bead's quiet line, as an ask's card has its own: what it
+        // is and how long it waits, with the card's menu at its end.
+        if card.ask.is_none() {
+            let waits = head_right(&model::waits(&card.since, &now));
+            let line = match waits.is_empty() {
+                true => head_left(card),
+                false => format!("{} \u{b7} {waits}", head_left(card)),
+            };
+            band = band.child(
+                div()
+                    .debug_selector(move || format!("decide open head {key}"))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(div().flex_1().min_w_0().child(line))
+                    .child(self.card_menu(cx)),
+            );
+        }
         match card.ask {
             Some(ask) => match model.decision_detail(&card.bead, &now) {
                 Some(detail) if model.has_bead(&card.bead) => {
@@ -1368,7 +1447,7 @@ impl Footplate {
                 None => band = band.child(reading(palette)),
             },
         }
-        band.into_any_element()
+        measure(READING_WIDTH, true, band).into_any_element()
     }
 
     /// Under an ask's band, the bead in two sections: About, what the work
@@ -1398,12 +1477,10 @@ impl Footplate {
         let mut out = div()
             .debug_selector(|| "decide activity".to_string())
             .w_full()
-            .max_w(rems(DECIDE_CARD_MAX / 16.))
-            .pt_6()
-            .px_4()
+            .pt_3()
             .flex()
             .flex_col()
-            .gap_6();
+            .gap_2();
         // Whether one of the crew is on it, first: what a person opens the
         // card to ask of the bead before reading it.
         if let Some(note) = model.crew_note(&card.bead) {
@@ -1416,21 +1493,21 @@ impl Footplate {
                 true => detail.body.clone(),
                 false => lead,
             };
-            let title = match detail.title.is_empty() {
-                true => format!("About {}", detail.bead),
-                false => format!("About {} · {}", detail.bead, detail.title),
-            };
             let mut about = div()
                 .debug_selector(|| "decide about".to_string())
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(section_head(title, palette));
+                .child(section_label(
+                    "about",
+                    &about_title(&detail.bead, &detail.title),
+                    palette,
+                ));
             if !shown.is_empty() {
                 about = about.child(
                     div()
                         .debug_selector(|| "decide about body".to_string())
-                        .text_size(rems(TYPE_BODY))
+                        .text_size(rems(TYPE_READ))
+                        .line_height(rems(TYPE_READ * super::asks::LINE_READ))
                         .child(select::text(
                             super::expanded_text_key(text_key, "body", 0, &shown),
                             shown,
@@ -1453,13 +1530,9 @@ impl Footplate {
             }
             if more || extra {
                 let bead = card.bead.clone();
-                about = about.child(quiet_toggle(
+                about = about.child(more_link(
                     "decide about all",
-                    match whole {
-                        true => key_tip("\u{25be} Fold the bead", &spell("e", MAC)),
-                        false => key_tip("\u{25b8} Read the whole bead", &spell("e", MAC)),
-                    },
-                    palette,
+                    whole_label(whole).to_string(),
                     cx.listener(move |this, _, _, cx| this.expand_for(bead.clone(), ask, cx)),
                 ));
             }
@@ -1479,16 +1552,19 @@ impl Footplate {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(section_head(format!("Activity · {n}"), palette))
+                .child(section_label(
+                    "activity",
+                    &format!("Activity · {n}"),
+                    palette,
+                ))
                 .child(self.activity_feed(&detail, shown, palette, cx));
             if n > ACTIVITY_SHOWN {
-                activity = activity.child(quiet_toggle(
+                activity = activity.child(more_link(
                     "decide activity all",
                     match all {
-                        true => format!("\u{25be} Show the latest {ACTIVITY_SHOWN}"),
-                        false => format!("\u{25b8} Show all {n}"),
+                        true => "Show Less".to_string(),
+                        false => format!("Show All {n}"),
                     },
-                    palette,
                     cx.listener(move |this, _, _, cx| {
                         this.decide_activity_all =
                             match this.decide_activity_all.as_deref() == Some(key.as_str()) {
@@ -1501,7 +1577,7 @@ impl Footplate {
             }
             out = out.child(activity);
         }
-        Some(out)
+        Some(measure(READING_WIDTH, true, out))
     }
 
     /// A parked bead's body in its band: its title, the first paragraph of
@@ -1658,9 +1734,19 @@ impl Footplate {
                 // The line under a run card's own moves is below the fold
                 // with them: their copy has its own.
                 let promise = self.run_promise(&card.bead, &found, "promise pinned", palette);
-                Some(match promise {
-                    Some(promise) => div().flex().flex_col().gap_2p5().child(row).child(promise),
-                    None => row,
+                // So is the number a weighty card takes back.
+                let gate = self.card_gate(&card.bead, &found);
+                Some(match (promise, gate) {
+                    (None, None) => row,
+                    (promise, gate) => div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(gate.map(|verb| {
+                            self.typeback_lines(&card.bead, ask, verb, true, palette, cx)
+                        }))
+                        .child(row)
+                        .children(promise),
                 })
             }
             None => {
@@ -1671,19 +1757,97 @@ impl Footplate {
         }
     }
 
-    /// The pane of Put aside or Answered: a band for each, its bead, its
-    /// question and what became of it; a press opens its card among the
+    /// The pane of Put aside or Answered: a row for each, its question, its
+    /// bead and what became of it; a press opens its card among the
     /// decided, read-only as the history's row is, or answerable early where
     /// it is put aside and the bead's read, made afresh, still has it so
     /// ([`Model::aside_open`]).
     fn talk_decided_bands(&self, model: &Model, palette: Palette, cx: &mut Context<Self>) -> Div {
         let now = chrono::Local::now();
         let (title, asks): (&str, Vec<&DecidedAsk>) = match self.decide_section {
-            DecideSection::Aside => ("Put aside", model.put_aside()),
-            _ => ("Answered", model.answered_today(&now)),
+            DecideSection::Aside => ("Put Aside", model.put_aside()),
+            _ => ("Answered Today", model.answered_today(&now)),
         };
-        let mono = select::mono(cx);
-        let mut bands = div()
+        let head =
+            self.decide_pane_head(title, (!asks.is_empty()).then_some(asks.len()), palette, cx);
+        let pane = div()
+            .debug_selector(|| "decide pane".to_string())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(head);
+        if asks.is_empty() {
+            let (title, sentence) = match self.decide_section {
+                DecideSection::Aside => (
+                    "Nothing Put Aside",
+                    "A question you put aside waits here until it comes back.",
+                ),
+                _ => (
+                    "Nothing Answered Today",
+                    "What you answer today stands here.",
+                ),
+            };
+            return pane.child(div().flex_1().min_h_0().child(empty_state(
+                "decide done empty",
+                semaphore_glyph_at(32., palette.faint).into_any_element(),
+                title,
+                sentence,
+                None,
+                palette,
+            )));
+        }
+        let rows: Vec<_> = (asks.iter().enumerate())
+            .map(|(at, ask)| {
+                let open = Selected::Decided(ask.bead.clone(), ask.ask);
+                let outcome = model::outcome_of(ask).word().to_string();
+                group_row(
+                    format!("decide done {} {}", ask.bead, ask.ask),
+                    at == 0,
+                    palette,
+                )
+                .hover(|style| style.bg(palette.hover))
+                .active(|style| style.bg(palette.pressed))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let open = open.clone();
+                    this.change(cx, |m| {
+                        if !m.decided_expanded() {
+                            let _ = m.toggle_decided();
+                        }
+                        m.select(open)
+                    });
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(rems(TYPE_LABEL))
+                                .child(model::row_head(&ask.question)),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(super::ask::ask_line(&ask.bead, ask.ask)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(outcome),
+                )
+            })
+            .collect();
+        let bands = div()
             .id("decided bands")
             .debug_selector(|| "decide bands".to_string())
             .flex_1()
@@ -1691,111 +1855,71 @@ impl Footplate {
             .overflow_y_scroll()
             .track_scroll(&self.decision)
             .px(px(PANE_SIDE))
-            .py_4()
-            .flex()
-            .flex_col()
-            .gap(px(BAND_GAP));
-        if asks.is_empty() {
-            bands = bands.child(
-                div()
-                    .pt_8()
-                    .flex()
-                    .justify_center()
-                    .text_color(palette.faint)
-                    .child(match self.decide_section {
-                        DecideSection::Aside => "None put aside.",
-                        _ => "None answered today.",
-                    }),
-            );
-        }
-        for ask in &asks {
-            let key = format!("{} {}", ask.bead, ask.ask);
-            let open = Selected::Decided(ask.bead.clone(), ask.ask);
-            let outcome = model::outcome_of(ask).word().to_string();
-            bands = bands.child(
-                band_shell(format!("decide done {key}"), Tone::Quiet, palette)
-                    .id(SharedString::from(format!("decide done {key}")))
-                    .h(px(BAND_CLOSED))
-                    .flex_row()
-                    .items_center()
-                    .px_3()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(veiled(palette.hover, palette.raised)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let open = open.clone();
-                        this.change(cx, |m| {
-                            if !m.decided_expanded() {
-                                let _ = m.toggle_decided();
-                            }
-                            m.select(open)
-                        });
-                        let _ = window;
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(118.))
-                            .truncate()
-                            .text_size(rems(TYPE_CODE))
-                            .text_color(palette.faint)
-                            .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                            .child(ask.bead.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pr_4()
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_LABEL))
-                            .text_color(palette.faint)
-                            .child(model::row_head(&ask.question)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(outcome),
-                    ),
-            );
-        }
-        div()
-            .debug_selector(|| "decide pane".to_string())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(PANE_HEAD))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_6()
-                    .border_b_1()
-                    .border_color(palette.line)
-                    .child(
-                        div()
-                            .debug_selector(|| "decide head".to_string())
-                            .text_size(rems(TYPE_LABEL + 0.0625))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(div().flex_1())
-                    .child(pill(
-                        "decide pill done",
-                        asks.len().to_string(),
-                        false,
-                        false,
-                        palette,
-                    )),
-            )
-            .child(bands)
+            .py(px(GROUP_GAP))
+            .child(measure(
+                READING_WIDTH,
+                true,
+                group("decide done list", palette).children(rows),
+            ));
+        pane.child(scrolls(bands, &self.decision))
     }
+}
+
+/// What the pane's foot holds while the open card's own foot is below the
+/// fold: nothing where the card shows whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Foot {
+    pub pinned: bool,
+    /// The next card's line, where the pane is high enough for it.
+    pub next: bool,
+    /// The question's first options, while none of the card's own shows.
+    pub options: bool,
+}
+
+/// The least height of a pane whose pinned foot names the next card.
+const NEXT_LEAST: f32 = 420.;
+
+/// The height of the pinned foot without its options, in pixels at `rem`:
+/// its padding, the answer row on two lines in a narrow pane, the next
+/// card's line, and the field of a number typed back.
+fn foot_rest(rem: f32, wide: f32, next: bool, gated: bool) -> f32 {
+    let scale = rem / 16.;
+    let row = match wide < 600. * scale {
+        true => 64.,
+        false => 28.,
+    };
+    let next = if next { 32. } else { 0. };
+    let gate = if gated { 64. } else { 0. };
+    24. + (row + next + gate) * scale
+}
+
+/// The head of what a card is about: its bead, and the bead's title.
+pub(crate) fn about_title(bead: &str, title: &str) -> String {
+    match title.is_empty() {
+        true => format!("About {bead}"),
+        false => format!("About {bead} · {title}"),
+    }
+}
+
+/// What shows the bead whole under a card, or folds it again.
+pub(crate) fn whole_label(whole: bool) -> &'static str {
+    match whole {
+        true => "Show Less",
+        false => "Show Whole Bead",
+    }
+}
+
+/// The link at a section's end that shows the rest of it.
+fn more_link(
+    id: &'static str,
+    label: String,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    div().pt_1().flex().child(
+        kit_link(id.to_string(), label)
+            .text_size(rems(TYPE_BODY))
+            .on_click(on_click),
+    )
 }
 
 /// The quiet line of a card whose bead is not read yet.
@@ -1861,7 +1985,7 @@ mod tests {
             assert_eq!(ask[1], format!("{enter} answer"));
             assert!(ask.contains(&"PgUp · PgDn scroll".to_string()));
             assert!(ask.contains(&"X put aside".to_string()));
-            assert_eq!(ask.last(), Some(&format!("{last} take the answer back")));
+            assert_eq!(ask.last(), Some(&format!("{last} change the last answer")));
             let run = bar(CardKind::Run, 0, true);
             assert_eq!(run[0], format!("{approve} approve"));
             let triage = bar(CardKind::Triage, 2, false);
@@ -1871,7 +1995,7 @@ mod tests {
             assert_eq!(bar(CardKind::Question, 12, true)[0], "1\u{2013}9 pick");
         }
         // The answer row's button says what the bar and the column say.
-        assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
+        assert_eq!(super::super::asks::PUT_ASIDE, "Put Aside");
         // The foot is pinned while it is below the pane and some of the band
         // shows; not where the band is wholly below.
         assert!(foot_below(100., 900., 0., 700.));

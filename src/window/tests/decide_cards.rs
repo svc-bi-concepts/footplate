@@ -1,1 +1,333 @@
 //! Window tests of Decide's column and its card in every kind.
+
+use super::*;
+
+use crate::model::{NoticeAct, Show, Undo};
+
+/// The window on Decide's first card, the keys in the window and not in a
+/// field.
+fn on_a_card<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    yard.answer("UserAsks", &asks_three());
+    yard.answer("Bead", &bead_three());
+    for call in ["AnswerAsk", "DeferAsk", "DeclineAsk"] {
+        yard.answer(call, "{}");
+    }
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| {
+        has_bead(&view, cx, "bead-a")
+            && open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
+    });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    (view, cx)
+}
+
+/// What the notice that stands offers.
+fn offered(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<NoticeAct> {
+    view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.act.clone())
+}
+
+/// What the notice of an answer to `ask` on `bead` offers once it stands.
+fn answered(view: &Entity<Footplate>, cx: &mut VisualTestContext, said: &str) -> Option<NoticeAct> {
+    wait(cx, said, |cx| notice(view, cx).starts_with(said));
+    offered(view, cx)
+}
+
+fn show(bead: &str, ask: u64) -> Option<NoticeAct> {
+    Some(NoticeAct::Show(Show::Answer {
+        bead: bead.into(),
+        ask,
+    }))
+}
+
+/// `.` hangs the card's menu from the ⋯ at the end of its quiet line, and
+/// so does a press on it. Esc shuts it with the card as it stood, and Return
+/// then answers.
+#[gpui::test]
+fn the_card_s_menu_hangs_from_its_dots_by_key_and_by_press(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let dots = bounds_of(cx, "card menu");
+    let line = bounds_of(cx, "ask line bead-a 3");
+    assert!(dots.top() < line.bottom() && line.top() < dots.bottom());
+    assert!(!drawn(cx, "card menu list"));
+
+    cx.simulate_keystrokes(".");
+    let menu = bounds_of(cx, "card menu list");
+    assert!(menu.top() >= dots.bottom(), "{menu:?} {dots:?}");
+    assert!(menu.left() < dots.right() && menu.right() > dots.left());
+    let aside = view.read_with(cx, |v, _| {
+        let model = v.model.as_ref().unwrap();
+        let cards = model.decide_cards();
+        let entries = decide::decide_menu_entries(&cards[model.open_card(&cards).unwrap()]);
+        entries
+            .iter()
+            .any(|entry| entry.selector.ends_with("aside"))
+    });
+    assert!(aside, "Put Aside, which a narrow foot leaves to the menu");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "card menu list"));
+    assert_eq!(current_ask_of(&view, cx), 3);
+    assert!(yard.asked("AnswerAsk").is_empty());
+
+    click_on(cx, "card menu");
+    assert!(drawn(cx, "card menu list"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "card menu list"));
+
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+}
+
+/// Esc over words typed on the open card clears them, and ⌘Z brings them
+/// back to that card and opens no other. A put-aside card that answers early
+/// does the same: its recommended option stands as the answer and is no pick
+/// of the person's, so that Esc gets past it to the words.
+#[gpui::test]
+fn the_words_esc_cleared_come_back_to_their_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let clear = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("count again");
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+    };
+    clear(cx);
+    assert_eq!(typed(&view, cx), "");
+    assert!(matches!(
+        offered(&view, cx),
+        Some(NoticeAct::Undo(Undo::Words { .. }))
+    ));
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "count again");
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decision("bead-a".into()))
+    );
+    assert_eq!(current_ask_of(&view, cx), 3);
+}
+
+/// The same on a card that was put aside. Esc leaves a pick of the person's
+/// own first, as on an open card.
+#[gpui::test]
+fn the_words_esc_cleared_come_back_to_a_put_aside_card(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = history_view(&yard, cx);
+    to_decisions(&view, cx);
+    yard.answer("Bead", &bead_decided());
+    open_decided(&view, cx, "bead-d", 13);
+    wait(cx, "the options", |cx| drawn(cx, "pick bead-d 13 1"));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    let open = open_row(&view, cx);
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 13).chosen, 1);
+
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("only these");
+    cx.simulate_keystrokes("escape escape");
+    cx.run_until_parked();
+    assert_eq!(decided_detail_of(&view, cx, "bead-d", 13).chosen, 1);
+    assert_eq!(typed(&view, cx), "only these");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "");
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(typed(&view, cx), "only these");
+    assert_eq!(open_row(&view, cx), open);
+}
+
+/// Every answer says that the yard took it, and offers what can still be
+/// done: another pick where the ask takes one, and else a look at it.
+#[gpui::test]
+fn each_answer_s_notice_offers_what_can_still_be_done(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    // The yard's queue lets go of each ask as it is answered.
+    let left = |yard: &Yard, asks: &[u64]| {
+        let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+        (queue["result"]["open"].as_array_mut().unwrap())
+            .retain(|open| asks.contains(&open["ask"].as_u64().unwrap()));
+        yard.answer("UserAsks", &queue.to_string());
+    };
+    let next = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ask: u64| {
+        wait(cx, "the next ask", |cx| {
+            open_row(view, cx) == Some(Selected::Decision("bead-a".into()))
+                && current_ask_of(view, cx) == ask
+        });
+    };
+    left(&yard, &[4, 5]);
+    cx.simulate_keystrokes("2 enter");
+    assert_eq!(
+        answered(&view, cx, "Answered: After Friday"),
+        Some(NoticeAct::Change {
+            bead: "bead-a".into(),
+            ask: 3
+        })
+    );
+    next(&view, cx, 4);
+    left(&yard, &[5]);
+    cx.simulate_keystrokes("x");
+    assert_eq!(answered(&view, cx, "Put aside"), show("bead-a", 4));
+    next(&view, cx, 5);
+    left(&yard, &[]);
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("no");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(answered(&view, cx, "Declined"), show("bead-a", 5));
+}
+
+/// An answer the yard refuses says so and offers nothing of the kind.
+#[gpui::test]
+fn a_refused_answer_offers_no_other_pick(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    yard.answer(
+        "AnswerAsk",
+        r#"{"error": {"code": "refused", "message": "it is closed"}}"#,
+    );
+    cx.simulate_keystrokes("2 enter");
+    wait(cx, "the refusal", |cx| drawn(cx, "refused bead-a 3"));
+    assert_eq!(offered(&view, cx), None);
+}
+
+/// A card that was filed from another pane says so on its quiet line, and
+/// what its answer offers is that pane.
+#[gpui::test]
+fn a_card_filed_from_a_pane_leads_back_to_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    let plain = bounds_of(cx, "asked end bead-a 3").size.width;
+    view.update(cx, |v, cx| {
+        v.filed_from = Some(Show::Teammates);
+        cx.notify();
+    });
+    assert!(bounds_of(cx, "asked end bead-a 3").size.width > plain);
+    cx.simulate_keystrokes("2 enter");
+    assert_eq!(
+        answered(&view, cx, "Answered"),
+        Some(NoticeAct::Show(Show::Teammates))
+    );
+}
+
+/// A run's approval cannot be taken back: its notice leads to what ran.
+#[gpui::test]
+fn an_approval_s_notice_leads_to_what_ran(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let (view, cx) = opened_on_a_run_ask(&yard, &file, cx);
+    yard.answer(
+        "ApproveAsk",
+        r#"{"result": {"command": "yardr peer allow airy", "result": "allowed"}}"#,
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(
+        yard.asked("ApproveAsk").is_empty(),
+        "Return approves nothing"
+    );
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+    wait(cx, "its notice", |cx| !notice(&view, cx).is_empty());
+    assert_eq!(offered(&view, cx), show("bead-s", 7));
+}
+
+/// A decline that waits for its words makes its own act the filled one, and
+/// stands Cancel where Decline… stood: Cancel leaves it as Esc does, and the
+/// filled one sends the words.
+#[gpui::test]
+fn a_decline_that_waits_for_its_words_is_what_the_card_offers(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_card(&yard, cx);
+    click_on(cx, "decline bead-a 3");
+    assert!(view.read_with(cx, |v, _| v.declining.is_some()));
+    assert!(drawn(cx, "send decline bead-a 3") && drawn(cx, "keep bead-a 3"));
+    assert!(!drawn(cx, "send bead-a 3") && !drawn(cx, "decline bead-a 3"));
+    // With no words yet the act does nothing.
+    click_on(cx, "send decline bead-a 3");
+    assert!(yard.asked("DeclineAsk").is_empty());
+
+    click_on(cx, "keep bead-a 3");
+    assert!(view.read_with(cx, |v, _| v.declining.is_none()));
+    assert!(drawn(cx, "send bead-a 3") && drawn(cx, "decline bead-a 3"));
+
+    click_on(cx, "decline bead-a 3");
+    cx.simulate_input("not before Friday");
+    click_on(cx, "send decline bead-a 3");
+    wait(cx, "the decline", |_| !yard.asked("DeclineAsk").is_empty());
+    assert_eq!(
+        yard.asked("DeclineAsk")[0]["words"],
+        json!("not before Friday")
+    );
+    assert!(yard.asked("AnswerAsk").is_empty());
+}
+
+/// A question longer than its pane has its options in the pinned foot, a
+/// line each, until its own come into view; a press on one picks it. A pane
+/// too low to leave the card half of itself has the answer row alone.
+#[gpui::test]
+fn a_long_question_has_its_options_at_the_foot_until_its_own_show(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let question = "Do we cut it out in place, or build a new core beside the old one?";
+    yard.answer("UserAsks", &long_asks());
+    for (bead, ask) in [("yd-p1js", 31590), ("yardr-55a8", 31600)] {
+        yard.answer_for("Bead", "bead", bead, &long_bead(bead, ask, question));
+    }
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    to_decisions(&view, cx);
+    wait(cx, "the options at the foot", |cx| {
+        drawn(cx, "pinned pick yd-p1js 31590 4")
+    });
+    let foot = bounds_of(cx, "decide pinned");
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    assert!(
+        foot.size.height < pane.size.height / 2.,
+        "{foot:?} {pane:?}"
+    );
+    assert!((foot.bottom() - pane.bottom()).abs() <= px(1.));
+    // Four are all there are, so nothing offers more.
+    assert!(!drawn(cx, "decide show all"));
+    click_on(cx, "pinned pick yd-p1js 31590 2");
+    assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 2);
+
+    // Its own come into view, and the foot lets its copy go.
+    view.update(cx, |v, cx| v.show_options(cx));
+    wait(cx, "the card's own options", |cx| {
+        !drawn(cx, "pinned pick yd-p1js 31590 1")
+    });
+    let own = bounds_of(cx, "pick yd-p1js 31590 1");
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    assert!(own.top() >= pane.top() && own.top() < pane.bottom());
+
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    wait(cx, "the answer row alone", |cx| {
+        drawn(cx, "pinned send yd-p1js 31590") && !drawn(cx, "pinned pick yd-p1js 31590 1")
+    });
+    assert!(!drawn(cx, "decide next"));
+    let foot = bounds_of(cx, "decide pinned");
+    // Put Aside would be a third line there: the card's menu has it.
+    assert!(!drawn(cx, "pinned later yd-p1js 31590"));
+    for act in ["send", "ask", "decline"] {
+        let at = bounds_of(cx, &format!("pinned {act} yd-p1js 31590"));
+        assert!(
+            foot.contains(&at.origin) && at.right() <= foot.right(),
+            "{act}"
+        );
+    }
+}

@@ -4661,22 +4661,12 @@ impl Footplate {
             ));
         }
         if let Some(card) = self.decide_menu_card() {
-            // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
-            // the open band has no ⋯ button (`.` uses Footplate's own keys).
-            // At the pointer either's menu needs no ⋯ to hang from.
-            let is_open = self.model.as_ref().is_some_and(|m| {
-                let cards = m.decide_cards();
-                m.open_card(&cards)
-                    .and_then(|at| cards.get(at))
-                    .is_some_and(|open| {
-                        super::decide::card_key(open) == super::decide::card_key(&card)
-                    })
-            });
-            if !is_open || self.menu_point.is_some() {
-                let spot = format!("decide band {} menu", super::decide::card_key(&card));
-                let entries = super::decide::decide_menu_entries(&card);
-                return Some((spot, entries));
-            }
+            // It hangs from the ⋯ on the open card's quiet line, or stands at
+            // the pointer over a row, which has none.
+            return Some((
+                super::asks::CARD_MENU.to_string(),
+                super::decide::decide_menu_entries(&card),
+            ));
         }
         None
     }
