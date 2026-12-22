@@ -56,7 +56,7 @@ never otherwise: the microphone is open only while a session stands.
 | `ProviderStatus` | the Agents view's usage windows, what in it needs you, and its paused groups, which also say what a Providers band's menu offers and which links of a route are passed over ([Yard](window.md#yard)), where the window runs as the yard's operator: what the yard's store holds of its providers, which runs no agent and no command and so is cheap. For each provider the daemon told of, its plan and usage windows (a percent or a count with its limit, when it resets, and the one model a window counts for where it counts for one) as the daemon last told them, with when that was (`at`, when the answer last changed: long ago for a provider that stays quiet, not when it was last read) and, for a provider that gave no answer, the yard's words for why; which source says the limits of each harness kind, or why no source does; the groups paused at a limit of 0; and the harness kinds whose sign-in was lost, with whose session it was and when. It is made with the Providers read above (when the window becomes the operator's, when the yard is read whole and each time the view opens) and again on the events that change it: `limits_read`, `group_set`, `group_removed`, `group_renamed`, `login_led` and `session_harness_error` of the reason `not_logged_in`. A burst of those asks once while a read is out and once more after it, never one for each event. A yard from before the call says `no such method`: the view is as it was without it and the call is not made on an event again, until the yard is read whole. Any other refusal is said in the view over what was read, and the next read clears it |
 | `Groups` | the Agents view's Agent groups entry, and the groups' words on its Routing entry, where the window runs as the yard's operator: every group of the yard in the store's order, each with its runner (`herdr`, `exec`, `manual` or `peer`), the keys of its config that the view reads (the harness kind, the model, the prompt file and the user whose login its sessions run on; the rest of the config is the runner's own and is not read), how many sessions it may run at once (`limit`, `0` pausing it, with the limit `yardr provider off` paused it from) and a manual group's members. The yard answers from its store and runs nothing, so it is cheap: it is made with the Providers read above (when the window becomes the operator's, when the yard is read whole and each time the view opens) and again on the events that change a group: `group_set`, `group_removed` and `group_renamed`. A yard from before the call says `no such method`: the entry says the yard is too old to list its groups, in plain words, and the call is not made on an event again until the yard is read whole or the view opens. Any other refusal is said in the entry over what was read, and the next read clears it |
 | `Routes` | the Agents view's Routing entry, where the window runs as the yard's operator: every route of the yard, of which the view draws the yard defaults (the routes with no depot) by stage, each with its filters (the bead type, the labels, the priority, the originator), its first group and the groups tried after it, each under its condition as typed, where a `wait` ends the chain, and what the yard says each link would do with a bead now (`now`: takes, held and why, paused, used up until when, not known), matched to the links by place, from which the page's head says who takes a plain task. A yard from before `now` sends none, and the page draws no state and no answer. Asked as `Groups` above is, and again on `route_added`, `route_set`, `route_removed`, on `group_set`, `group_removed` and `group_renamed`, which change the routes that name the group or what they say of it now, and on `limits_read` and `source_read`, which move what a provider or a source last told. A yard from before the call says `no such method`: the entry says the yard is too old to list its routes, and an event does not ask again until the yard is read whole or the view opens. Any other refusal is said in the entry over what was read |
-| `DevicePairState` | the Pair a phone pane, where the window runs as the yard's operator on its machine: the open pairing again — its device, code, expiry and QR string — with the state, when the pane opens, at its expiry and on a `user_*` or `device_*` event. Not made for a yard at an address, nor where the window is not the operator's: the pane is not offered |
+| `DevicePairState` | the Pair a Phone page, where the window runs as the yard's operator on its machine: the open pairing again — its device, code, expiry and QR string — with the state, when the page opens, at its expiry and on a `user_*` or `device_*` event. Not made for a yard at an address, nor where the window is not the operator's: the page is not offered |
 | `Conversation` | the mail both ways with the one whose row is open, and with each name trusted as them; on the `yard` row with the yard and with each sender who has no row |
 | `Pages` | the rail's Pages and the list it opens ([Pages](window.md#pages)): the published pages the window's own user may read, newest first, each with its title, who it is for, its version, when and by whom that was published, and whether it is shared; once as the list opens. A comment re-reads that page with `Bead`. A hosted yard serves it down the link from its edge to the paired device's own user, so it is asked there as anywhere |
 | `Bead`, with `viewer` | the page the list opens: its versions (its notes with files, oldest first), its comments (its notes without) and the bead that published it (`page_from`). A page the window's user may not read is answered as missing |
@@ -84,13 +84,13 @@ never otherwise: the microphone is open only while a session stands.
 | `MoveBead` | one move of a bead parked for you, that `Waiting` or `BeadMoves` offered it: the outcome of a `done` move or the stage of an `advance`, with the note it goes with in the same write and the revision of the row it was decided from. A parked bead's card in Decide or a bead's detail in Lines makes it, on Enter for the move its button names or on a click on a move. The line's words go as the note where it holds any, and a move that needs a note is not made without one. Where `Waiting` offered the bead, it leaves that section at once; an open Lines detail reads the bead again after a successful move. A refusal is said on the card or detail in the yard's words. Where the call ends without a reply the bead may have moved, so the card or detail says the yard did not answer, the call is not made again, and the waiting beads and the bead are read again |
 | `TelemetrySet` | the Telemetry entry's Turn on or Turn off button, and nothing else: the switch named, with the operator. Where the yard refuses the change the entry says the switch is changed in the yard's web view, and the call is not made again by another path |
 | `SetSwitch` | the Shell cards switch in the Yard view's Agents & you ([Yard](window.md#yard)), on the operator's window, of a yard of this machine or one at an address (the yard serves it on its listener to a device of the operator alone), and nothing else: `shell_cards`, the operator, and `weighed` on Turn on, which is sent only from the confirm the switch opens and never from the switch itself; Turn off goes at once with no `weighed`. The switch stands as the yard answers it (`is`); a refusal stays under the row in the yard's words. A far row is live when its Settings read includes `shell_cards`; without that key it keeps the earlier read-only state. A yard from before the call is said to be so, with the command that turns the switch on on its machine |
-| `ProviderStep` | a row's Install, Sign in or Sign in again, or an item of its menu (Turn off, Turn on, Remove sign-in), in the Agents view's Providers entry ([Yard](window.md#yard)), and nothing else: the harness kind, the step (`install`, `sign_in`, `off`, `on` or `remove`; never `use`, since a group is made in Build) and the operator. The yard files the step's card on its providers journal, or answers the one that stands already, and the window opens that card in Decide once the queue holds it, while the view is still shown. A refusal stands under the row's name in the yard's words, quietly, until the next press or read |
+| `ProviderStep` | a row's Install…, Sign In… or Sign In Again…, or an item of its menu (Turn Off, Turn On, Remove its Sign-In…), in the Agents view's Providers entry ([Yard](window.md#yard)), and nothing else: the harness kind, the step (`install`, `sign_in`, `off`, `on` or `remove`; never `use`, since a group is made in Build) and the operator. The yard files the step's card on its providers journal, or answers the one that stands already, and the window opens that card in Decide once the queue holds it, while the view is still shown. A refusal stands under the row's name in the yard's words, quietly, until the next press or read |
 | `PutGroupSettings` | three acts in the Agents view's Agent groups entry ([Yard](window.md#yard)). A pull of an agent group's switch, by a press or by space on the band tab walked to: the group, its new limit alone (0 pauses it; a resume gives back the limit `provider off` remembered, or 1 where none was) and the limit it was read at as `expect`, with the operator, and no `weighed`, since a limit alone is not weighty. Save on a band's Edit… panel, at once with no card and no unlock: the group and the changed keys alone (`set` for the `model`, `effort` and `login_for` keys given a value, `unset` for those emptied, `limit` where # Agents changed), each held to the value the panel read it at as `expect` (a key the group named none of has none), with the operator, and `weighed` where more than an effort alone or a limit alone changes, which the panel's foot says. ⌘Z (Ctrl+Z elsewhere) after a save, once: the inverse of that save, sent the same way from the yard's answer to it, the keys it changed set back to what they were (`was` over `is`), each held as `expect` to the value the save left, and `weighed` by the same rule. A pull moves the switch at once and the window stands the group the yard answers; a refusal, or a call that got no answer, springs the switch back, turns the band's lamp and edge red and opens a popover at the switch with the yard's words and, where the group's harness needs a sign-in or an install, that step's button, until the next act or esc. A call whose answer was lost may have run all the same (the edge sent it down the link and heard nothing back, `no_answer`; the wait ran out after it was sent; the connection went; the answer could not be read), so the groups are read again and the popover's first line says the group may not have changed, over the error's words; a refusal, the edge's `away` and `busy`, which were answered before the call was sent, and a connect that gave up read nothing again |
 | `PutRoute` | the Agents view's Routing entry ([Yard](window.md#yard)), and nothing else: Save on a route's Edit links… panel (`set`, the route's id, its new chain as `edit` and the chain it was read at as `expect`), Save on New route… (`add`, the stage shown with the filters typed and the chain), Delete on a route's Delete route… popover (`rm`, its id and its chain as read as `expect`), and ⌘Z (Ctrl+Z elsewhere) after any of the three, which makes the one call that puts it back from the yard's answer (a `set` of the `was` chain over the `is` one, an `rm` of what an `add` made, an `add` of what an `rm` removed). Each goes with the operator and `weighed`, the panel or the popover being the person's gate, with no card and no unlock. The routes are read again after an answer; a refusal stays at the panel's foot, or at the band for a delete or an undo, in the yard's words; a call with no answer says it may or may not have saved, and reads the routes again |
 | `InviteTeammate` | the Teammates pane's Invite form, and nothing else: the name, the address, the role (`member` or `operator`) and, for a member, whether they may write to the crew, with the operator. Made with `preview` on each change of the form once a name and an address are typed, and the card's sentences it answers stand under the form, or its refusal (a name taken, an address mapped, a yard with no edge) in its words; an older preview's answer is dropped. Review makes it without `preview`, which files the invite card on a new bead, and the window opens that card in Decide once the queue holds it, where approval happens. A refusal stays at the form's foot; a call that got no answer reads the queue again and is never said to be filed or not |
 | `UninviteTeammate` | a teammate row's Remove button, and nothing else: the teammate named, with the operator. Files the removal as a run ask on a new bead, and says the bead and the ask; the run-ask card in the queue is where approval happens |
-| `DevicePairOpen` | the Pair a phone pane's Open button, and nothing else: the device name typed, for the operator's user, with the operator. Where the call ends without a reply the pane says the yard did not answer and reads the pairing again |
-| `DevicePairClose` | the pane's End button, and nothing else, with the operator. Where the call ends without a reply the pane says the yard did not answer and reads the pairing again |
+| `DevicePairOpen` | the Pair a Phone page's Show Code button, and nothing else: the device name typed, for the operator's user, with the operator. Where the call ends without a reply the page says the yard did not answer and reads the pairing again |
+| `DevicePairClose` | that page's End Pairing button, and nothing else, with the operator. Where the call ends without a reply the page says the yard did not answer and reads the pairing again |
 | `DevicePairCloseSelf` | the approval QR screen's End button, and nothing else: the caller's own user. Where the call ends without a reply the screen says the yard did not answer and keeps the pairing, which the yard reads back to no one |
 | `AckUserInbox` | a conversation or the `yard` row showed mail that was unread |
 | `AckUserNotifications` | `x`, on the open `yard` row: one notice read; shift-`x` or the head's button: every notice read |
@@ -298,55 +298,49 @@ its store, named by no note, until `yardr store prune`. A yard whose yardr
 is too old for a note with files says so, and the note waits where it was.
 
 **No yard.** Where no yard was ever made at this run's place, the window
-says so in plain words — "No yard has been made here yet — set one up."
-— and the socket, the error and the hint at `yardr status` hide under a
-"details" line, shut at first, which a click or Enter opens. "Set up a
-yard here" is the first of the ways below, and the marked one. Where the
-home holds a yard that is only stopped, it says that instead, and Start
-in the head starts it. Anywhere else it says what is wrong and names
-where it looked. While it is trying, the window tries again, waiting
-longer between tries: trying again starts nothing, and what the head
+says so in plain words ("No yard has been made here yet"), and the socket,
+the error and the hint at `yardr status` hide under **Details**, shut at
+first, which a click or Enter opens. **Set Up a Yard Here** is the filled
+button there. Where the home holds a yard that is only stopped, it says that
+instead, and **Start** starts it. Anywhere else it says what is wrong and
+names where it looked. While it is trying, the window tries again, waiting
+longer between tries: trying again starts nothing, and what the window
 reads starts nothing either: `status` starts no server. When the server
 comes back, the conversation that was open is open again.
 
-Under those words the window offers the ways to a yard from there, and
-goes on trying the one that is away meanwhile:
+Under those words stand the ways to a yard, and the window goes on trying
+the one that is away meanwhile:
 
-- **set up a yard here** makes the yard that is not there and starts it:
+- **Set Up a Yard Here** makes the yard that is not there and starts it:
   [Setting up a yard here](#setting-up-a-yard-here). It stands under this
   run's own yard alone, while nothing answers at its socket and no yard is
-  there yet, first of the ways and marked as the one to take: another
-  home's yard and one at an address are not footplate's to make, and one
-  that is only stopped is started from the head instead.
-- **open a yard on this machine** asks for a name and a socket path. This
-  run's socket is filled in; leave it to try this machine's yard, or change
-  it to another home's yard socket (`<its home>/.yardr/yard.sock`). There
-  is no pairing.
-- **pair with a yard at an address** asks for a name, the address and the
-  code its operator reads you. This pairs footplate as a *device* of one
-  user of that yard, as "[A yard at an address](#a-yard-at-an-address)"
-  has it. It is not yardr's peer pairing, which links two yards to each
-  other and stays a command of the terminal.
-- **open a hosted yard** asks for the edge's one origin, which of the
-  account's yards there, and the Kratos account's email and password, in
-  the window. Signing in keeps the session as the device's token is kept,
-  and the road goes on to pairing the device with the code from the ready
-  page, as "[A hosted yard](#a-hosted-yard)" has it.
+  there yet: another home's yard and one at an address are not footplate's
+  to make, and one that is only stopped is started instead.
+- **Add Yard…** opens [the dialog that adds one](window.md#adding-a-yard) to
+  the settings' list and opens it. What keeps a yard out of the list is said
+  under the fields. It asks for one of three:
+  - **On This Machine**: a name and a socket path. This run's socket is
+    filled in; leave it to try this machine's yard, or change it to another
+    home's yard socket (`<its home>/.yardr/yard.sock`). There is no pairing.
+  - **At an Address**: a name, the address and the code its operator reads
+    you. This pairs footplate as a *device* of one user of that yard, as "[A
+    yard at an address](#a-yard-at-an-address)" has it. It is not yardr's
+    peer pairing, which links two yards to each other and stays a command of
+    the terminal.
+  - **Hosted**: the edge's one origin, which of the account's yards there,
+    and the Kratos account's email and password, in the window. Signing in
+    keeps the session as the device's token is kept, and the dialog then asks
+    for the pairing from the yard's own screen, as "[A hosted
+    yard](#a-hosted-yard)" has it.
+- **Pair Again…**, where the yard that is away is one at an address, and
+  **Sign In Again…**, where it is a hosted one, right that yard, where Add
+  Yard… opens another.
 
-The last three are the settings' own entries, "add a yard of this machine",
-"add a yard at an address" and "add a hosted yard", in the same fields with
-the same rules: Enter or the
-button adds the yard to the settings' list and opens it, what keeps it out
-of the list is said under the fields, and Esc leaves them. The ways stand
-under any yard that is away, also one that no longer lets this device in,
-but not in a window of the one yard `FOOTPLATE_YARD` names, which has no
-list to add to. None of these three creates a yard or starts one. Where
-the yard that is away is one at an address, "pair again" stands under the
-ways on their edge, apart from them: it rights the yard that is away,
-where a way opens another. Where
-the yard that is away answers while a way's fields are open, the fields
-and the screen stand until `esc` leaves them, and the screen says the
-yard answers again: what is typed stays in the field.
+None of the three ways of Add Yard… creates a yard or starts one. Where the
+yard that is away answers while the dialog is open, it opens behind it, and
+what is typed stays in the fields. A window of the one yard `FOOTPLATE_YARD`
+names has no list to add to, so it has no Add Yard… there.
+
 
 ## A yard at an address
 
@@ -363,25 +357,26 @@ list it, and the settings say the whole of it: `this machine's yard`, or
 `the yard south at https://mac.example.net, as its device laptop`.
 
 **The yards in the settings.** The settings keep the yards the window
-shows, each as a card with its kind ("on this machine" or "paired"), how
-it is reached, whether it is the open one, and what waits in it, with
-"open" and a … menu holding "pair again", "rename" and "remove" (and the
-sign-in again of a hosted yard). A file that names none has one: `this
-machine`, the yard at this run's socket. A rename keeps the yard's reach,
-its files and what was written for it. "add a yard of this machine" takes
-a name and a
-socket path, for another home's yard (`<its home>/.yardr/yard.sock`), and
-needs no pairing; this run's socket stands in the field to begin with. That socket is trusted as that yard: footplate accepts
-what it says and sends there what you type for that entry, including secret
-answers. It uses no token for a socket. Drafts, ask words and approvals stay
-with their entry, so material typed for another yard does not go there.
-"add a yard at an address" pairs directly with a yard: it takes a name, the
-address and a code. The yard's operator opens a pairing for the device and
-reads you both:
+shows, a row for each with its kind (`local`, `paired`, or `sealed to this
+yard`), how it is reached, whether it is the open one, and what waits in it,
+with **Open** and a ⋯ menu holding **Pair Again…** for a yard at an address,
+**Sign In Again…** for a hosted one, **Rename…** and **Remove**. A file that
+names none has one: `this machine`, the yard at this run's socket. A rename
+keeps the yard's reach, its files and what was written for it. **Add Yard…**, under the rows
+and [everywhere else](window.md#adding-a-yard), adds one. **On This Machine**
+takes a name and a socket path, for another home's yard (`<its
+home>/.yardr/yard.sock`), and needs no pairing; this run's socket stands in
+the field to begin with. That socket is trusted as that yard: footplate
+accepts what it says and sends there what you type for that entry, including
+secret answers. It uses no token for a socket. Drafts, ask words and approvals
+stay with their entry, so material typed for another yard does not go there.
+**At an Address** pairs directly with a yard: it takes a name, the address
+and a code. The yard's operator opens a pairing for the device and reads you
+both:
 
     yardr user device pair <user> <device> --url https://mac.example.net
 
-Type them and press Enter, or "pair". What the pairing's QR code holds,
+Type them and press Enter, or **Pair**. What the pairing's QR code holds,
 `<address>#<code>`, can be pasted into the address as it is; with no name
 the yard is called by its address's host. footplate sends the code once
 (`POST <address>/user/pair`), is answered with the device's token, keeps
@@ -521,14 +516,13 @@ settings, or `cmd+1` to `cmd+9`, open another.
 `WWW-Authenticate: Bearer` when the token is not a device's: the operator
 removed the device (`yardr user device rm`), or the token is another
 yard's. That does not pass by itself, so footplate says so and stops
-asking: no call, no stream, until the device has a token again. "pair
-again" under the ways opens the settings on that yard, for a new code. A
-yard that has no device at all answers 404 under
-`/user/`, to a token as to none, and so does an address that is no yard's
-listener: the window says that, offers the same, and goes on trying every
-3 seconds, since a proxy that is being set right answers so too. When
-nothing answers at the address it says so, names the address, and tries
-again.
+asking: no call, no stream, until the device has a token again. **Pair
+Again…** under the words asks for a new code for that yard. A yard that
+has no device at all answers 404 under `/user/`, to a token as to none, and
+so does an address that is no yard's listener: the window says that, offers
+the same, and goes on trying every 3 seconds, since a proxy that is being
+set right answers so too. When nothing answers at the address it says so,
+names the address, and tries again.
 
 **"A gateway turned the request away (401), which does not mean this
 device is out."** Only the yard's own answer says the device is out. A 401
@@ -546,14 +540,14 @@ the device is removed.
 ## A hosted yard
 
 A yard behind the hosted edge, at the edge's one origin, is paired as a
-yard at an address is, with a sign-in first. "open a hosted yard" on the
-[first screen](#what-it-talks-to), or "add a hosted yard" in the settings,
-asks for the origin, which of the account's yards there, and the Kratos
-account's email and password, in the window: no terminal, and no token
-pasted anywhere. Empty is the account's own yard. Signing in keeps the
-session in a file of the yard's own beside the settings, mode 0600 as the
-device's token is, with the edge's address under it; the settings keep the
-file and the signed-in account, never the session. The road goes on to
+yard at an address is, with a sign-in first. **Hosted**, in the dialog that
+[Add Yard…](window.md#adding-a-yard) opens, asks for the origin, which of
+the account's yards there, and the Kratos account's email and password, in
+the window: no terminal, and no token pasted anywhere. Empty is the
+account's own yard. Signing in keeps the session in a file of the yard's
+own beside the settings, mode 0600 as the device's token is, with the
+edge's address under it; the settings keep the file and the signed-in
+account, never the session. The road goes on to
 pairing the device from what the yard shows on its own screen, then to
 the yard's conversations, with the signed-in account under the yard's name:
 in the head's line, in the whole telling the settings say, and on the yard's
@@ -579,12 +573,13 @@ the window says to sign in again; the yard refuses a token that is not a
 device's with its own 401, which the edge passes through byte for byte
 (it carries `WWW-Authenticate: Bearer`), and the window says to pair again.
 A 401 with neither header is neither refusal and is tried again, with
-the words above. "sign in again" stands under the words
-and on the yard's row in the settings; where the session is what is out,
-pairing again is not offered, since it helps nothing. Removing the yard
-deletes its session's file with its token's, where footplate wrote them;
-the session itself stays signed in at the edge until it expires or is
-revoked, and the device stays at the yard until its operator removes it.
+the words above. **Sign In Again…** stands under the words, on the yard's
+row in the switcher and in the ⋯ menu of its row in the settings; where the
+session is what is out, pairing again is not offered, since it helps
+nothing. Removing the yard deletes its session's file with its token's,
+where footplate wrote them; the session itself stays signed in at the edge
+until it expires or is revoked, and the device stays at the yard until its
+operator removes it.
 
 **A typed code.** A QR is not the only way. A code read from the yard's own
 screen or terminal, or aloud by its operator, is typed with no fourth
@@ -779,7 +774,7 @@ own, so it finds and installs none.
 
 ## Setting up a yard here
 
-"Set up a yard here" on the [first screen](#what-it-talks-to) takes a person
+**Set Up a Yard Here** on the [first screen](#what-it-talks-to) takes a person
 from no yard to talking with the yardmaster, and asks them to type no
 command. Each step runs the yardr on this machine, with `--json`, and shows
 what it answers; where yardr refuses, its own words are shown. The list of
