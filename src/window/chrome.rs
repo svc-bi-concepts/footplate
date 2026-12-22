@@ -1809,6 +1809,10 @@ impl Footplate {
                                 effects.extend(drawer_read);
                             }
                         }
+                        // A context drawer whose row is gone goes with it.
+                        if model.context().is_none() {
+                            self.context = None;
+                        }
                         (model, effects)
                     }
                     None => Model::new_returning(
@@ -2780,23 +2784,8 @@ impl Footplate {
             // the Lines views, a member's its conversation. Leaving
             // them shuts it, here and in the model, whose Line read
             // belonged to the depot it stood on.
-            let follows = match self.context.as_ref() {
-                Some(open) => match open.crew_member() {
-                    Some(member) => {
-                        matches!(&after_sel, Some(Selected::Conversation(open)) if open == member)
-                    }
-                    None => matches!(
-                        &after_sel,
-                        Some(
-                            Selected::Arrivals
-                                | Selected::Line(_)
-                                | Selected::Flow(_, _, _)
-                                | Selected::NoLine
-                        )
-                    ),
-                },
-                None => true,
-            };
+            let follows =
+                (self.context.as_ref()).is_none_or(|open| open.subject.follows(after_sel.as_ref()));
             if !follows {
                 self.context = None;
                 model.shut_context();

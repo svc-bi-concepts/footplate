@@ -95,6 +95,64 @@ fn build_stands_as_it_was_when_the_yard_is_found_again(cx: &mut TestAppContext) 
     assert_eq!(yard.asked("Line").len(), 1);
 }
 
+/// The yard goes away under a crew member's Context, with its role being
+/// edited there: found again, the drawer stands with what was typed in it,
+/// and the first press that shuts it shuts it.
+// Names the socket: a yard stopped and started again at its path.
+#[cfg(unix)]
+#[gpui::test]
+fn the_context_drawer_stands_when_the_yard_is_found_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let yard = Yard::start_at(&dir.path().join("yard.sock"));
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer(
+            "Line",
+            &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+        );
+        yard
+    };
+    let yard = start();
+    let (view, cx) = watched(&dir, cx);
+    wait(cx, "the yardmaster", |cx| {
+        drawn(cx, "talk context yardmaster")
+    });
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the role", |cx| drawn(cx, "context role file"));
+    click_on(cx, "context edit");
+    wait(cx, "the editor", |cx| drawn(cx, "context role editor"));
+    stage_type(&view, cx, "Mind the yard well.\n");
+    let yard = lost_and_found(yard, start, &view, cx);
+    wait(cx, "the role read again", |cx| {
+        drawn(cx, "context role editor")
+    });
+    assert_eq!(
+        stage_typed(&view, cx).as_deref(),
+        Some("Mind the yard well.\n")
+    );
+    assert_eq!(yard.asked("Line").len(), 1);
+    // The button that shows it stands for it, and shuts it at one press.
+    click_on(cx, "talk context yardmaster");
+    assert!(!drawn(cx, "context drawer"));
+    assert!(view.read_with(cx, |v, _| v.context.is_none()));
+    click_on(cx, "talk context yardmaster");
+    wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+
+    // A yard found again without that member has no conversation for it.
+    let start = || {
+        let yard = start();
+        yard.answer(
+            "Crew",
+            r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"}]}"#,
+        );
+        yard
+    };
+    let _yard = lost_and_found(yard, start, &view, cx);
+    assert!(!drawn(cx, "context drawer"));
+    assert!(view.read_with(cx, |v, _| v.context.is_none()));
+}
+
 /// Opens Build on yardr's default flow, once its line is drawn.
 #[cfg(unix)]
 fn to_build(view: &Entity<Footplate>, cx: &mut VisualTestContext) {

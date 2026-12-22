@@ -3290,6 +3290,10 @@ impl Model {
         // read must not keep the old yard's drawer current while it is held.
         self.context = None;
         self.build_read = None;
+        // Nor is the Yard view's prompt editor kept: the row that is open
+        // when the window is back has the line to type in, and no
+        // conversation beside an editor that is gone.
+        self.assist = None;
         self.drop_bead_moves();
         self.aside = true;
         self.notice = Notice::default();
@@ -3368,12 +3372,14 @@ impl Model {
         // The counts carry on before a row opens and reads, so that a late
         // answer to the model that is gone is known as older than this one's.
         found.line_generation = self.line_generation;
+        found.prime_generation = self.prime_generation;
         // Of a yard the window does not show, no row is open afterwards
         // either.
         let (mut m, mut effects) = match self.aside {
             true => (found, Vec::new()),
             false => found.opened_in(mode, self.selected.clone()),
         };
+        m.stand_beside(self, &mut effects);
         m.seeded = seeded;
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
@@ -3496,6 +3502,37 @@ impl Model {
             bead: bead.to_string(),
         }));
         (m, effects)
+    }
+
+    /// What stood beside the open row in `before` stands beside it still:
+    /// the context drawer, where the row it follows is open yet, and the
+    /// Yard view's prompt editor. Each reads its line as opening it does.
+    /// One line is held at a time, so of the calls for one the last alone is
+    /// made: Build on the drawer's depot asks for it once.
+    fn stand_beside(&mut self, before: &Model, effects: &mut Vec<Effect>) {
+        let context =
+            (before.context.clone()).filter(|subject| subject.follows(self.selected.as_ref()));
+        let mut reads = match context {
+            Some(ContextSubject::Stage {
+                depot,
+                flow,
+                flow_type,
+                stage,
+            }) => self.open_context(&depot, &flow, &flow_type, &stage),
+            Some(ContextSubject::Crew { depot, member }) => self.open_crew_context(&depot, &member),
+            None => Vec::new(),
+        };
+        if let Some(depot) = before.assist.as_deref() {
+            reads.extend(self.open_assist(depot));
+        }
+        for read in reads {
+            if matches!(read, Effect::Line { .. }) {
+                effects.retain(|effect| !matches!(effect, Effect::Line { .. }));
+            }
+            if !effects.contains(&read) {
+                effects.push(read);
+            }
+        }
     }
 
     /// What the person had chosen on the cards before the yard was lost
@@ -15313,6 +15350,25 @@ impl ContextSubject {
             ContextSubject::Stage { depot, .. } | ContextSubject::Crew { depot, .. } => depot,
         }
     }
+
+    /// Whether the drawer stands with `open` for the open row: a stage's with
+    /// the Lines views, a member's with its conversation.
+    pub fn follows(&self, open: Option<&Selected>) -> bool {
+        match self {
+            ContextSubject::Crew { member, .. } => {
+                matches!(open, Some(Selected::Conversation(name)) if name == member)
+            }
+            ContextSubject::Stage { .. } => matches!(
+                open,
+                Some(
+                    Selected::Arrivals
+                        | Selected::Line(_)
+                        | Selected::Flow(_, _, _)
+                        | Selected::NoLine
+                )
+            ),
+        }
+    }
 }
 
 /// Whose prompt an editor is over: a group's, which every stage the group
@@ -18306,6 +18362,84 @@ mod tests {
         assert_eq!(found.decided_folds(), &card);
         assert_eq!(found.decided_chip(), Some(Outcome::Words));
         assert!(found.unfolded("plan"));
+    }
+
+    /// The context drawer stands through a yard lost and found, and reads
+    /// what it shows again: a stage's its depot's line, once where Build
+    /// reads the same, and a member's its prime too. An answer to the model
+    /// that is gone is not taken for this one's. It goes only where the row
+    /// it stood beside is gone. The Yard view's prompt editor keeps its line
+    /// the same way.
+    #[test]
+    fn the_context_drawer_stands_through_a_yard_lost_and_found() {
+        let state = || State {
+            operator: "jo".into(),
+            near: true,
+            flows: flow_view(),
+            ..yard(&[])
+        };
+        let line = |generation| Effect::Line {
+            depot: "yardr".into(),
+            generation,
+        };
+        let prime = |generation| Effect::Prime {
+            crew: "yardmaster".into(),
+            generation,
+        };
+        let reads = |effects: Vec<Effect>| {
+            (effects.into_iter())
+                .filter(|effect| matches!(effect, Effect::Line { .. } | Effect::Prime { .. }))
+                .collect::<Vec<_>>()
+        };
+        let read = || Line {
+            depot: "yardr".into(),
+            ..Default::default()
+        };
+        // A member's, beside its conversation.
+        let (mut m, _) = Model::new(state(), Mode::Chat, None);
+        let opened = m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(reads(opened), [line(1), prime(1)]);
+        let (mut found, effects) = m.resumed(state(), Mode::Chat);
+        assert_eq!(found.context(), m.context());
+        assert_eq!(reads(effects), [line(2), prime(2)]);
+        found.line_read("yardr", 1, read());
+        assert!(found.line_read_for("yardr").is_none());
+        found.line_read("yardr", 2, read());
+        assert!(found.line_read_for("yardr").is_some());
+        // The member is gone, and its conversation with it: so is the drawer.
+        let mut gone = state();
+        gone.crew.retain(|member| member.name != "yardmaster");
+        let (found, effects) = m.resumed(gone, Mode::Chat);
+        assert_eq!(found.context(), None);
+        assert_eq!(reads(effects), []);
+        // A stage's, beside Build on its flow.
+        let (mut m, _) = Model::new(state(), Mode::Timetable, None);
+        m.select(Selected::Flow(
+            "yardr".into(),
+            "default".into(),
+            String::new(),
+        ));
+        m.set_flow_view(FlowView::Build);
+        m.open_context("yardr", "default", "", "new");
+        let (mut found, effects) = m.resumed(state(), Mode::Timetable);
+        assert_eq!(found.context(), m.context());
+        let [Effect::Line { generation, .. }] = reads(effects)[..] else {
+            panic!("the line is asked for once");
+        };
+        found.line_read("yardr", generation, read());
+        assert!(found.line_read_for("yardr").is_some());
+        // The prompt editor of the Yard view, and the yardmaster's
+        // conversation beside it, read once.
+        let (mut m, _) = Model::new(state(), Mode::Chat, None);
+        m.open_assist("yardr");
+        let (found, effects) = m.resumed(state(), Mode::Chat);
+        assert!(found.assisting());
+        let asked = |read: &Effect| effects.iter().filter(|effect| *effect == read).count();
+        assert_eq!((asked(&line(2)), asked(&page("yardmaster", 0))), (1, 1));
+        // Left for another yard, no editor stands on it any more.
+        let mut m = m;
+        m.leave();
+        assert_eq!(m.assist(), None);
     }
 
     /// The yardmaster's conversation stands beside a flow's pane while Build
