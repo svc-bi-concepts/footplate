@@ -723,7 +723,9 @@ table says so.
 | `/` or `cmd+f`, in Decide | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
 | `x`, `shift+x`, on Yard Notices | marks the oldest unread notice read; marks all of them |
 | `space`, `enter`, `.`, `cmd+c`, on a row of [the Yard view](#yard) | turns it on or off; opens its Edit; opens its ⋯ menu; copies its command: each where the row has it |
+| `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
 | `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
+| `n`, on [Teammates](#teammates) | opens Invite… |
 | `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |
 | `up`, `down`, on the Pages | walk the list of pages, opening each in the pane, stopping at the ends |
 | `alt+up`, `alt+down`, or `[`, `]`, on the Pages | the open page's versions: newer and older with the arrows, the version before and after with the brackets |
@@ -796,8 +798,8 @@ A prompt is edited as a stage file is ([the editor, the review and the
 gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail,
 no card, and no yardmaster between. The same editor stands wherever the prompt
 is shown, since the prompt is the group's or the crew member's whatever stage
-reads it: in the context drawer's **Prompt** and **Role** tabs, where Edit is
-in the foot with a note of what an edit does, in a sheet over
+reads it: in the context drawer's **Prompt** and **Role** tabs, where **Edit…**
+is in the foot with a note of what an edit does, in a sheet over
 [Build](#build), and in one over [Agent Groups](#agent-groups).
 
 A prompt is one file wherever it is read, so a save changes it for every stage
@@ -1540,11 +1542,12 @@ the first time), and `esc`, the key again or any other tile leaves it, with
 what was open before as it was.
 
 Under the yard's name one row says how the yard stands (`Running`, `Running ·
-you are not its operator`, `Not reached`, `Stopped`), with what answers it at
-its right: **Stop…** and **Start** for a yard of this machine, **Try Now** for
-one that is away, **Pair This Device…** for one this device is not paired
-with. Stop… names the agents in the middle of something before it stops them
-([Starting and stopping the yard](yards.md#starting-and-stopping-the-yard)).
+you are not its operator`, `Stopped`, `Not reached`, `Not paired`), with what
+answers it at its right: **Stop…** and **Start** for a yard of this machine,
+**Try Now** for one that is away, **Pair Device…** for one this device is not
+paired with. Stop… names the agents in the middle of something before it stops
+them ([Starting and stopping the
+yard](yards.md#starting-and-stopping-the-yard)).
 
 The list has the entries in three groups, each with what it holds under its
 name once the yard has answered (`5 in use, 2 need you`, `11 groups, 4
@@ -1558,7 +1561,7 @@ has something to show in it:
 | **People & Access** | Teammates, Grants | for the operator, while the yard answers or reconnects |
 | | Pair a Phone | for the operator on the yard's own machine, while the yard answers or reconnects |
 | **This Yard** | Connection | always |
-| | Telemetry | for the operator, on a yard that serves the switch to this window |
+| | Telemetry | for the operator, while the yard answers, where it serves the switch to this window |
 | | Start at Login | on a yard of this machine, where the system has a service manager; never on Windows |
 
 A dot on the tile and at **Providers** says that something needs you: a
@@ -1568,10 +1571,10 @@ pointer. A dot at **People & Access**, and on the tile, says a phone is being
 paired. A group you paused is no such thing: it says `Paused` in its row and
 asks nothing. Both dots follow the yard with the view shut too.
 
-`tab` and `shift+tab` walk a page's rows and go on to the next or the previous
-entry past the ends. A press on a row chooses it, and the keys and the
-**Yard** menu act on the row chosen. A right press on a row, its ⋯ and `.`
-open the same menu.
+`tab` and `shift+tab` go to the next or the previous entry. On Providers,
+Agent Groups and Routing they walk the rows first. A press on a row there
+chooses it, and the keys and the **Yard** menu act on the row chosen. A right
+press on the row, its ⋯ and `.` open the same menu.
 
 What was read stands while the yard is asked again, with "asking the yard"
 over it. A read that fails says so in plain words and leaves what was there. A
@@ -1851,11 +1854,13 @@ for the next start.
   [Notifications](#notifications) has.
 - **Yards**: the yards the window keeps, a row for each with its name, its
   kind, how it is reached and, where something does, what waits in it, with
-  **Open** and a ⋯ menu: **Pair Again…**, **Sign In Again…**, **Rename…** and
-  **Remove**. The first two open [their dialog](#adding-a-yard), and a new
-  name is typed in the row itself. A yard that is not reached says why on a
-  line of its own. **Add Yard…** adds one. No row has a setting of the yard:
-  those are in the [Yard](#yard) view.
+  **Open** and a ⋯ menu: **Pair Again…** for a yard at an address, **Sign In
+  Again…** for a hosted one, **Rename…** and **Remove**. The first two open
+  [their dialog](#adding-a-yard), and a new name is typed in the row itself. A
+  yard you are a member of has **Pair This Device…** in its row, in the place
+  of Pair Again…. A yard that is not reached says why on a line of its own.
+  **Add Yard…** adds one. No row has a setting of the yard: those are in the
+  [Yard](#yard) view.
 - **Voice** and **Plugins** (below).
 
 They are kept in one file footplate writes on every change:
@@ -1892,8 +1897,9 @@ not, and neither is kept once the dialog is gone.
 Enter does what the filled button says, and what the yard refuses stands under
 the fields. A press outside shuts nothing; `esc` and **Cancel** leave it.
 While a pairing or a sign-in is on its way Cancel reads **Close**: it leaves
-the dialog and recalls nothing, so the yard still opens where it comes to one,
-and a refusal is said in a notice.
+the dialog and recalls nothing, so the yard still opens where it comes to one.
+What it came to is said in the settings' Yards while they show, on the screen
+of a yard that is away where it went wrong, and else in a notice.
 
 **Pair Again…** and **Pair This Device…** open the same dialog for one yard,
 with a code alone, and **Sign In Again…** with an email and a password. A
