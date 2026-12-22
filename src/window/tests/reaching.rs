@@ -473,7 +473,7 @@ fn a_start_that_fails_while_reconnecting_is_said_over_the_window(cx: &mut TestAp
 
 /// Start at Login that was refused a service and left the yard not running says
 /// both, or that yardr did not say why it does not run. Once the yard runs,
-/// only what the service was refused is said still.
+/// only what the service was refused is said still, until it is tried again.
 #[cfg(unix)]
 #[gpui::test]
 fn what_start_at_login_was_refused_outlives_what_did_not_start(cx: &mut TestAppContext) {
@@ -525,6 +525,12 @@ fn what_start_at_login_was_refused_outlives_what_did_not_start(cx: &mut TestAppC
     });
     assert_eq!(notice(&view, cx), service);
     assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.fault));
+
+    let installed = json!({"up": true, "login": [{"part": "daemon"}], "parts": []});
+    standin::answers(&program, "up.3", 0, &installed);
+    view.update(cx, |v, cx| v.set_login(true, cx));
+    wait(cx, "the service installed", |cx| settled(&view, cx));
+    assert_eq!(notice(&view, cx), "");
 }
 
 /// Esc while a yard is given another name gives that up, as the form's

@@ -7128,7 +7128,7 @@ impl Footplate {
     /// screen or over the window: it is started again, or the yard answers.
     /// Start at Login says before it what its services were refused
     /// (`set_login`), which is true still and stays.
-    fn troubles_healed(&mut self) {
+    pub(crate) fn troubles_healed(&mut self) {
         let said = std::mem::take(&mut self.switch_troubles).join("\n");
         let Some(model) = self.model.as_mut().filter(|_| !said.is_empty()) else {
             return;

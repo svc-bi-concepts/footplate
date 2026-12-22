@@ -487,6 +487,16 @@ impl Footplate {
         self.switch_busy = Some(SwitchBusy::Login);
         self.switch_note = None;
         self.login_said = None;
+        // What yardr could not start or install the last time is asked of it
+        // again, and is said no longer: the toast of it waits for no answer.
+        if on {
+            self.troubles_healed();
+            if let Some(model) = self.model.as_mut()
+                && model.notice.sent
+            {
+                model.notice = model::Notice::default();
+            }
+        }
         cx.notify();
         let (opening, running) = (self.opening, self.down.is_none());
         cx.spawn(async move |this, cx| {
