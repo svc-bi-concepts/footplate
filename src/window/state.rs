@@ -356,6 +356,9 @@ pub(crate) struct Status {
     pub fix: Option<Fix>,
 }
 
+/// What a yard's counts say where nothing in it waits.
+pub(crate) const NOTHING_WAITS: &str = "nothing waiting";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fix {
     pub label: &'static str,
@@ -481,7 +484,7 @@ impl Counts {
         .flatten()
         .collect();
         match parts.is_empty() {
-            true => "nothing waiting".to_string(),
+            true => NOTHING_WAITS.to_string(),
             false => parts.join(", "),
         }
     }
@@ -498,7 +501,7 @@ impl Counts {
             count_words(self.mail, "mail", "mail"),
             count_words(self.notices, "notice", "notices"),
         ]);
-        let words = words.unwrap_or_else(|| "nothing waiting".to_string());
+        let words = words.unwrap_or_else(|| NOTHING_WAITS.to_string());
         (self.waiting().to_string(), words)
     }
 

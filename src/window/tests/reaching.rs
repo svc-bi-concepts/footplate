@@ -88,6 +88,11 @@ fn the_yard_that_answers_under_open_fields_is_opened_by_a_button(cx: &mut TestAp
     wait(cx, "that the yard answers again", |cx| {
         drawn(cx, "away answers")
     });
+    // It stands under the words as any act of this screen does.
+    let (title, open) = (bounds_of(cx, "away why"), bounds_of(cx, "away open"));
+    let ways = bounds_of(cx, "way near");
+    assert!(open.top() - title.bottom() >= px(16.), "{title:?} {open:?}");
+    assert!(ways.top() > open.bottom());
     click_on(cx, "away open");
     assert_eq!(view.read_with(cx, |v, _| v.down.clone()), None);
     assert_eq!(view.read_with(cx, |v, _| v.adding.clone()), None);
@@ -172,6 +177,35 @@ fn the_oldest_unread_notice_is_marked_read_by_its_button(cx: &mut TestAppContext
     );
     assert!(!drawn(cx, &format!("notice read {}", first[0])));
     assert!(drawn(cx, &format!("notice read {}", first[1])));
+}
+
+/// The head of the notices says how many are unread where it has the room for
+/// the words, and at the window's floor leaves it to the list's row: a cut
+/// number says nothing.
+#[gpui::test]
+fn the_notices_head_counts_only_where_the_words_fit(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (_view, cx) = opened_on_the_yard_row(&yard, 3, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    assert!(drawn(cx, "yard quiet") && drawn(cx, "mark all read"));
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    assert!(!drawn(cx, "yard quiet"));
+    assert!(drawn(cx, "mark all read"));
+}
+
+/// What waits in the open yard is said on its row of the settings once
+/// something does.
+#[gpui::test]
+fn a_yard_s_row_says_what_waits_where_something_does(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserNotifications", &notices_many(2));
+    let (_view, cx) = opened_kept(&yard, &file, cx);
+    cx.simulate_keystrokes("secondary-,");
+    click_on(cx, "settings section yards");
+    assert!(drawn(cx, "yard count this machine"));
 }
 
 /// The settings' one "Add Yard…" shows the ways and puts them away again,

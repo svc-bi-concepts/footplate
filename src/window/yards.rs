@@ -25,9 +25,9 @@ use super::metrics::{
 };
 use super::number_key;
 use super::state::{
-    Adding, Away, Counts, Fix, FixAct, LoginDid, OperatorBusy, Standing, Status, SwitchBusy,
-    SwitchFor, SwitchRead, SwitchState, YardIdentity, channel_of, code_of, pairing_failure,
-    yard_of,
+    Adding, Away, Counts, Fix, FixAct, LoginDid, NOTHING_WAITS, OperatorBusy, Standing, Status,
+    SwitchBusy, SwitchFor, SwitchRead, SwitchState, YardIdentity, channel_of, code_of,
+    pairing_failure, yard_of,
 };
 use super::ui::{
     self, Level, MarkShape, button_bezel, button_filled, button_plain, floating, group, group_row,
@@ -1508,7 +1508,10 @@ impl Footplate {
         let open = name == self.yard;
         let away = self.unreached.contains_key(&name);
         let state = self.yard_state(listed);
-        let count = (state == "open").then(|| self.yard_waits(&name));
+        // What waits is said where something does.
+        let count = (state == "open")
+            .then(|| self.yard_waits(&name))
+            .filter(|count| count != NOTHING_WAITS);
         let kind = match listed.sealed(self.kept.as_deref()) {
             true => "sealed to this yard",
             false => listed.kind(),
@@ -1590,7 +1593,7 @@ impl Footplate {
                 &reached,
                 tip_words(reach),
             ))
-            .children((!away).then(|| {
+            .children((!away && state != NOTHING_WAITS).then(|| {
                 div()
                     .flex_none()
                     .flex()
@@ -1875,7 +1878,12 @@ impl Footplate {
             .child(status_mark(shape, color, palette).debug_selector(|| "switch dot".to_string()))
             .child(words)
             .children(status.fix.map(|fix| {
-                in_row(button_bezel(fix.selector, fix.label))
+                // Short enough here for the state to be read beside it.
+                let label = match fix.act {
+                    FixAct::PairThis => "Pair Device\u{2026}",
+                    _ => fix.label,
+                };
+                in_row(button_bezel(fix.selector, label))
                     .flex_none()
                     .on_click(
                         cx.listener(move |this, _, window, cx| {
@@ -2444,7 +2452,6 @@ impl Footplate {
                     .map(|lead| quiet(lead).debug_selector(|| "away lead".to_string())),
             )
             .children(self.away_said(&state, &status, palette))
-            .children(opens)
             .children((!answers && !looking).then(|| quiet(self.away_next(alone))))
             .children(
                 (!none_made && !answers && !looking)
@@ -2481,6 +2488,7 @@ impl Footplate {
                 .flex_col()
                 .gap_5()
                 .child(words)
+                .children(opens)
                 .children(acts)
                 .children(ways)
                 .children(form),
@@ -2673,10 +2681,12 @@ impl Footplate {
     }
     /// The yard row open: the notices, oldest first, and no line to type
     /// in. One key marks one read, and with shift every one, as the button
-    /// in the row's head does while a notice is unread.
+    /// in the row's head does while a notice is unread. The head says how many
+    /// are where it has the room (`counted`); the list's row says it always.
     pub(crate) fn talk_yard(
         &self,
         model: &Model,
+        counted: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2695,7 +2705,10 @@ impl Footplate {
             head = head.lead(lead);
         }
         if unread > 0 {
-            head = head.quiet(format!("{unread} unread")).trail(tipped(
+            if counted {
+                head = head.quiet(format!("{unread} unread"));
+            }
+            head = head.trail(tipped(
                 button_bezel("mark all read", "Mark All Read")
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
                 "mark all read",
@@ -2753,7 +2766,12 @@ impl Footplate {
                         // reads under another's name here: every one carries
                         // its own.
                         entry.head = true;
-                        return self.entry(entry, palette, cx).into_any_element();
+                        // On the notices' own edge, past the room of their
+                        // marks.
+                        return div()
+                            .ml_4()
+                            .child(self.entry(entry, palette, cx))
+                            .into_any_element();
                     }
                 };
                 // The notice carries the first 500 characters of a hook
@@ -2802,13 +2820,14 @@ impl Footplate {
                             .items_center()
                             .gap_2()
                             .child(mark)
-                            .child(
+                            // A hook's delivery is of no bead.
+                            .children((!n.bead.is_empty()).then(|| {
                                 div()
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(n.bead.clone()),
-                            )
+                                    .child(n.bead.clone())
+                            }))
                             .child(
                                 div()
                                     .flex_1()
@@ -3043,7 +3062,7 @@ pub(crate) fn status_line(state: &SwitchState, standing: &Standing, palette: Pal
         SwitchState::NoToken(why) => Status {
             tip: Some(why.clone()),
             ..said(
-                why,
+                NOT_PAIRED,
                 asks,
                 fix("Pair This Device\u{2026}", "pair this", FixAct::PairThis),
             )
@@ -3064,6 +3083,10 @@ pub(crate) fn status_news(
         state => Some(status_line(state, standing, palette)),
     }
 }
+
+/// How a yard at an address stands that this device has no token for: why is
+/// a paragraph, which the away screen says whole and the row's tooltip too.
+const NOT_PAIRED: &str = "Not paired";
 
 /// About how high the question before stopping stands, in pixels: what says
 /// on which side of its button it hangs.
@@ -3244,7 +3267,7 @@ mod tests {
             ),
             (SwitchState::SignedOut(why()), "away", Some(SignIn)),
             (SwitchState::NotLetIn(why()), "away", Some(PairAgain)),
-            (SwitchState::NoToken(why()), "away", Some(PairThis)),
+            (SwitchState::NoToken(why()), NOT_PAIRED, Some(PairThis)),
             (SwitchState::Far, "Running", None),
         ] {
             let status = status_line(&state, &standing(), palette());

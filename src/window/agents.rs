@@ -3206,7 +3206,15 @@ pub(crate) fn question_box(
         .flex_col()
         .gap_2p5()
         .text_color(palette.text)
-        .child(div().flex_none().child(ask.question))
+        // Over more than a sentence the question is its title.
+        .child(
+            div()
+                .flex_none()
+                .when(ask.body.is_some(), |el| {
+                    el.font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(ask.question),
+        )
         .children(ask.body.map(|body| div().flex_none().child(body)));
     let el = div()
         .debug_selector(move || selector.clone())

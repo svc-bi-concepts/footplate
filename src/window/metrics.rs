@@ -75,6 +75,13 @@ pub(crate) fn pane_width_at(list: f32, window: Pixels, rem: f32) -> f32 {
     f32::from(window) - RAIL - list
 }
 
+/// Whether the head of Yard Notices, in a pane `pane` pixels wide, has room
+/// for how many are unread between its title and "Mark All Read": less would
+/// leave a cut word.
+pub(crate) fn notices_head_counts(pane: f32, rem: f32) -> bool {
+    pane >= 21. * rem
+}
+
 /// The least pane the Providers entry's rows stand on one line in, in
 /// rems: the pane's sides (24 pixels each), a row's own, its cells (mark,
 /// name, windows and harness) and the right end. In a narrower pane each

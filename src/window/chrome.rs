@@ -58,7 +58,8 @@ use super::metrics::{
     LIST, LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X,
     RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE,
     ROW_TWO, SETTING_ROW, build_column_fits, build_pane, context_room, drawer_fits, grown,
-    letters_column, list_cap, list_shown, pane_width, pane_width_at, rail_label,
+    letters_column, list_cap, list_shown, notices_head_counts, pane_width, pane_width_at,
+    rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -8945,7 +8946,12 @@ impl Footplate {
             Some(Selected::Conversation(with)) => self
                 .talk_conversation(model, with, Thread::Pane, palette, cx)
                 .into_any_element(),
-            Some(Selected::Yard) => self.talk_yard(model, palette, cx).into_any_element(),
+            Some(Selected::Yard) => {
+                let rem = f32::from(window.rem_size());
+                let counted = notices_head_counts(self.pane(window), rem);
+                self.talk_yard(model, counted, palette, cx)
+                    .into_any_element()
+            }
             Some(Selected::Arrivals) => self
                 .talk_arrivals(
                     model,

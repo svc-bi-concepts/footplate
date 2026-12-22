@@ -16297,7 +16297,8 @@ yardr.dev
         // that is the Yard view's.
         click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row this machine"));
-        assert!(drawn(cx, "yard count this machine"));
+        // Nothing waits in it, and nothing says so.
+        assert!(!drawn(cx, "yard count this machine"));
         // The ways to add one stand behind the one button for it.
         assert!(!drawn(cx, "add near") && !drawn(cx, "add far") && !drawn(cx, "add hosted"));
         click_on(cx, "yard add");
