@@ -79,8 +79,23 @@ The window, its state and the yard:
     the Yard view its last change of a group or a route, and everywhere else,
     People & Access with it, a standing toast's Undo, Build's last write, or
     the last answer opened again. `undo_stands` names for the Edit menu what
-    it would reverse, which that answer is not. `sync_app_menus` tells the
-    system the window's title and a Mac its menus, each only when it changed.
+    it would reverse, which that answer is not. What stands over the panes
+    takes the commands from what is under it (`covered`). `sync_app_menus`
+    tells the system the window's title and a Mac its menus, each only when it
+    changed.
+  - `src/window/add_yard.rs`: what is asked for a yard, as the kit's `Dialog`
+    over the window (`yard_dialog`): adding one, pairing this device with one
+    again and signing in to one again. `Adding` says which, and a `YardForm`
+    its fields and its button; another name for a yard is typed in its own row
+    of the settings (`in_dialog`). `open_add_yard` is every Add Yard…: the
+    File menu's, the switcher's, the settings' and the away screen's. The ways
+    to add one stand over the fields (`ways`; Windows has no yard of its own):
+    a name and an address stay from one way to another, a code and a password
+    never do, nor outlive the dialog (`leave_adding`). `ask_yard` is the one
+    door to it, and `sync_adding` keeps the keys in it whatever opens under it
+    and gives them back once it has shut. A press outside shuts nothing. A
+    refusal is said at the fields, or in a toast where they were left
+    meanwhile (`yard_refused`). What the fields send is `yards.rs`'s.
   - `src/window/agents.rs`: the rail's Yard tile and the view it opens (the
     Agents view of the code, whose names and selectors keep the word), and the
     pieces its pages and the window's floats share. The view stands in the
@@ -126,9 +141,10 @@ The window, its state and the yard:
     before what cannot be undone, `why_panel` says what did not go,
     `edit_shell` frames an edit. Each hangs from its control's bounds of the
     last frame (`PanelSpots`) by `kit_hang` and the ones beside it.
-    `sync_dialogs` stands About and Feedback as the kit's `Dialog`. What an
-    entry says and counts, and how its rows stand in a width, are plain
-    functions of the reads, tested with no screen.
+    `sync_dialogs` stands About, Feedback and what is asked for a yard
+    (`add_yard.rs`) as the kit's `Dialog`. What an entry says and counts, and
+    how its rows stand in a width, are plain functions of the reads, tested
+    with no screen.
   - `src/window/app_menu.rs`: the window's own menu, on the systems with no
     menu bar: a button at the rail's top (F10), and under it the rows a Mac
     has in its bar, from the same table. A pick gives the keys back to what
@@ -146,11 +162,14 @@ The window, its state and the yard:
     and the texts a run holds (`run_texts`: each of `run.files` under its
     name).
   - `src/window/asks.rs`: an ask's card and what it does. `decision_card_in`
-    draws the card in one order wherever it stands: in Decide's pane, or in a
-    conversation (`InlineCard`, `inline_decision_card`). A decided one is
-    `talk_decided`'s. The same file has the decided history (a page at a time,
-    a row for more), and what the buttons of `access.rs`'s pages do
-    (`remove_teammate`, `open_phone_pairing`, `close_phone_pairing`).
+    draws the card in one order wherever it stands: in Decide's pane, in a
+    conversation or on its bead's page (`InlineCard`, `inline_decision_card`).
+    In the last two each card has fields and keys of its own
+    (`Model::inline_cards`, `sync_inline_fields`), and F6 walks from one to
+    the next (`step_inline`). A decided one is `talk_decided`'s. The same file
+    has the decided history (a page at a time, a row for more), and what the
+    buttons of `access.rs`'s pages do (`remove_teammate`,
+    `open_phone_pairing`, `close_phone_pairing`).
 
     What the cards do (answer, note, approve, give, decline, put aside) is one
     write at a time: `Model::sending` says it is with the yard (`Out`) or that
@@ -177,10 +196,15 @@ The window, its state and the yard:
     `shows_code`, a harness's device sign-in) draws `code_lines` from
     `Model::login_code` as the frame is built and keeps the code nowhere else;
     `Copy` reads it again when pressed.
-  - `src/window/bead.rs`: one bead's views and the conversation: the bead
-    whole (`talk_bead`, `bead_body`, `expanded_body`; in the reading pane it
-    ends with `waiting.rs`'s moves where the bead is parked), the thread with
-    its mail, its composer, and the pictures and attachments of both.
+  - `src/window/bead.rs`: one bead's views and the conversation. `talk_bead`
+    is a bead whole: its title (`bead_title`), its asks (`bead_asks`), its
+    body and its notes, newest first (`bead_body`). As a page it stands under
+    the pane's head with the way back to where it was opened from
+    (`Model::bead_back`), answers its open asks where it stands, and ends with
+    `waiting.rs`'s moves. In the drawer beside another row it has none of
+    these, and an ask opens in Decide, as a secret, an identity and a sign-in
+    code do from the page too (`model::inline_option_ask`). `expanded_body` is
+    what a card in Decide says of its bead.
 
     `talk_conversation` draws a conversation in a `Thread`: the pane, or the
     yardmaster's column beside Build, the same conversation with the same
@@ -274,9 +298,10 @@ The window, its state and the yard:
     draft belongs to).
 
     Esc is one table, `leave_step` over a `LeaveState`: one press leaves one
-    thing, and what a new layer, popover or field needs is an arm there and
-    its row in `src/window/tests/leave_order.rs`. A toast (`notice_toast`)
-    keeps clear of what a person acts on: a row of buttons is drawn through
+    thing, and never drops the text typed in an editor, which is Cancel's to
+    drop. What a new layer, popover or field needs is an arm there and its row
+    in `src/window/tests/leave_order.rs`. A toast (`notice_toast`) keeps clear
+    of what a person acts on: a row of buttons is drawn through
     `clear_of_toast`, and a foot that stays in view is wrapped in
     `foot_clear`. A fault waits for Esc or Close; a success goes after its
     `ToastTimer`, and its act (`NoticeAct`) is done by `perform_notice_act`.
@@ -296,13 +321,13 @@ The window, its state and the yard:
     room, or as a page of its own, by `metrics::context_room`, and never over
     the pane it explains. It reads the depot's line through `Line`
     (`Model::open_context`), as Build does. Its Stage, Prompt and Role tabs
-    draw `stagefile.rs`'s editor, its Group tab `line.rs`'s Served-by picker,
-    and its foot Copy Path and Edit… with what an edit does (`edit_note`). A
-    crew drawer's Prime tab is not the line's: it lists the yard's `Prime`
-    answer for its member (`Model::prime_read_for`), asked for when the drawer
-    opens, on the socket alone (a yard at an address says the prime is read on
-    the yard's machine, and is not asked), so it stands with the line unread
-    or refused.
+    draw `stagefile.rs`'s editor in the text's place, its Group tab
+    `line.rs`'s Served-by picker, and its foot Copy Path and Edit… with what
+    an edit does (`edit_note`). A crew drawer's Prime tab is not the line's:
+    it lists the yard's `Prime` answer for its member
+    (`Model::prime_read_for`), asked for when the drawer opens, on the socket
+    alone (a yard at an address says the prime is read on the yard's machine,
+    and is not asked), so it stands with the line unread or refused.
   - `src/window/decide.rs`: Decide's column and pane. The column
     (`decide_column`) has a row for each ask and parked bead, under Waiting
     for You, Will Take Their Default, Parked and Done, and a group stands only
@@ -338,24 +363,32 @@ The window, its state and the yard:
     voice, the tray, the title strip, motion, where the window opens,
     `SystemAct`), which a test's window has shut or a stand-in behind. A new
     call to the system goes through it.
-  - `src/window/group_prompt.rs`: a group's prompt edited from the Yard
-    view's Agent Groups entry (the ⋯ menu's Edit Prompt…,
-    `Footplate::edit_group_prompt`; `Footplate::agents_prompt`, a
-    `GroupPrompt`). A prompt is read through a depot's `Line`, so
-    `prompt_depots` lists the depots whose routes name the group and
-    `sync_group_prompt`, at each frame's start, has the model stand on the
-    one tried (`Model::open_assist`, which reads its line as Build's is
-    read and makes the yardmaster's conversation `Model::thread`;
-    `close_assist` gives the line back to Build and the drawer), opens
-    `stagefile.rs`'s editor once that line tells the prompt
-    (`edit_prompt`), tries the next depot where it names none, and lets go
-    once the editor has shut. `yard.rs`'s `yard_view` draws
-    `group_prompt_sheet` (the editor in `build.rs`'s `build_layer`, under
-    the pane's head, with Discuss, `prompt_discuss_words`) over the pane
-    and `group_prompt_column` (the yardmaster's conversation as Build's
-    column) in the list's place; mail from it carries `group_prompt_on`.
-    While it stands the keys answer in `keys::CONTEXT` and Esc shuts it
-    only with nothing typed.
+  - `src/window/go_to.rs`: Go to…: one field over the window, and under it
+    every place there is to go (`places_to_go`: the rail's places, the asks,
+    the crew, the lines' flows, the other yards, the Yard view's pages and the
+    settings' sections), as they were when it opened. What is typed narrows
+    and orders them (`matching`, `rank`: plain functions). A row does what a
+    press elsewhere does and nothing of its own (`go_to`): an ask's opens its
+    card and answers nothing. The Return that went is dead until it is let go
+    (`hold_return`, `return_released`), since a system repeats a held key and
+    the next one would answer that card. The sheet goes with whatever it stood
+    over (`sync_go_to`), gives the keys back to what had them, and opens over
+    nothing that asks for an answer (`can` in `acts.rs`).
+  - `src/window/group_prompt.rs`: a group's prompt edited from the Agent
+    Groups page: Edit Prompt… in a row's ⋯ menu (`edit_group_prompt`), or in
+    the group's Edit panel, which keeps what was changed in it and stands
+    again after (`edit_panel_prompt`). `stagefile.rs`'s editor stands in a
+    sheet over the pane (`group_prompt_sheet`), with Discuss
+    (`prompt_discuss_words`), and the yardmaster's conversation in the list's
+    place (`group_prompt_column`), as it does beside Build; mail from it
+    carries `group_prompt_on`. A prompt is read through a depot's `Line`:
+    `prompt_depots` lists the depots whose routes name the group, and
+    `sync_group_prompt`, at each frame's start, has the model read one after
+    another (`Model::open_assist`; `close_assist` gives the line back to Build
+    and the drawer), opens the editor over the first that names the prompt,
+    and lets go once the editor has shut. With text typed it waits for its
+    page to be back instead. While it stands every letter is text, and Esc
+    shuts it only with nothing typed.
   - `src/window/invite.rs`: the Teammates page's Invite form (`n` or the
     head's Invite…), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -372,14 +405,17 @@ The window, its state and the yard:
     the menus' commands, which are bound first; `spell`, the one place a key
     is spelled for a person, by system; and `rows`, each view's own keys for
     the shortcuts sheet. The bindings are held to a ledger
-    (`src/window/tests/ledger.rs`): a key a person has is not taken away.
+    (`src/window/tests/ledger.rs`): a key a person has is not taken away, and
+    a painted page keeps its own from one bound everywhere (`NoAction` in
+    `PAGE_WEB_CONTEXT`).
   - `src/window/layout.rs`: what stands in the window, a function for each
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
     from left to right with the rail first, but for the first run, which fills
     the window; `key_context`, the context the keys answer in, by what is open
-    and where the focus is; and `layers`, what stands over the place, the
-    later over the earlier.
+    and where the focus is, asking first of what floats; and `layers`, what
+    stands over the place, the later over the earlier. The dialogs stand in a
+    layer of the kit's.
   - `src/window/line.rs`: what the drawer and Build file by mail. The
     Served-by picker (`line_served`) names the stage's rule, its scope and
     filters first; a pick only marks (`Footplate::line_served_marks`), and
@@ -544,90 +580,62 @@ The window, its state and the yard:
     the keys of the view that shows, from `keys.rs`, beside the ones that
     answer everywhere, from `commands.rs`, with the key hints' switch at its
     foot.
-  - `src/window/stagefile.rs`: a stage file edited in place, which the
-    context drawer's Stage tab and Build's sheet (`stage_file_sheet`, the same editor over a field that takes the
-    sheet's height) draw, and a prompt edited by the same editor, which the
-    drawer's Prompt and Role tabs and Build's
-    prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
-    editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
-    depot and `model::PromptOwner`, or the third below): the editor, its
-    review and its gate are one, and what differs is small: the digest the moved check holds (a
-    stage file's, `model::line_stage_file_moved`; a prompt's,
-    `model::line_prompt_moved`), the name the gate takes back (the stage's, the
-    group's or the crew member's), the weight, the unlock's reason
-    (`unlock::stage_file_reason`, `prompt_reason`) and the write
-    (`put_stage_file_in`, `put_prompt_in`: `PutPrompt` over the digest the
-    `Line` read named, `weighed`, the depot only for a group; a yard that has
-    no such method is said in `model::PUT_PROMPT_TOO_OLD`, with the text
-    kept and no mail in its place). A prompt's save reads the line again and
-    leaves one line under the prompt (`prompt_saved`, over `StageSaved`): that
-    it was saved, the file the yard kept the old text in (`prior_path`), that
-    one more Edit with that text is the way back (no Restore), and that a
-    session already running keeps its prompt. A prompt's editor also says,
-    over its field and again in the review under the weight line, whose the
-    prompt is and where else its file is read (`reach_view`, over
-    `model::prompt_uses` and `prompt_assigned_words`): the `Line` of every
-    other depot of `Model::depots()`, which `read_reach` asks for once as the
-    editor opens and keeps in the editor (`StageEdit::reach`, a
-    `PromptReach` of `DepotRead`s, never in the model, whose one `line` is
-    the open depot's), says `reading where this is used…` until they have
-    all answered, names a depot that failed (`reach_unread`) and folds the
-    rows past eight behind "and K more" (`show_reach`). A prompt that is a
-    depot's own role file (`model::prompt_is_role_file`: `source` `depot`, a
-    `found` path in the repository and the `commit` the line read it at; a
-    directory depot's has no commit, so no Edit) is the third,
-    `EditAt::RoleFile { depot, owner, found, commit }`, which `EditAt::over`
-    makes: the same editor, review and list (from that depot's own line alone, since the
-    file is its alone, so no other depot's is read), held to no gate
-    (`EditAt::gated`: no unlock, no name typed back, no moved hold but for a
-    prompt gone from the line) and written through `file_role_file_in`, which
-    files a bead in the depot with `Client::file_bead` (its title and body by
-    `model::role_file_title` and `role_file_body`) and writes no prompt. The
-    review says `role_file_weight` in the weight's place, and the line a save
-    leaves links the bead (`StageSaved::bead`, `filed_words`) while the line
-    reads the file at the commit it was filed from; the line is not read again
-    after it. One editor stands at
-    a time, over either. The stage file's section stands on every flow whose source
-    `model::StageSource`
-    knows (`editable`): the yard's warning of a broken `## Ask` in warn,
-    where the yard says a store flow differs from the repository's a line
-    saying so in the accent text (`model::line_drift_words`), and the
-    controls that follow (Edit or Add stage file, Restore prior text…); the
-    section is `stage_file_source` whole. Where
-    the flow's stage files come from is said once, on the flow's top line
-    (`flow_source_line`, over `model::line_source`), which Build draws in
-    its head: a repository flow's
-    has Copy Flows into Yard… and its confirmation (`StageCopy`, through the
-    same gate), a store flow whose read carries `shadows` (`LineShadow`, in
-    `src/api.rs`) says the depot's flows are copied into the yard from that
-    file, with its source and the yard's command back, whichever window made
-    the copy and so after a restart too. A yard that sends no `shadows`
-    (yardr-449y) is told by the `CopiedFlow` answers the window holds
-    (`FlowCopied`, `Footplate::flows_copied`, never written to disk), which
-    `copies_read` lets go of once a read says the same, and which goes for
-    good with the fallback of `model::line_source` when no such yard is in
-    use. The one
-    `StageEdit` on `Footplate` is the editor with its two steps: the text
-    typed, and the review (`model::line_diff`, drawn by `change_box`, which
-    the cards of Build's Save draw their change with too, at one line of
-    context where the review shows three) where Confirm save passes
-    the weighty gate (`Footplate::unlock_then`, or the stage's name typed
-    back where `unlock_available` is false) and only then calls
-    `PutStageFile` over the digest the file was read at, with `weighed`.
-    On a repository flow (`StageSource::copies_first`) the review says under
-    the change that the save copies the depot's flows first, with the copy's
-    weight beside the save's, and the one gate is for two writes
-    (`copy_then_put_in`): `CopyRepoFlows`, which the window follows
-    (`follow_copy`: the picks, the drawer, Build and the open editor move to
-    the store flow each flow became, matched by its bead type), then
-    `PutStageFile` on the copy of the editor's flow over the same digest, the
-    copy carrying the repository's text. A copy the yard refuses writes
-    nothing; a save refused after the copy leaves the editor open over the
-    copy with the text and the yard's words. Restore prior text… opens that
-    review over the text the file stood as before its last save. A file the
-    line read again says moved holds the save, and a refusal leaves the text
-    typed. `StageSaved` is the line a save leaves. No mail and no card: a
-    crew member's proposal is still a card, in Decide.
+  - `src/window/stagefile.rs`: a stage file or a prompt edited in place: one
+    editor (`stage_editor`), which the context drawer's tabs draw
+    (`stage_file_editor`, `prompt_editor`) and the sheets of Build and of the
+    Agent Groups page (`stage_file_sheet`, `prompt_sheet`). `EditAt` says what
+    it is over, a stage file, a prompt, or a prompt that is a depot's own role
+    file, and with it what differs: the button's word, the name the gate takes
+    back, and whether there is a gate. One stands at a time
+    (`Footplate::stage_edit`, a `StageEdit`), and an Edit elsewhere never
+    drops text typed in it (`open_editor`). It has two steps (`StageStep`):
+    the text, then Review… (`review_stage_edit`), which shows the change line
+    by line (`model::line_diff`, drawn by `change_box`, as on Build's cards),
+    what the save weighs, and the button that saves.
+
+    A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
+    (`Footplate::unlock_then`), or the stage's, the group's or the crew
+    member's name typed back where `unlock_available` is false. Only then it
+    writes `PutStageFile` (`put_stage_file_in`) or `PutPrompt`
+    (`put_prompt_in`, with the depot for a group alone), `weighed`, over the
+    digest that was read. A text that moved since holds the save
+    (`stage_edit_moved`); a refusal, no answer or a yard from before the call
+    (`model::PUT_PROMPT_TOO_OLD`) leaves the text typed, with why, and no mail
+    goes in its place. After a save the line is read again and one line says
+    what it did (`StageSaved`): a stage file has Restore Prior Text…, the same
+    review over the text before, and a prompt names the file its old text is
+    kept in (`prompt_saved`). A crew member's proposal is still a card, in
+    Decide.
+
+    A role file (`EditAt::RoleFile`, by `model::prompt_is_role_file`) is the
+    repository's, which the yard does not write to. File Bead files a bead in
+    that depot with the new text, for a builder to commit
+    (`file_role_file_in`, `Client::file_bead`), with no gate, since nothing
+    changes until that commit lands; the line it leaves links the bead.
+
+    A prompt is one file wherever it is read, so its editor says over the
+    field, and again in the review, every stage and crew member that reads it
+    (`reach_view`, over `model::prompt_uses`). `read_reach` asks for the
+    `Line` of each other depot once, as the editor opens, and keeps them in
+    the editor (`PromptReach`), since the model's one `line` is the open
+    depot's. A role file is its depot's alone, so no other is asked.
+
+    Where a flow's stage files come from is said once, on its top line in
+    Build's head (`flow_source_line`, over `model::line_source`), with Copy
+    Flows into Yard… for a repository's (`StageCopy`). The first save on such
+    a flow (`StageSource::copies_first`) copies the depot's flows and then
+    saves over the copy, in one review and behind one gate
+    (`copy_then_put_in`); `follow_copy` moves the picks, the drawer, Build and
+    the editor to the store flow each became. A copy that is refused writes
+    nothing; a save refused after it leaves the editor over the copy, which is
+    read again before another try (`stage_line_read`). A yard whose reads tell
+    of no copy (no `shadows`, yardr-449y) is told by the answers the window
+    holds (`Footplate::flows_copied`), never written to disk, until a read
+    says the same (`copies_read`); that goes for good with the fallback of
+    `model::line_source`. `stage_file_source` is the drawer's section under
+    the file: the yard's warning of a broken `## Ask`, where a store flow
+    differs from the repository's (`model::line_drift_words`), and the
+    controls.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left (`Place`), what waits in the yards it follows
     (`Held`, `Counts`), how the open yard stands and what mends it
@@ -663,16 +671,21 @@ The window, its state and the yard:
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which the Pages stand last.
-  - `src/window/waiting.rs`: the parked beads' moves: the block that offers
-    the moves the yard serves (`moves_block`: `Waiting`'s actions, one button
-    each, the picked one filled, with the line for their note), and what the
-    moves do: pick, note, make (`MoveBead`), with a refusal and an unanswered
-    call said on the card. The pick and the rows are the model's
-    (`src/model.rs`); a card's note is kept under ask 0, which no ask has. The
-    block is the Lines bead detail's, and Decide's only where the moves fold
-    or the flow is broken (`waiting_card` answers for both, so the keys and
-    the note are one); on a yard from before the call the one stage-help line
-    stands in its place (`Model::stage_help`).
+  - `src/window/waiting.rs`: the moves of a parked bead: the block that offers
+    what the yard serves (`moves_block_noting`: `Waiting`'s actions, one
+    button each in a row that wraps, the picked one filled, a long uniform
+    list folded behind Move To…), with the line for their note, and what the
+    moves do: pick, note, make (`make_picked_move`, `MoveBead`), with a
+    refusal and an unanswered call said under them. The note's line stands
+    once it is asked for (`i`, Add a Note), holds words, or is what the picked
+    move needs (`noting_move`): a press on a move that wants words draws the
+    line and makes nothing (`note_move`). The pick and the rows are the
+    model's (`src/model.rs`); a card's note is kept under ask 0, which no ask
+    has. The block ends the page of a bead that has moves
+    (`Model::has_moves`), and stands on Decide's card only where the moves
+    fold or the flow is broken (`waiting_card` answers for both, so the keys
+    and the note are one). On a yard from before the call one line stands in
+    its place (`stage_help_line`, `Model::stage_help`).
   - `src/window/words.rs`: the window's words for its rows (what its heads and
     counts say), and the colours and shapes that say what waits and for whom
     (`lamp_color`, `lamp_shape`).
@@ -686,8 +699,9 @@ The window, its state and the yard:
     it, Start at Login for a yard of this machine whose system has a service
     manager. The entry shown is the picked one, else the first listed
     (`shown`). `yard_head` is the open yard's head over every list column,
-    which opens the switcher. `yard_view` is the view `layout.rs` stands in
-    the window.
+    which opens the switcher, and `yard_lead` its button in a pane's head
+    where no list stands. `yard_view` is the view `layout.rs` stands in the
+    window.
 
     The plain settings pages are here: `agents_you_page` (the operator's style
     and the line about them, read and saved through the yardr of the yard's
@@ -695,15 +709,19 @@ The window, its state and the yard:
     view and the run base of the open yard, in this machine's settings),
     `telemetry_page` (the switch with its consent in view, and what is sent)
     and `start_at_login_page`. What they read is asked as the entry comes to
-    show (`sync_operator`, `sync_telemetry`).
+    show (`sync_operator`, `sync_telemetry`). An address or the line about the
+    operator is kept as its field is left (`yard_field_left`), but not by Esc
+    (`escape_yard_field`).
   - `src/window/yards.rs`: the yards' views: the switcher and its rows, how
     the open yard stands (`switch_now`, `status_row`, and `perform_fix`, the
     one place a fix is done wherever its button stands), Settings' Yards, a
     row for each yard with its ⋯ (`yard_card`), start at login (`login_card`,
-    `set_login`), pairing and signing in, the away screen (`away`, `away_as`),
-    and the yard row's notices (`talk_yard`), a hook delivery's with
-    `Read whole` for the operator's window alone, which draws `asks.rs`'s
-    `outside_block`.
+    `set_login`), what the fields of `add_yard.rs` send (`pair`, `sign_in`)
+    and what asks for them again (`pair_again`, `sign_in_again`), the away
+    screen (`away`: why the yard is away, `away_as`, and what may be done,
+    with the act that rights it filled, `away_acts`), and the yard row's
+    notices (`talk_yard`), a hook delivery's with `Read whole` for the
+    operator's window alone, which draws `asks.rs`'s `outside_block`.
 - `src/ansi.rs`: a session pane's ANSI parsed to styled lines, which
   `src/window/screen.rs` draws. Pane bytes are untrusted, so vte parses
   them and keeps only the text and its SGR styling.
@@ -960,14 +978,15 @@ Platform surface:
   own that is kept; under Wayland the compositor says nothing, so it is the
   frames a standing voice session has the window stamp (`Means::frame`),
   and a window that others cover wholly sends none, so it counts as hidden.
-- `src/unlock.rs`: the system's unlock in front of a weighty approval
-  (the Mac's LocalAuthentication, Linux's polkit with the action in
-  `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a prompt's, a repository flow's
-  copy); where no unlock is offered, the card takes the ask's number typed
-  back instead (`Approval::TypeBack`), and a stage file's, a prompt's or a
-  copy's review the stage's, the group's or crew member's, or the depot's
-  name.
+- `src/unlock.rs`: the system's unlock in front of a weighty approval (the
+  Mac's LocalAuthentication, Linux's polkit with the action in
+  `assets/linux/`), with the reasons as plain functions (an ask's approval or
+  giving, a stage file's change, a prompt's, a repository flow's copy, and a
+  copy with the save after it); where no unlock is offered, the card takes the
+  ask's number typed back instead (`Approval::TypeBack`), and a stage file's,
+  a prompt's or a copy's review the stage's, the group's or crew member's, or
+  the depot's name. A depot's own role file passes neither: its save files a
+  bead.
 - `src/titlebar.rs`: the window's title bar options per platform, the height
   of its one top line (`HEIGHT`) and where a Mac's traffic lights stand in it,
   and on macOS, where the content reaches up into it, the drag and
@@ -1298,19 +1317,23 @@ Setup, release and tests:
 - A new view or pane: state in `src/model.rs`, drawing in a file of
   `src/window/`, its window tests in a file of `src/window/tests/`. A place of
   its own is a function of `src/window/layout.rs`, with its arm in `Render`'s
-  match and one in `key_context`. A pane starts with `ui::pane_head`, level
-  with the list's head. On a Mac that line is under the title bar's strip
-  (`src/titlebar.rs`): a press on it drags the window, so a control there
-  still clicks, and a text field or a drag of its own does not belong in the
-  strip. The rest is drawn with the pieces of `ui.rs`, and what a width holds
-  is asked of `metrics.rs`. A foot that stays in view is wrapped in
-  `foot_clear`, and a row of buttons in `clear_of_toast`, so that no toast
-  covers them.
+  match and one in `key_context`. A page of the Yard view is a `YardEntry`
+  with a command of its own, which `places_to_go` (`src/window/go_to.rs`)
+  lists. A pane starts with `ui::pane_head`, level with the list's head. On a
+  Mac that line is under the title bar's strip (`src/titlebar.rs`): a press on
+  it drags the window, so a control there still clicks, and a text field or a
+  drag of its own does not belong in the strip. The rest is drawn with the
+  pieces of `ui.rs`, and what a width holds is asked of `metrics.rs`. A foot
+  that stays in view is wrapped in `foot_clear`, and a row of buttons in
+  `clear_of_toast`, so that no toast covers them.
 - A new popover, sheet or form: a popover hangs by `kit_hang` and has its
   ground and its entrance from `popped` (`src/window/agents.rs`), a sheet or
-  drawer enters by `motion::enter`; then an arm of `leave_step`
+  drawer enters by `motion::enter`, and a form that is answered before
+  anything else is the kit's `Dialog`, stood by `sync_dialogs`
+  (`src/window/agents.rs`); then an arm of `leave_step`
   (`src/window/chrome.rs`) for what Esc leaves, with its row in
-  `src/window/tests/leave_order.rs`.
+  `src/window/tests/leave_order.rs`, and a line of `over_panes`
+  (`src/window/acts.rs`) where what is under it takes no command.
 - A new command: its action in `src/window.rs`, its row in `commands::TABLE`,
   its key in `keys::extra`, and its arms in `can` and `perform` of
   `src/window/acts.rs`. A control that does the same takes its tooltip from
