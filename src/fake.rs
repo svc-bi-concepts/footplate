@@ -1904,6 +1904,21 @@ fn live_write(state: &mut State, method: &str, args: &Value) -> Option<()> {
         "DeferAsk" => "put aside",
         _ => return None,
     };
+    // `ApproveAsk` goes to the socket in its arguments' order.
+    let (bead, ask) = (
+        args["bead"].as_str().or_else(|| args[0].as_str())?,
+        args["ask"].as_u64().or_else(|| args[1].as_u64())?,
+    );
+    let of = ("Bead".to_string(), "bead".to_string(), bead.to_string());
+    let reply = state.answers_for.get_mut(&of)?;
+    let mut read: Value = serde_json::from_str(&reply.body).ok()?;
+    let mut asks = read["result"]["asks"].as_array_mut()?.iter_mut();
+    let asked = asks.find(|row| row["ask"] == ask)?;
+    // The yard names the option that was picked beside its number.
+    let picked = args["option"].as_u64().and_then(|n| n.checked_sub(1));
+    let label = picked.map_or(Value::Null, |at| {
+        asked["options"][at as usize]["label"].clone()
+    });
     let end = |ask: &mut Value| {
         ask["state"] = ended.into();
         for said in ["option", "picks", "words"] {
@@ -1911,12 +1926,12 @@ fn live_write(state: &mut State, method: &str, args: &Value) -> Option<()> {
                 ask[said] = args[said].clone();
             }
         }
+        if !label.is_null() {
+            ask["option_label"] = label.clone();
+        }
     };
-    // `ApproveAsk` goes to the socket in its arguments' order.
-    let (bead, ask) = (
-        args["bead"].as_str().or_else(|| args[0].as_str())?,
-        args["ask"].as_u64().or_else(|| args[1].as_u64())?,
-    );
+    end(asked);
+    reply.body = read.to_string();
     let reply = state.answers.get_mut("UserAsks")?;
     let mut queue: Value = serde_json::from_str(&reply.body).ok()?;
     let open = queue["result"]["open"].as_array_mut()?;
@@ -1924,12 +1939,6 @@ fn live_write(state: &mut State, method: &str, args: &Value) -> Option<()> {
     end(&mut row);
     queue["result"]["decided"].as_array_mut()?.insert(0, row);
     reply.body = queue.to_string();
-    let of = ("Bead".to_string(), "bead".to_string(), bead.to_string());
-    let reply = state.answers_for.get_mut(&of)?;
-    let mut read: Value = serde_json::from_str(&reply.body).ok()?;
-    let mut asks = read["result"]["asks"].as_array_mut()?.iter_mut();
-    end(asks.find(|row| row["ask"] == ask)?);
-    reply.body = read.to_string();
     Some(())
 }
 
