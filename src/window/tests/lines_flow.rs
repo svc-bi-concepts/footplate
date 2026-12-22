@@ -434,6 +434,9 @@ fn flows_that_wait() -> String {
         json!({"bead": id, "title": format!("What {id} is"), "expected": "—",
                "remark": remark, "tone": tone, "working": false, "entered_stage_at": "2026-10-12T11:07:00Z"})
     };
+    // One the yard does not say the time of.
+    let mut timeless = bead("yd-late", "late by 40m", "amber");
+    timeless["entered_stage_at"] = json!("");
     json!({"result": {
         "travelling": 5,
         "depots": [
@@ -443,7 +446,8 @@ fn flows_that_wait() -> String {
                      "beads": [bead("yd-later", "", "none")]},
                     {"stage": "new", "group": "muse-builders", "human": false,
                      "lamp": "turn", "limit": 1, "taken": 1,
-                     "beads": [bead("yd-asked", "", "none"), bead("yd-queued", "late", "amber")]},
+                     "beads": [bead("yd-asked", "", "none"), bead("yd-queued", "late", "amber"),
+                               timeless]},
                     {"stage": "review", "group": "muse-reviewers", "human": false,
                      "lamp": "fault", "limit": 2, "taken": 0,
                      "beads": [bead("yd-stuck", "held", "red"),
@@ -469,7 +473,7 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
     yard.answer("Flows", &flows_that_wait());
     yard.answer(
         "Waiting",
-        &waiting_of(&["yd-asked", "yd-named", "yd-pinned"]),
+        &waiting_of(&["yd-asked", "yd-late", "yd-named", "yd-pinned"]),
     );
     let (view, cx) = on_lines(&yard, 1280., cx);
     wait(cx, "the flow's row", |cx| drawn(cx, "row yardr"));
@@ -495,6 +499,8 @@ fn a_bead_that_waits_for_you_says_so_in_the_list_and_on_the_board(cx: &mut TestA
         said("yd-named")
     );
     assert_eq!(said("yd-named").matches("waits for").count(), 1);
+    // What else the yard remarks is said still.
+    assert_eq!(said("yd-late"), "late by 40m · waits for you");
 
     open_flow_board(&view, cx, "yardr", "default");
     wait(cx, "the board", |cx| drawn(cx, "card yd-asked"));

@@ -2988,6 +2988,12 @@ impl Footplate {
                 // said in it, since their dot never stands without words.
                 let remark = you_first(&bead.remark, me);
                 let waits = match bead_waits(bead, Some(stage), you, me) {
+                    // What else the yard remarks, such as that it is late, is
+                    // said before that it waits for the reader.
+                    Some(waits) if you && parts.is_empty() && !remark.is_empty() => {
+                        parts.push(remark.clone());
+                        Some(waits)
+                    }
                     None if you => Some((remark.as_str(), true)),
                     None if parts.is_empty() && !remark.is_empty() => {
                         Some((remark.as_str(), false))
