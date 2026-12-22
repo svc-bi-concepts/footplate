@@ -191,12 +191,13 @@ A decline wants words: the field asks for them, the filled button becomes
 **Send Decline**, and **Cancel** or `esc` goes back. Words that stand in the
 field already go with the decline at once. It is no pick, and not "you
 decide": picking an option leaves it. A decline you began is one still when
-you are back from another card or another yard, and once a yard that was away
-or was given another name shows again: Enter sends its words as the decline,
-never with an answer. So is one that did not go through, with its words back
-in the field. `esc` leaves it on its own card alone: in a list under Done, in
-the history's filter and on the screen of a yard that is away it does what it
-does there.
+you are back from another card or another yard, and once a yard shows again
+that was away, was given another name, or was signed in to or paired again:
+Enter sends its words as the decline, never with an answer. So is one that did
+not go through, with its words back in the field. An option you picked stands
+picked through the same. `esc` leaves a decline on its own card alone: in a
+list under Done, in the history's filter and on the screen of a yard that is
+away it does what it does there.
 
 Words go with the pick, as the field says (`Words with the pick`). With no
 option picked and none recommended they go alone as a note, and the question
@@ -215,12 +216,14 @@ it does where the question is answered, declined or put aside elsewhere, taken
 back or taken by its default while you type, while the yard is away or while
 another yard is open. The card that opens in its place has none of the words,
 and the window's notice says `That question is no longer open. Your words are
-kept with it.`, with **Show** to open its card under Decided. After another
-yard it says so as you come back, once, and not of a question you put aside
-yourself as you left. Where it can still be answered the words stand in its
-field again; where it takes none they stand under `Not sent`, to be read and
-copied. After a pick the question moves to Decided at once, and a later pick
-on it from there replaces the earlier one.
+kept with it.`, with **Show** to open its card under Decided. So it does of a
+question you were declining. After another yard, or once a yard was signed in
+to or paired again, it says so as that yard shows, once, after what the yard
+itself had to say, and not of a question you put aside yourself as you left.
+Of several it says so one after the other. Where it can still be answered the
+words stand in its field again; where it takes none they stand under `Not
+sent`, to be read and copied. After a pick the question moves to Decided at
+once, and a later pick on it from there replaces the earlier one.
 
 A card that names a default says `No answer by 15:04: takes 2 · After Friday`
 over its buttons, and marks each option the yard takes `Default`. The

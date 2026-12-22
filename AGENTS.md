@@ -201,21 +201,23 @@ The window, its state and the yard:
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
     `Footplate::ask_words`, an inline card's in its own field (`ask_turned` in
-    `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`). Put Aside
-    keeps what was typed before it went and after (`words_kept`). The words of
-    a refused or unsure write come back to their ask, in its yard by the name
-    that has now (`words_back`, over `written_in` in `yards.rs`), until the
-    yard is known to have taken them (`taken_in`, `words_gone`). Where the ask
-    was dealt with elsewhere as they were typed, a toast says that they are
-    kept with it and leads there (`words_left`, quiet about a write of this
-    window's own that is not settled, `Model::unsettled`). The toast says so
-    later (`kept_words_said`) of an ask that `settled` finds dealt with
-    another way (`Model::take_elsewhere`), and of the ones that were on the
-    screen as their yard was left (`asks_on_screen`), but not of one put aside
-    from here (`put_aside_here`). A decided card has a field for them once
-    another pick stands or some are there (`words_want_pick`,
-    `Model::unchanged`), and one that takes none shows them under "Not sent";
-    its boxes stand as the answer does (`Model::ticks`).
+    `chrome.rs`, `keep_inline_words`, `InlineCard::has_words`). The words of a
+    Put Aside, and of a refused or unsure write, come back to their ask, in its
+    yard by the name that has now (`words_back`, over `written_in` in
+    `yards.rs`), the latter until the yard is known to have taken them
+    (`taken_in`, `words_gone`). Where the ask was dealt with elsewhere as they
+    were typed, a toast says that they are kept with it and leads there
+    (`words_left`, quiet about a write of this window's own that is not
+    settled, `Model::unsettled`). The toast says so later (`kept_words_said`,
+    one ask at a time) of an ask that `settled` finds dealt with another way
+    (`Model::take_elsewhere`), and of the ones that were on the screen as their
+    yard was left or opened anew (`asks_on_screen`), but not of one put aside
+    from here (`put_aside_here`). Those of a yard that does not show wait in
+    `Footplate::typed_on`, by its name, until it shows and the notice it had is
+    gone (`sync_typed_on`). A decided card has a field for them once another
+    pick stands or some are there (`words_want_pick`, `Model::unchanged`), and
+    one that takes none shows them under "Not sent"; its boxes stand as the
+    answer does (`Model::ticks`).
 
     A decline begun is the model's to keep (`Model::declines`;
     `Footplate::declining` is the open card's), so no view ends it. While it
@@ -368,14 +370,18 @@ The window, its state and the yard:
     open yard aside with where it stood and what was typed for it (comments on
     its pages in `kept_page_drafts` and a changed editor in `kept_edits` among
     it), and shuts what is of it alone (a session's screen, a picture, the
-    drawers); `arrive` shows the next one as it was left. `change` and
-    `change_in` apply a change of the model to the view; `sync_mail` tells the
-    conversation's list what its rows are (a splice of what changed, or a
-    reset for another conversation), and `keep_place`, `reach_top` and `jump`
-    move it. A view that stands in the list is counted in what the list
-    measures: rows are measured as they come into view and a view and more
-    beyond it (`MAIL_OVERDRAW`), so a place is exact over the ground the view
-    has covered.
+    drawers); `arrive` shows the next one as it was left. A yard opened anew
+    (`reopen_anew`: signed in to or paired again, or tried again) is read into
+    a new model, which takes over what was chosen on its cards alone
+    (`kept_picks`, beside `kept_words`; `src/window/tests/opened_anew.rs`). What
+    is kept by a yard's name goes with it in `rename_yard` and `forget_yard`.
+    `change` and `change_in` apply a change of the model to the view;
+    `sync_mail` tells the conversation's list what its rows are (a splice of
+    what changed, or a reset for another conversation), and `keep_place`,
+    `reach_top` and `jump` move it. A view that stands in the list is counted
+    in what the list measures: rows are measured as they come into view and a
+    view and more beyond it (`MAIL_OVERDRAW`), so a place is exact over the
+    ground the view has covered.
 
     `sync_room` tells the model at each frame whether the window has room for
     the column beside Build (`Model::set_room`, `Model::beside`), and keeps
@@ -903,21 +909,22 @@ The window, its state and the yard:
   mail.
 
   A yard lost and found is `Model::resumed` (`src/window/tests/seams.rs`):
-  what the person had open, picked, folded and filtered stands as it stood.
-  The row, a card's pick while its ask is the same (`carry_picks`), the
-  declines begun (`declines`), a bead's moves and the one picked
-  (`carry_moves`), a flow's view, the context drawer and the prompt editor
-  (`stand_beside`), and the line they read, which is drawn and not written
-  from until it is read again (`carry_line`, `Model::line_now`). The pick of a
-  move is the move and not its number (`moves_picked`, a `PickedMove`): each
-  read of the bead's moves seats it anew, or lets it go where that move is
-  offered no more (`seat_move`). One made on the bead's own page (`on_page`)
-  waits, while another row or yard is open, for that page to read its moves
-  again (`moves_unread`). A lone move stands picked unless the person had
-  another, or none, before them (`picked_move`, over `moves_stood`: what stood
-  picked, with its stage). `keep_move` notes that before each read of the
-  moves and as a card is left with a note; it is forgotten as the move is
-  made, another is picked or the card is left with no note (`forget_move`),
+  what the person had open, picked, folded and filtered stands as it stood. The
+  row, a card's pick while its ask is the same (`Model::picks`, `carry_picks`;
+  one on an ask that only the history can tell of waits for that,
+  `picks_unread`), the declines begun (`declines`), a bead's moves and the one
+  picked (`carry_moves`), a flow's view, the context drawer and the prompt
+  editor (`stand_beside`), and the line they read, which is drawn and not
+  written from until it is read again (`carry_line`, `Model::line_now`). The
+  pick of a move is the move and not its number (`moves_picked`, a
+  `PickedMove`): each read of the bead's moves seats it anew, or lets it go
+  where that move is offered no more (`seat_move`). One made on the bead's own
+  page (`on_page`) waits, while another row or yard is open, for that page to
+  read its moves again (`moves_unread`). A lone move stands picked unless the
+  person had another, or none, before them (`picked_move`, over `moves_stood`:
+  what stood picked, with its stage). `keep_move` notes that before each read
+  of the moves and as a card is left with a note; it is forgotten as the move
+  is made, another is picked or the card is left with no note (`forget_move`),
   and not by Esc (`clear_move`).
 
   A decline begun is one mark, by ask (`declines`): `begin_decline` sets it,
