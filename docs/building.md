@@ -830,6 +830,8 @@ drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories
 three of seven titles, and one of two depots with its rules),
 `keys` (the cheatsheet open over an open card),
+`quick` (Go to… open over the asks of `decide-ask`, with nothing typed),
+`quick-typed` (the same with `ag` typed: the rows that leaves),
 `about` (the About card open over the yardmaster's conversation,
 naming footplate's version and the yardr's, with its path), `about-missing`
 (that card with no yardr on the machine), `feedback` (the Feedback form open over

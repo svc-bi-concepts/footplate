@@ -194,7 +194,8 @@
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
 # listing the yard's Prime answer), `keys`
-# (the cheatsheet open over an open card), `about` (the About card open over the yardmaster's
+# (the cheatsheet open over an open card), `quick` and `quick-typed`
+# (Go to…, with nothing typed and with `ag`), `about` (the About card open over the yardmaster's
 # conversation, naming footplate's version and the kept yardr's),
 # `about-missing` (that card with no yardr on the machine), `feedback` (the
 # Feedback form open over the yardmaster's conversation, with a message

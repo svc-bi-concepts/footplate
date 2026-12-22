@@ -2638,6 +2638,9 @@ impl Footplate {
 
     /// The arrows choose an option of the open card, around the ends.
     pub(crate) fn choice(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.going.is_some() {
+            return self.step_go_to(by, cx);
+        }
         // In the switcher's list the arrows move among the yards, and stop
         // at its ends.
         if let Some(at) = self.switching {

@@ -16,7 +16,7 @@ use super::keys::{MAC, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, spell};
 use super::metrics::{CONTROL_H, HEAD_INSET, HEAD_TRAIL, RADIUS_CONTROL, RAIL};
 use super::ui::{button_plain, tip_of, tipped};
 use super::yard::YardEntry;
-use super::{Footplate, line_view, pages};
+use super::{Footplate, go_to, line_view, pages};
 use crate::model::{Model, Selected};
 use crate::theme::Palette;
 
@@ -27,6 +27,8 @@ impl Footplate {
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
+            // Go to…'s field has the letters, and its rows the arrows.
+            _ if self.going.is_some() => go_to::CONTEXT,
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
             // The question before stopping hangs over the Yard view, whose
@@ -204,6 +206,7 @@ impl Footplate {
         if self.show_keys {
             layers.push(self.keys_layer(palette, window, cx));
         }
+        layers.extend(self.go_to_layer(palette, window, cx));
         layers
     }
 

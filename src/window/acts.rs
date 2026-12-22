@@ -238,6 +238,13 @@ impl Footplate {
             }
             Id::ShowScreen => self.screen_offered().is_some(),
             Id::ViewZoomIn | Id::ViewZoomOut | Id::ViewFit => self.panel.plugin.is_some(),
+            // Over nothing that asks for an answer or has a field of its own.
+            Id::GoTo => {
+                self.decides()
+                    && self.about.is_none()
+                    && self.picture_menu.is_none()
+                    && !(self.settings_open && self.plugins.removing.is_some())
+            }
             Id::Places | Id::PreviousMode | Id::NextMode => model.is_some(),
             Id::JumpNewest | Id::JumpOldest => {
                 self.keys_move_mail(window, cx) || self.scrolled().is_some()
@@ -372,6 +379,7 @@ impl Footplate {
             Id::JumpNewest => self.jump_newest(&JumpNewest, window, cx),
             Id::JumpOldest => self.jump_oldest(&JumpOldest, window, cx),
             Id::SwitchYards => self.toggle_switcher(window, cx),
+            Id::GoTo => self.toggle_go_to(window, cx),
             Id::Yards => self.switch_nth(0, window, cx),
             Id::StartYard => self.start_yard(cx),
             Id::StopYard => self.stop_yard(cx),
@@ -508,7 +516,7 @@ impl Footplate {
     }
 
     /// The bead of the card in view, or of the parked one.
-    fn bead_in_view(&self) -> Option<String> {
+    pub(crate) fn bead_in_view(&self) -> Option<String> {
         if let Some((bead, _)) = self.card_in_view() {
             return Some(bead);
         }

@@ -391,6 +391,8 @@ pub const STATES: &[&str] = &[
     "crew-context",
     "crew-prime",
     "keys",
+    "quick",
+    "quick-typed",
     "about",
     "about-missing",
     "feedback",
@@ -2735,6 +2737,8 @@ fn populate(yard: &Yard, state: &str) {
         "key-hints" => "decide-ask",
         // That yard, with the window's own menu open over the card.
         "other-menu" => "decide-ask",
+        // The same yard, under Go to… as it opens, and with words typed.
+        "quick" | "quick-typed" => "decide-ask",
         // The decide-run yard, in a window behind another one.
         "behind" => "decide-run",
         // The shared pieces, drawn beside a list that is full.
@@ -8868,8 +8872,8 @@ mod tests {
                     }
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "key-hints" | "other-menu"
-                | "toast-done" | "toast-fault" | "toast-answered" | "toast-undo"
-                | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
+                | "quick" | "quick-typed" | "toast-done" | "toast-fault" | "toast-answered"
+                | "toast-undo" | "decide-unfolded" | "decide-run" | "behind" | "decide-many"
                 | "decide-ask-long" | "decide-none" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the

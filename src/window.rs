@@ -43,6 +43,7 @@ mod context;
 mod decide;
 mod feedback;
 mod firstrun;
+mod go_to;
 mod group_prompt;
 mod invite;
 mod keys;
@@ -138,6 +139,8 @@ actions!(
         UsualSize,
         NextLook,
         SwitchYards,
+        // Go to…: every place of the window by its name.
+        GoTo,
         AddYard,
         Yard1,
         Yard2,
@@ -433,6 +436,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("+", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("=", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(SWITCH_CONTEXT)),
+    ]);
+    // Go to…'s field has the letters; Tab walks the rows as it does a list's.
+    let going = Some(go_to::CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", ChoiceUp, going),
+        KeyBinding::new("down", ChoiceDown, going),
+        KeyBinding::new("shift-tab", ChoiceUp, going),
+        KeyBinding::new("tab", ChoiceDown, going),
+        KeyBinding::new("escape", Leave, going),
     ]);
     // The away screen's details open on Enter from anywhere, as on a
     // click. The binding has no context, as the switcher's keys do, so it
@@ -778,6 +790,8 @@ pub struct Footplate {
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
     switching: Option<usize>,
+    /// Go to…, while it stands over the window.
+    going: Option<go_to::GoTo>,
     /// The cheatsheet of the open view's keys stands over the window.
     show_keys: bool,
     /// The window's own menu, open under its button (`app_menu.rs`).
@@ -1670,6 +1684,7 @@ impl Footplate {
             answer_wanted: None,
             filed_from: None,
             switching: None,
+            going: None,
             show_keys: false,
             app_menu: app_menu::AppMenu::default(),
             about: None,
@@ -1946,6 +1961,7 @@ impl Render for Footplate {
         self.sync_dialogs(window, cx);
         // So do People & Access's pages the yard.
         self.sync_people(window, cx);
+        self.sync_go_to(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.

@@ -216,6 +216,8 @@ impl Footplate {
         if waits || self.means.apple {
             return;
         }
+        // Go to… is left first, so that the keys go back to what it had them of.
+        self.shut_go_to(window, cx);
         let back = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let bar = self.bar(window, cx);
         let can: Can = (commands::TABLE.iter())

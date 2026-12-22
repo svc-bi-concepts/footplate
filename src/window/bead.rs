@@ -2561,6 +2561,7 @@ impl Footplate {
     pub(crate) fn hovering(&self, seq: u64) -> bool {
         self.react_hover.is_some_and(|(at, _)| at == seq)
             && self.switching.is_none()
+            && self.going.is_none()
             && self.image_open.is_none()
             && self.screen_open.is_none()
             && self.about.is_none()

@@ -5719,6 +5719,8 @@ pub(crate) struct LeaveState {
     pub stop_question: bool,
     /// The switcher's list.
     pub switcher: bool,
+    /// Go to….
+    pub go_to: bool,
     /// The form of Build's "+".
     pub build_plus: bool,
     /// The question before a stage of Build's is deleted.
@@ -5818,6 +5820,7 @@ pub(crate) enum LeaveStep {
     Image,
     StopQuestion,
     Switcher,
+    GoTo,
     BuildPlus,
     BuildDelete,
     BuildRename,
@@ -5885,6 +5888,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.image => LeaveStep::Image,
         _ if state.stop_question => LeaveStep::StopQuestion,
         _ if state.switcher => LeaveStep::Switcher,
+        _ if state.go_to => LeaveStep::GoTo,
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
         _ if state.build_rename && !sheet => LeaveStep::BuildRename,
@@ -6012,6 +6016,7 @@ impl Footplate {
             image: self.image_open.is_some(),
             stop_question: self.switch_question.is_some(),
             switcher: self.switching.is_some(),
+            go_to: self.going.is_some(),
             build_plus: self.build_plus.is_some(),
             build_delete: self.build_delete.is_some(),
             build_rename: self.build_rename.is_some(),
@@ -6097,6 +6102,7 @@ impl Footplate {
             LeaveStep::Image => self.shut_image(window, cx),
             LeaveStep::StopQuestion => self.stop_left(cx),
             LeaveStep::Switcher => self.toggle_switcher(window, cx),
+            LeaveStep::GoTo => self.shut_go_to(window, cx),
             LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
@@ -9335,8 +9341,8 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Waiting("footplate-s5b9".into()));
         }
         Ok(
-            "decide-ask" | "key-hints" | "other-menu" | "toast-done" | "toast-fault"
-            | "toast-answered" | "toast-undo",
+            "decide-ask" | "key-hints" | "other-menu" | "quick" | "quick-typed" | "toast-done"
+            | "toast-fault" | "toast-answered" | "toast-undo",
         )
         | Ok("decide-unfolded")
         | Ok("decide-ask-long") => {

@@ -1190,6 +1190,7 @@ impl Footplate {
     /// so the page is hidden under any of them.
     fn page_layer(&self) -> bool {
         self.switching.is_some()
+            || self.going.is_some()
             || self.image_open.is_some()
             || self.picture_menu.is_some()
             || self.screen_open.is_some()

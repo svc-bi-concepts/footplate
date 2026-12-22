@@ -47,6 +47,9 @@ pub(crate) fn extra(mac: bool) -> Vec<Extra> {
         all("secondary-shift-a", super::AttachFiles),
         all("secondary-s", super::SavePicture),
         all("secondary-i", super::ToggleContext),
+        all("secondary-k", super::GoTo),
+        // A painted page keeps the keys it had.
+        at("secondary-k", gpui::NoAction, PAGE_WEB_CONTEXT),
         at("secondary-f", super::Find, NO_LINE_CONTEXT),
         at("secondary-f", super::Find, DECIDE_HISTORY_CONTEXT),
         at("tab", super::FocusNext, FORM_CONTEXT),
