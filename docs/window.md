@@ -131,9 +131,10 @@ back to the waiting cards. An answered card opens read-only, and where it can
 be picked again its options are there for that. Its field for words comes with
 another pick; an answer that was words alone has it at once. A question put
 aside opens answerable while the bead still has it put aside, with `Put aside
-until <time>` under it; answering it early moves it to the answers. Where it
-came back or was answered elsewhere the card says so and is read-only: no key
-answers it.
+until <time>` under it; answering, approving or declining it early moves it to
+the answers at once. Where it came back or was answered elsewhere the card
+says so and is read-only: no key answers it, and what you typed to decline it
+stands under `Not sent`.
 
 The history under Decided is grouped by the day each was asked, with the
 outcome's mark first on every row, and look-alikes folded into one row with
@@ -189,8 +190,12 @@ yard asks itself, such as a harness's sign-in, only `a` says it.
 A decline wants words: the field asks for them, the filled button becomes
 **Send Decline**, and **Cancel** or `esc` goes back. Words that stand in the
 field already go with the decline at once. It is no pick, and not "you
-decide": picking an option leaves it. A decline that did not go through is a
-decline still, with its words in the field, and Enter sends them as one.
+decide": picking an option leaves it. A decline you began is one still when
+you are back from another card or another yard, and once a yard that was away
+or was given another name shows again: Enter sends its words as the decline,
+never with an answer. So is one that did not go through. `esc` leaves it on
+its own card alone: in a list under Done, in the history's filter and on the
+screen of a yard that is away it does what it does there.
 
 Words go with the pick, as the field says (`Words with the pick`). With no
 option picked and none recommended they go alone as a note, and the question
@@ -202,17 +207,19 @@ pick alone, and the button waits for one. A question with no options says
 field and `esc` gives the keys back to the card, as an answer, a decline and
 Put Aside do once they are sent.
 
-What is typed stays with its question, wherever its card is shown (here, in a
-conversation or on the bead's page) and through Put Aside, as a draft stays
-with its conversation. So it does where the question is answered, declined or
-put aside elsewhere, taken back or taken by its default while you type, or
-while the yard is away. The card that opens in its place has none of the
-words, and the window's notice says `That question is no longer open. Your
-words are kept with it.`, with **Show** to open its card under Decided. Where
-it can still be answered the words stand in its field again; where it takes
-none they stand under `Not sent`, to be read and copied. After a pick the
-question moves to Decided at once, and a later pick on it from there replaces
-the earlier one.
+What is typed stays with its question, as a draft stays with its conversation,
+wherever its card is shown (here, in a conversation or on the bead's page),
+and through Put Aside, with what you type on until the yard has answered. So
+it does where the question is answered, declined or put aside elsewhere, taken
+back or taken by its default while you type, while the yard is away or while
+another yard is open. The card that opens in its place has none of the words,
+and the window's notice says `That question is no longer open. Your words are
+kept with it.`, with **Show** to open its card under Decided. After another
+yard it says so as you come back, once, and not of a question you put aside
+yourself as you left. Where it can still be answered the words stand in its
+field again; where it takes none they stand under `Not sent`, to be read and
+copied. After a pick the question moves to Decided at once, and a later pick
+on it from there replaces the earlier one.
 
 A card that names a default says `No answer by 15:04: takes 2 · After Friday`
 over its buttons, and marks each option the yard takes `Default`. The
@@ -278,12 +285,18 @@ the yard did not answer and what it is reading to see whether it took the
 write: its queue, or for a note, which leaves the ask open, the bead's notes.
 Where the read says the yard took it, the card ends as answered, declined or
 put aside (a note leaves no mark but its place on the bead), and the words are
-gone from the line. Where the read does not show the write, the card says the
-yard has not recorded it, with the words kept, and sending them again is
-yours. A yard that is away is read when it is back. A refusal stays the yard's
-words, whole, and the words come back with it. Where the yard could not be
-reached, what you picked stays picked with them, so that the next Enter sends
-the same answer.
+gone from the line. An answer it took is picked no more, so its card sends
+nothing until you pick again. Where the question was settled another way, the
+notice says that it is no longer open and that your words are kept, as above.
+Where the read does not show the write, the card says the yard has not
+recorded it, with the words kept, and sending them again is yours. A yard that
+is away is read when it is back. A refusal stays the yard's words, whole, and
+the words come back with it. Where the yard could not be reached, what you
+picked stays picked with them, so that the next Enter sends the same answer.
+
+Words that come back stand before what you typed since, in the question's card
+wherever it is open by then (here, in a conversation or on the bead's page),
+and find their yard under another name too.
 
 #### A parked bead's card
 
@@ -295,12 +308,13 @@ it`).
 
 A number key picks a move, and only the picked one is filled: Enter makes it.
 Where several moves are offered none is picked until you pick one, so a habit
-of Enter chooses nothing; a lone move stands picked. A press on a button makes
-that move at once. A move that wants a note says so (`needs a note`): a press
-on it picks it and types in the note's line. **Add a Note** (`i`) opens that
-line for any move, and its words go with the move. Where more than six moves
-are offered and every one is a plain move to a stage, they fold behind **Move
-To…**; Enter, a click or a number unfolds them, with none picked.
+of Enter chooses nothing; a lone move stands picked, but not where the bead
+has moved on (below). A press on a button makes that move at once. A move that
+wants a note says so (`needs a note`): a press on it picks it and types in the
+note's line. **Add a Note** (`i`) opens that line for any move, and its words
+go with the move. Where more than six moves are offered and every one is a
+plain move to a stage, they fold behind **Move To…**; Enter, a click or a
+number unfolds them, with none picked.
 
 The yard checks the move in its own write: the bead must still be as the card
 read it, the move must be one the yard offers you, and a note must be there
@@ -316,6 +330,14 @@ queued. The move you picked and what you typed stay with the bead, while you
 look elsewhere or have another yard open, and through a yard lost and found.
 The pick stays on its move where the numbers change, and goes only where the
 yard offers that move no more or the bead is in another stage.
+
+A lone move is not picked for you where the bead moved on under you, since a
+note you typed was for another: somebody moved it while its card or page was
+open, or while you were away from it with a note typed, or your own move got
+no reply and was made after all. Enter says `Pick a move first`, the note
+stays in the line, and with **Show key hints** on the line under the moves
+reads `1 pick the move · i note · enter makes it`. The same move of the same
+stage stays picked. `esc` takes the note away as ever, and picks no move.
 
 [The page of a bead](#a-beads-page) in Lines ends with the same moves wherever
 the yard lets you move it, parked for you or not: the card's buttons, keys and
@@ -338,8 +360,9 @@ another try. Where no system unlock is offered, the card asks for the ask's
 number in a separate field and picks only when it matches: until then the
 button is dimmed and its key says that the number is missing. That holds for
 every weighty card below. An unlock passed late sends nothing where you began
-to decline the question meanwhile, or it was dealt with elsewhere. Words
-alone, put aside and decline stay ungated.
+to decline the question since the press, or it was put aside or dealt with,
+here or elsewhere, whichever card or yard is open by then. Words alone, put
+aside and decline stay ungated.
 
 **A mapping card's held messages** ("Who is this?"): the card holds what an
 unmapped sender wrote, kept on it until its answer. The operator's window
@@ -665,6 +688,12 @@ key only while the card has the keys. An Enter pressed right after one that
 answered a card sends nothing from your draft. **Open in Decide** opens the
 whole card for the other moves. A secret, a sign-in code and an identity
 mapping are answered in Decide alone: their card here has only that button.
+
+A question or a command you began to decline in Decide is neither answered nor
+approved here: its card, in a conversation and on the bead's page, says `You
+began to decline this`, and **Decline…** goes on with it in Decide. Picking an
+option leaves the decline here too. Where the decline went and got no answer,
+the card says that in its place.
 
 From the mail draft, `F6` goes to the first card you can answer and `shift+F6`
 to the last. Press again to move through the cards. The card with the outline
@@ -1045,8 +1074,17 @@ nothing, and the review stands as it was. Passed, the window writes the text
 whole through `PutStageFile`, over the digest the file was read at, with
 `weighed`. The yard answers the file as it now stands, the editor closes and
 the line is read again. In the drawer and in Build a line under the file says
-it was saved, or, where the yard found its `## Ask` broken, says so in red
-with the yard's words.
+it was saved and that Restore Prior Text… puts back the text it replaced, or,
+where the yard found its `## Ask` broken, says so in red with the yard's
+words.
+
+Where neither the editor nor that line is in view as the yard answers (the
+drawer is on another tab or stage or under a sheet, Build has no panel of that
+stage open, or you are at another place), a notice says that the text is
+saved, and nothing of the way back: `The stage file of new: Saved.` A save
+that was refused keeps the text in the editor, and its notice, in red, says
+why. It goes when you save again, or when the line as read shows that the save
+went after all.
 
 A file or a prompt that moved since it was read is not written over. A line
 read again that says it is another holds **Review…** and **Save**, with a line
@@ -1060,6 +1098,14 @@ that did not answer may or may not have written it, and says so; the editor
 stays. A save on its way when you open another yard goes to its own yard,
 once. When you are back that yard's notice says that the text is saved, or why
 it is not; a text that was not saved is still in the editor.
+
+A half edited stage file whose flow is gone from the line goes on over the
+flow that takes the same beads now. Where there is none it stands in Build
+over any flow of the depot, held as changed, where you can copy its text out
+and **Cancel**. So do the prompt of a group that no stage names any more and
+that of a crew member who is gone. An editor of a depot that was taken out of
+the yard stands so over any flow of any depot. The sheet's head names the
+depot then.
 
 **Restore Prior Text…** opens the same review from the text that stands to the
 text the file stood as before its last save, passes the same gate and writes
@@ -1957,7 +2003,10 @@ the machine. Where the yard is stopped, turning it on starts it at once too,
 which the line under the switch says first ([Starting and stopping the
 yard](yards.md#starting-and-stopping-the-yard)). What the switch came to is
 said in a notice, or under the switch where the window has not read the yard,
-until you press it again or open another yard.
+until you press it again or open another yard. A yard that did not start with
+it is said there too, in yardr's words or, where it names nothing, as `The
+yard did not start, and yardr did not say why.` Once the yard answers that is
+taken off, and what the login service was refused stays.
 
 ### What the view asks the yard
 
