@@ -582,6 +582,7 @@ impl Footplate {
         row_shell(id, open, palette)
             .items_start()
             .gap_0()
+            .children(self.row_in_view(open, false))
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
     }
 

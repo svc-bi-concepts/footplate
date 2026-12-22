@@ -610,6 +610,7 @@ impl Footplate {
             self.toggle_agents(window, cx);
         }
         self.agents_entry = entry;
+        self.agents_row_to = true;
         self.next_provider_act();
         self.agents_band = None;
         cx.notify();

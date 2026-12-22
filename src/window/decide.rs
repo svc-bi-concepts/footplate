@@ -525,7 +525,9 @@ impl Footplate {
             for (at, card) in cards.iter().enumerate().take(waits) {
                 if asks_open || open == Some(at) {
                     let chosen = waiting && open == Some(at);
-                    rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
+                    let in_view = self.row_in_view(chosen, at == 0);
+                    let row = self.card_row(card, chosen, new(card), &now, palette, cx);
+                    rows.push(row.children(in_view).into_any_element());
                 }
             }
         }
@@ -544,7 +546,9 @@ impl Footplate {
             for (at, card) in cards.iter().enumerate().take(asks).skip(waits) {
                 if open_group || open == Some(at) {
                     let chosen = waiting && open == Some(at);
-                    rows.push(self.defaulting_row(card, chosen, &now, palette, cx));
+                    let in_view = self.row_in_view(chosen, at == 0);
+                    let row = self.defaulting_row(card, chosen, &now, palette, cx);
+                    rows.push(row.children(in_view).into_any_element());
                 }
             }
         }
@@ -586,7 +590,9 @@ impl Footplate {
             for (at, card) in cards.iter().enumerate().skip(asks) {
                 if (!folded && at < drawn) || open == Some(at) {
                     let chosen = waiting && open == Some(at);
-                    rows.push(self.card_row(card, chosen, false, &now, palette, cx));
+                    let in_view = self.row_in_view(chosen, at == 0);
+                    let row = self.card_row(card, chosen, false, &now, palette, cx);
+                    rows.push(row.children(in_view).into_any_element());
                 }
             }
             if !folded && drawn < cards.len() {
@@ -662,7 +668,11 @@ impl Footplate {
         for ask in taken {
             let chosen = picked == Some(&Selected::Decided(ask.bead.clone(), ask.ask));
             if taken_open || chosen {
-                rows.push(self.taken_row(ask, chosen, &now, palette, cx));
+                let row = self.taken_row(ask, chosen, &now, palette, cx);
+                rows.push(
+                    row.children(self.row_in_view(chosen, false))
+                        .into_any_element(),
+                );
             }
         }
         rows
@@ -1123,6 +1133,7 @@ impl Footplate {
         };
         let card = cards[at].clone();
         self.open_decide(card, cx);
+        self.row_to = true;
     }
 
     /// Opens a card's band: its bead's row, then its ask, each through the
@@ -1169,7 +1180,7 @@ impl Footplate {
         now: &chrono::DateTime<Tz>,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement
+    ) -> gpui::Stateful<Div>
     where
         Tz::Offset: std::fmt::Display,
     {
@@ -1229,7 +1240,6 @@ impl Footplate {
                         .child(row_meta(card, &model::waits(&card.since, now))),
                 ),
         )
-        .into_any_element()
     }
 
     /// A card's row, which a right press opens the card's menu at: the row
@@ -1274,7 +1284,7 @@ impl Footplate {
         now: &chrono::DateTime<Tz>,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement
+    ) -> gpui::Stateful<Div>
     where
         Tz::Offset: std::fmt::Display,
     {
@@ -1292,7 +1302,6 @@ impl Footplate {
                 this.decide_section = DecideSection::Waiting;
                 this.open_decide(open.clone(), cx);
             }))
-            .into_any_element()
     }
 
     /// A row of "Taken by Default": the question, how long ago the yard
@@ -1305,7 +1314,7 @@ impl Footplate {
         now: &chrono::DateTime<Tz>,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement
+    ) -> gpui::Stateful<Div>
     where
         Tz::Offset: std::fmt::Display,
     {
@@ -1327,7 +1336,6 @@ impl Footplate {
             let open = open.clone();
             this.change(cx, |m| m.select(open));
         }))
-        .into_any_element()
     }
 
     /// Does what a card's menu item says, and shuts the menu.

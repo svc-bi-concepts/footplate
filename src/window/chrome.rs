@@ -1191,6 +1191,7 @@ impl Footplate {
                         && this.yard == yard
                     {
                         this.select(row, window, cx);
+                        this.row_to = true;
                     }
                 })
             });
@@ -5561,6 +5562,7 @@ impl Footplate {
             return self.step_agents(by, cx);
         }
         if self.panel.plugin.is_some() && !self.sheet_open() {
+            self.row_to = true;
             return self.step_panel(by, window, cx);
         }
         // The list is not drawn while Build is open: there are no rows to
@@ -5571,6 +5573,7 @@ impl Footplate {
         self.shut_sheets();
         let mode = self.mode();
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
+        self.row_to = true;
         self.focus_row(window, cx);
     }
 
@@ -8670,8 +8673,9 @@ impl Footplate {
         }
     }
 
-    /// What the mode's rows scroll in: the window never moves it, but each
-    /// mode stands where it stood.
+    /// What the mode's rows scroll in: each mode stands where it stood, and
+    /// moves only for a row chosen by a key or from another place
+    /// ([`Footplate::row_in_view`]).
     pub(crate) fn list_body(&self) -> Stateful<Div> {
         div()
             .id("rows")
@@ -8681,6 +8685,14 @@ impl Footplate {
             .overflow_y_scroll()
             .track_scroll(&self.rows)
             .py_1()
+    }
+
+    /// What brings a row of [`Footplate::list_body`] in view, in the frame
+    /// after a step, Go To or a notification opened it (`row_to`), where it
+    /// is the chosen one; the `first` of its list with the head over it.
+    pub(crate) fn row_in_view(&self, chosen: bool, first: bool) -> Option<AnyElement> {
+        (chosen && self.row_to)
+            .then(|| super::agents::brings_in_view(&self.rows, first).into_any_element())
     }
 
     /// Chat's list: this yard's crew, the linked yards' people, this
@@ -8716,6 +8728,7 @@ impl Footplate {
                     .child("Nobody to write to yet."),
             );
         }
+        let mut first = true;
         for (code, title, rows) in groups {
             if rows.is_empty() {
                 continue;
@@ -8741,7 +8754,8 @@ impl Footplate {
                     continue;
                 }
                 let sel = Selected::Conversation(row.name.clone());
-                body = body.child(self.row(row, sel, palette, cx));
+                let in_view = self.row_in_view(row.selected, std::mem::take(&mut first));
+                body = body.child(self.row(row, sel, in_view, palette, cx));
             }
         }
         // The person's own notes and the yard's log at the column's foot,
@@ -8752,7 +8766,7 @@ impl Footplate {
         let yard = model.yard_row();
         let notes = model.notes_row().map(|row| {
             let sel = Selected::Conversation(row.name.clone());
-            self.row(row, sel, palette, cx)
+            self.row(row, sel, None, palette, cx)
         });
         let foot = div()
             .debug_selector(|| "yard log foot".to_string())
@@ -8762,7 +8776,7 @@ impl Footplate {
             .bg(palette.side)
             .py_1()
             .children(notes)
-            .child(self.row(yard, Selected::Yard, palette, cx));
+            .child(self.row(yard, Selected::Yard, None, palette, cx));
         let body = div()
             .flex_1()
             .min_h_0()
@@ -8866,11 +8880,13 @@ impl Footplate {
     /// and the group do ([`model::Row::says`]); the rest is in the tooltip. A
     /// linked name's peer suffix stands in its own colour, past a name that
     /// still ends in an ellipsis before it. No row carries Screen: the open
-    /// conversation's head has it.
+    /// conversation's head has it. `in_view` stands in a row that is to come
+    /// in view.
     pub(crate) fn row(
         &self,
         row: Row,
         sel: Selected,
+        in_view: Option<AnyElement>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -8988,6 +9004,7 @@ impl Footplate {
                     .child(row.unread.to_string()),
             )
         })
+        .children(in_view)
     }
 
     /// The width of the column a conversation in the pane is read in: what

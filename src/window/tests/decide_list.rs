@@ -26,6 +26,86 @@ fn in_line(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
+/// The column moves for the card the keys open, and by no more than brings
+/// its row in view, the first with its group's head. A press on a row that
+/// is in view and what the yard says leave the column where it stands.
+#[gpui::test]
+fn the_column_follows_the_card_the_keys_open(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    yard.answer("Waiting", &triage_board());
+    // Each reads, so that no fault stands over the rows.
+    let board: Value = serde_json::from_str(&triage_board()).unwrap();
+    for row in board["result"].as_array().unwrap() {
+        let bead = row["bead"].as_str().unwrap();
+        let read = json!({"result": {"id": bead, "stage": "triage", "title": "Issue"}});
+        yard.answer_for("Bead", "bead", bead, &read.to_string());
+    }
+    let (view, cx) = on_decide(&yard, "decide parked", cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    cx.run_until_parked();
+    let offset = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.rows.offset().y)
+    };
+    let opened = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let cards = model.decide_cards();
+            let at = model.open_card(&cards).unwrap();
+            (at, cards[at].bead.clone())
+        })
+    };
+    let within = |cx: &mut VisualTestContext, bead: &str| {
+        cx.run_until_parked();
+        let (list, row) = (
+            bounds_of(cx, "rows"),
+            bounds_of(cx, &format!("decide row {bead}")),
+        );
+        list.top() <= row.top() && row.bottom() <= list.bottom()
+    };
+    assert_eq!((opened(cx).0, offset(cx)), (0, px(0.)));
+    for n in 1..=12 {
+        cx.simulate_keystrokes("down");
+        let (at, bead) = opened(cx);
+        assert_eq!(at, n);
+        assert!(within(cx, &bead), "{bead} is out of view");
+    }
+    let stands = offset(cx);
+    assert!(stands < px(0.));
+
+    // A press on the row before it, which is in view, moves nothing.
+    let before = view.read_with(cx, |v, _| {
+        v.model.as_ref().unwrap().decide_cards()[11].bead.clone()
+    });
+    assert!(within(cx, &before));
+    click_on(cx, &format!("decide row {before}"));
+    assert_eq!((opened(cx).0, offset(cx)), (11, stands));
+    // Nor does the yard, wherever the reader has scrolled to.
+    view.update(cx, |v, cx| {
+        v.rows.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    let read = yard.asked("Waiting").len();
+    yard.emit(
+        r#"{"seq": 40, "kind": "advanced", "actor": "yard", "bead": "yardr-t001", "at": "2026-12-01T10:00:00Z", "data": {}}"#,
+    );
+    wait(cx, "the queue read again", |_| {
+        yard.asked("Waiting").len() > read
+    });
+    assert_eq!((opened(cx).0, offset(cx)), (11, px(0.)));
+
+    for n in (0..=10).rev() {
+        cx.simulate_keystrokes("up");
+        let (at, bead) = opened(cx);
+        assert_eq!(at, n);
+        assert!(within(cx, &bead), "{bead} is out of view");
+    }
+    assert_eq!(offset(cx), px(0.));
+}
+
 /// Add a Note does what `i` does: each draws the note's line in its place
 /// and types in it, and the line goes with nothing typed as another card
 /// opens.

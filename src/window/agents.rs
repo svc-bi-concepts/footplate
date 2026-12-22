@@ -1262,6 +1262,38 @@ fn into_view((top, bottom): (f32, f32), (above, below): (f32, f32)) -> f32 {
     }
 }
 
+/// Moves `scroll` by as little as brings the row that stands at `row` in view,
+/// or to its top for the `first` one, which comes with what stands over it.
+fn bring(scroll: &ScrollHandle, first: bool, row: Bounds<Pixels>, window: &Window) {
+    let room = scroll.bounds();
+    let by = into_view(
+        (row.top().into(), row.bottom().into()),
+        (room.top().into(), room.bottom().into()),
+    );
+    let at = scroll.offset();
+    let to = match first {
+        true => px(0.),
+        false => at.y + px(by),
+    };
+    if to != at.y {
+        scroll.set_offset(gpui::point(at.x, to));
+        window.request_animation_frame();
+    }
+}
+
+/// What stands in the chosen row of a list for the one frame after it was
+/// chosen by a key or from another place: it brings the row in view
+/// ([`bring`]).
+pub(crate) fn brings_in_view(scroll: &ScrollHandle, first: bool) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    canvas(
+        move |row: Bounds<Pixels>, window, _| bring(&scroll, first, row, window),
+        |_, _, _, _| (),
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// `room` shared out among `columns`, each its least and its share of what
 /// is over them, in one unit. None where the room is less than the leasts.
 pub(crate) fn share_out<const N: usize>(room: f32, columns: [(f32, f32); N]) -> Option<[f32; N]> {
@@ -1605,6 +1637,7 @@ impl Footplate {
             return;
         }
         self.agents_open = opening;
+        self.agents_row_to = opening;
         // What a page left of its last act goes with the view.
         self.next_provider_act();
         self.agents_band = None;
@@ -1780,6 +1813,7 @@ impl Footplate {
             return;
         }
         self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
+        self.agents_row_to = true;
         let names = self.walked_names(self.yard_entry());
         self.agents_band = match by < 0 {
             false => names.first().cloned(),
@@ -2592,6 +2626,11 @@ impl Footplate {
         let staged = shown == YardEntry::Routing && !stages.is_empty();
         let operator = model.is_some_and(Model::is_operator);
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The filled row, chosen by a key or from another place, comes in
+        // view, the first with its head.
+        let to_row = |filled: bool, first: bool| {
+            (filled && self.agents_row_to).then(|| brings_in_view(&self.agents_rows, first))
+        };
         for (group, entries) in yard::grouped(&self.yard_entries()) {
             rows.push(
                 ui::section_label(group.key(), group.title(), palette)
@@ -2617,6 +2656,7 @@ impl Footplate {
                 let filled = shown == entry && !(staged && entry == YardEntry::Routing);
                 let words = count(entry).map(|words| capital(&words));
                 let two = words.is_some() || entry.keeps_line(operator);
+                let in_view = to_row(filled, rows.len() == 1);
                 // The line under the name is cut where the column is too
                 // narrow for it, so the row says it whole under the pointer.
                 let row = row_shell(id.clone(), filled, palette);
@@ -2662,6 +2702,7 @@ impl Footplate {
                                     .bg(palette.accent),
                             )
                         })
+                        .children(in_view)
                         .into_any_element(),
                 );
                 if entry == YardEntry::Routing && staged {
@@ -2670,21 +2711,24 @@ impl Footplate {
                         let shown = Some(*stage) == shown;
                         rows.push(
                             self.stage_row(stage, routes, shown, palette, cx)
+                                .children(to_row(shown, false))
                                 .into_any_element(),
                         );
                     }
                 }
             }
         }
-        div().flex_1().min_h_0().flex().flex_col().child(
+        ui::scrolls(
             div()
                 .id("agents rows")
                 .debug_selector(|| "agents rows".to_string())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.agents_rows)
                 .pb_2()
                 .children(rows),
+            &self.agents_rows,
         )
     }
 
@@ -3431,20 +3475,7 @@ impl Footplate {
         let view = cx.entity().downgrade();
         canvas(
             move |row: Bounds<Pixels>, window, cx| {
-                let room = scroll.bounds();
-                let by = into_view(
-                    (row.top().into(), row.bottom().into()),
-                    (room.top().into(), room.bottom().into()),
-                );
-                let at = scroll.offset();
-                let to = match first {
-                    true => px(0.),
-                    false => at.y + px(by),
-                };
-                if to != at.y {
-                    scroll.set_offset(gpui::point(at.x, to));
-                    window.request_animation_frame();
-                }
+                bring(&scroll, first, row, window);
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |this, _| this.agents_group_scroll_to = None);
                 });

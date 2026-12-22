@@ -412,6 +412,74 @@ fn a_walk_brings_the_group_in_view(cx: &mut TestAppContext) {
     assert_eq!(offset(cx), px(0.));
 }
 
+/// The column moves for the entry the keys or another place show, so that one
+/// row is seen lit in the smallest window too, and as the view opens again
+/// on it. A press on a row leaves the column where it stands.
+#[gpui::test]
+fn the_column_follows_the_entry_it_shows(cx: &mut TestAppContext) {
+    let yard = a_yard_of_bands();
+    let (view, cx) = on_the_page(&yard, "groups", "agents group builders", cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.yard_entry())
+    };
+    let within = |cx: &mut VisualTestContext, id: &str| {
+        cx.run_until_parked();
+        let (column, row) = (bounds_of(cx, "agents rows"), bounds_of(cx, id));
+        column.top() <= row.top() && row.bottom() <= column.bottom()
+    };
+    let offset = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.agents_rows.offset().y)
+    };
+    let entries = view.read_with(cx, |v, _| v.yard_entries());
+    let last = *entries.last().unwrap();
+    assert!(!within(cx, &last.row()), "the column shows whole");
+    // By a row of the palette, a mail's button or a menu.
+    view.update_in(cx, |v, window, cx| v.open_entry(last, window, cx));
+    assert!(within(cx, &last.row()));
+    assert!(offset(cx) < px(0.));
+    // As the view opens again on the entry it was left on.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "agents rows"));
+    view.update(cx, |v, _| v.agents_rows.set_offset(gpui::Point::default()));
+    click_on(cx, "agents tile");
+    assert_eq!(shown(cx), last);
+    assert!(within(cx, &last.row()));
+    // By Tab, round the ends and through every entry; the first comes with
+    // its group's head.
+    let mut met = Vec::new();
+    for _ in 0..200 {
+        cx.simulate_keystrokes("tab");
+        let entry = shown(cx);
+        if met.last() == Some(&entry) {
+            continue;
+        }
+        met.push(entry);
+        let lit = match entry {
+            YardEntry::Routing => "agents stage new".to_string(),
+            _ => entry.row(),
+        };
+        assert!(within(cx, &lit), "{lit} is out of view");
+        if entry == entries[0] {
+            assert_eq!(offset(cx), px(0.));
+        }
+        if entry == last {
+            break;
+        }
+    }
+    assert_eq!(met, entries);
+    // A press leaves it, on the row beside.
+    let stands = offset(cx);
+    let beside = entries[entries.len() - 2];
+    assert!(within(cx, &beside.row()));
+    click_on(cx, &beside.row());
+    assert_eq!((shown(cx), offset(cx)), (beside, stands));
+}
+
 /// A yard with no agent group and no crew says so in the middle of the page;
 /// one whose crew is listed says it in a line over them.
 #[gpui::test]

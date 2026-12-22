@@ -621,9 +621,12 @@ pub struct Footplate {
     /// What had the keys as that drawer became a page, and has them again
     /// once it is none ([`Footplate::sync_room`]).
     keys_wait: Option<context::KeysWait>,
-    /// The left list's own scroll: the window never moves it, but the
-    /// arrivals shots stand at its end, where the arrivals row is.
+    /// The left list's own scroll. A step, Go To or a notification moves it
+    /// by as little as brings the row it opened in view (`row_to`, for the
+    /// next frame alone); a press on a row and what the yard says never do.
+    /// The arrivals shots stand at its end, where the arrivals row is.
     rows: ScrollHandle,
+    row_to: bool,
     /// What is selected of the open conversation's messages.
     selection: Entity<Selection>,
     /// The images of the conversations and cards that were open, by hash:
@@ -924,6 +927,10 @@ pub struct Footplate {
     agents_open: bool,
     /// Where the shown page of People & Access stands.
     people_scroll: ScrollHandle,
+    /// The list column's own scroll, and whether the entry it shows is to
+    /// come in view in the next frame: a key or another place chose it.
+    agents_rows: ScrollHandle,
+    agents_row_to: bool,
     /// The Pages sheet: the pages published for the person, its list and
     /// the page shown, for the run of the window.
     pages: pages::Pages,
@@ -1657,6 +1664,7 @@ impl Footplate {
             context_room: None,
             keys_wait: None,
             rows: ScrollHandle::new(),
+            row_to: false,
             selection,
             images: HashMap::new(),
             ask_texts: HashMap::new(),
@@ -1801,6 +1809,8 @@ impl Footplate {
             agents_providers_scroll: ScrollHandle::new(),
             agents_routes_scroll: ScrollHandle::new(),
             people_scroll: ScrollHandle::new(),
+            agents_rows: ScrollHandle::new(),
+            agents_row_to: false,
             providers_pulled: None,
             providers_failed: None,
             providers_confirm: None,
@@ -2207,6 +2217,10 @@ impl Render for Footplate {
                 self.agents_group_scroll_to = None;
             }
         }
+        // The chosen row of a list has brought itself in view as it was
+        // drawn; one this frame does not draw is asked for no longer.
+        self.row_to = false;
+        self.agents_row_to = false;
         shown.children(self.layers(palette, window, cx))
     }
 }
