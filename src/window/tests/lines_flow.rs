@@ -207,6 +207,43 @@ fn build_s_head_opens_another_flow_of_the_depot(cx: &mut TestAppContext) {
     assert!(drawn(cx, "build source words") && drawn(cx, "build source copy"));
 }
 
+/// Build's head holds its pickers whole at every text size: the row is as high
+/// as they are, clear of the window's edge and of the row under it, and where
+/// the views leave the depot's no room for all of it, it is narrower with its
+/// mark in view. At the usual size its row is as every pane's.
+#[gpui::test]
+fn build_s_pickers_are_whole_at_the_largest_text(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    yard.answer("Flows", &panel_flows());
+    let line = panel_line(&numbered("the check", 12)).to_string();
+    yard.answer_for("Line", "depot", "yardr", &line);
+    let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
+    let usual = bounds_of(cx, "build depot");
+    assert_eq!(usual.size, gpui::size(px(120.), px(32.)));
+    assert_eq!(usual.center().y, px((metrics::PANE_HEAD - 1.) / 2.));
+    view.update(cx, |v, cx| {
+        v.settings.text = settings::TEXT_MAX;
+        cx.notify();
+    });
+    for (width, height) in [(1280., 860.), (WINDOW_MIN, WINDOW_MIN_H)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        cx.run_until_parked();
+        let [head, depot, flow, views] =
+            ["flow head", "build depot", "build flow pick", "flow list"]
+                .map(|at| bounds_of(cx, at));
+        assert!(depot.size.height > px(metrics::PANE_HEAD), "{depot:?}");
+        assert!(depot.top() >= head.top() + px(3.), "{width}: {depot:?}");
+        assert!(depot.right() < views.left(), "{width}: {depot:?} {views:?}");
+        assert!(depot.size.width >= usual.size.width / 2., "{depot:?}");
+        assert!(
+            flow.left() > depot.right() || flow.top() >= depot.bottom() + px(3.),
+            "{width}: {depot:?} {flow:?}"
+        );
+        assert!(flow.bottom() <= head.bottom(), "{flow:?} in {head:?}");
+    }
+}
+
 /// The providers' usage stands at the rail's foot alone: a flow's head says
 /// nothing of it in any of its views, at any width, and the choice of views
 /// has the head's end to itself.

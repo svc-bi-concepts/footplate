@@ -2420,6 +2420,11 @@ impl Footplate {
         let head = match building {
             true => head.lead(
                 div()
+                    .min_w_0()
+                    // At a large text the pickers are higher than the row at
+                    // its least: it grows with them, and they stand clear of
+                    // the window's edge and of the row under them.
+                    .py_1()
                     .flex()
                     .items_center()
                     .gap_1p5()

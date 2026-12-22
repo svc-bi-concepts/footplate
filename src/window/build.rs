@@ -913,11 +913,13 @@ impl Footplate {
     }
 
     /// The depot picker in Build's head, in the crumbs' place: the kit's
-    /// Select over the depots that have a flow to draw.
+    /// Select over the depots that have a flow to draw. In a window with no
+    /// room for all of it beside the views it is narrower, its name cut and
+    /// not its mark.
     pub(crate) fn build_depot_picker(&self, depot: &str) -> impl IntoElement + use<> {
         div()
             .w(rems(7.5))
-            .flex_none()
+            .min_w_0()
             .debug_selector(|| "build depot".to_string())
             .when_some(self.build_depot_picker.as_ref(), |el, picker| {
                 el.child(kit_select(picker).placeholder(depot.to_string()))
