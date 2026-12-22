@@ -1109,3 +1109,34 @@ fn a_held_arrow_walks_the_cards(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up up");
     assert_eq!(current_ask_of(&view, cx), 3);
 }
+
+/// A move with more words than a narrow window has room for says all of them:
+/// its button takes the lines it needs, and stays in the pane.
+#[gpui::test]
+fn a_long_move_is_whole_in_a_narrow_window(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let long = "changes: send it back to shape with the fares, the days and the \
+                stops it does not have yet, each with who is to say";
+    let board = parked_board().replace("changes: send back to shape (note required)", long);
+    assert_ne!(board, parked_board());
+    yard.answer("Waiting", &board);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    to_decisions(&view, cx);
+    open_band(&view, cx, "bead-p");
+    wait(cx, "the move", |cx| drawn(cx, "decide move bead-p 2"));
+    let (short, move_) = (
+        bounds_of(cx, "decide move bead-p 1"),
+        bounds_of(cx, "decide move bead-p 2"),
+    );
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    assert!(
+        move_.size.height > short.size.height + px(12.),
+        "{move_:?} beside {short:?}"
+    );
+    assert!(
+        move_.left() >= pane.left() && move_.right() <= pane.right(),
+        "{move_:?} in {pane:?}"
+    );
+}

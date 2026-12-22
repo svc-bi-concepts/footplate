@@ -275,7 +275,7 @@ fn a_parked_card_s_moves_lose_their_number_chips_and_say_them_under_the_pointer(
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
     let capped = moves.map(|id| bounds_of(cx, id));
     // Each has its number on its chip, so what it says under the pointer is
-    // the move alone, whole where a narrow window cuts it.
+    // the move alone.
     for (id, label) in moves
         .iter()
         .zip(["done: move to build", "changes: back to shape"])
