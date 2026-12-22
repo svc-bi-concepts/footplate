@@ -383,3 +383,164 @@ fn a_note_is_typed_in_view_on_a_tall_card(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+/// Runs what waits for a frame, which a test's platform does only when told.
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+}
+
+/// Whether `field` is drawn inside the pane, above its foot.
+fn in_pane(view: &Entity<Footplate>, cx: &mut VisualTestContext, field: &str) -> bool {
+    next_frame(cx);
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    drawn(cx, field) && {
+        let field = bounds_of(cx, field);
+        field.top() >= pane.top() && field.bottom() <= pane.bottom()
+    }
+}
+
+/// The window on a question far taller than a small window's pane.
+fn on_a_tall_question<'a>(
+    yard: &Yard,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    a_yard_of_jo(yard);
+    yard.answer("UserAsks", &long_asks());
+    for (bead, ask, question) in [
+        ("yd-p1js", 31590, "Do we cut it out in place?"),
+        ("yardr-55a8", 31600, "Should the yard also send work?"),
+    ] {
+        yard.answer_for("Bead", "bead", bead, &long_bead(bead, ask, question));
+    }
+    let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    to_decisions(&view, cx);
+    wait(cx, "the card", |cx| {
+        has_bead(&view, cx, "yd-p1js") && drawn(cx, "pinned decline yd-p1js 31590")
+    });
+    (view, cx)
+}
+
+/// `i`, Decline… and `d` on a question taller than the pane bring its words'
+/// field into view with the keys in it: nothing is typed out of sight.
+#[gpui::test]
+fn the_words_of_a_tall_question_are_typed_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_tall_question(&yard, cx);
+    let field = "words yd-p1js 31590";
+    for door in ["i", "d", "press"] {
+        view.update(cx, |v, _| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)))
+        });
+        view.update(cx, |_, cx| cx.notify());
+        wait(cx, "the pinned row", |cx| {
+            next_frame(cx);
+            drawn(cx, "pinned decline yd-p1js 31590")
+        });
+        assert!(!in_pane(&view, cx, field), "{door}");
+        match door {
+            "press" => click_on(cx, "pinned decline yd-p1js 31590"),
+            key => cx.simulate_keystrokes(key),
+        }
+        wait(cx, door, |cx| in_pane(&view, cx, field));
+        assert!(in_line(&view, cx), "{door}");
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+    }
+}
+
+/// Why the yard refused an answer stands beside the pinned row that sent it,
+/// for a question and for a parked bead's move.
+#[gpui::test]
+fn a_refusal_is_said_at_the_pinned_row(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = on_a_tall_question(&yard, cx);
+    let refusal = json!({"error": {"code": "error", "message": "the bead was closed"}});
+    yard.answer("AnswerAsk", &refusal.to_string());
+    assert!(!drawn(cx, "pinned refused yd-p1js 31590"));
+    click_on(cx, "pinned send yd-p1js 31590");
+    wait(cx, "the refusal", |cx| {
+        drawn(cx, "pinned refused yd-p1js 31590")
+    });
+    let said = bounds_of(cx, "pinned refused yd-p1js 31590");
+    let foot = bounds_of(cx, "decide pinned");
+    assert!(foot.contains(&said.origin) && foot.contains(&said.bottom_right()));
+    assert!(said.bottom() <= bounds_of(cx, "pinned send yd-p1js 31590").top());
+    // A long one is given a few lines and scrolls in them.
+    let long = "the yard says why, at length. ".repeat(80);
+    view.update(cx, |v, cx| {
+        v.refused.insert(("yd-p1js".into(), 31590), long);
+        cx.notify();
+    });
+    let said = bounds_of(cx, "pinned refused yd-p1js 31590");
+    assert!(said.size.height < px(100.), "{said:?}");
+}
+
+#[gpui::test]
+fn a_refused_move_is_said_at_the_pinned_row(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_parked_beads(&yard);
+    let long = "The folded carriers are printed and checked. ".repeat(60);
+    let mut whole: Value =
+        serde_json::from_str(&bead_parked("bead-p", "Release the autumn timetable")).unwrap();
+    whole["result"]["body"] = json!(long.trim());
+    yard.answer_for("Bead", "bead", "bead-p", &whole.to_string());
+    let refusal = json!({"error": {"code": "error", "message": "the bead moved"}});
+    yard.answer("MoveBead", &refusal.to_string());
+    let (view, cx) = on_decide(&yard, "decide row bead-p", cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    open_band(&view, cx, "bead-p");
+    wait(cx, "the pinned row", |cx| {
+        drawn(cx, "pinned decide move bead-p 1")
+    });
+    click_on(cx, "pinned decide move bead-p 1");
+    wait(cx, "the refusal", |cx| drawn(cx, "pinned refused bead-p 0"));
+    let said = bounds_of(cx, "pinned refused bead-p 0");
+    assert!(bounds_of(cx, "decide pinned").contains(&said.bottom_right()));
+}
+
+/// A command's approval that the yard refuses, or that gets no answer, says
+/// so beside the pinned Approve: the person is not left to guess whether it
+/// ran.
+#[gpui::test]
+fn what_became_of_an_approval_is_said_at_the_pinned_approve(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    let signed = ["The refusals stopped an hour ago."; 60];
+    let (_, cx) = opened_on_a_run_ask_signed(
+        &yard,
+        "Take more mail from airy?",
+        &["airy's yard was refused 4 mails."],
+        &signed,
+        &file,
+        cx,
+    );
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    let approve = "pinned approve bead-s 7";
+    wait(cx, "the pinned approve", |cx| drawn(cx, approve));
+    let inside = |cx: &mut VisualTestContext, said: &str| {
+        let said = bounds_of(cx, said);
+        let foot = bounds_of(cx, "decide pinned");
+        foot.contains(&said.origin) && foot.contains(&said.bottom_right())
+    };
+
+    let refusal = json!({"error": {"code": "error", "message": "airy is not a peer"}});
+    yard.answer("ApproveAsk", &refusal.to_string());
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the refusal", |cx| drawn(cx, "pinned refused bead-s 7"));
+    assert!(inside(cx, "pinned refused bead-s 7"));
+
+    // Until the queue is read again the card waits for what the yard did.
+    yard.answer_nothing("ApproveAsk");
+    yard.hold_calls("UserAsks");
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the wait", |cx| {
+        drawn(cx, "pinned approval unsure bead-s 7")
+    });
+    assert!(inside(cx, "pinned approval unsure bead-s 7"));
+    assert!(!drawn(cx, "pinned refused bead-s 7"));
+    yard.release_calls("UserAsks");
+}

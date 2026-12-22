@@ -25,8 +25,8 @@ use super::metrics::{
 };
 use super::ui::{
     PaneHead, button_plain, empty_state, fold_chevron, group, group_row, in_row, keys_hint,
-    measure, pane_head, scrolls, section_label, semaphore_glyph_at, tip_of, tip_words, tipped,
-    tipped_row,
+    measure, pane_head, scrolls, section_label, semaphore_glyph_at, send_held, tip_of, tip_words,
+    tipped, tipped_row,
 };
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, note_words};
 use super::words::{begun, lamp_dot};
@@ -863,12 +863,10 @@ impl Footplate {
         let high = f32::from(pane.size.height);
         let next = high >= NEXT_LEAST;
         let options = self.pinnable(model).is_some_and(|(options, gated)| {
-            let rest = foot_rest(
-                f32::from(window.rem_size()),
-                f32::from(pane.size.width),
-                next,
-                gated,
-            );
+            let rem = f32::from(window.rem_size());
+            let refused = (model.current_ask()).is_some_and(|at| self.refused.contains_key(&at));
+            let rest = foot_rest(rem, f32::from(pane.size.width), next, gated)
+                + if refused { REFUSED_HIGH * rem } else { 0. };
             // None of the card's own rows shows where their place is not
             // known yet: the frame after says.
             let under =
@@ -1791,35 +1789,78 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let now = chrono::Utc::now();
+        // Why the yard did not take the last answer stands in the card over
+        // its own row, below the fold with it: their copy says it too, over
+        // the row that was pressed.
+        let refused = self.pinned_refusal(&card.bead, card.ask.unwrap_or(0), palette);
         match card.ask {
             Some(ask) => {
                 let detail: DecisionDetail = model.decision_detail(&card.bead, &now)?;
                 let found = detail.asks.iter().find(|a| a.ask == ask)?.clone();
                 let row = self.card_answers(&detail, &found, prefix, palette, cx);
-                // The line under a run card's own moves is below the fold
-                // with them: their copy has its own.
+                // What a run card says under its own moves is below the fold
+                // with them: where its approval stands with the yard, and
+                // what the card promises of Enter.
+                let run = found.run.is_some();
+                let held = run && self.reconnecting();
+                let sending = run
+                    .then(|| self.sending_words_in(prefix, &card.bead, ask, palette))
+                    .flatten();
                 let promise = self.run_promise(&card.bead, &found, "promise pinned", palette);
                 // So is the number a weighty card takes back.
                 let gate = self.card_gate(&card.bead, &found);
-                Some(match (promise, gate) {
-                    (None, None) => row,
-                    (promise, gate) => div()
+                Some(
+                    div()
                         .flex()
                         .flex_col()
                         .gap_2()
+                        .children(refused)
                         .children(gate.map(|verb| {
                             self.typeback_lines(&card.bead, ask, verb, true, palette, cx)
                         }))
                         .child(row)
+                        .when(held, |el| el.child(send_held(palette)))
+                        .children(sending)
                         .children(promise),
-                })
+                )
             }
             None => {
                 let detail = model.waiting_detail(&card.bead, &now)?;
-                (!detail.moves.is_empty() && !detail.folded && detail.flow_error.is_empty())
-                    .then(|| self.moves_row(&detail, prefix, palette, cx))
+                (!detail.moves.is_empty() && !detail.folded && detail.flow_error.is_empty()).then(
+                    || {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(refused)
+                            .child(self.moves_row(&detail, prefix, palette, cx))
+                    },
+                )
             }
         }
+    }
+
+    /// Why the yard did not take the open card's last answer, in the pinned
+    /// foot: whole, but no higher than a few lines, past which it scrolls,
+    /// since the foot stands over the card it is about.
+    fn pinned_refusal(
+        &self,
+        bead: &str,
+        ask: u64,
+        palette: Palette,
+    ) -> Option<gpui::Stateful<Div>> {
+        let why = self.refused.get(&(bead.to_string(), ask))?;
+        let id = format!("pinned refused {bead} {ask}");
+        Some(
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id)
+                .max_h(rems(REFUSED_HIGH))
+                .overflow_y_scroll()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.warn)
+                .child(format!("! {why}")),
+        )
     }
 
     /// The pane of Put aside or Answered: a row for each, its question, its
@@ -1944,6 +1985,9 @@ pub(crate) struct Foot {
     /// The question's first options, while none of the card's own shows.
     pub options: bool,
 }
+
+/// The most the pinned foot gives a refusal, in rems: four lines of it.
+const REFUSED_HIGH: f32 = 4. * TYPE_BODY * select::LEADING;
 
 /// The least height of a pane whose pinned foot names the next card.
 const NEXT_LEAST: f32 = 420.;

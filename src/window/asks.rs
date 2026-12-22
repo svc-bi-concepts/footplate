@@ -905,10 +905,23 @@ impl Footplate {
     /// refused, or has not recorded what it was sent. None where no write
     /// is with it.
     pub(crate) fn sending_words(&self, bead: &str, ask: u64, palette: Palette) -> Option<Div> {
+        self.sending_words_in("", bead, ask, palette)
+    }
+
+    /// The same in the pane's foot, where `prefix` tells its copy apart.
+    pub(crate) fn sending_words_in(
+        &self,
+        prefix: &str,
+        bead: &str,
+        ask: u64,
+        palette: Palette,
+    ) -> Option<Div> {
         let (write, sending) = self.model.as_ref()?.writing(bead, ask)?;
         Some(
             div()
-                .debug_selector(|| format!("{} {} {bead} {ask}", write.name(), sending.name()))
+                .debug_selector(|| {
+                    format!("{prefix}{} {} {bead} {ask}", write.name(), sending.name())
+                })
                 .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
                 .child(begun(write.words(sending))),
@@ -5246,7 +5259,7 @@ impl Footplate {
             .when(held && !run, |el| el.child(send_held(palette)))
             .when_some(
                 (!run)
-                    .then(|| self.sending_words(&bead_id, ask_seq, palette))
+                    .then(|| self.sending_words_in(prefix, &bead_id, ask_seq, palette))
                     .flatten(),
                 |el, words| el.child(words),
             )
