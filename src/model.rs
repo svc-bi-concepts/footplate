@@ -2647,6 +2647,17 @@ impl<T: Clone> Listed<T> {
     }
 }
 
+/// The move a bead's pick was made of.
+#[derive(Debug, Clone)]
+struct PickedMove {
+    /// The stage it was offered in.
+    stage: String,
+    how: api::Move,
+    /// Whether the bead's own page offered it, and not the yard's queue of
+    /// parked beads: the page alone reads whether it is offered still.
+    on_page: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     me: String,
@@ -3070,9 +3081,9 @@ pub struct Model {
     /// The option chosen with a number key or the arrows, by bead and ask.
     chosen: HashMap<(String, u64), u64>,
     /// The move a bead's pick (the one under no ask in `chosen`) was made
-    /// of, by bead, with the stage it was offered in: the pick is a number
-    /// among the moves, and a row read again may count them otherwise.
-    moves_picked: HashMap<String, (String, api::Move)>,
+    /// of, by bead: the pick is a number among the moves, and a row read
+    /// again may count them otherwise.
+    moves_picked: HashMap<String, PickedMove>,
     /// The boxes ticked on an ask that takes several, by bead and ask, in
     /// card order, where the person ticked or unticked one: an ask with
     /// none here stands at its default ([`Model::ticks`]).
@@ -3581,11 +3592,11 @@ impl Model {
     /// stands chosen: Enter sends what they picked, and never the
     /// recommendation in its place.
     fn carry_picks(&mut self, before: &Model) {
+        self.moves_picked = before.moves_picked.clone();
         self.chosen = (before.chosen.iter())
             .filter(|(key, _)| self.pick_stands(before, key))
             .map(|(key, pick)| (key.clone(), *pick))
             .collect();
-        self.moves_picked = before.moves_picked.clone();
         for (bead, _) in before.chosen.keys().filter(|(_, ask)| *ask == 0) {
             self.seat_move(bead);
         }
@@ -3600,7 +3611,7 @@ impl Model {
         // A long list of moves shows its pick, and makes it, only while it
         // stands unfolded.
         self.moves_expanded = (before.moves_expanded.iter())
-            .filter(|bead| self.is_parked(bead) || self.reads_moves_of(bead))
+            .filter(|bead| self.is_parked(bead) || self.moves_unread(bead))
             .cloned()
             .collect();
         // Which of a bead's asks the keys act on, and with it where Decide
@@ -3616,11 +3627,11 @@ impl Model {
     /// stands now. An ask answered or taken back meanwhile is not, so that
     /// Enter changes no answer the person was never shown. A move's pick
     /// stands with the move ([`Model::seat_move`]), once the bead's moves are
-    /// read: a parked bead's with the state, and those of the page that is
-    /// open by a call of their own.
+    /// read: a parked bead's with the state, and those of a bead's own page
+    /// by a call of their own.
     fn pick_stands(&self, before: &Model, (bead, ask): &(String, u64)) -> bool {
         if *ask == 0 {
-            return self.moves_offered(bead).is_some() || self.reads_moves_of(bead);
+            return self.moves_offered(bead).is_some() || self.moves_unread(bead);
         }
         let dealt = |model: &Model| {
             (model.decided.iter())
@@ -4328,10 +4339,14 @@ impl Model {
         })
     }
 
-    /// Whether the moves of `bead` are the open page's own, which `BeadMoves`
-    /// was asked for.
-    fn reads_moves_of(&self, bead: &str) -> bool {
+    /// Whether a pick of `bead`'s moves waits for a read of them that no
+    /// queue makes: they are the open page's own, which `BeadMoves` was asked
+    /// for, or they were when the move was picked and the page is not open
+    /// now (another row is, or another yard). Until the page reads them again
+    /// nothing says that the yard offers the move no more.
+    fn moves_unread(&self, bead: &str) -> bool {
         self.bead_moves_for.as_deref() == Some(bead)
+            || self.moves_picked.get(bead).is_some_and(|m| m.on_page)
     }
 
     /// The pick of a bead's move, where its moves were read again: it stands
@@ -4347,19 +4362,38 @@ impl Model {
             return;
         }
         let at = (self.moves_picked.get(bead))
-            .filter(|(stage, _)| *stage == row.stage)
-            .and_then(|(_, picked)| row.actions.iter().position(|how| how == picked));
+            .filter(|picked| picked.stage == row.stage)
+            .and_then(|picked| row.actions.iter().position(|how| *how == picked.how));
+        let on_page = !self.in_queue(bead);
         match at {
-            Some(at) => self.chosen.insert(key, at as u64 + 1),
-            None => self.chosen.remove(&key),
+            Some(at) => {
+                self.chosen.insert(key, at as u64 + 1);
+                if let Some(picked) = self.moves_picked.get_mut(bead) {
+                    picked.on_page = on_page;
+                }
+            }
+            None => {
+                self.chosen.remove(&key);
+                self.moves_picked.remove(bead);
+            }
         };
+    }
+
+    /// Whether the yard's queue of parked beads has `bead`, whatever stands
+    /// before its moves.
+    fn in_queue(&self, bead: &str) -> bool {
+        self.parked.iter().any(|row| row.bead == bead)
     }
 
     /// Picks the move `number` of the bead, counted from 1.
     fn pick_move(&mut self, bead: &str, number: u64) {
         let picked = self.moves_row(bead).and_then(|row| {
             let at = usize::try_from(number).ok()?.checked_sub(1)?;
-            Some((row.stage.clone(), row.actions.get(at)?.clone()))
+            Some(PickedMove {
+                stage: row.stage.clone(),
+                how: row.actions.get(at)?.clone(),
+                on_page: !self.in_queue(bead),
+            })
         });
         if let Some(picked) = picked {
             self.chosen.insert((bead.to_string(), 0), number);
@@ -4599,6 +4633,7 @@ impl Model {
     /// Leaves the pick of the bead's move. Whether there was one: a
     /// lone move stands picked all the same.
     pub fn clear_move(&mut self, bead: &str) -> bool {
+        self.moves_picked.remove(bead);
         self.chosen.remove(&(bead.to_string(), 0)).is_some()
     }
 
@@ -4623,6 +4658,8 @@ impl Model {
         before.reverse();
         let parked_at = before.iter().position(|b| b == bead);
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
+        // Made, it is picked no longer, on a page that was left meanwhile too.
+        self.clear_move(bead);
         if parked_at.is_none() && !had_bead_moves {
             return Vec::new();
         }
@@ -4632,7 +4669,6 @@ impl Model {
         if had_bead_moves {
             self.drop_bead_moves();
         }
-        self.chosen.remove(&(bead.to_string(), 0));
         self.moves_expanded.remove(bead);
         let mut effects = Vec::new();
         if let Some(at) = parked_at
@@ -12409,10 +12445,14 @@ impl Model {
         keep.extend(self.drawn.iter().cloned());
         self.beads.retain(|bead, _| keep.contains(bead));
         // A parked bead's pick stays with the bead while it is parked, open
-        // or not, as its note does.
-        let parked: HashSet<&str> = self.parked.iter().map(|row| row.bead.as_str()).collect();
+        // or not, as its note does; one made on a bead's own page until that
+        // page has read its moves again.
+        let mut moves: HashSet<&str> = self.parked.iter().map(|row| row.bead.as_str()).collect();
+        moves.extend(
+            (self.moves_picked.iter()).filter_map(|(bead, m)| m.on_page.then_some(bead.as_str())),
+        );
         self.chosen.retain(|(bead, ask), _| {
-            keep.contains(bead) || (*ask == 0 && parked.contains(bead.as_str()))
+            keep.contains(bead) || (*ask == 0 && moves.contains(bead.as_str()))
         });
         self.ticked.retain(|(bead, _), _| keep.contains(bead));
         self.expanded.retain(|(bead, _)| keep.contains(bead));
@@ -32800,6 +32840,75 @@ mod tests {
         let again = asked(&found.reread_bead_moves("yd-triage")).unwrap();
         found.bead_moves("yd-triage", again, Some(row(&["backlog", "dropped"])));
         assert_eq!(found.picked_move("yd-triage"), None);
+    }
+
+    /// A move picked on a bead's own page waits for that page: the queue read
+    /// again while another row or another yard shows says nothing of it, nor
+    /// does the yard lost and found meanwhile. The page's own read does, and
+    /// so does the move being made.
+    #[test]
+    fn a_move_picked_on_a_bead_s_page_waits_while_the_page_is_left() {
+        let row = |places: &[&str]| Parked {
+            stage: "triage".into(),
+            actions: (places.iter())
+                .map(|to| api::Move {
+                    kind: "advance".into(),
+                    to: to.to_string(),
+                    ..api::Move::default()
+                })
+                .collect(),
+            ..parked("yd-triage", "Triage the issue", "2026-11-05T09:00:00Z")
+        };
+        let asked = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::BeadMoves { generation, .. } => Some(*generation),
+                _ => None,
+            })
+        };
+        let page = Selected::Bead("yd-triage".into());
+        let read = |m: &mut Model, places: &[&str]| {
+            let again = asked(&m.select(page.clone())).unwrap();
+            assert_eq!(m.picked_move("yd-triage"), None);
+            m.bead_moves("yd-triage", again, Some(row(places)));
+            m.move_to_make("yd-triage").map(|(how, _)| how.to)
+        };
+        let reread = |m: &mut Model| {
+            m.waiting(Vec::new());
+            m.asks(Asks::default());
+        };
+        let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
+        assert_eq!(read(&mut m, &["backlog", "dropped"]), None);
+        m.choose_move("yd-triage", 2);
+
+        // Another row of this yard, and back.
+        m.select(Selected::Arrivals);
+        reread(&mut m);
+        let to = read(&mut m, &["ready", "backlog", "dropped"]);
+        assert_eq!(to.as_deref(), Some("dropped"));
+
+        // Another yard, this one lost and found meanwhile, and back.
+        m.leave();
+        reread(&mut m);
+        let (mut m, _) = m.resumed(yard(&[]), Mode::Timetable);
+        reread(&mut m);
+        let (at, view) = (Some(Selected::Arrivals), FlowView::default());
+        m.back_to(Mode::Timetable, at, false, false, false, view);
+        assert_eq!(
+            read(&mut m, &["dropped", "backlog"]).as_deref(),
+            Some("dropped")
+        );
+
+        // Offered no more, it is let go of, and stays so.
+        m.select(Selected::Arrivals);
+        assert_eq!(read(&mut m, &["ready", "backlog"]), None);
+        m.select(Selected::Arrivals);
+        assert_eq!(read(&mut m, &["dropped", "backlog"]), None);
+
+        // Made, and answered once the page was left, it is picked no longer.
+        m.choose_move("yd-triage", 1);
+        m.select(Selected::Arrivals);
+        m.moved("yd-triage");
+        assert_eq!(read(&mut m, &["dropped", "backlog"]), None);
     }
 
     #[test]

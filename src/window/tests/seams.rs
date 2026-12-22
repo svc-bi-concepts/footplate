@@ -129,6 +129,56 @@ fn words_typed_before_the_yard_went_away_answer_no_other_question(cx: &mut TestA
     );
 }
 
+/// The yard offers bead-q, which it does not park, these moves, one to a
+/// place each, and takes the one to `shape`.
+fn offers_moves(yard: &Yard, places: &[&str]) {
+    let actions: Vec<_> = (places.iter())
+        .map(|to| {
+            json!({"kind": "done", "label": format!("move to {to}"), "outcome": to,
+                   "to": to, "note_required": *to == "shape"})
+        })
+        .collect();
+    yard.answer("Waiting", r#"{"result": []}"#);
+    yard.answer(
+        "Bead",
+        r#"{"result": {"id": "bead-q", "title": "Bead q", "body": "b", "stage": "triage",
+            "labels": [], "notes": [], "asks": []}}"#,
+    );
+    yard.answer(
+        "BeadMoves",
+        &json!({"result": {
+            "bead": "bead-q", "title": "Bead q", "depot": "yardr", "stage": "triage",
+            "group": "triage", "since": "2026-10-08T09:00:00Z", "revision": "rev-q",
+            "actions": actions
+        }})
+        .to_string(),
+    );
+    yard.answer(
+        "MoveBead",
+        r#"{"result": {"bead": "bead-q", "stage": "shape"}}"#,
+    );
+}
+
+/// Opens bead-q's own page, picks its second move there and types half of the
+/// note it wants.
+fn pick_on_the_page(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    to_timetable(view, cx);
+    view.update_in(cx, |v, window, cx| {
+        v.change_in_window(Some(window), cx, |m| {
+            m.select(Selected::Bead("bead-q".into()))
+        })
+    });
+    wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-q 2"));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("2 i");
+    cx.simulate_input("Too big");
+    assert_eq!(move_picked(view, cx), Some(2));
+}
+
+fn move_picked(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<usize> {
+    view.read_with(cx, |v, _| v.model.as_ref()?.picked_move("bead-q"))
+}
+
 /// The yard goes away over an open bead's own page, with a move picked there
 /// and its note half typed: found again, both stand as they do on a parked
 /// bead's card, the rest of the note goes on in the line, and Return makes the
@@ -138,59 +188,22 @@ fn words_typed_before_the_yard_went_away_answer_no_other_question(cx: &mut TestA
 #[gpui::test]
 fn a_move_picked_on_a_bead_s_page_stands_when_the_yard_is_found_again(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let moves = |places: &[&str]| {
-        let actions: Vec<_> = (places.iter())
-            .map(|to| {
-                json!({"kind": "done", "label": format!("move to {to}"), "outcome": to,
-                       "to": to, "note_required": *to == "shape"})
-            })
-            .collect();
-        json!({"result": {
-            "bead": "bead-q", "title": "Bead q", "depot": "yardr", "stage": "triage",
-            "group": "triage", "since": "2026-10-08T09:00:00Z", "revision": "rev-q",
-            "actions": actions
-        }})
-        .to_string()
-    };
     let start = |places: &[&str]| {
         let yard = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&yard);
-        yard.answer("Waiting", r#"{"result": []}"#);
-        yard.answer(
-            "Bead",
-            r#"{"result": {"id": "bead-q", "title": "Bead q", "body": "b", "stage": "triage",
-                "labels": [], "notes": [], "asks": []}}"#,
-        );
-        yard.answer("BeadMoves", &moves(places));
-        yard.answer(
-            "MoveBead",
-            r#"{"result": {"bead": "bead-q", "stage": "shape"}}"#,
-        );
+        offers_moves(&yard, places);
         yard
     };
     let yard = start(&["backlog", "shape"]);
     let (view, cx) = watched(&dir, cx);
-    to_timetable(&view, cx);
-    view.update_in(cx, |v, window, cx| {
-        v.change_in_window(Some(window), cx, |m| {
-            m.select(Selected::Bead("bead-q".into()))
-        })
-    });
-    wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-q 2"));
-    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
-    let picked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-q"))
-    };
-    cx.simulate_keystrokes("2 i");
-    cx.simulate_input("Too big");
-    assert_eq!(picked(&view, cx), Some(2));
+    pick_on_the_page(&view, cx);
 
     let yard = lost_and_found(yard, || start(&["shape", "backlog"]), &view, cx);
     wait(cx, "the moves again", |cx| {
         !yard.asked("BeadMoves").is_empty() && drawn(cx, "waiting move bead-q 2")
     });
     wait(cx, "the pick on its move", |cx| {
-        picked(&view, cx) == Some(1)
+        move_picked(&view, cx) == Some(1)
     });
     cx.simulate_input(" for one");
     assert_eq!(typed(&view, cx), "Too big for one");
@@ -203,6 +216,37 @@ fn a_move_picked_on_a_bead_s_page_stands_when_the_yard_is_found_again(cx: &mut T
                 "revision": "rev-q", "actor": "jo"})
         ]
     );
+}
+
+/// Another yard opened over a bead's own page, with a move picked there and
+/// its note half typed: back on the page both stand, though the yard's queue
+/// was read again meanwhile, which says nothing of that page's moves.
+#[gpui::test]
+fn a_move_picked_on_a_bead_s_page_stands_after_another_yard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    offers_moves(&near, &["backlog", "shape"]);
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    pick_on_the_page(&view, cx);
+    to_second(&view, cx);
+    let queue = |near: &Yard| near.asked("UserAsks").len() + near.asked("UserOpenAsks").len();
+    let (asks, moves) = (queue(&near), near.asked("BeadMoves").len());
+    offers_moves(&near, &["shape", "backlog"]);
+    near.emit(
+        r#"{"seq": 41, "kind": "asked", "actor": "yardmaster", "bead": "bead-z",
+            "data": {"to": "jo"}, "at": "2026-10-08T09:40:00Z"}"#,
+    );
+    wait(cx, "the queue read again", |_| queue(&near) > asks);
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "the moves again", |cx| {
+        near.asked("BeadMoves").len() > moves && drawn(cx, "waiting move bead-q 2")
+    });
+    assert_eq!(move_picked(&view, cx), Some(1));
+    assert_eq!(typed(&view, cx), "Too big");
 }
 
 /// Words typed on a card in a conversation stay there, and the keys with
