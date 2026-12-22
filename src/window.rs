@@ -867,6 +867,8 @@ pub struct Footplate {
     placed: place::Keeper,
     /// The settings are shown where the conversation is.
     settings_open: bool,
+    /// Where the open section's rows are scrolled to.
+    settings_scroll: ScrollHandle,
     /// The Agents view is shown where the conversation is, with its list
     /// column beside it: one yard's, asked for when it opens, so it stands
     /// for a live yard of the operator's alone (`agents_shown`) and never
@@ -1377,6 +1379,10 @@ impl Footplate {
                 ) {
                     this.submit_voice_key(window, cx);
                 }
+                // Save stands while a key is typed.
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
             },
         )
         .detach();
@@ -1642,6 +1648,7 @@ impl Footplate {
             unkept: None,
             placed: place::Keeper::opened(window, cx, place::STANDS_AT_ONCE),
             settings_open: false,
+            settings_scroll: ScrollHandle::new(),
             agents_open: false,
             pages: pages::Pages {
                 window_hidden: !window.is_visible(),
@@ -2006,7 +2013,7 @@ impl Render for Footplate {
         // first arm that holds picks it.
         let place = match (&self.down, &self.model) {
             (Some(_), _) if self.settings_open && !self.reconnecting() => {
-                self.settings_place(palette, top, cx)
+                self.settings_place(palette, top, window, cx)
             }
             // The Yard view stands while the yard is away too, as the
             // settings do, listing what needs no answer from it.
@@ -2017,7 +2024,7 @@ impl Render for Footplate {
             // last seen: its rows, and its open row with its sends held.
             // The settings stand over that too.
             (Some(_), Some(_)) if self.reconnecting() && self.settings_open => {
-                self.settings_place(palette, top, cx)
+                self.settings_place(palette, top, window, cx)
             }
             (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => {
                 self.first_run_place(Some(model), palette, top, window, cx)
@@ -2032,7 +2039,7 @@ impl Render for Footplate {
             (None, Some(model)) if self.switch_question.is_some() => {
                 self.stop_place(model, palette, top, window, cx)
             }
-            (None, Some(_)) if self.settings_open => self.settings_place(palette, top, cx),
+            (None, Some(_)) if self.settings_open => self.settings_place(palette, top, window, cx),
             (None, Some(model)) if self.agents_shown() => {
                 self.yard_place(Some(model), palette, top, window, cx)
             }
@@ -14265,22 +14272,22 @@ yardr.dev
         );
     }
 
-    /// A kept path longer than the settings pane ends in an ellipsis
-    /// before the back button, with a gap between them, at the narrowest
-    /// window and at a wide one. The ellipsis itself is drawn by GPUI's
-    /// truncate(), which the test cannot read back; what it pins is why
-    /// the ellipsis appears. The kept path's column fills the head, so a
+    /// A kept path longer than its row is cut in the middle before the
+    /// button that shows it, with a gap between them, at the narrowest
+    /// window and at a wide one. The ellipsis itself is drawn by GPUI,
+    /// which the test cannot read back; what it pins is why
+    /// the ellipsis appears. The kept path's column fills its row, so a
     /// short path's column is as wide as a long path's. Sized to its
     /// content instead, the path is measured full-width first, and
-    /// truncate() then cuts it hard, with no ellipsis.
+    /// GPUI then cuts it hard, with no ellipsis.
     #[gpui::test]
     fn a_long_saved_path_ends_before_the_reveal_with_a_gap(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let long = dir
             .path()
             .join(format!("{}/settings.json", "long-".repeat(30)));
-        // Short enough to fit the footer at the narrowest window, so its
-        // column hugs it there unless the column fills the footer.
+        // Short enough to fit the row at the narrowest window, so its
+        // column hugs it there unless the column fills the row.
         let short = std::path::PathBuf::from("s.json");
         let yard = Yard::start();
         a_yard_of_jo(&yard);
@@ -14288,7 +14295,7 @@ yardr.dev
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         assert!(settings_open(&view, cx));
         // The narrowest window the application opens (main.rs), and a wide
-        // one: the path overflows the footer at both.
+        // one: the path overflows the row at both.
         for (wide, high) in [(WINDOW_MIN, WINDOW_MIN_H), (1200., 800.)] {
             cx.simulate_resize(gpui::size(px(wide), px(high)));
             view.update(cx, |v, cx| {
@@ -14308,7 +14315,7 @@ yardr.dev
             let brief = bounds_of(cx, "settings saved");
             assert_eq!(
                 brief.size.width, saved.size.width,
-                "at {wide} px the saved path's column hugs its content instead of filling the footer"
+                "at {wide} px the saved path's column hugs its content instead of filling the row"
             );
         }
     }
@@ -14343,7 +14350,7 @@ yardr.dev
         assert_eq!(file_url(r"/home/jo/a\b", false), "file:///home/jo/a%5Cb");
     }
 
-    /// The footer's reveal opens the settings' directory: where the file
+    /// The file's row opens the settings' directory: where the file
     /// it names is kept.
     #[gpui::test]
     fn the_footer_s_reveal_opens_the_settings_directory(cx: &mut TestAppContext) {
@@ -15415,15 +15422,16 @@ yardr.dev
 
         // The switch is there on every system, for the menu bar's item
         // or the tray's. Switched off, it is kept, and closing closes: the
-        // application then quits with its one window. A tall window, so
-        // the switch at the pane's end is above the fold.
+        // application then quits with its one window.
         cx.simulate_resize(gpui::size(px(1600.), px(1400.)));
         cx.simulate_keystrokes("secondary-,");
-        click_on(cx, "menu bar off");
+        assert!(drawn(cx, "menu bar switch on"));
+        click_on(cx, "menu bar switch");
         assert!(!settings_of(&view, cx).menu_bar);
         assert!(!Settings::read(&file).menu_bar);
         // On again, closing hides again, on a Mac alone.
-        click_on(cx, "menu bar on");
+        assert!(drawn(cx, "menu bar switch off"));
+        click_on(cx, "menu bar switch");
         assert!(Settings::read(&file).menu_bar);
         assert_eq!(cx.simulate_close(), !mac);
         // Off, however it came to be, closing closes on every system.
@@ -15542,10 +15550,9 @@ yardr.dev
         cx.simulate_input("hal");
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "text size"));
+        assert!(drawn(cx, "key hints switch"));
         click_on(cx, "settings section appearance");
-        assert!(drawn(cx, "look auto"));
-        click_on(cx, "settings section this window");
+        assert!(drawn(cx, "look auto") && drawn(cx, "text size"));
         cx.simulate_input("x");
         assert_eq!(typed(&view, cx), "hal");
         // The settings have no text of their own to type: shift and Enter
@@ -15571,12 +15578,28 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).text, 15);
         cx.simulate_keystrokes("secondary-0");
         assert_eq!(settings_of(&view, cx).text, 14);
-        assert_eq!(Settings::read(&file), today);
-        // And by the buttons.
+        let there = Settings {
+            section: Section::Appearance,
+            ..today
+        };
+        assert_eq!(Settings::read(&file), there);
+        // And by the buttons, whose way back stands only while the size is
+        // another than the usual, and beside the two and never between them.
+        assert!(!drawn(cx, "text usual"));
         click_on(cx, "text larger");
         click_on(cx, "text larger");
         click_on(cx, "text smaller");
         assert_eq!(settings_of(&view, cx).text, 15);
+        assert!(drawn(cx, "text usual"));
+        let (usual, smaller, larger) = (
+            bounds_of(cx, "text usual"),
+            bounds_of(cx, "text smaller"),
+            bounds_of(cx, "text larger"),
+        );
+        assert!(
+            usual.right() <= smaller.left() || usual.left() >= larger.right(),
+            "{usual:?} stands between {smaller:?} and {larger:?}"
+        );
         click_on(cx, "text usual");
         assert_eq!(settings_of(&view, cx).text, 14);
         // The ends hold, and the bound button takes no click while disabled.
@@ -15607,7 +15630,6 @@ yardr.dev
         kit_follows(cx);
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Auto);
-        click_on(cx, "settings section appearance");
         click_on(cx, "look light");
         assert_eq!(settings_of(&view, cx).look, Look::Light);
         kit_follows(cx);
@@ -15628,14 +15650,14 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         cx.simulate_input("t");
         assert_eq!(typed(&view, cx), "halt");
-        // The rail's gear opens them and shuts them; so does the
-        // back button, and a row that is opened.
+        // The rail's gear opens them and shuts them; so does
+        // Esc, and a row that is opened.
         click_on(cx, "settings");
         assert!(settings_open(&view, cx));
         click_on(cx, "settings");
         assert!(!settings_open(&view, cx));
         click_on(cx, "settings");
-        click_on(cx, "settings back");
+        cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-,");
         cx.simulate_keystrokes("tab");
@@ -16054,9 +16076,9 @@ yardr.dev
         });
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "text size"));
+        assert!(drawn(cx, "key hints switch"));
         click_on(cx, "settings section appearance");
-        assert!(drawn(cx, "look auto"));
+        assert!(drawn(cx, "look auto") && drawn(cx, "text size"));
         cx.simulate_keystrokes("secondary-shift-l secondary-=");
         assert_eq!(
             settings_of(&view, cx),
@@ -16071,7 +16093,7 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         click_on(cx, "settings");
         assert!(settings_open(&view, cx));
-        click_on(cx, "settings back");
+        click_on(cx, "settings");
         assert!(!settings_open(&view, cx));
         // So is the Yard view, its tile live: it lists Agents & you and
         // Connection, which need no answer from the yard, and Start at
@@ -16139,14 +16161,13 @@ yardr.dev
 
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        // This window opens, and alone: the text size, the item and the
-        // item's mark. The look is its own section's. No rows stand
-        // beside the sheet: the list's status row is gone with it.
+        // General opens, and alone: the key hints, the item and the item's
+        // mark. The look and the text's size are their own section's.
         // Telemetry is the Yard view's now.
         assert_eq!(
             Section::ALL.map(Section::title),
             [
-                "This window",
+                "General",
                 "Appearance",
                 "Notifications",
                 "Yards",
@@ -16162,43 +16183,40 @@ yardr.dev
                 section.name()
             );
         }
-        assert!(drawn(cx, "text size"));
-        assert!(drawn(cx, "menu bar on"));
+        assert!(drawn(cx, "key hints switch"));
+        assert!(drawn(cx, "menu bar switch on"));
         assert!(drawn(cx, "tray auto"));
-        assert!(!drawn(cx, "look auto"));
+        assert!(!drawn(cx, "look auto") && !drawn(cx, "text size"));
         assert!(!drawn(cx, "add near"));
         assert!(!drawn(cx, "agents save"));
-        assert!(!drawn(cx, "notify on"));
+        assert!(!drawn(cx, "notify switch"));
         assert!(!drawn(cx, "view address"));
-        assert!(!drawn(cx, "voice on"));
-        // The sheet starts where the rail ends: no rows stand beside it.
-        assert_eq!(bounds_of(cx, "settings sheet").origin.x, px(RAIL));
-        // The sheet stands under the window's top line, which names the open
-        // yard as a list's head does, so that nothing of the sheet's is
-        // under the traffic lights, whose last stands over its edge.
+        assert!(!drawn(cx, "voice switch"));
+        // The sections stand in the list column, under the open yard's head,
+        // and the section's pane beside them, its head level with the yard's:
+        // nothing of either is under a Mac's traffic lights.
         assert!(drawn(cx, "yard chip"));
-        let (band, sheet) = (
-            bounds_of(cx, "settings band"),
-            bounds_of(cx, "settings sheet"),
+        let (band, first) = (
+            bounds_of(cx, "list band"),
+            bounds_of(cx, "settings section this window"),
         );
-        let rail = bounds_of(cx, "rail");
+        let (head, pane) = (
+            bounds_of(cx, "settings head"),
+            bounds_of(cx, "settings pane"),
+        );
+        assert_eq!(band.left(), px(RAIL));
+        assert!(first.top() >= band.bottom() && first.left() >= px(RAIL));
+        assert!(first.right() <= head.left() && head.left() == pane.left());
         assert!(
-            (band.left() - px(RAIL)).abs() < px(0.5)
-                && band.top().abs() < px(0.5)
-                && (band.size.height - px(titlebar::HEIGHT)).abs() < px(0.5)
-                && (band.right() - sheet.right()).abs() < px(0.5),
-            "the settings' band is {band:?}, not the title bar high from the rail to the window's edge"
+            head.top() == band.top() && (head.bottom() - band.bottom()).abs() < px(1.5),
+            "the pane's head {head:?} is not level with the yard's {band:?}"
         );
-        assert!(
-            (sheet.origin.x - px(RAIL)).abs() < px(0.5)
-                && (sheet.top() - band.bottom()).abs() < px(0.5)
-                && (sheet.bottom() - rail.bottom()).abs() < px(0.5),
-            "the settings' sheet is {sheet:?}, not under the band down to the window's foot"
-        );
-        assert!(bounds_of(cx, "settings back").top() >= band.bottom());
-        // Appearance: the look alone.
+        assert!(pane.top() >= head.bottom());
+        assert_eq!(pane.bottom(), bounds_of(cx, "rail").bottom());
+        // Appearance: the look and the text's size.
         click_on(cx, "settings section appearance");
         assert!(drawn(cx, "look auto") && drawn(cx, "look light") && drawn(cx, "look dark"));
+        assert!(drawn(cx, "text size") && drawn(cx, "text smaller") && drawn(cx, "text larger"));
         // Yards: the card with Open and its ⋯ menu, and no start at login:
         // that is the Yard view's.
         click_on(cx, "settings section yards");
@@ -16215,7 +16233,7 @@ yardr.dev
         assert!(settings_open(&view, cx));
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         click_on(cx, "yard menu this machine");
-        click_on(cx, "settings back");
+        click_on(cx, "settings");
         assert!(!settings_open(&view, cx));
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         cx.simulate_keystrokes("secondary-,");
@@ -16232,30 +16250,31 @@ yardr.dev
         // Notifications: the switch. Switching it on asks the system,
         // which the notification tests stand in for.
         click_on(cx, "settings section notifications");
-        assert!(drawn(cx, "notify off") && drawn(cx, "notify on"));
+        assert!(drawn(cx, "notify switch off"));
         // Connection is the Yard view's now: no section of the settings
         // holds it, nor its fields.
         assert!(!drawn(cx, "settings section connection"));
         assert!(!drawn(cx, "view address") && !drawn(cx, "run address"));
-        // Voice: the switch, the masked key field with its save, the picker
-        // of the voice that speaks with its line, and the plain line of what
-        // a session sends. Off, the section says no state; on, it says
-        // `voice is on`, and the file has it.
+        // Voice: the switch and the plain line of what a session sends, and
+        // no more while it is off. On, it says so, the file has it, and the
+        // masked key field and the picker of the voice that speaks stand,
+        // with its line; Save comes with a key that is typed.
         click_on(cx, "settings section voice");
-        assert!(drawn(cx, "voice off") && drawn(cx, "voice on"));
-        assert!(drawn(cx, "voice key") && drawn(cx, "voice save"));
-        assert!(drawn(cx, "voice pick") && drawn(cx, "voice pick line"));
-        assert!(drawn(cx, "voice plain"));
+        assert!(drawn(cx, "voice switch off") && drawn(cx, "voice plain"));
         assert!(!drawn(cx, "voice state"));
         assert!(!drawn(cx, "voice said"));
-        click_on(cx, "voice on");
-        assert!(drawn(cx, "voice state"));
+        assert!(!drawn(cx, "voice key") && !drawn(cx, "voice pick"));
+        click_on(cx, "voice switch");
+        assert!(drawn(cx, "voice state") && drawn(cx, "voice plain"));
+        assert!(drawn(cx, "voice key") && !drawn(cx, "voice save"));
+        assert!(drawn(cx, "voice pick") && drawn(cx, "voice pick line"));
         assert!(settings_of(&view, cx).voice);
         assert!(Settings::read(&file).voice);
-        click_on(cx, "voice off");
+        click_on(cx, "voice switch");
         assert!(!settings_of(&view, cx).voice);
         assert!(!Settings::read(&file).voice);
-        // The footer names where they are kept, with what opens it.
+        // General names where they are kept, with what opens it.
+        click_on(cx, "settings section this window");
         assert!(drawn(cx, "settings saved") && drawn(cx, "settings reveal"));
 
         // The open section is kept: closing and opening shows it still,
@@ -16267,15 +16286,15 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "notify on"));
+        assert!(drawn(cx, "notify switch off"));
         let (again, cx) = opened_kept(&yard, &file, cx);
         assert_eq!(settings_of(&again, cx).section, Section::Notifications);
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&again, cx));
-        assert!(drawn(cx, "notify off"));
+        assert!(drawn(cx, "notify switch off"));
         // Back to the first, the file says nothing of the section.
         click_on(cx, "settings section this window");
-        assert!(drawn(cx, "text size"));
+        assert!(drawn(cx, "key hints switch"));
         assert!(!std::fs::read_to_string(&file).unwrap().contains("section"));
     }
 
@@ -16301,9 +16320,8 @@ yardr.dev
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
         click_on(cx, "settings section voice");
-        assert!(drawn(cx, "voice off") && drawn(cx, "voice on"));
-        assert!(drawn(cx, "voice key") && drawn(cx, "voice save"));
-        assert!(drawn(cx, "voice plain"));
+        assert!(drawn(cx, "voice switch off") && drawn(cx, "voice plain"));
+        assert!(!drawn(cx, "voice key") && !drawn(cx, "voice idle 5"));
         assert!(!drawn(cx, "voice state"));
         assert!(!drawn(cx, "voice said"));
         // The file names the open section, but the switch is off in it.
@@ -16313,7 +16331,7 @@ yardr.dev
                 .contains("\"voice\": true")
         );
         // On: the section says so, and the file has it.
-        click_on(cx, "voice on");
+        click_on(cx, "voice switch");
         assert!(settings_of(&view, cx).voice);
         assert!(drawn(cx, "voice state"));
         assert!(
@@ -16450,6 +16468,7 @@ yardr.dev
             ("MacBook Pro Microphone", BUILT_IN),
             ("Jabra Evolve2 65", HEADSET),
             (STUDIO_NAME, STUDIO),
+            (STUDIO_NAME, STUDIO_TWO),
         ]);
         view.update(cx, |v, cx| v.read_inputs(cx));
         wait(cx, "the microphones arrive while open", |cx| {
@@ -16462,13 +16481,15 @@ yardr.dev
                 < bounds_of(cx, &format!("voice microphone {BUILT_IN}")).top(),
             "the system's default stands first"
         );
-        // A microphone's long id and a name past its 16-rem cap end in gpui's
-        // own ellipsis inside their element's bounds, while shorter names stand
-        // whole inside theirs.
+        // A name past its 16-rem cap ends in gpui's own ellipsis inside its
+        // element's bounds, while shorter names stand whole inside theirs. So
+        // does a long id, which stands beside the name of the two that are
+        // called the same and beside no other.
         for (name, id, name_ellipsizes) in [
             ("MacBook Pro Microphone", BUILT_IN, false),
             ("Jabra Evolve2 65", HEADSET, false),
             (STUDIO_NAME, STUDIO, true),
+            (STUDIO_NAME, STUDIO_TWO, true),
         ] {
             let name_key = format!("voice microphone name {id}");
             let name_box = bounds_now(cx, &name_key);
@@ -16490,6 +16511,11 @@ yardr.dev
             );
 
             let note_key = format!("voice microphone note {id}");
+            if !name_ellipsizes {
+                let (note, _) = measured_text(&note_key);
+                assert_eq!(note, "", "{name:?} is told by its name");
+                continue;
+            }
             let note_box = bounds_now(cx, &note_key);
             let (drawn_note, note_text) = measured_text(&note_key);
             assert!(
@@ -16596,8 +16622,11 @@ yardr.dev
         click_on(cx, "settings section this window");
         assert!(!input_menu(cx));
         click_on(cx, "settings section voice");
-        // With no key typed, saving asks for one, and nothing is kept.
-        click_on(cx, "voice save");
+        // With no key typed, Enter asks for one, and nothing is kept; Save
+        // stands only once there is a key to save.
+        assert!(!drawn(cx, "voice save"));
+        click_on(cx, "voice key");
+        cx.simulate_keystrokes("enter");
         assert_eq!(
             view.read_with(cx, |v, _| v.voice_said.clone()),
             Some("A key is wanted: your OpenAI project's.".to_string())
@@ -16608,6 +16637,7 @@ yardr.dev
         // and clears the field; the settings file holds no key.
         click_on(cx, "voice key");
         cx.simulate_input("sk-voice-test-key");
+        assert!(drawn(cx, "voice save"));
         cx.simulate_keystrokes("enter");
         assert_eq!(
             yard::voice_key_as(None, Some(&file)).unwrap(),
@@ -16665,8 +16695,7 @@ yardr.dev
                 "voice button",
                 "stop button",
                 "voice words",
-                "voice off",
-                "voice on",
+                "voice switch",
                 "voice state",
                 "voice key",
                 "voice save",
@@ -16706,19 +16735,31 @@ yardr.dev
             assert!(drawn(cx, "settings section voice"));
             voice_gone(cx);
         }
-        // On the Voice section itself the controls stand, which is what
-        // proves the pin above live. Shutting is read, not drawn: the
-        // test frame's bounds only ever grow, so nothing drawn can be
-        // undrawn here.
+        // On the Voice section itself the switch stands, with all of what a
+        // session sends, and nothing to set up for it until it is on.
         click_on(cx, "settings section voice");
-        assert!(drawn(cx, "voice on") && drawn(cx, "voice key"));
+        assert!(drawn(cx, "voice switch off") && drawn(cx, "voice plain"));
+        for waits in [
+            "voice state",
+            "voice key",
+            "voice idle 5",
+            "voice idle line",
+            "voice pick",
+            "voice pick line",
+            "voice microphone",
+            "voice microphone line",
+        ] {
+            assert!(!drawn(cx, waits), "{waits}");
+        }
+        // Switched on, the rest stands under it, which is what proves the pin
+        // above live, and the words of consent stay. The composer's button is
+        // Voice while the line is empty.
+        click_on(cx, "voice switch");
+        assert!(drawn(cx, "voice switch on") && drawn(cx, "voice key"));
         assert!(drawn(cx, "voice idle 5") && drawn(cx, "voice idle line"));
         assert!(drawn(cx, "voice pick") && drawn(cx, "voice pick line"));
         assert!(drawn(cx, "voice microphone") && drawn(cx, "voice microphone line"));
         assert!(drawn(cx, "voice plain"));
-        // Switched on, the composer's button is Voice while the line is
-        // empty.
-        click_on(cx, "voice on");
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
         assert_eq!(button_of(&view, cx), Button::Voice);
@@ -16733,6 +16774,8 @@ yardr.dev
     /// A third, which the Voice settings' test plugs in: its name is past the
     /// 16-rem cap of a row in the list.
     const STUDIO: &str = "coreaudio:AppleUSBAudioEngine:Apple Inc.:Studio Display:4D7";
+    /// The second of two that are called the same.
+    const STUDIO_TWO: &str = "coreaudio:AppleUSBAudioEngine:Apple Inc.:Studio Display:9C1";
     const STUDIO_NAME: &str = "Studio Display Microphone with its built-in array of three";
 
     fn microphone(description: &str, id: &str) -> Input {
@@ -20239,7 +20282,7 @@ yardr.dev
     /// Telemetry entry: with no notice, and the refusal is not asked
     /// again, by the window's second try of a failed read or by the
     /// switch's move. A hosted yard is not asked at all. A settings file
-    /// kept open on Telemetry opens on This window. A preview that could
+    /// kept open on Telemetry opens on General. A preview that could
     /// not be read is offered still, with why and try again.
     #[gpui::test]
     fn telemetry_hides_where_the_yard_serves_no_calls(cx: &mut TestAppContext) {
@@ -20316,7 +20359,7 @@ yardr.dev
         assert!(settings_open(&view, cx));
         assert!(drawn(cx, "settings section this window"));
         assert!(!drawn(cx, "settings section telemetry"));
-        assert!(drawn(cx, "text size"));
+        assert!(drawn(cx, "key hints switch"));
         // A preview that could not be read is offered still, with why
         // and try again; the retry reads it.
         let yard = Yard::start();
@@ -24659,11 +24702,11 @@ yardr.dev
         // The form is the kit's dialog, a layer of the kit's root and not
         // of this view's root element: its words stand on the window's line
         // all the same, which the kit's root is given. That one line of the
-        // form's small text (gpui's `text_sm`, 0.875 rem) tells, which
+        // form's text tells, which
         // gpui's own 1.618 would stand three pixels taller.
         let rem = cx.update(|window, _| window.rem_size());
         let said = bounds_of(cx, "feedback said").size.height;
-        let line = rem * 0.875 * select::LEADING;
+        let line = rem * crate::theme::TYPE_BODY * select::LEADING;
         assert!(f32::from(said - line).abs() <= 0.5, "{said:?} for {line:?}");
 
         // Tab and shift+Tab move between the two fields and step nothing
@@ -35983,7 +36026,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section notifications");
         assert!(!drawn(cx, "notify mail"));
-        click_on(cx, "notify on");
+        click_on(cx, "notify switch");
         assert!(settings_of(&view, cx).notifications.on);
         assert!(drawn(cx, "notify mail"));
         assert!(Settings::read(&file).notifications.on);
@@ -35995,10 +36038,10 @@ yardr.dev
         );
         // Off and on again, it is asked again, and what it says now
         // stands for what it said before.
-        click_on(cx, "notify off");
+        click_on(cx, "notify switch");
         assert!(!Settings::read(&file).notifications.on);
         *told.answer.borrow_mut() = Permission::Allowed;
-        click_on(cx, "notify on");
+        click_on(cx, "notify switch");
         assert_eq!(told.asked.get(), 2);
         cx.run_until_parked();
         assert_eq!(
@@ -36026,7 +36069,7 @@ yardr.dev
             }
         );
         // Choosing told of nothing that was there before.
-        click_on(cx, "settings back");
+        click_on(cx, "settings");
         assert_eq!(told.shown(cx), []);
 
         // Behind another window, mail in the open conversation is told of:
@@ -36049,10 +36092,10 @@ yardr.dev
         });
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section notifications");
-        click_on(cx, "notify off");
+        click_on(cx, "notify switch");
         assert_eq!(told.shown(cx), []);
-        click_on(cx, "notify on");
-        click_on(cx, "settings back");
+        click_on(cx, "notify switch");
+        click_on(cx, "settings");
 
         // In front on that conversation it is read where it stands.
         cx.update(|window, _| window.activate_window());
@@ -41241,11 +41284,11 @@ yardr.dev
         assert!(!drawn(cx, "way here") && !drawn(cx, "way near"));
         assert_eq!(away_why(&view, cx), "this machine · cannot be opened");
 
-        // The settings open on this window: the text size, and no item
-        // in a tray, which Windows does not draw.
+        // The settings open on General: the key hints, and no item in a
+        // tray, which Windows does not draw.
         cx.simulate_keystrokes("secondary-,");
-        assert!(drawn(cx, "text size"));
-        assert!(!drawn(cx, "menu bar on") && !drawn(cx, "tray auto"));
+        assert!(drawn(cx, "key hints switch"));
+        assert!(!drawn(cx, "menu bar switch") && !drawn(cx, "tray auto"));
 
         // The About card is opened from the same section, there being no
         // application menu, and names footplate alone: Windows runs no

@@ -101,6 +101,9 @@ pub struct Means {
     /// This is a Mac: git comes with Apple's own installer, and a terminal
     /// opens a login shell, which is asked for its PATH.
     pub apple: bool,
+    /// Whether the system has an item of footplate's outside the window: in
+    /// the menu bar, or in a desktop's tray ([`has_tray`]).
+    pub tray: bool,
     /// Whether the window draws its key hints where the person has not
     /// chosen (`Settings::key_hints` is none): this system's default,
     /// `settings::key_hints_default`. A test draws them, so that it finds
@@ -192,6 +195,12 @@ fn system(act: SystemAct, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Whether footplate draws an item in the menu bar or the tray of `os`, as
+/// `std::env::consts::OS` names it: everywhere but on Windows.
+pub(crate) fn has_tray(os: &str) -> bool {
+    os != "windows"
+}
+
 impl Means {
     /// This machine's.
     pub fn real() -> Means {
@@ -218,6 +227,7 @@ impl Means {
             machine,
             open: Rc::new(|url, cx| cx.open_url(url)),
             apple: cfg!(target_os = "macos"),
+            tray: has_tray(std::env::consts::OS),
             // Tests draw the hints on every system: they find the bars and
             // the key caps by their selectors.
             #[cfg(not(test))]

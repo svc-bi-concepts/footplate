@@ -1370,32 +1370,25 @@ fn the_settings_switch_writes_the_setting_and_the_window_follows_at_once(cx: &mu
 
     cx.simulate_keystrokes("secondary-,");
     assert!(settings_open(&view, cx));
-    // The row stands in the first section, under the text's size, with
-    // its switch on as the window draws, and its link.
+    // The row stands in the first section, with its switch on as the window
+    // draws, and under it the row that opens the cheatsheet.
     assert!(drawn(cx, "key hints switch") && drawn(cx, "key hints switch on"));
-    assert!(drawn(cx, "key hints sheet"));
-    assert!(drawn(cx, "keys hint settings"));
-    assert!(bounds_of(cx, "text size").top() < bounds_of(cx, "key hints switch").top());
-    // The link stands on a line of its own under the switch, from the
-    // row's left edge: beside the switch it read as the switch's label.
-    let (switch, link) = (
+    let (switch, sheet) = (
         bounds_of(cx, "key hints switch"),
-        bounds_now(cx, "key hints sheet"),
+        bounds_of(cx, "key hints sheet"),
     );
-    assert!(link.top() >= switch.bottom(), "{link:?} under {switch:?}");
-    assert_eq!(link.left(), switch.left());
+    assert!(sheet.top() >= switch.bottom(), "{sheet:?} under {switch:?}");
     click_on(cx, "settings section appearance");
     assert!(!drawn(cx, "key hints switch"));
     click_on(cx, "settings section this window");
 
-    // Off: written at once, and the settings' own foot goes with it.
+    // Off: written at once.
     click_on(cx, "key hints switch");
     assert_eq!(settings_of(&view, cx).key_hints, Some(false));
     assert_eq!(Settings::read(&file).key_hints, Some(false));
     assert!(drawn(cx, "key hints switch off") && !drawn(cx, "key hints switch on"));
-    assert!(!drawn(cx, "keys hint settings"));
     assert!(!view.read_with(cx, |v, _| v.hints()));
-    // The link opens the cheatsheet of the settings; esc shuts it, and
+    // The button opens the cheatsheet of the settings; esc shuts it, and
     // the settings stand.
     click_on(cx, "key hints sheet");
     wait(cx, "the cheatsheet", |cx| {
@@ -1420,7 +1413,7 @@ fn the_settings_switch_writes_the_setting_and_the_window_follows_at_once(cx: &mu
     click_on(cx, "key hints switch");
     assert_eq!(settings_of(&view, cx).key_hints, Some(true));
     assert_eq!(Settings::read(&file).key_hints, Some(true));
-    assert!(drawn(cx, "key hints switch on") && drawn(cx, "keys hint settings"));
+    assert!(drawn(cx, "key hints switch on"));
     cx.simulate_keystrokes("escape");
     assert!(drawn(cx, "decide keys") && drawn(cx, "keys hint card"));
 }

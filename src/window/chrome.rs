@@ -22,13 +22,14 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup, ButtonRounded, ButtonVariants as _},
+    Disableable as _, Icon, Sizable as _,
+    button::{Button, ButtonRounded, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
 };
 
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
+use crate::audio::Input;
 use crate::draft;
 use crate::fetch::Seen;
 use crate::model::{
@@ -40,7 +41,7 @@ use crate::select;
 use crate::session::{self, Update};
 use crate::settings::{self, Notify, Section, Settings};
 use crate::setup;
-use crate::theme::{Look, Palette, TYPE_LABEL, TYPE_META, crew_dot, veiled};
+use crate::theme::{Look, Palette, TYPE_BODY, TYPE_LABEL, TYPE_META, TYPE_TITLE, crew_dot, veiled};
 use crate::titlebar::Gesture;
 use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
@@ -52,11 +53,11 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{self, KeysView, MAC, spell};
 use super::metrics::{
-    BUILD_COLUMN, CONTEXT_WIDTH, DRAWER_WIDTH, LIST, LIST_INSET, MAIL_NEAR_TOP, RADIUS_CONTROL,
-    RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y, RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP,
-    RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_TWO, VOICE_LABEL, build_column_fits, build_pane,
-    context_beside, drawer_fits, grown, letters_column, list_cap, list_shown, pane_width,
-    rail_label,
+    AGENTS_LIST, BUILD_COLUMN, CONTEXT_WIDTH, DRAWER_WIDTH, FORM_WIDTH, GROUP_GAP, LIST,
+    LIST_INSET, MAIL_NEAR_TOP, PANE_SIDE, RADIUS_CONTROL, RAIL, RAIL_DOT, RAIL_FILL_X, RAIL_FILL_Y,
+    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP, RAIL_TILE_H, ROW_LAMP, ROW_ONE, ROW_TWO,
+    SETTING_ROW, build_column_fits, build_pane, context_beside, drawer_fits, grown, letters_column,
+    list_cap, list_shown, pane_width, pane_width_at, rail_label,
 };
 use super::motion;
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
@@ -67,12 +68,16 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    self, Choice, Picker, SEARCH_AT, Tip, band, gear_glyph, input as kit_input, key_tip, keys_hint,
-    kit_link, lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder,
-    set_input_value, tip_of, tipped_row, track_glyph,
+    self, Choice, GROUP_SIDE, MarkShape, Picker, SEARCH_AT, Tip, band, button_bezel, button_plain,
+    gear_glyph, group, group_row, input as kit_input, key_tip, keys_hint, lamp_glyph, measure,
+    pane_head, scrolls, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
+    set_input_value, setting_note, setting_row, status_mark, switch, tip_of, tip_words, tipped,
+    tipped_row, track_glyph,
 };
 use super::views::{Stop, View};
-use super::words::{crew_shape, footplate_words, unread_words, yardr_place, yardr_words};
+use super::words::{
+    crew_shape, footplate_words, reveal, tray_label, unread_words, yardr_place, yardr_words,
+};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
@@ -298,10 +303,191 @@ pub(crate) struct VoiceFields {
 /// up-to-30-day abuse-monitoring retention with `store` off.
 pub const VOICE_PLAIN: &str = "Microphone audio from this machine streams to OpenAI during a voice session you start, with what you say, the yard's name and the name of who you are talking with, and what they answer in the open conversation. The voice speaks answers in its own words, which may differ from the mail; the written mail in the conversation is the record. No saved session is kept with store off, but what was said may appear in OpenAI's abuse-monitoring logs, kept for up to 30 days by default. Your key stays on this machine, in a file beside the settings. Nothing is sent while voice is off, or while no session stands.";
 
-/// A label of the Voice section's rows, in the column their fields stand
-/// after ([`VOICE_LABEL`]).
-fn voice_label(text: &'static str) -> Div {
-    div().w(rems(VOICE_LABEL)).flex_none().child(text)
+/// The width the wide controls of the settings share, in rems: a field, a
+/// picker. Their leading edges then stand in one line.
+const SETTING_CONTROL: f32 = 16.;
+
+/// The minutes a voice session may stand quiet before it ends, as the
+/// settings offer them.
+const VOICE_IDLES: [u8; 4] = [2, 5, 10, 30];
+
+/// The least width a setting's words keep beside a wide control, in rems.
+const SETTING_WORDS: f32 = 9.;
+
+/// Whether a setting's wide control stands under its words and not beside
+/// them, in a pane `pane` pixels wide at a rem of `rem` pixels: where a group
+/// has no room for the control and the least its words need.
+fn setting_stacks(pane: f32, rem: f32) -> bool {
+    let row = (pane - 2. * PANE_SIDE).min(FORM_WIDTH / 16. * rem) - 2. * GROUP_SIDE;
+    row < (SETTING_CONTROL + SETTING_WORDS) * rem
+}
+
+/// A help line under a setting's label that a test finds by `selector`.
+pub(crate) fn setting_help(
+    selector: &str,
+    words: impl Into<SharedString>,
+    palette: Palette,
+) -> AnyElement {
+    let selector = selector.to_string();
+    div()
+        .debug_selector(move || selector)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(words.into())
+        .into_any_element()
+}
+
+/// One setting whose help line is an element, or whose control is wide: beside
+/// its words, or under them where `stacked` ([`setting_stacks`]).
+pub(crate) fn field_row(
+    id: &str,
+    label: &str,
+    help: Option<AnyElement>,
+    control: impl IntoElement,
+    (first, stacked): (bool, bool),
+    palette: Palette,
+) -> Stateful<Div> {
+    let words = div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .text_size(rems(TYPE_LABEL))
+        .child(label.to_string())
+        .children(help);
+    let row = group_row(id.to_string(), first, palette).min_h(px(SETTING_ROW));
+    match stacked {
+        true => row
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .child(words.w_full())
+            .child(div().max_w_full().child(control)),
+        false => row
+            .child(words.flex_1())
+            .child(div().flex_none().child(control)),
+    }
+}
+
+/// A row that has a note under it: as high as its words and its control, so
+/// that the two read as one.
+fn noted(row: Stateful<Div>) -> Stateful<Div> {
+    row.min_h_0().pt_3().pb_1()
+}
+
+/// What a row of a group has under it, in line with its words: a note, a
+/// fault.
+pub(crate) fn under_row(el: impl IntoElement) -> Div {
+    div().w_full().px(px(GROUP_SIDE)).pb_3().child(el)
+}
+
+/// A fault at the thing it is of: its mark and `words`, whole, in the error
+/// red. `selector` is the words'.
+pub(crate) fn fault_line(selector: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
+    let selector = selector.to_string();
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap_2()
+        .text_size(rems(TYPE_BODY))
+        .text_color(palette.warn)
+        .child(
+            div()
+                .flex_none()
+                .h(select::line_of(TYPE_BODY))
+                .flex()
+                .items_center()
+                .child(status_mark(MarkShape::Triangle, palette.warn, palette)),
+        )
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .flex_1()
+                .min_w_0()
+                .child(words.into()),
+        )
+}
+
+/// A row of the General settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum General {
+    KeyHints,
+    /// The item in a Mac's menu bar or a Linux desktop's tray, with what
+    /// closing the window does.
+    Item,
+    /// The item's mark.
+    Mark,
+    Shortcuts,
+    Feedback,
+    About,
+    File,
+}
+
+/// The General settings' groups: `tray` is whether this system has an item
+/// in its menu bar or tray, which Windows has not, and `feedback` whether
+/// feedback is offered.
+fn general_groups(tray: bool, feedback: bool) -> Vec<Vec<General>> {
+    let mut window = vec![General::KeyHints];
+    if tray {
+        window.extend([General::Item, General::Mark]);
+    }
+    let mut help = vec![General::Shortcuts];
+    if feedback {
+        help.push(General::Feedback);
+    }
+    help.push(General::About);
+    vec![window, help, vec![General::File]]
+}
+
+/// What closing the window does and what the item is for, on a Mac or
+/// elsewhere: closing hides on a Mac alone, and quits either way elsewhere.
+pub(crate) fn closing_words(mac: bool) -> String {
+    match mac {
+        true => format!(
+            "While it is on, closing the window hides footplate, which goes on following its yards: its item in the menu bar says what waits and shows it again, as a click on its icon in the dock does. {} quits. Off, there is no item and closing quits.",
+            spell("secondary-q", mac)
+        ),
+        false => "While it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards. Off, there is no item.".to_string(),
+    }
+}
+
+/// The notes the microphones' rows carry, one for each in order: the host's
+/// id where another is called the same, so that the two are told apart, and
+/// none where the name says it all.
+fn microphone_notes(inputs: &[Input]) -> Vec<SharedString> {
+    let same = |name: &str| {
+        inputs
+            .iter()
+            .filter(|input| input.description == name)
+            .count()
+    };
+    inputs
+        .iter()
+        .map(|input| match same(&input.description) > 1 {
+            true => input.id.clone().into(),
+            false => SharedString::default(),
+        })
+        .collect()
+}
+
+/// The three looks side by side, `{code} {name}` each, `chosen` the one
+/// that stands.
+fn look_segments(
+    code: &str,
+    chosen: Look,
+    on: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let ids = Look::ALL.map(|look| format!("{code} {}", look.name()));
+    let segments: Vec<_> = ids
+        .iter()
+        .zip(Look::ALL)
+        .map(|(id, look)| (id.as_str(), look.title(), None))
+        .collect();
+    let at = Look::ALL
+        .iter()
+        .position(|look| *look == chosen)
+        .unwrap_or(0);
+    segmented(code, &segments, at, on).into_any_element()
 }
 
 /// The room over and under a list row's words, in pixels: with one line of
@@ -6661,6 +6847,8 @@ impl Footplate {
     /// yard's menu shuts: it is of the yards section.
     pub(crate) fn pick_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.shut_menu();
+        // Each section stands from its top.
+        self.settings_scroll.set_offset(gpui::Point::default());
         self.set(
             Settings {
                 section,
@@ -6740,18 +6928,20 @@ impl Footplate {
                     Choice::new(*name, *name, format!("voice pick {name}")).note(*note)
                 }))
                 .collect();
+        let inputs = self.voice_inputs.as_deref().unwrap_or_default();
+        let notes = microphone_notes(inputs);
         let mic_items: Vec<Choice> = std::iter::once(
             Choice::new("", "System default", "voice microphone default")
                 .note("")
                 .part_selectors("voice microphone name ", "voice microphone note "),
         )
-        .chain(self.voice_inputs.iter().flatten().map(|input| {
+        .chain(inputs.iter().zip(notes).map(|(input, note)| {
             Choice::new(
                 input.id.clone(),
                 input.description.clone(),
                 format!("voice microphone {}", input.id),
             )
-            .note(input.id.clone())
+            .note(note)
             .part_selectors(
                 format!("voice microphone name {}", input.id),
                 format!("voice microphone note {}", input.id),
@@ -7072,431 +7262,399 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The settings' sheet, over whatever stood open: this window, how
-    /// it looks, what the system tells of, the yards it shows, how this
-    /// yard's agents work with the operator, and the addresses a note's
-    /// pages go through, each with its controls, with its own sections
-    /// down the left side and the file they are kept in as a footer.
-    /// It stands at the rail's edge with no list beside it, so it starts
-    /// under the open yard's head, on the window's top line (`top` pixels),
-    /// as a list column does.
+    /// The settings as a place: their sections in the list column, under the
+    /// open yard's head, and the chosen one's rows in the pane, in groups.
+    /// They are left as any place is, by Esc, their key or another tile.
     pub(crate) fn talk_settings(
         &self,
         palette: Palette,
         top: f32,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Settings"))
-            .child(
-                Button::new("settings back")
-                    .outline()
-                    .label(key_tip("back", &spell("escape", MAC)))
-                    .debug_selector(|| "settings back".to_string())
-                    .flex_none()
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
-            );
-        // What a setting is called, over its buttons and the keys for it.
-        let setting = |name: String, keys: String| setting_head(name, keys, palette);
-        let text = self.settings.text;
-        let size = setting(
-            "text size".to_string(),
-            format!(
-                "{} larger · {} smaller · {} the usual size",
-                spell("secondary-=", MAC),
-                spell("secondary--", MAC),
-                spell("secondary-0", MAC)
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("text smaller")
-                        .outline()
-                        .label("smaller")
-                        .debug_selector(|| "text smaller".to_string())
-                        .disabled(text == settings::TEXT_MIN)
-                        .on_click(cx.listener(|this, _, _, cx| this.resize(-1, cx))),
-                )
-                .child(div().debug_selector(|| "text size".to_string()).child(
-                    if text == settings::TEXT {
-                        format!("{text} px, the usual size")
-                    } else {
-                        format!("{text} px")
-                    },
-                ))
-                .child(
-                    Button::new("text larger")
-                        .outline()
-                        .label("larger")
-                        .debug_selector(|| "text larger".to_string())
-                        .disabled(text == settings::TEXT_MAX)
-                        .on_click(cx.listener(|this, _, _, cx| this.resize(1, cx))),
-                )
-                .child(
-                    Button::new("text usual")
-                        .outline()
-                        .label("the usual size")
-                        .debug_selector(|| "text usual".to_string())
-                        .disabled(text == settings::TEXT)
-                        .on_click(cx.listener(|this, _, _, cx| this.usual_size(cx))),
-                ),
-        );
-        let picked = self.settings.look;
-        let look = setting(
-            "light or dark".to_string(),
-            format!(
-                "{} the next of auto, light, dark · auto is the desktop's",
-                spell("secondary-shift-l", MAC)
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .child(ButtonGroup::new("look").outline().small().children(
-                    Look::ALL.into_iter().map(|look| {
-                        Button::new(SharedString::from(format!("look {}", look.name())))
-                            .label(look.name())
-                            .selected(look == picked)
-                            .tab_stop(false)
-                            .debug_selector(move || format!("look {}", look.name()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.look(look, cx)))
-                    }),
-                )),
-        );
-        let yard = self.talk_yards(setting, palette, cx);
-        let voice = self.voice_setting(setting, palette, cx);
-        // What the system tells of: nothing, or the kinds that are chosen,
-        // and what the system said if it does not let footplate notify.
-        let notify = self.settings.notifications;
-        let mut notifications =
-            setting(
-                "notifications".to_string(),
-                "Notify me about things I can't see right now.".to_string(),
-            )
-            .child(div().flex().child(
-                ButtonGroup::new("notify").outline().small().children(
-                    [("off", false), ("on", true)].map(|(name, on)| {
-                        Button::new(SharedString::from(format!("notify {name}")))
-                            .label(name)
-                            .selected(on == notify.on)
-                            .tab_stop(false)
-                            .debug_selector(move || format!("notify {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.notify_on(on, cx)))
-                    }),
-                ),
-            ));
-        if notify.on {
-            notifications = notifications.child(
-                div().flex().flex_col().gap_2().children(
-                    [
-                        ("mail", Kind::Mail),
-                        ("decisions", Kind::Decision),
-                        ("the yard's notices", Kind::Notice),
-                    ]
-                    .map(|(name, kind)| {
-                        Checkbox::new(SharedString::from(format!("notify {name}")))
-                            .label(name)
-                            .checked(notify.chosen(kind))
-                            .tab_stop(false)
-                            .debug_selector(move || format!("notify {name}"))
-                            .on_click(
-                                cx.listener(move |this, _: &bool, _, cx| this.notify_of(kind, cx)),
-                            )
-                    }),
-                ),
-            );
-            if let Some(Permission::Refused(why)) = &self.permission {
-                notifications = notifications.child(
-                    div()
-                        .debug_selector(|| "notify said".to_string())
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(why.clone()),
-                );
-            }
-        }
-        // Whether the window draws its key hints (`Footplate::hints`),
-        // with where the keys are found while it draws none, and the door
-        // to the cheatsheet, which the settings have no key for. The link
-        // stands on a line of its own under the switch: beside it, it read
-        // as the switch's label.
-        let hints = self.hints();
-        let key_hints = setting(KEY_HINTS_NAME.to_string(), KEY_HINTS_WHERE.to_string())
-            .child(div().flex().child(super::agents::switch_control(
-                "key hints switch".to_string(),
-                hints,
-                key_hints_tip(hints).to_string(),
-                Some(cx.listener(move |this, _: &bool, window, cx| {
-                    // The kit's Switch focuses itself on a click: the
-                    // window's keys go back to the window.
-                    window.focus(&this.focus, cx);
-                    this.key_hints_on(!hints, cx);
-                })),
-            )))
-            .child(
-                div().flex().child(
-                    kit_link("key hints sheet".to_string(), KEY_SHEET_LINK)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx))),
-                ),
-            );
-        // The item is in a Mac's menu bar and in a Linux desktop's tray.
-        // Closing hides on a Mac alone: elsewhere it quits either way.
-        let menu_bar = {
-            setting(
-                "menu bar or tray item".to_string(),
-                match cfg!(target_os = "macos") {
-                    true => format!(
-                        "while it is on, closing the window hides footplate, which goes on following its yards: its item in the menu bar says what waits and shows it again, as a click on its icon in the dock does, {} quits · off, there is no item and closing quits",
-                        spell("secondary-q", MAC)
-                    ),
-                    false => "while it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards · off, there is no item".to_string(),
-                },
-            )
-            .child(
-                div().flex().child(
-                    ButtonGroup::new("menu bar").outline().small().children(
-                        [("off", false), ("on", true)].map(|(name, on)| {
-                            Button::new(SharedString::from(format!("menu bar {name}")))
-                                .label(name)
-                                .selected(on == self.settings.menu_bar)
-                                .tab_stop(false)
-                                .debug_selector(move || format!("menu bar {name}"))
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.menu_bar_on(on, cx)),
-                                )
-                        }),
-                    ),
-                ),
-            )
-        };
-        // The item's mark, beside its switch: white, black, or as the
-        // system draws it.
-        let picked = self.settings.tray;
-        let mark = setting(
-            "tray mark".to_string(),
-            "Auto matches the menu bar (Mac) or uses black (Linux tray).".to_string(),
-        )
-        .child(
-            div()
-                .flex()
-                .child(ButtonGroup::new("tray").outline().small().children(
-                    Look::ALL.into_iter().map(|mark| {
-                        Button::new(SharedString::from(format!("tray {}", mark.name())))
-                            .label(mark.name())
-                            .selected(mark == picked)
-                            .tab_stop(false)
-                            .debug_selector(move || format!("tray {}", mark.name()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.tray_mark(mark, cx)))
-                    }),
-                )),
-        );
-        // The About card's second door: the application's menu has the
-        // first, where a desktop shows one, and a Linux desktop shows none.
-        let about = setting(
-            "about footplate".to_string(),
-            "which footplate this is, and which yardr is on this machine".to_string(),
-        )
-        .child(
-            div().flex().child(
-                Button::new("about show")
-                    .outline()
-                    .label("show")
-                    .debug_selector(|| "about show".to_string())
-                    .on_click(cx.listener(|this, _, window, cx| this.show_about(window, cx))),
-            ),
-        );
-        // The sheet's own sections down the left side, as chat's rows are:
-        // the open one stands out, and a click shows that section alone.
+    ) -> Vec<AnyElement> {
         let open = self.settings.section;
-        let mut list = div()
-            .id("settings sections")
-            .flex_none()
-            .w(rems(9.))
-            .h_full()
-            .overflow_y_scroll()
-            .bg(palette.side)
-            .border_r_1()
-            .border_color(palette.line)
-            .py_2();
-        for section in Section::ALL {
-            let at = format!("settings section {}", section.name());
-            list = list.child(
-                div()
-                    .id(SharedString::from(at.clone()))
-                    .debug_selector(move || at.clone())
-                    .mx_1()
-                    .px_2()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(section == open, |el| el.bg(palette.open))
-                    .when(section != open, |el| {
-                        el.hover(|style| style.bg(palette.hover))
-                    })
-                    .child(section.title())
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_section(section, cx))),
-            );
-        }
-        // The file they are kept in, as the footer's line, with what
-        // opens its folder: no longer the head's subtitle.
-        let saved = match &self.kept {
-            Some(file) => format!("Saved to {}", file.display()),
-            None => "Not kept: there is no home directory to keep them in.".to_string(),
-        };
-        let reveal = self
-            .kept
-            .as_ref()
-            .and_then(|file| file.parent())
-            .map(dir_url);
-        let foot = div()
-            .px_4()
-            .py_2()
-            .border_t_1()
-            .border_color(palette.line)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            // Resolve the available footer width before
-                            // measuring the path, so truncate() can draw
-                            // its ellipsis.
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .debug_selector(|| "settings saved".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(saved),
-                    )
-                    .children(reveal.map(|url| {
-                        let open = self.means.open.clone();
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            // The dot parts the link from what stands on
-                            // both sides of it: with no key hints it ends
-                            // the foot alone.
-                            .when(hints, |el| {
-                                el.child(div().text_sm().text_color(palette.faint).child("·"))
-                            })
-                            .child(
-                                kit_link("settings reveal".to_string(), "reveal")
-                                    .on_click(move |_, _, cx| (open)(&url, cx)),
-                            )
-                    })),
-            )
-            // The keys that leave the settings and the cheatsheet's hint,
-            // while the window draws its key hints: where it draws none,
-            // the head's button goes back and Show key hints' row opens
-            // the cheatsheet.
-            .when(hints, |el| {
-                el.child(
+        let sections = Section::ALL.map(|section| {
+            let row = format!("settings section {}", section.name());
+            row_shell(row, section == open, palette)
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_section(section, cx)))
+                .child(
                     div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .gap_1()
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child(format!(
-                            "{} or {} goes back",
-                            spell("secondary-,", MAC),
-                            keys::name("escape", MAC)
-                        ))
-                        .child("·")
-                        .child(keys_hint("keys hint settings", cx)),
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(TYPE_LABEL))
+                        .child(section.title()),
                 )
-            });
-        let foot = self.foot_clear(foot);
-        // The sheet stands centred in the window, over whatever stood
-        // open: its own sections, not the timetable's rows beside them.
-        let sheet = div()
-            .debug_selector(|| "settings sheet".to_string())
+        });
+        let list = div()
+            .id("settings sections")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .py_1()
+            .children(sections);
+        let column = self.column_sized(AGENTS_LIST, list, palette, top, window, cx);
+        let rem = f32::from(window.rem_size());
+        let pane = pane_width_at(AGENTS_LIST, window.viewport_size().width, rem);
+        let stacked = setting_stacks(pane, rem);
+        let groups = match open {
+            Section::ThisWindow => self.general_setting(palette, cx),
+            Section::Appearance => vec![self.appearance_setting(stacked, palette, cx)],
+            Section::Notifications => vec![self.notify_setting(palette, cx)],
+            Section::Yards => {
+                let setting = |name: String, keys: String| setting_head(name, keys, palette);
+                vec![self.talk_yards(setting, palette, cx)]
+            }
+            Section::Voice => self.voice_setting(stacked, palette, cx),
+            Section::Plugins => self.plugin_settings(stacked, palette, cx),
+        };
+        let rows = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP))
+            .children(groups)
+            // What keeps a change from the file, whichever section shows.
+            .children(self.unkept.as_ref().map(|why| {
+                div()
+                    .debug_selector(|| "settings unkept".to_string())
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.warn)
+                    .child(format!("! not kept: {why}"))
+            }));
+        let body = div()
+            .id("settings pane")
+            .debug_selector(|| "settings pane".to_string())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
+            .px(px(PANE_SIDE))
+            .py(px(GROUP_GAP))
+            .child(measure(FORM_WIDTH, false, rows));
+        let pane = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
-            .justify_center()
-            .bg(palette.side)
+            .flex_col()
+            .bg(palette.ground)
+            .child(pane_head("settings", open.title(), palette))
+            .child(scrolls(body, &self.settings_scroll));
+        vec![column.into_any_element(), pane.into_any_element()]
+    }
+
+    /// The General settings: what the window draws and where it stays when it
+    /// is closed, where help is, and the file it is all kept in.
+    fn general_setting(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let mac = self.means.apple;
+        general_groups(self.means.tray, self.means.feedback.is_some())
+            .into_iter()
+            .enumerate()
+            .map(|(at, rows)| {
+                let mut block = group(&format!("settings group {at}"), palette);
+                for (n, row) in rows.into_iter().enumerate() {
+                    block = self.general_row(block, row, n == 0, mac, palette, cx);
+                }
+                block
+            })
+            .collect()
+    }
+
+    /// `block` with one of the General settings' rows added, and what stands
+    /// under it.
+    fn general_row(
+        &self,
+        block: Div,
+        row: General,
+        first: bool,
+        mac: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        match row {
+            General::KeyHints => {
+                let hints = self.hints();
+                let control = switch(
+                    "key hints",
+                    hints,
+                    None,
+                    cx.listener(move |this, _: &bool, window, cx| {
+                        // The kit's Switch focuses itself on a click: the
+                        // window's keys go back to the window.
+                        window.focus(&this.focus, cx);
+                        this.key_hints_on(!hints, cx);
+                    }),
+                );
+                block.child(setting_row(
+                    "setting key hints",
+                    KEY_HINTS_NAME,
+                    Some(KEY_HINTS_WHERE),
+                    control,
+                    first,
+                    palette,
+                ))
+            }
+            General::Item => {
+                let on = self.settings.menu_bar;
+                let control = switch(
+                    "menu bar",
+                    on,
+                    None,
+                    cx.listener(move |this, _: &bool, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.menu_bar_on(!on, cx);
+                    }),
+                );
+                let row = setting_row(
+                    "setting item",
+                    tray_label(mac),
+                    None,
+                    control,
+                    first,
+                    palette,
+                );
+                let note = setting_note("menu bar note", closing_words(mac), palette);
+                block.child(noted(row)).child(under_row(note))
+            }
+            General::Mark => {
+                let control = look_segments(
+                    "tray",
+                    self.settings.tray,
+                    cx.listener(|this, at: &usize, _, cx| this.tray_mark(Look::ALL[*at], cx)),
+                );
+                let row = setting_row("setting mark", "Icon style", None, control, first, palette);
+                let help = match mac {
+                    true => "Auto matches the menu bar",
+                    false => "Auto is black",
+                };
+                block.child(tipped_row(
+                    row,
+                    "setting mark",
+                    tip_of("Icon Style", None).help(help),
+                ))
+            }
+            General::Shortcuts => {
+                let show = button_bezel("key hints sheet", KEY_SHEET_LINK)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)));
+                block.child(field_row(
+                    "setting shortcuts",
+                    KEY_SHEET_NAME,
+                    Some(setting_help("key sheet line", KEY_SHEET_WHERE, palette)),
+                    show,
+                    (first, false),
+                    palette,
+                ))
+            }
+            General::Feedback => {
+                let send = button_bezel("settings feedback", "Send Feedback…")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)));
+                block.child(setting_row(
+                    "setting feedback",
+                    "Send feedback",
+                    None,
+                    send,
+                    first,
+                    palette,
+                ))
+            }
+            General::About => {
+                let show = button_bezel("about show", "About")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_about(window, cx)));
+                block.child(setting_row(
+                    "setting about",
+                    "About footplate",
+                    None,
+                    show,
+                    first,
+                    palette,
+                ))
+            }
+            General::File => block.child(self.kept_row(first, mac, palette, cx)),
+        }
+    }
+
+    /// The row of the file the settings are kept in: its path, cut in the
+    /// middle where it is long and whole under the pointer, and what opens
+    /// its folder; or that there is nowhere to keep them.
+    fn kept_row(
+        &self,
+        first: bool,
+        mac: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .text_size(rems(TYPE_LABEL))
+            .child("Settings file");
+        let row = group_row("setting file", first, palette).min_h(px(SETTING_ROW));
+        let Some(file) = &self.kept else {
+            return row.child(
+                words.child(
+                    div()
+                        .debug_selector(|| "settings saved".to_string())
+                        .text_color(palette.faint)
+                        .child("Not kept: there is no home directory to keep them in."),
+                ),
+            );
+        };
+        let path = file.display().to_string();
+        let whole = tip_words(path.clone());
+        let saved = div()
+            .id("settings saved")
+            .debug_selector(|| "settings saved".to_string())
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .text_size(rems(TYPE_META))
+            .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+            .text_color(palette.faint)
+            .child(path);
+        let show = file.parent().map(dir_url).map(|url| {
+            let open = self.means.open.clone();
+            div().flex_none().child(
+                button_bezel("settings reveal", reveal(mac))
+                    .on_click(move |_, _, cx| (open)(&url, cx)),
+            )
+        });
+        row.child(words.child(tipped_row(saved, "settings saved", whole)))
+            .children(show)
+    }
+
+    /// How the window looks: light or dark, and the size of its text.
+    fn appearance_setting(&self, stacked: bool, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let look = look_segments(
+            "look",
+            self.settings.look,
+            cx.listener(|this, at: &usize, _, cx| this.look(Look::ALL[*at], cx)),
+        );
+        let look = setting_row("setting look", "Appearance", None, look, true, palette);
+        let look = tipped_row(
+            look,
+            "setting look",
+            tip_of("Next Appearance", Some(spell("secondary-shift-l", MAC)))
+                .help("Auto is the desktop's"),
+        );
+        let text = self.settings.text;
+        // The way back to the usual size stands before the stepper, so that
+        // neither of its buttons moves from under the pointer as it comes.
+        let usual = (text != settings::TEXT).then(|| {
+            tipped(
+                button_plain("text usual", "Reset")
+                    .on_click(cx.listener(|this, _, _, cx| this.usual_size(cx))),
+                "text usual",
+                tip_of("Usual Size", Some(spell("secondary-0", MAC))),
+            )
+        });
+        let smaller = tipped(
+            button_bezel("text smaller", "−")
+                .disabled(text == settings::TEXT_MIN)
+                .on_click(cx.listener(|this, _, _, cx| this.resize(-1, cx))),
+            "text smaller",
+            tip_of("Smaller", Some(spell("secondary--", MAC))),
+        );
+        let larger = tipped(
+            button_bezel("text larger", "+")
+                .disabled(text == settings::TEXT_MAX)
+                .on_click(cx.listener(|this, _, _, cx| this.resize(1, cx))),
+            "text larger",
+            tip_of("Larger", Some(spell("secondary-=", MAC))),
+        );
+        let stepper = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(stacked, |el| el.flex_row_reverse())
+            .children(usual)
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .max_w(rems(56.))
                     .flex()
-                    .flex_col()
-                    .bg(palette.ground)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(palette.line)
-                    .child(head)
+                    .items_center()
+                    .gap_2()
+                    .child(smaller)
                     .child(
-                        div().flex().flex_1().min_h_0().child(list).child(
-                            div()
-                                .id("settings pane")
-                                .flex_1()
-                                .min_h_0()
-                                .min_w_0()
-                                .overflow_y_scroll()
-                                .p_4()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .children(match open {
-                                    // Windows draws no such item: its controls are
-                                    // left out there, as they would do nothing.
-                                    Section::ThisWindow if cfg!(windows) => {
-                                        vec![size, key_hints, about]
-                                    }
-                                    Section::ThisWindow => {
-                                        vec![size, key_hints, menu_bar, mark, about]
-                                    }
-                                    Section::Appearance => vec![look],
-                                    Section::Notifications => vec![notifications],
-                                    Section::Yards => vec![yard],
-                                    Section::Voice => vec![voice],
-                                    Section::Plugins => self.plugin_settings(palette, cx),
-                                }),
-                        ),
+                        div()
+                            .debug_selector(|| "text size".to_string())
+                            .min_w(rems(2.75))
+                            .text_center()
+                            .text_size(rems(TYPE_LABEL))
+                            .child(format!("{text} px")),
                     )
-                    .when_some(self.unkept.clone(), |el, why| {
-                        el.child(
-                            div()
-                                .px_4()
-                                .py_1()
-                                .text_sm()
-                                .text_color(palette.warn)
-                                .child(format!("! not kept: {why}")),
-                        )
-                    })
-                    .child(foot),
+                    .child(larger),
             );
-        self.under_yard_head("settings band", sheet.min_h_0(), top, palette, cx)
+        let size = field_row(
+            "setting text",
+            "Text size",
+            None,
+            stepper,
+            (false, stacked),
+            palette,
+        );
+        group("settings group look", palette)
+            .child(look)
+            .child(size)
+    }
+
+    /// What the system tells of: nothing, or the kinds that are chosen, and
+    /// what the system said where it does not let footplate notify.
+    fn notify_setting(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let notify = self.settings.notifications;
+        let on = notify.on;
+        let control = switch(
+            "notify",
+            on,
+            None,
+            cx.listener(move |this, _: &bool, window, cx| {
+                window.focus(&this.focus, cx);
+                this.notify_on(!on, cx);
+            }),
+        );
+        let block = group("settings group notify", palette).child(setting_row(
+            "setting notify",
+            "Notifications",
+            Some("Of what you can't see in the window right now"),
+            control,
+            true,
+            palette,
+        ));
+        if !on {
+            return block;
+        }
+        let refused = match &self.permission {
+            Some(Permission::Refused(why)) => Some(why.clone()),
+            _ => None,
+        };
+        block
+            .children(refused.map(|why| under_row(fault_line("notify said", why, palette))))
+            .children(
+                [
+                    ("mail", "Mail", Kind::Mail),
+                    ("decisions", "Decisions", Kind::Decision),
+                    ("the yard's notices", "Yard notices", Kind::Notice),
+                ]
+                .map(|(code, label, kind)| {
+                    let id = format!("notify {code}");
+                    let selector = id.clone();
+                    group_row(format!("setting {id}"), false, palette)
+                        .min_h(px(SETTING_ROW))
+                        .child(
+                            Checkbox::new(SharedString::from(id))
+                                .label(label)
+                                .text_size(rems(TYPE_LABEL))
+                                .checked(notify.chosen(kind))
+                                .tab_stop(false)
+                                .debug_selector(move || selector)
+                                .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    this.notify_of(kind, cx);
+                                })),
+                        )
+                }),
+            )
     }
 
     /// Another name for the yard of this card, typed in it: the form
@@ -7544,144 +7702,158 @@ impl Footplate {
         asked
     }
 
-    /// Talking with the yard by voice in the settings: the switch,
-    /// which is the opt-in, the masked field the OpenAI key is typed
-    /// in, which voice speaks, which microphone hears, how long a session
-    /// may stand quiet, and the plain line of what a voice session sends. The
-    /// section says `voice is on` while it is on; the switch alone
-    /// sends nothing, opens no connection and reads no key.
+    /// Talking with the yard by voice in the settings: the switch, which is
+    /// the opt-in, over all of what a voice session sends ([`VOICE_PLAIN`]);
+    /// and while it is on, the masked field the OpenAI key is typed in, which
+    /// voice speaks, which microphone hears, and how long a session may stand
+    /// quiet, with what it costs. The switch alone sends nothing, opens no
+    /// connection and reads no key.
     pub(crate) fn voice_setting(
         &self,
-        setting: impl Fn(String, String) -> Div,
+        stacked: bool,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<Div> {
         let on = self.settings.voice;
-        let mut section =
-            setting(
-                "voice".to_string(),
-                "Talk with the yard by voice, in the open conversation".to_string(),
+        let control = switch(
+            "voice",
+            on,
+            None,
+            cx.listener(move |this, _: &bool, window, cx| {
+                window.focus(&this.focus, cx);
+                this.voice_on(!on, cx);
+            }),
+        );
+        let state = match on {
+            true => setting_help("voice state", "Voice is on", palette),
+            false => setting_help(
+                "voice for",
+                "Talk with the yard by voice, in the open conversation",
+                palette,
+            ),
+        };
+        let consent = group("settings group voice", palette)
+            .child(field_row(
+                "setting voice",
+                "Voice",
+                Some(state),
+                control,
+                (true, false),
+                palette,
+            ))
+            // What the head says where a session could not be made stands
+            // here too, in the words of whoever refused it and never parsed:
+            // the keeper's where no key is kept, OpenAI's where it refuses
+            // the key, the devices' where the system said no to the
+            // microphone, with where that is changed.
+            .children(
+                self.voice_refusal
+                    .clone()
+                    .map(|why| under_row(fault_line("voice refused", why, palette))),
             )
-            .child(div().flex().child(
-                ButtonGroup::new("voice").outline().small().children(
-                    [("off", false), ("on", true)].map(|(name, voiced)| {
-                        Button::new(SharedString::from(format!("voice {name}")))
-                            .label(name)
-                            .selected(voiced == on)
-                            .tab_stop(false)
-                            .debug_selector(move || format!("voice {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.voice_on(voiced, cx)))
-                    }),
-                ),
-            ));
-        if on {
-            section = section.child(
-                div()
-                    .debug_selector(|| "voice state".to_string())
-                    .child("voice is on"),
-            );
+            .child(under_row(setting_note("voice plain", VOICE_PLAIN, palette)));
+        if !on {
+            return vec![consent];
         }
-        // What the head says where a session could not be made stands here
-        // too, in the words of whoever refused it and never parsed: the
-        // keeper's where no key is kept, OpenAI's where it refuses the key,
-        // the devices' where the system said no to the microphone, with
-        // where that is changed.
-        section = section
-            .children(self.voice_refusal_line("voice refused", palette))
+        // Return keeps the key, and so does Save, which stands while one is
+        // typed. Leaving the field does not: the key kept is not shown, and
+        // half of one typed would take its place.
+        let typed = !self.voice_key.read(cx).value().is_empty();
+        let key = div()
+            .w(rems(SETTING_CONTROL))
+            .max_w_full()
+            .flex()
+            .items_center()
+            .gap_2()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(voice_label("key"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(rems(28.))
-                            .debug_selector(|| "voice key".to_string())
-                            .child(kit_input(&self.voice_key)),
-                    ),
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "voice key".to_string())
+                    .child(kit_input(&self.voice_key)),
             )
-            .child(
-                div().flex().flex_wrap().items_center().gap_2().child(
-                    Button::new("voice save")
-                        .outline()
-                        .label(key_tip("save", &spell("enter", MAC)))
-                        .debug_selector(|| "voice save".to_string())
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)),
-                        ),
-                ),
-            );
-        if let Some(said) = &self.voice_said {
-            section = section.child(
-                div()
-                    .debug_selector(|| "voice said".to_string())
-                    .child(said.clone()),
-            );
-        }
-        // Which voice speaks, and the one thing to know of the choice: the
-        // provider fixes a session's voice when it starts. It stands before
-        // the idle limit, so that its list opens with room under it.
-        section = section.child(self.voice_picker()).child(
-            div()
-                .debug_selector(|| "voice pick line".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .child("heard from the next session on, since OpenAI sets a session's voice when it starts"),
-        );
-        // Which microphone hears, and the same thing to know: the devices
-        // open as a session starts.
-        section = section.child(self.voice_input_picker()).child(
-            div()
-                .debug_selector(|| "voice microphone line".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .child("used from the next session on, since a session opens its microphone as it starts"),
-        );
-        // How long a session may stand with nobody speaking: Live bills by
-        // the second, so a forgotten one ends itself.
+            .children(typed.then(|| {
+                button_bezel("voice save", "Save")
+                    .flex_none()
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)))
+            }));
         let idle = self.settings.voice_idle;
-        section = section
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(voice_label("ends after"))
-                    .child(
-                        div().flex().child(
-                            ButtonGroup::new("voice idle").outline().small().children(
-                                [2u8, 5, 10, 30].map(|minutes| {
-                                    Button::new(SharedString::from(format!("voice idle {minutes}")))
-                                        .label(format!("{minutes} min"))
-                                        .selected(minutes == idle)
-                                        .tab_stop(false)
-                                        .debug_selector(move || format!("voice idle {minutes}"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.voice_idle(minutes, cx)
-                                        }))
-                                }),
-                            ),
-                        ),
-                    ),
+        let segments =
+            VOICE_IDLES.map(|minutes| (format!("voice idle {minutes}"), format!("{minutes} min")));
+        let segments: Vec<_> = segments
+            .iter()
+            .map(|(code, label)| (code.as_str(), label.as_str(), None))
+            .collect();
+        let ends = segmented(
+            "voice idle",
+            &segments,
+            VOICE_IDLES
+                .iter()
+                .position(|minutes| *minutes == idle)
+                .unwrap_or(usize::MAX),
+            cx.listener(|this, at: &usize, _, cx| this.voice_idle(VOICE_IDLES[*at], cx)),
+        );
+        // Each picker's line is the one thing to know of its choice: the
+        // provider fixes a session's voice when it starts, and the devices
+        // open as it does.
+        let session = group("settings group session", palette)
+            .child(field_row(
+                "setting voice key",
+                "API key",
+                Some(setting_help(
+                    "voice key line",
+                    "Your OpenAI project's",
+                    palette,
+                )),
+                key,
+                (true, stacked),
+                palette,
+            ))
+            .children(
+                self.voice_said
+                    .clone()
+                    .map(|said| under_row(fault_line("voice said", said, palette))),
             )
-            .child(
-                div()
-                    .debug_selector(|| "voice idle line".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child("with nobody speaking and nothing waited for, since OpenAI bills a session by the second"),
-            );
-        section.child(
-            div()
-                .debug_selector(|| "voice plain".to_string())
-                .pr_4()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(VOICE_PLAIN),
-        )
+            .child(field_row(
+                "setting voice name",
+                "Speaking voice",
+                Some(setting_help(
+                    "voice pick line",
+                    "Heard from the next session on, since OpenAI sets a session's voice when it starts",
+                    palette,
+                )),
+                self.voice_picker(),
+                (false, stacked),
+                palette,
+            ))
+            .child(field_row(
+                "setting voice microphone",
+                "Microphone",
+                Some(setting_help(
+                    "voice microphone line",
+                    "Used from the next session on, since a session opens its microphone as it starts",
+                    palette,
+                )),
+                self.voice_input_picker(),
+                (false, stacked),
+                palette,
+            ))
+            // How long a session may stand with nobody speaking: Live bills
+            // by the second, so a forgotten one ends itself.
+            .child(noted(field_row(
+                "setting voice idle",
+                "End after",
+                None,
+                ends,
+                (false, stacked),
+                palette,
+            )))
+            .child(under_row(setting_note(
+                "voice idle line",
+                "With nobody speaking and nothing waited for, since OpenAI bills a session by the second",
+                palette,
+            )));
+        vec![consent, session]
     }
 
     /// The voice that speaks, as the kit's Select: `default` (the provider's
@@ -7695,50 +7867,32 @@ impl Footplate {
             true => "default".to_string(),
             false => chosen.to_string(),
         };
-        let picker = div()
-            .flex_1()
-            .min_w_0()
-            .max_w(rems(22.))
+        div()
+            .w(rems(SETTING_CONTROL))
+            .max_w_full()
             .debug_selector(|| "voice pick".to_string())
             .when_some(self.voice_fields.as_ref(), |el, fields| {
                 el.child(kit_select(&fields.voice).placeholder(placeholder))
-            });
-        div()
-            .flex()
-            .items_start()
-            .gap_2()
-            .child(voice_label("voice").min_h(px(32.)).flex().items_center())
-            .child(picker)
+            })
     }
 
     /// The microphone a voice session hears through, as the kit's Select:
     /// `System default` and each microphone the machine lists
     /// ([`Footplate::read_inputs`]) by what it is called, with the host's id
-    /// quiet at the right of its row; gpui's `truncate()` ends either in an
+    /// quiet at the right of its row where another is called the same
+    /// ([`microphone_notes`]); gpui's `truncate()` ends either in an
     /// ellipsis where the row narrows. `System default` keeps the choice out
     /// of the settings file; a kept microphone the machine no longer lists
     /// stands in the field via its placeholder.
     pub(crate) fn voice_input_picker(&self) -> Div {
         let placeholder = self.voice_microphone_shown();
-        let picker = div()
-            .flex_1()
-            .min_w_0()
-            .max_w(rems(28.))
+        div()
+            .w(rems(SETTING_CONTROL))
+            .max_w_full()
             .debug_selector(|| "voice microphone".to_string())
             .when_some(self.voice_fields.as_ref(), |el, fields| {
                 el.child(kit_select(&fields.microphone).placeholder(placeholder))
-            });
-        div()
-            .flex()
-            .items_start()
-            .gap_2()
-            .child(
-                voice_label("microphone")
-                    .min_h(px(32.))
-                    .flex()
-                    .items_center(),
-            )
-            .child(picker)
+            })
     }
 
     /// What the microphone's field says: `System default` while none is
@@ -7945,8 +8099,8 @@ impl Footplate {
             )
     }
 
-    /// The About card as the kit's Dialog: which footplate this is, and which
-    /// yardr is on this machine, with its version and path, beside the icon. A
+    /// The About card as the kit's Dialog: the icon over which footplate this
+    /// is, and which yardr is on this machine, with its version and path. A
     /// click outside it shuts it, as esc and its button do.
     pub(crate) fn about_dialog(
         &self,
@@ -7964,33 +8118,19 @@ impl Footplate {
             Some(Seen::Silent { .. }) => palette.warn,
             Some(Seen::Nothing) | None => palette.faint,
         };
-        let row = |name: &'static str, selector: &'static str, words: String, color: Rgba| {
+        let line = |selector: &'static str, words: String, color: Rgba| {
             div()
-                .flex()
-                .flex_row()
-                .gap_3()
-                .child(
-                    div()
-                        .w(rems(5.))
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || selector.to_string())
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(color)
-                        .child(words),
-                )
+                .debug_selector(move || selector.to_string())
+                .max_w_full()
+                .text_color(color)
+                .child(words)
         };
         let icon = self.icon.clone();
         let seen = about.seen.clone();
         let close_weak = weak.clone();
         let button_weak = weak;
         dialog
-            .w(rems(28.).to_pixels(window.rem_size()))
+            .w(rems(20.).to_pixels(window.rem_size()))
             .close_button(false)
             .overlay_closable(true)
             .keyboard(true)
@@ -7998,60 +8138,48 @@ impl Footplate {
             .on_close(move |_, _, cx| {
                 let _ = close_weak.update(cx, |this, cx| this.shut_about(cx));
             })
-            .content(move |content, _, _| {
+            .content(move |content, _, cx| {
                 content.child(
                     div()
                         .debug_selector(|| "about card".to_string())
+                        .w_full()
+                        .pt_4()
                         .flex()
-                        .flex_row()
+                        .flex_col()
                         .items_center()
-                        .gap_3()
-                        .child(img(icon.clone()).size(rems(4.5)).flex_none())
+                        .text_center()
+                        .text_size(rems(TYPE_BODY))
+                        .child(img(icon.clone()).size(rems(5.)).flex_none())
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("About footplate"),
-                                )
-                                .child(row(
-                                    "footplate",
-                                    "about footplate",
-                                    footplate_words(),
-                                    palette.text,
-                                ))
-                                // Windows has no yardr of its own, so "not
-                                // installed" would promise one.
-                                .when(!cfg!(windows), |lines| {
-                                    lines.child(row(
-                                        "yardr",
-                                        "about yardr",
-                                        yardr_words(seen.as_ref()),
-                                        seen_color,
-                                    ))
-                                })
-                                .when_some(yardr_place(seen.as_ref()), |lines, place| {
-                                    lines.child(row(
-                                        "path",
-                                        "about yardr path",
-                                        place,
-                                        palette.faint,
-                                    ))
-                                }),
-                        ),
+                                .pt_3()
+                                .text_size(rems(TYPE_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("footplate"),
+                        )
+                        .child(line("about footplate", footplate_words(), palette.faint))
+                        // Windows has no yardr of its own, so "not
+                        // installed" would promise one.
+                        .when(!cfg!(windows), |lines| {
+                            lines.child(div().pt_4().max_w_full().child(line(
+                                "about yardr",
+                                format!("yardr {}", yardr_words(seen.as_ref())),
+                                seen_color,
+                            )))
+                        })
+                        .when_some(yardr_place(seen.as_ref()), |lines, place| {
+                            lines.child(
+                                line("about yardr path", place, palette.faint)
+                                    .text_size(rems(TYPE_META))
+                                    .when_some(select::mono(cx), |el, mono| el.font_family(mono)),
+                            )
+                        }),
                 )
             })
             .footer(
-                DialogFooter::new().child(
-                    Button::new("about close")
-                        .outline()
-                        .label(key_tip("close", &spell("escape", MAC)))
-                        .debug_selector(|| "about close".to_string())
+                DialogFooter::new().justify_center().child(
+                    button_bezel("about close", "Close")
+                        .tab_stop(false)
                         .on_click(move |_, _, cx| {
                             let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
                         }),
@@ -8977,29 +9105,20 @@ impl Footplate {
 /// off (`Footplate::hints`).
 pub(crate) const KEY_HINTS_NAME: &str = "Show key hints";
 
-/// What the row's switch says under the pointer while the hints are drawn:
-/// what a press does then, as the row's own name says it while they are not.
-pub(crate) const KEY_HINTS_HIDE: &str = "Hide key hints";
+/// What the settings say under that name: where a key is found while the
+/// window draws no hint of it.
+pub(crate) const KEY_HINTS_WHERE: &str = "While it is off, a button says its key under the pointer";
 
-/// What the row's switch says under the pointer: what a press on it does,
-/// which while the hints are off is the row's own name.
-pub(crate) fn key_hints_tip(hints: bool) -> &'static str {
-    match hints {
-        true => KEY_HINTS_HIDE,
-        false => KEY_HINTS_NAME,
-    }
-}
+/// What the settings call the row that opens the cheatsheet, where `?` is no
+/// key, and what its button reads.
+pub(crate) const KEY_SHEET_NAME: &str = "Keyboard shortcuts";
+pub(crate) const KEY_SHEET_LINK: &str = "Show";
 
-/// What the settings say under that name: where the keys are found while
-/// the window draws no hint of them. `?` opens the sheet of the view it is
-/// pressed in and no other, is a typed character while a line has the
-/// keys, which Esc gives back, and is no key in the settings, whose own
-/// sheet the row's link opens: the words promise no more than that.
-pub(crate) const KEY_HINTS_WHERE: &str = "while it is off, a button says its key under the pointer, and ? opens Keyboard Shortcuts for the view it is pressed in, after Esc where text is being typed \u{b7} the link opens the settings' own";
-
-/// What the row's link reads, which opens the cheatsheet from the
-/// settings, where `?` is no key.
-pub(crate) const KEY_SHEET_LINK: &str = "Keyboard Shortcuts";
+/// What the row says of `?`: it opens the sheet of the view it is pressed in
+/// and no other, and is a typed character while a line has the keys, which
+/// Esc gives back. The words promise no more than that.
+pub(crate) const KEY_SHEET_WHERE: &str =
+    "? shows those of the view it is pressed in, after Esc where text is being typed";
 
 /// Whether a screenshot state draws the window's key hints where its
 /// settings choose neither: as a Mac's default has them, the pictures'
@@ -9426,31 +9545,110 @@ mod tests {
         assert_eq!(posed(hints), (settings::TEXT, true, true, true));
     }
 
-    /// The row that turns the key hints off says where the keys are found
-    /// then: under the pointer on a button, and in Keyboard Shortcuts,
-    /// which `?` opens and the row's link opens too.
+    /// The row that turns the key hints off says where a key is found then,
+    /// and the row of the sheet what `?` opens: the sheet of the view it is
+    /// pressed in, not of every view; and where text is typed it is a
+    /// character until esc.
     #[test]
-    fn the_key_hints_row_says_where_the_keys_are_found_when_it_is_off() {
+    fn the_key_hints_rows_say_where_the_keys_are_found_when_they_are_off() {
         assert_eq!(KEY_HINTS_NAME, "Show key hints");
-        assert_eq!(KEY_SHEET_LINK, "Keyboard Shortcuts");
-        for named in ["while it is off", "under the pointer", "?", KEY_SHEET_LINK] {
+        assert_eq!(KEY_SHEET_NAME, "Keyboard shortcuts");
+        for named in ["While it is off", "under the pointer"] {
             assert!(KEY_HINTS_WHERE.contains(named), "{named}");
         }
-        // It promises no more than the window does: `?` opens the sheet of
-        // the view it is pressed in, not of every view; where text is
-        // typed it is a character until esc; and in the settings, where it
-        // is no key, the link opens the settings' own sheet.
         for named in [
-            "for the view it is pressed in",
+            "?",
+            "of the view it is pressed in",
             "after Esc where text is being typed",
-            "the link opens the settings' own",
         ] {
-            assert!(KEY_HINTS_WHERE.contains(named), "{named}");
+            assert!(KEY_SHEET_WHERE.contains(named), "{named}");
         }
-        assert!(!KEY_HINTS_WHERE.contains("every key"));
-        // The switch says under the pointer what a press does, in the
-        // row's own name while the hints are off.
-        assert_eq!(key_hints_tip(false), KEY_HINTS_NAME);
-        assert_eq!(key_hints_tip(true), "Hide key hints");
+        assert!(!KEY_SHEET_WHERE.contains("every key"));
+    }
+
+    /// The General settings have the item's switch and its mark where the
+    /// system draws one, and neither on Windows, where nothing is said of it;
+    /// Feedback stands where it is offered. The rest is every system's.
+    #[test]
+    fn the_general_rows_are_each_system_s_own() {
+        use crate::window::firstrun::has_tray;
+        use General::*;
+
+        let help = vec![Shortcuts, Feedback, About];
+        for os in ["macos", "linux"] {
+            assert_eq!(
+                general_groups(has_tray(os), true),
+                [vec![KeyHints, Item, Mark], help.clone(), vec![File]],
+                "{os}"
+            );
+        }
+        assert_eq!(
+            general_groups(has_tray("windows"), true),
+            [vec![KeyHints], help, vec![File]]
+        );
+        assert_eq!(
+            general_groups(true, false)[1],
+            [Shortcuts, About],
+            "feedback is not offered"
+        );
+    }
+
+    /// Closing the window hides it on a Mac alone, and the words say so there
+    /// and nowhere else; what off means is said on both.
+    #[test]
+    fn what_closing_does_is_said_as_each_system_does_it() {
+        let (mac, other) = (closing_words(true), closing_words(false));
+        for named in [
+            "closing the window hides footplate",
+            "goes on following its yards",
+            "a click on its icon in the dock",
+            "\u{2318}Q quits",
+            "Off, there is no item and closing quits",
+        ] {
+            assert!(mac.contains(named), "{named}");
+        }
+        for named in [
+            "the desktop's tray",
+            "its menu lists the yards",
+            "Off, there is no item",
+        ] {
+            assert!(other.contains(named), "{named}");
+        }
+        assert!(!other.contains("closing"));
+    }
+
+    /// A wide control stands beside its words in the pane the window opens
+    /// with, and under them in the narrowest one, and in one whose text has
+    /// outgrown it.
+    #[test]
+    fn a_wide_control_goes_under_its_words_where_the_pane_is_narrow() {
+        let at = |window: f32, rem: f32| {
+            setting_stacks(pane_width_at(AGENTS_LIST, px(window), rem), rem)
+        };
+        assert!(!at(1280., 16.));
+        assert!(!at(960., 16.));
+        assert!(at(super::super::metrics::WINDOW_MIN, 16.));
+        assert!(at(960., 32.));
+    }
+
+    /// A microphone's id is beside its name only where another is called the
+    /// same: it is what tells the two apart, and says nothing else.
+    #[test]
+    fn a_microphone_s_id_is_said_where_its_name_is_not_enough() {
+        let input = |id: &str, name: &str| Input {
+            id: id.into(),
+            description: name.into(),
+        };
+        let listed = [
+            input("coreaudio:A", "USB Microphone"),
+            input("coreaudio:B", "Jabra"),
+            input("coreaudio:C", "USB Microphone"),
+        ];
+        assert_eq!(
+            microphone_notes(&listed),
+            ["coreaudio:A", "", "coreaudio:C"]
+        );
+        assert_eq!(microphone_notes(&listed[1..]), ["", ""]);
+        assert!(microphone_notes(&[]).is_empty());
     }
 }

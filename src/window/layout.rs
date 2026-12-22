@@ -210,16 +210,18 @@ impl Footplate {
         layers
     }
 
-    /// The settings stand as their sheet, with their own sections, over
-    /// whatever stood open: no rows beside them.
+    /// The settings stand where the list and the conversation do: their
+    /// sections in the list column, and the chosen one's pane beside it.
     pub(crate) fn settings_place(
         &self,
         palette: Palette,
         top: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rail = self.rail(palette, top, cx).into_any_element();
-        vec![rail, self.talk_settings(palette, top, cx)]
+        let settings = self.talk_settings(palette, top, window, cx);
+        [rail].into_iter().chain(settings).collect()
     }
 
     /// The Yard view stands where the list and the conversation do: its own

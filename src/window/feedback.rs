@@ -5,25 +5,24 @@
 //! outside it; what is typed in it is kept nowhere, so shutting it loses it.
 
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, rems,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px,
+    rems,
 };
 use gpui_kit::component::{
     Disableable as _,
-    button::{Button, ButtonVariants as _},
     dialog::{Dialog, DialogFooter},
     input::{Enter, InputEvent, InputState, TextareaState},
 };
 
 use super::Footplate;
 use super::ask::SEND_WORDS;
-use super::chrome::rail_tile;
-use super::keys::{MAC, spell};
+use super::chrome::{fault_line, rail_tile};
 use super::ui::{
-    bubble_glyph, input as kit_input, key_tip, set_input_value, set_textarea_value,
-    textarea as kit_textarea, tip_words,
+    bubble_glyph, button_bezel, button_filled, input as kit_input, set_input_value,
+    set_textarea_value, textarea as kit_textarea, tip_words,
 };
 use crate::feedback;
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_BODY, TYPE_LABEL};
 
 /// What the form says of its fields, and of what came of a send.
 const MESSAGE_WORDS: &str = "Message";
@@ -237,7 +236,7 @@ impl Footplate {
         let close_weak = weak.clone();
         let dialog = dialog
             .w(rems(28.).to_pixels(window.rem_size()))
-            .title("Feedback")
+            .title("Send Feedback")
             .close_button(false)
             .overlay_closable(true)
             .keyboard(true)
@@ -254,6 +253,7 @@ impl Footplate {
                         div()
                             .debug_selector(|| "feedback card".to_string())
                             .track_focus(&thanks_focus)
+                            .text_size(rems(TYPE_BODY))
                             .child(
                                 div()
                                     .debug_selector(|| "feedback thanks".to_string())
@@ -263,10 +263,7 @@ impl Footplate {
                 })
                 .footer(
                     DialogFooter::new().child(
-                        Button::new("feedback close")
-                            .outline()
-                            .label(key_tip("Close", &spell("escape", MAC)))
-                            .debug_selector(|| "feedback close".to_string())
+                        button_bezel("feedback close", "Close")
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = button_weak
@@ -276,9 +273,9 @@ impl Footplate {
                 );
         }
         let blank = form.message.read(cx).value().trim().is_empty();
-        let send = match (form.sending, blank) {
-            (true, _) => "Sending…".to_string(),
-            _ => SEND_WORDS.to_string(),
+        let send = match form.sending {
+            true => "Sending…",
+            false => SEND_WORDS,
         };
         let send_weak = weak.clone();
         let click = (!form.sending && !blank).then_some(
@@ -297,51 +294,40 @@ impl Footplate {
                         .debug_selector(|| "feedback card".to_string())
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_4()
+                        .text_size(rems(TYPE_BODY))
                         .child(feedback_field(
                             MESSAGE_WORDS,
                             "feedback message",
-                            &message,
-                            palette,
+                            // `TextareaState::submit_on_enter` propagates
+                            // `Enter` after emitting `PressEnter`; consuming
+                            // it here keeps gpui from falling through to text
+                            // input and inserting a line break.
+                            div()
+                                .on_action(|_: &Enter, _, _| {})
+                                .child(kit_textarea(&message)),
+                        ))
+                        .child(feedback_field(
+                            EMAIL_WORDS,
+                            "feedback email",
+                            div().child(kit_input(&email)),
                         ))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(div().text_sm().text_color(palette.faint).child(EMAIL_WORDS))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "feedback email".to_string())
-                                        .child(kit_input(&email)),
-                                ),
-                        )
-                        .child(
-                            div()
                                 .debug_selector(|| "feedback plain".to_string())
-                                .pr_4()
-                                .text_sm()
                                 .text_color(palette.faint)
                                 .child(feedback::PLAIN),
                         )
-                        .when_some(said.clone(), |el, said| {
-                            el.child(
-                                div()
-                                    .debug_selector(|| "feedback said".to_string())
-                                    .text_sm()
-                                    .text_color(palette.warn)
-                                    .child(said),
-                            )
-                        }),
+                        .children(
+                            said.clone()
+                                .map(|said| fault_line("feedback said", said, palette)),
+                        ),
                 )
             })
             .footer(
                 DialogFooter::new()
                     .child(
-                        Button::new("feedback cancel")
-                            .outline()
-                            .label(key_tip("Cancel", &spell("escape", MAC)))
-                            .debug_selector(|| "feedback cancel".to_string())
+                        button_bezel("feedback cancel", "Cancel")
                             .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = cancel_weak
@@ -349,10 +335,7 @@ impl Footplate {
                             }),
                     )
                     .child(
-                        Button::new("feedback send")
-                            .primary()
-                            .label(send)
-                            .debug_selector(|| "feedback send".to_string())
+                        button_filled("feedback send", send)
                             .disabled(click.is_none())
                             .tab_stop(false)
                             .when_some(click, |el, click| el.on_click(click)),
@@ -361,25 +344,12 @@ impl Footplate {
     }
 }
 
-/// The message field of the form with its words over it.
-fn feedback_field(
-    words: &'static str,
-    selector: &'static str,
-    line: &Entity<TextareaState>,
-    palette: Palette,
-) -> impl IntoElement {
+/// A field of the form under its words.
+fn feedback_field(words: &'static str, selector: &'static str, field: Div) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .child(div().text_sm().text_color(palette.faint).child(words))
-        .child(
-            div()
-                .debug_selector(move || selector.to_string())
-                // `TextareaState::submit_on_enter` propagates `Enter` after
-                // emitting `PressEnter`; consuming it here keeps gpui from
-                // falling through to text input and inserting a line break.
-                .on_action(|_: &Enter, _, _| {})
-                .child(kit_textarea(line)),
-        )
+        .gap(px(6.))
+        .child(div().text_size(rems(TYPE_LABEL)).child(words))
+        .child(field.debug_selector(move || selector.to_string()))
 }

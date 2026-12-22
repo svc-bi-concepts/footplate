@@ -927,7 +927,6 @@ impl RenderOnce for PaneHead {
 /// The head of a group of rows in a pane or a column: small, semibold and
 /// quiet, with room over it. `code` names it for a test (`section {code}`),
 /// whatever its words become.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn section_label(code: &str, title: &str, palette: Palette) -> Div {
     let selector = format!("section {code}");
     div()
@@ -946,7 +945,6 @@ pub(crate) fn section_label(code: &str, title: &str, palette: Palette) -> Div {
 
 /// The rows that belong together, in one container of the pane: a raised
 /// ground in a hairline, which clips them. `id` is its selector.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn group(id: &str, palette: Palette) -> Div {
     let selector = id.to_string();
     div()
@@ -963,7 +961,6 @@ pub(crate) fn group(id: &str, palette: Palette) -> Div {
 
 /// One row of a [`group`], its id its selector: a line over it that starts
 /// where its words do, unless it is the first.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn group_row(
     id: impl Into<SharedString>,
     first: bool,
@@ -998,7 +995,7 @@ pub(crate) fn group_row(
 }
 
 /// The room at both sides of a group's row, in pixels.
-const GROUP_SIDE: f32 = 16.;
+pub(crate) const GROUP_SIDE: f32 = 16.;
 
 /// The heads of a group's columns, said once over its first row: each cell's
 /// words and the width its column has in the rows.
@@ -1025,7 +1022,6 @@ pub(crate) fn group_heads(cells: Vec<(SharedString, Length)>, palette: Palette) 
 /// lines at the most, and its control at the trailing end. What is said in
 /// consent or of a consequence is no help line: it is a [`setting_note`],
 /// which is never cut. `id` is the row's selector.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn setting_row(
     id: &str,
     label: &str,
@@ -1058,7 +1054,6 @@ pub(crate) fn setting_row(
 
 /// Words of consent, cost or consequence under a setting: quiet, always
 /// whole, and at the size of what is read, never a caption's.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn setting_note(id: &str, words: impl Into<SharedString>, palette: Palette) -> Div {
     let selector = id.to_string();
     div()
@@ -1121,7 +1116,6 @@ pub(crate) fn empty_state(
 /// segmented tabs. Each segment is its selector, its label and what it says
 /// under the pointer where it says anything. A press leaves the keys where
 /// they are, in a field or with the view: the kit's own tabs take them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn segmented(
     id: &str,
     segments: &[(&str, &str, Option<Tip>)],
@@ -1156,7 +1150,6 @@ pub(crate) fn segmented(
 /// press is on `{name} switch`, whose state is `{name} switch on` or `off`.
 /// (`agents::switch_control` is the same switch under the selectors its
 /// callers gave it.)
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn switch(
     name: &str,
     on: bool,
@@ -1258,7 +1251,6 @@ pub(crate) fn focus_ring<E: Styled + InteractiveElement>(el: E, palette: Palette
 /// `child` at most `width` wide, a number of pixels at the usual text size
 /// that grows with the text, and as wide as its parent under it: in the
 /// middle, or at the leading edge.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn measure(width: f32, centred: bool, child: impl IntoElement) -> Div {
     div()
         .w_full()

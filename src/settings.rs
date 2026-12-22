@@ -362,7 +362,7 @@ impl Section {
     /// The section's name, as the side list shows it.
     pub fn title(self) -> &'static str {
         match self {
-            Section::ThisWindow => "This window",
+            Section::ThisWindow => "General",
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Yards => "Yards",

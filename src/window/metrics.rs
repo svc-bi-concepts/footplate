@@ -21,11 +21,6 @@ pub(crate) const IMAGE_MARGIN: f32 = 2.;
 /// name stands in it where it is no image, so it goes with the text size.
 pub(crate) const ATTACHMENT: f32 = 3.5;
 
-/// How wide the Voice section's labels stand before their fields, in rems:
-/// the longest of them (`microphone`) whole, and every field after it at one
-/// place. In rems because the words in it are.
-pub(crate) const VOICE_LABEL: f32 = 6.;
-
 /// A question line's minimum width in pixels: enough for the asker's
 /// source label at the root text size; its words move below the label if
 /// both do not fit.

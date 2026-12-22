@@ -158,8 +158,8 @@ fn a_tile_with_nothing_behind_it_takes_no_press(cx: &mut TestAppContext) {
     }
 }
 
-/// Where the head runs across a whole pane, as over the settings, the yard's
-/// name is a button as wide as a list column and the rest of the line is
+/// Where the head runs across a whole pane, as over the screen of a
+/// yard that is away, the yard's name is a button as wide as a list column and the rest of the line is
 /// none: a click on a window's empty top opens nothing.
 #[gpui::test]
 fn the_empty_rest_of_the_top_line_is_no_button(cx: &mut TestAppContext) {
@@ -167,8 +167,22 @@ fn the_empty_rest_of_the_top_line_is_no_button(cx: &mut TestAppContext) {
     a_yard_of_jo(&yard);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    // The settings' column has the yard's name, and their pane's head is none
+    // of it.
     click_on(cx, "settings");
-    let (band, chip) = (bounds_of(cx, "settings band"), bounds_of(cx, "yard chip"));
+    let (column, pane) = (bounds_of(cx, "list band"), bounds_of(cx, "settings pane"));
+    assert!(column.right() <= pane.left(), "{column:?} over {pane:?}");
+    let head = gpui::point(pane.right() - px(40.), column.center().y);
+    cx.simulate_click(head, gpui::Modifiers::default());
+    assert!(switching(&view, cx).is_none());
+    click_on(cx, "settings");
+    view.update(cx, |v, cx| {
+        (v.model, v.down) = (None, Some("the yard is gone".into()));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (band, chip) = (bounds_of(cx, "list band"), bounds_of(cx, "yard chip"));
+    assert!(band.right() > px(1200.), "{band:?} is not the whole pane's");
     assert!(chip.left() == band.left() && chip.size.width <= px(metrics::BUILD_COLUMN));
     let rest = gpui::point(band.right() - px(40.), band.center().y);
     cx.simulate_click(rest, gpui::Modifiers::default());

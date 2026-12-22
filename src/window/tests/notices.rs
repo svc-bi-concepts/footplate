@@ -420,7 +420,7 @@ fn undo_writes_back_a_group_s_save_and_a_route_s_change(cx: &mut TestAppContext)
 }
 
 /// The toast stands at the window's foot where nothing stays there, and
-/// clear of what does: the settings' foot and the line of an open card.
+/// clear of what does, as the line of an open card.
 #[gpui::test]
 fn a_toast_covers_no_foot_and_leaves_no_gap_where_there_is_none(cx: &mut TestAppContext) {
     let yard = Yard::start();
@@ -449,8 +449,12 @@ fn a_toast_covers_no_foot_and_leaves_no_gap_where_there_is_none(cx: &mut TestApp
         assert!(!toast.intersects(&words), "{toast:?} over {words:?}");
 
         click_on(cx, "settings");
-        let (toast, foot) = (bounds_of(cx, "notice"), bounds_of(cx, "settings saved"));
-        assert!(toast.bottom() < foot.top(), "{toast:?} over {foot:?}");
+        // The settings have no foot: the toast is at the window's, and off
+        // their last row's words.
+        let toast = bounds_of(cx, "notice");
+        assert!(near(toast.bottom(), px(size.1 - 12.)), "{toast:?}");
+        let saved = bounds_of(cx, "settings saved");
+        assert!(!toast.intersects(&saved), "{toast:?} over {saved:?}");
         click_on(cx, "settings");
     }
 }

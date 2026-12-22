@@ -658,6 +658,23 @@ pub(crate) fn yardr_words(seen: Option<&Seen>) -> String {
     }
 }
 
+/// What opens the folder a file is in, as the system calls what shows it.
+pub(crate) fn reveal(mac: bool) -> &'static str {
+    match mac {
+        true => "Show in Finder",
+        false => "Show in Folder",
+    }
+}
+
+/// footplate's item outside its window: in a Mac's menu bar, or in a
+/// desktop's tray.
+pub(crate) fn tray_label(mac: bool) -> &'static str {
+    match mac {
+        true => "Menu bar item",
+        false => "Tray item",
+    }
+}
+
 /// Where the About card's yardr is, where there is one.
 pub(crate) fn yardr_place(seen: Option<&Seen>) -> Option<String> {
     match seen? {

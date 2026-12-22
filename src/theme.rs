@@ -41,6 +41,15 @@ impl Look {
         }
     }
 
+    /// What the settings call it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Look::Auto => "Auto",
+            Look::Light => "Light",
+            Look::Dark => "Dark",
+        }
+    }
+
     /// Whether the choice is none: what the system has, as it is now and
     /// as it changes. The settings say nothing while it is.
     pub fn is_auto(&self) -> bool {
