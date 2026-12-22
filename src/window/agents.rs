@@ -3286,6 +3286,7 @@ pub(crate) struct Question {
     body: Option<AnyElement>,
     wide: f32,
     hang: Hang,
+    held: bool,
 }
 
 impl Question {
@@ -3296,7 +3297,14 @@ impl Question {
             body: None,
             wide: WHY_WIDE,
             hang,
+            held: false,
         }
+    }
+
+    /// Whether the act waits: it is drawn off, and the question stands.
+    pub(crate) fn held(mut self, held: bool) -> Question {
+        self.held = held;
+        self
     }
 
     /// Another width, in pixels.
@@ -3335,7 +3343,8 @@ pub(crate) fn confirm_popover(
     let act = match danger {
         true => ui::button_danger(act, verb, palette),
         false => ui::button_filled(act, verb),
-    };
+    }
+    .disabled(ask.held);
     let buttons = div()
         .flex()
         .justify_end()

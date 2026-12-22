@@ -376,11 +376,14 @@ fn an_undo_that_cannot_be_written_now_is_not_spent(cx: &mut TestAppContext) {
         depot: "yardr".into(),
         flow: "default".into(),
         stage: "review".into(),
-        text: "{}".into(),
-        after: "{}".into(),
+        text: crate::model::line_flow_json(&[]),
+        after: crate::model::line_flow_json(&[]),
         added: None,
         renamed: None,
     };
+    let flow = json!({"name": "default", "source": "store", "stages": []});
+    let line = json!({"result": {"depot": "yardr", "flows": [flow]}});
+    yard.answer("Line", &line.to_string());
     view.update(cx, |v, _| {
         v.switch_program = Some(program.clone());
         v.switch_path = Some("/usr/bin:/bin".into());

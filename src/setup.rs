@@ -1821,6 +1821,9 @@ case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
 if [ "$key" = flow-set ]; then
     cat "$4" > "$D/flow"
 fi
+if [ "$key" = flow-set-stage ]; then
+    cat "$4" > "$D/stage"
+fi
 if [ "$key" = harness-login ]; then
     echo '{"need":"choose","text":"How do you log in to Claude Code?","options":["Claude subscription","Anthropic Console (API usage billing)"]}'
     IFS= read -r line || { echo '{"error":"stdin closed before a method was chosen"}'; exit 1; }

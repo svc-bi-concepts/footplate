@@ -6,7 +6,7 @@
 //! toast's Undo puts the flow and the routes back; the stage file that was
 //! copied stays, unused, as the old one does after the rename.
 use super::*;
-use crate::api::Route;
+use crate::api::{Client, Route};
 use crate::setup::Yardr;
 
 /// The name field of the picked stage, while it is being renamed.
@@ -27,26 +27,48 @@ struct NotRenamed {
     stands: bool,
 }
 
-/// One rename, ready to be written: the flow before and after, the stage
-/// file's text to copy where the stage has one, and the routes to move.
+/// One rename, ready to be written: the flow before and after, the depots
+/// that follow it and their own routes for the stage, which move.
 struct Renaming {
     edit: model::FlowRestore,
-    file: Option<String>,
+    followers: Vec<String>,
     routes: Vec<Route>,
+}
+
+/// `route` as it is set, without what it would do now, which moves with the
+/// limits.
+fn as_set(route: &Route) -> Route {
+    Route {
+        now: Vec::new(),
+        ..route.clone()
+    }
 }
 
 impl Renaming {
     /// Writes the rename, and stops at the first refusal, saying what of it
-    /// stands: nothing where the flow was refused, else the new name.
-    fn apply(mut self, yardr: &Yardr) -> Result<model::Notice, NotRenamed> {
+    /// stands: nothing where the flow was refused, else the new name. The
+    /// flow and the routes are read right before, and nothing is written
+    /// where one of them changed since; the stage file copied is the one the
+    /// yard has then.
+    fn apply(mut self, yardr: &Yardr, client: &Client) -> Result<model::Notice, NotRenamed> {
+        let refused = |why: String| NotRenamed {
+            why: format!("Not renamed: {}.", why.trim_end_matches('.')),
+            stands: false,
+        };
+        let now = flow_now(client, &self.edit).map_err(refused)?;
         let renamed = self.edit.renamed.as_mut().unwrap();
         let (flow, from, to) = (&self.edit.flow, renamed.from.clone(), &self.edit.stage);
-        yardr
-            .set_flow(flow, &self.edit.after)
-            .map_err(|why| NotRenamed {
-                why: format!("Not renamed: {}.", why.trim_end_matches('.')),
-                stands: false,
-            })?;
+        let routes = client.routes().map_err(|err| refused(err.to_string()))?;
+        let followers: Vec<&str> = self.followers.iter().map(String::as_str).collect();
+        let routes = model::build_rename_routes(&routes, &followers, &from);
+        if !routes
+            .into_iter()
+            .map(as_set)
+            .eq(self.routes.iter().map(as_set))
+        {
+            return Err(refused("The routes changed. Check them again".into()));
+        }
+        yardr.set_flow(flow, &self.edit.after).map_err(refused)?;
         let stands = |why: String, moved: usize| {
             let routes = match (moved, self.routes.len()) {
                 (_, 0) => String::new(),
@@ -58,9 +80,12 @@ impl Renaming {
                 stands: true,
             }
         };
-        if let Some(text) = &self.file {
+        let file = (now.stages.iter())
+            .find(|stage| stage.stage == from || stage.stage == *to)
+            .and_then(|stage| stage.stage_file.as_ref());
+        if let Some(file) = file {
             yardr
-                .set_stage(flow, to, text)
+                .set_stage(flow, to, &file.text)
                 .map_err(|why| stands(format!("{why} Its stage file was not copied"), 0))?;
         }
         for route in &self.routes {
@@ -73,6 +98,25 @@ impl Renaming {
                 .map_err(|why| stands(why, renamed.moved.len()))?;
         }
         Ok(self.edit.applied())
+    }
+}
+
+/// Whether a route a rename moved has other groups than the ones it moved
+/// with, which its Undo would take back. One that is gone is not said here:
+/// it is refused as it is removed.
+pub(super) fn moved_since(client: &Client, renamed: &model::RenamedStation) -> Result<(), String> {
+    if renamed.moved.is_empty() {
+        return Ok(());
+    }
+    let routes = client.routes().map_err(|err| err.to_string())?;
+    let changed = (renamed.moved.iter())
+        .find(|(was, id)| (routes.iter()).any(|now| now.id == *id && !now.links().eq(was.links())));
+    match changed {
+        Some((was, _)) => Err(format!(
+            "The route in {} changed.",
+            was.depot.as_deref().unwrap_or_default()
+        )),
+        None => Ok(()),
     }
 }
 
@@ -203,9 +247,9 @@ impl Footplate {
         ) else {
             return;
         };
-        let Some(stage) = flow.stages.iter().find(|s| s.stage == pick.stage) else {
+        if !flow.stages.iter().any(|s| s.stage == pick.stage) {
             return;
-        };
+        }
         let followers = model::store_flow_depots(model.depots(), &flow.name);
         let routes =
             model::build_rename_routes(model.routes().unwrap_or_default(), &followers, &pick.stage)
@@ -229,7 +273,7 @@ impl Footplate {
                     moved: Vec::new(),
                 }),
             },
-            file: stage.stage_file.as_ref().map(|file| file.text.clone()),
+            followers: followers.into_iter().map(str::to_string).collect(),
             routes,
         };
         cli.actor = Some(model.me().into());
@@ -239,12 +283,15 @@ impl Footplate {
             open.sending = true;
             open.said = None;
         }
+        // The yard tells of the flow before the routes are moved, so the line
+        // with the new name can be here before the answer is.
+        self.build_pick_to = Some((pick.clone(), typed.clone()));
         window.focus(&self.focus.clone(), cx);
         let session = self.session;
         self.ask_in(
             session,
             cx,
-            move |_, _| renaming.apply(&cli),
+            move |client, _| renaming.apply(&cli, client),
             move |this, result, cx| {
                 let mut told = false;
                 if this.session == session {
@@ -257,6 +304,7 @@ impl Footplate {
                         // The flow has the old name, so the field stands with
                         // the one typed, and says why.
                         Err(NotRenamed { why, stands: false }) => {
+                            this.build_pick_to = None;
                             if let Some(mut open) = sent {
                                 open.sending = false;
                                 open.said = Some(why.clone());

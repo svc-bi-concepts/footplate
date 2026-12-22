@@ -1,6 +1,6 @@
 //! Insert one stage. Only the final flow write can send beads into it.
 use super::*;
-use crate::api::{Group, Route};
+use crate::api::{Client, Group, Route};
 use gpui::DismissEvent;
 use gpui_kit::component::checkbox::Checkbox;
 
@@ -226,7 +226,18 @@ struct Addition {
 }
 
 impl Addition {
-    fn apply(mut self, yardr: &crate::setup::Yardr) -> Result<model::Notice, Refused> {
+    /// Writes the stage, its group and its routes first. The flow is read
+    /// right before anything is written, and again before it is written where
+    /// a group or a route was made meanwhile: one that changed since is not
+    /// written over.
+    fn apply(
+        mut self,
+        yardr: &crate::setup::Yardr,
+        client: &Client,
+    ) -> Result<model::Notice, Refused> {
+        let made_first = self.options.is_some() || !self.depots.is_empty();
+        let as_read = self.edit.clone();
+        flow_now(client, &as_read)?;
         let added = self.edit.added.as_mut().unwrap();
         // Single operator on this Mac: a concurrent group add between
         // the name check and this write could replace that other group.
@@ -238,6 +249,9 @@ impl Addition {
                 added
                     .route_ids
                     .push(yardr.add_route(&self.edit.stage, depot, &added.group)?);
+            }
+            if made_first {
+                flow_now(client, &as_read)?;
             }
             yardr.set_flow(&self.edit.flow, &self.edit.after)
         };
@@ -772,7 +786,7 @@ impl Footplate {
             depot,
             "Not added",
             StationForm::Add,
-            move |_| add.apply(&cli),
+            move |client| add.apply(&cli, client),
             cx,
         );
     }
@@ -1111,9 +1125,10 @@ impl Footplate {
             actor: Some("jo".into()),
             path: "/usr/bin:/bin".into(),
         };
+        let client = self.client.clone().unwrap();
         let run = |p: &BuildPlus| {
             p.prepare(m, flow, cx)
-                .and_then(|add| add.apply(&cli).map_err(|refused| refused.why))
+                .and_then(|add| add.apply(&cli, &client).map_err(|refused| refused.why))
         };
         for template in ["with-flags", "with-string"] {
             p.fields.like = template.into();

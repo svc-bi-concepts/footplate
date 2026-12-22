@@ -2701,14 +2701,16 @@ pub struct Model {
     /// The read of one depot's line, as `Line` answered it, for the
     /// context drawer and Build: none where neither asked for it, where
     /// the yard serves no such call to this window, and where the read
-    /// failed. It is read when either stands on a depot anew and after a
-    /// save or a copy, never with the state, and never on an event.
+    /// failed. It is read when either stands on a depot anew, after a save
+    /// or a copy, and where an event says that a flow changed, and never
+    /// with the state.
     line: Option<Line>,
     /// Why the line is empty, in the window's words; `None` where it
     /// was read, or the yard serves no such call here.
     line_notice: Option<String>,
-    /// The line held is from before a write that asked for it again: it is
-    /// drawn, and nothing is written from it ([`Model::line_now`]).
+    /// The line held is from before a write, or a change made elsewhere,
+    /// that asked for it again: it is drawn, and nothing is written from it
+    /// ([`Model::line_now`]).
     line_stale: bool,
     /// The yard has no Line call: one from before it. The call is not
     /// made again.
@@ -5846,6 +5848,18 @@ impl Model {
                 .is_some_and(|context| context.depot() == depot)
                 || self.build_stands_on(depot)
                 || self.assist.as_deref() == Some(depot))
+    }
+
+    /// The depot whose line is held or on its way: the one the Yard view's
+    /// prompt editor stands on, else Build's, else the context drawer's.
+    fn line_depot(&self) -> Option<String> {
+        let build = match &self.selected {
+            Some(Selected::Flow(depot, _, _)) if self.building() => Some(depot.clone()),
+            _ => None,
+        };
+        (self.assist.clone())
+            .or(build)
+            .or_else(|| Some(self.context.as_ref()?.depot().to_string()))
     }
 
     /// Whether Build stands on a flow of `depot`: the open row is the
@@ -11956,6 +11970,16 @@ impl Model {
         }
         if arrivals || e.kind.as_str() == "depot_removed" {
             effects.extend(self.gated(Read::Flows));
+        }
+        // Build writes a flow whole from the line it stands on, so one that
+        // changed anywhere has that line read again: what is held stays in
+        // view, and nothing is written from it until the answer.
+        if matches!(
+            e.kind.as_str(),
+            "flow_set" | "flow_removed" | "flow_pointer_set" | "flow_pointer_cleared"
+        ) && let Some(depot) = self.line_depot()
+        {
+            effects.extend(self.reread_line(&depot));
         }
         // The parked queue moves with every event about a bead, `noted`
         // among them (a stage ask another member answered moves the bead),
@@ -18734,6 +18758,79 @@ mod tests {
         let mut m = m;
         m.leave();
         assert_eq!(m.assist(), None);
+    }
+
+    /// A flow changed from anywhere has the line read again that Build, the
+    /// context drawer or a prompt's editor stands on, once for each event,
+    /// and nothing is written from the one held until the answer. No other
+    /// event asks for it, and nothing is asked where none of them stands.
+    #[test]
+    fn a_flow_that_changed_has_its_line_read_again() {
+        let yard = || {
+            let mut state = yard(&[]);
+            state.operator = "jo".into();
+            state.flows = flow_view();
+            state
+        };
+        let changed = |m: &mut Model, seq, kind| {
+            (m.event(&event(seq, kind, "jo", json!({"flow": "default"})))
+                .into_iter())
+            .filter_map(|effect| match effect {
+                Effect::Line { depot, generation } => Some((depot, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let line_of = |depot: &str| Line {
+            depot: depot.into(),
+            ..Default::default()
+        };
+        let read = |m: &mut Model, depot: &str, generation| {
+            m.line_read(depot, generation, line_of(depot));
+            assert!(m.line_now(depot).is_some(), "{depot}");
+        };
+        let kinds = [
+            "flow_set",
+            "flow_removed",
+            "flow_pointer_set",
+            "flow_pointer_cleared",
+        ];
+        let (mut m, _) = Model::new(yard(), Mode::Timetable, None);
+        m.select(Selected::Flow(
+            "yardr".into(),
+            "default".into(),
+            String::new(),
+        ));
+        for (seq, kind) in kinds.into_iter().enumerate() {
+            assert_eq!(changed(&mut m, 30 + seq as u64, kind), [], "{kind}");
+        }
+        m.set_flow_view(FlowView::Build);
+        read(&mut m, "yardr", 1);
+        assert_eq!(changed(&mut m, 40, "route_set"), []);
+        for (seq, kind) in kinds.into_iter().enumerate() {
+            let asked = 2 + seq as u64;
+            let line = [("yardr".to_string(), asked)];
+            assert_eq!(changed(&mut m, 40 + asked, kind), line, "{kind}");
+            assert!(m.line_stale() && m.line_read_for("yardr").is_some());
+            // An answer from before the event says nothing.
+            m.line_read("yardr", asked - 1, line_of("yardr"));
+            assert!(m.line_stale());
+            read(&mut m, "yardr", asked);
+        }
+        // The Yard view's prompt editor has the line, on a depot of its own.
+        m.open_assist("notes");
+        read(&mut m, "notes", 6);
+        assert_eq!(changed(&mut m, 50, "flow_set"), [("notes".to_string(), 7)]);
+        // A drawer beside a conversation reads its own.
+        let (mut m, _) = Model::new(yard(), Mode::Chat, None);
+        m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(changed(&mut m, 30, "flow_set"), [("yardr".to_string(), 2)]);
+        // Nor is anything asked by a window that is not the operator's.
+        let mut state = yard();
+        state.operator = "someone-else".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.open_crew_context("yardr", "yardmaster");
+        assert_eq!(changed(&mut m, 30, "flow_set"), []);
     }
 
     /// The yardmaster's conversation stands beside a flow's pane while Build

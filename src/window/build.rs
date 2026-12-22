@@ -49,7 +49,7 @@ use super::ui::{
 };
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
-use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
+use crate::api::{Client, LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
 use crate::model::{
     self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowView, Model, PromptOwner,
     Selected, TextHeld,
@@ -176,6 +176,59 @@ impl Footplate {
         {
             open.stage = to;
         }
+    }
+
+    /// After each read of a depot's line: a question before a stage is
+    /// deleted, or the field of its name, goes with a stage that is gone from
+    /// its flow, and a new stage's form with its flow, since none of them is
+    /// drawn any more and each would keep the keys. All else that is open
+    /// stays with what was typed in it.
+    pub(crate) fn build_forms_follow(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(line) = model.line_now(depot) else {
+            return;
+        };
+        let gone = |name: &str, kind: &str, stage: Option<&str>| {
+            !(line.flows.iter())
+                .filter(|flow| flow.name == name && flow.flow_type == kind)
+                .any(|flow| {
+                    let shown = model.build_flow(depot, flow);
+                    stage.is_none_or(|stage| shown.stages.iter().any(|s| s.stage == stage))
+                })
+        };
+        let left = |pick: &BuildPick| {
+            pick.depot == depot && gone(&pick.flow, &pick.flow_type, Some(&pick.stage))
+        };
+        let delete = self.build_delete.as_ref().is_some_and(left);
+        let rename =
+            (self.build_rename.as_ref()).is_some_and(|open| !open.sending && left(&open.pick));
+        let plus = self.build_plus.as_ref().is_some_and(|form| {
+            !form.fields.sending && form.depot == depot && gone(&form.flow, &form.flow_type, None)
+        });
+        let mut fields = Vec::new();
+        if delete {
+            self.build_delete = None;
+        }
+        if rename {
+            fields.extend(self.build_rename.take().map(|open| open.field));
+        }
+        if plus && let Some(form) = self.build_plus.take() {
+            fields.extend([form.field, form.fields.group, form.fields.cmd]);
+        }
+        if fields.is_empty() {
+            return;
+        }
+        // The keys are the window's again where one of the fields had them.
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if (fields.iter()).any(|field| field.focus_handle(cx).is_focused(window)) {
+                    window.focus(&focus, cx);
+                }
+            });
+        });
     }
 
     /// Whether a write of Build's would be made now: the operator's, through
@@ -461,7 +514,9 @@ impl Footplate {
     }
 
     /// Both presses replace one store flow as the local operator. The old
-    /// text is kept for the toast's Undo and ⌘Z (`build_undo`).
+    /// text is kept for the toast's Undo and ⌘Z (`build_undo`). The yard is
+    /// asked right before the write whether the flow is still the one it was
+    /// made from ([`flow_now`]).
     pub(crate) fn build_set_flow(
         &mut self,
         edit: model::FlowRestore,
@@ -471,9 +526,11 @@ impl Footplate {
         let Some(mut yardr) = self.switch_yardr() else {
             return;
         };
-        let Some(model) = &self.model else { return };
+        let (Some(model), Some(client)) = (&self.model, self.client.clone()) else {
+            return;
+        };
         // An undo puts back what the last write changed, whatever the line on
-        // screen says of it, so it waits for no read.
+        // screen says of it, so it waits for no read but the write's own.
         let held = match undo {
             true => self.line_filing,
             false => self.line_held(),
@@ -506,10 +563,15 @@ impl Footplate {
         let session = self.session;
         let added = edit.added.clone();
         let renamed = edit.renamed.clone();
+        let written = edit.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    flow_now(&client, &written)?;
+                    if undo && let Some(renamed) = &renamed {
+                        rename::moved_since(&client, renamed)?;
+                    }
                     yardr.set_flow(&name, &text)?;
                     if undo && let Some(renamed) = &renamed {
                         rename::unrename(&yardr, renamed)?;
@@ -580,13 +642,13 @@ impl Footplate {
                         effects
                     }),
                     Err(why) => {
-                        if edit.added.is_some() {
-                            this.change_in(session, cx, |m| {
-                                let mut effects = m.reread_line(&edit.depot);
-                                effects.extend(m.reread_groups());
-                                effects
-                            });
-                        }
+                        // Some of it may be written, or the flow is another's
+                        // now: Build shows what the yard has.
+                        this.change_in(session, cx, |m| {
+                            let mut effects = m.reread_line(&edit.depot);
+                            effects.extend(m.reread_groups());
+                            effects
+                        });
                         let action = if edit.added.is_some() {
                             "Undo failed"
                         } else if undo {
@@ -1356,7 +1418,8 @@ impl Footplate {
             };
             Some(super::agents::confirm_popover(
                 super::agents::Question::new("build confirm".into(), question, hang)
-                    .wide(super::agents::EDIT_WIDE),
+                    .wide(super::agents::EDIT_WIDE)
+                    .held(self.line_held()),
                 "delete",
                 "Delete",
                 true,
@@ -1364,6 +1427,9 @@ impl Footplate {
                 cx,
                 Self::cancel_build_delete,
                 move |this, cx| {
+                    if this.line_held() {
+                        return;
+                    }
                     this.cancel_build_delete(cx);
                     this.build_set_flow(edit.clone(), false, cx);
                 },
@@ -3249,6 +3315,24 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
         }
         _ => true,
     }
+}
+
+/// The flow of `edit` as the yard has it now, read right before it is
+/// written: `yardr flow set` puts a whole flow over whatever stands and is
+/// told of nothing it was made from. It stands as it was read, or already as
+/// the write leaves it; else someone changed it since, in the moment no event
+/// had told of it, and nothing is written over their change.
+fn flow_now(client: &Client, edit: &model::FlowRestore) -> Result<LineFlow, String> {
+    let line =
+        (client.line(&edit.depot)).map_err(|err| format!("The line could not be read: {err}"))?;
+    (line.flows.into_iter())
+        .find(|flow| {
+            let text = model::line_flow_json(&flow.stages);
+            flow.source == "store"
+                && flow.name == edit.flow
+                && (text == edit.text || text == edit.after)
+        })
+        .ok_or_else(|| format!("{} changed since.", edit.flow))
 }
 
 /// What `notice` offers to undo, which ⌘Z keeps once the toast has gone.

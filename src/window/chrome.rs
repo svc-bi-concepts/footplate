@@ -5109,7 +5109,7 @@ impl Footplate {
                     .detach();
                 }
                 // Made when the drawer or Build stands on a depot anew,
-                // and again after a save or a copy.
+                // and again after a save or a copy, or where a flow changed.
                 Effect::Line { depot, generation } => {
                     self.ask_in(
                         session,
@@ -5128,6 +5128,7 @@ impl Footplate {
                                     this.copies_read(&depot);
                                     this.drop_stale_build_undo(&depot);
                                     this.build_pick_follows(&depot);
+                                    this.build_forms_follow(&depot, cx);
                                     this.stage_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line

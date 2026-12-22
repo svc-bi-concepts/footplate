@@ -421,12 +421,20 @@ impl Footplate {
             self.build_worker = None;
             return;
         };
-        if self
+        let pick = pick.clone();
+        // Someone else may change who works the stage while another worker is
+        // chosen here and not saved: what was chosen and typed stays, over
+        // who works it now.
+        let chosen = (self.build_worker.as_mut()).filter(|edit| {
+            edit.pick == pick && !edit.fields.worker.is_empty() && edit.fields.worker != current
+        });
+        if let Some(edit) = chosen {
+            edit.current = current;
+        } else if self
             .build_worker
             .as_ref()
-            .is_none_or(|e| &e.pick != pick || e.current != current)
+            .is_none_or(|e| e.pick != pick || e.current != current)
         {
-            let pick = pick.clone();
             let fields = add::WorkerFields::new(w, cx);
             // Return saves from each of the form's fields.
             for input in [&fields.group, &fields.cmd] {

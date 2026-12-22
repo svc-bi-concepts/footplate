@@ -858,3 +858,360 @@ fn a_command_group_is_called_one_word_in_the_pickers() {
     assert_eq!(serve_label("builders", "agents"), "builders (agents)");
     assert_eq!(serve_label("builders", ""), "builders");
 }
+
+/// `line` with a stage `security` after `after` in its default flow, as
+/// someone else's change leaves it.
+#[cfg(unix)]
+fn with_security(line: &Value, after: &str) -> Value {
+    let mut line = line.clone();
+    let stages = line["result"]["flows"][0]["stages"].as_array_mut().unwrap();
+    let at = stages.iter().position(|s| s["stage"] == *after).unwrap();
+    let mut security = stages[at].clone();
+    security["stage"] = json!("security");
+    stages[at]["next"] = json!(["security"]);
+    stages.insert(at + 1, security);
+    line
+}
+
+/// The stages of the flow the stand-in yardr was last given.
+#[cfg(unix)]
+fn stages_written(dir: &tempfile::TempDir) -> Value {
+    let flow = std::fs::read_to_string(dir.path().join("flow")).unwrap();
+    serde_json::from_str::<Value>(&flow).unwrap()["stages"].take()
+}
+
+/// What the notice says now.
+#[cfg(unix)]
+fn told(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone())
+}
+
+/// The yard's word, in its stream, that the default flow changed.
+#[cfg(unix)]
+fn flow_event(seq: u64, kind: &str) -> String {
+    json!({"seq": seq, "kind": kind, "actor": "yardmaster",
+           "at": "2026-12-22T09:31:00Z", "data": {"flow": "default"}})
+    .to_string()
+}
+
+/// Tells the window that the default flow changed, and leaves the read of the
+/// line it asks for on its way.
+#[cfg(unix)]
+fn flow_moved(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    let event = serde_json::from_str(&flow_event(21, "flow_set")).unwrap();
+    view.update(cx, |v, cx| {
+        let asked = v.model.as_mut().unwrap().event(&event);
+        let line = |effect: &&Effect| matches!(effect, Effect::Line { .. });
+        assert_eq!(asked.iter().filter(line).count(), 1);
+        assert!(v.line_held(), "nothing is written from the old line");
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// Has the stand-in at `program` take a flow, a stage's file and its routes.
+#[cfg(unix)]
+fn takes_renames(program: &std::path::Path) {
+    use crate::setup::standin;
+    for (command, answer) in [
+        ("flow-set", json!({})),
+        ("flow-set-stage", json!({})),
+        ("route-add", json!({"id": "r2"})),
+        ("route-rm", json!({})),
+    ] {
+        standin::answers(program, command, 0, &answer);
+    }
+}
+
+/// A flow changed from elsewhere while Build stands open is read again as the
+/// yard tells of it: what is typed in an open form stays, the next write
+/// keeps what the other one changed, and an undo of this window's own from
+/// before it is not made.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_flow_changed_elsewhere_is_read_before_build_writes_it(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    standin::answers(&program, "flow-set", 0, &json!({}));
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("sign-off");
+
+    let line = panel_line(&numbered("the check", 12));
+    let secured = with_security(&line, "approved");
+    yard.answer_for("Line", "depot", "yardr", &secured.to_string());
+    yard.emit(&flow_event(21, "flow_set"));
+    wait(cx, "the other's stage", |cx| {
+        drawn(cx, "build stage security")
+    });
+    view.read_with(cx, |v, cx| {
+        let form = v.build_plus.as_ref().unwrap();
+        assert_eq!(form.field.read(cx).value().as_str(), "sign-off");
+        assert!(!v.line_held());
+    });
+    assert!(drawn(cx, "build naming field"));
+    click_on(cx, "build naming cancel");
+
+    click_on(cx, "build stage review");
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    wait(cx, "deleted", |cx| told(&view, cx) == "review deleted");
+    assert_eq!(
+        stages_written(&dir),
+        json!(["new", "approved", "security", "merged"])
+    );
+
+    // Another change after it: the undo offered would take it back.
+    let deleted = with_security(&without_review(&line), "new");
+    yard.answer_for("Line", "depot", "yardr", &deleted.to_string());
+    yard.emit(&flow_event(22, "flow_set"));
+    wait(cx, "the line again", |cx| !drawn(cx, "build stage review"));
+    click_on(cx, "toast undo deletion");
+    wait(cx, "the refusal", |cx| {
+        told(&view, cx) == "default changed since."
+    });
+    assert_eq!(standin::calls(&program).len(), 1);
+}
+
+/// A question before a delete waits while the line is read again, and goes
+/// with its stage where that is gone, as the field of a stage's name does:
+/// neither keeps the keys unseen.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn what_is_asked_of_a_stage_goes_with_it(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let line = panel_line(&numbered("the check", 12));
+    let gone = without_review(&line);
+    let reread = |line: &Value, view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the line", |cx| {
+            view.read_with(cx, |v, _| !v.line_held())
+        });
+        cx.run_until_parked();
+    };
+    click_on(cx, "build delete review");
+    wait(cx, "the question", |cx| drawn(cx, "build confirm delete"));
+    flow_moved(&view, cx);
+    click_on(cx, "build confirm delete");
+    assert!(drawn(cx, "build confirm delete"), "the question stands");
+    reread(&line, &view, cx);
+    assert!(drawn(cx, "build confirm delete"), "and is asked still");
+    assert!(standin::calls(&program).is_empty());
+    reread(&gone, &view, cx);
+    assert!(!drawn(cx, "build stage review") && !drawn(cx, "build confirm delete"));
+    view.read_with(cx, |v, _| assert!(v.build_delete.is_none()));
+
+    reread(&line, &view, cx);
+    click_on(cx, "build rename");
+    wait(cx, "the field", |cx| drawn(cx, "build rename field"));
+    cx.simulate_input("check");
+    reread(&line, &view, cx);
+    view.read_with(cx, |v, cx| {
+        let open = v.build_rename.as_ref().expect("the field stands");
+        assert_eq!(open.field.read(cx).value().as_str(), "check");
+    });
+    reread(&gone, &view, cx);
+    view.update_in(cx, |v, window, _| {
+        assert!(v.build_rename.is_none());
+        assert!(v.focus.is_focused(window), "the window has the keys");
+    });
+}
+
+/// A flow that changed with no word of it yet is read right before each write
+/// of Build's, and is not written over: a delete, a new name, a new stage and
+/// an undo each say so, and what was typed stays.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn build_writes_over_no_change_it_was_not_told_of(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    takes_renames(&program);
+    yard.answer("Groups", &groups_with(&["approvers"]));
+    view.update(cx, |v, cx| v.change(cx, Model::reread_groups));
+    let line = panel_line(&numbered("the check", 12));
+    let secured = with_security(&line, "approved").to_string();
+    let read_first = |cx: &mut VisualTestContext| {
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the line as it was", |cx| {
+            !drawn(cx, "build stage security") && view.read_with(cx, |v, _| !v.line_held())
+        });
+        yard.answer_for("Line", "depot", "yardr", &secured);
+    };
+
+    read_first(cx);
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    wait(cx, "the delete's refusal", |cx| {
+        told(&view, cx) == "Not deleted: default changed since."
+    });
+    wait(cx, "the other's stage", |cx| {
+        drawn(cx, "build stage security")
+    });
+
+    read_first(cx);
+    click_on(cx, "build rename");
+    cx.simulate_input("check");
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the name's refusal", |cx| {
+        drawn(cx, "build rename refused")
+    });
+    view.read_with(cx, |v, cx| {
+        let open = v.build_rename.as_ref().unwrap();
+        assert_eq!(
+            open.said.as_deref(),
+            Some("Not renamed: default changed since.")
+        );
+        assert_eq!(open.field.read(cx).value().as_str(), "check");
+    });
+    wait(cx, "the other's stage", |cx| {
+        drawn(cx, "build stage security")
+    });
+    click_on(cx, "build rename cancel");
+
+    read_first(cx);
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("sign-off");
+    view.update(cx, |v, cx| {
+        v.build_plus.as_mut().unwrap().fields.worker = "approvers".into();
+        cx.notify();
+    });
+    click_on(cx, "build naming add");
+    wait(cx, "the form's refusal", |cx| {
+        drawn(cx, "build form refused")
+    });
+    view.read_with(cx, |v, cx| {
+        let form = v.build_plus.as_ref().unwrap();
+        assert_eq!(
+            form.fields.said.as_deref(),
+            Some("Not added: default changed since.")
+        );
+        assert_eq!(form.field.read(cx).value().as_str(), "sign-off");
+    });
+    assert_eq!(standin::calls(&program), Vec::<String>::new());
+    click_on(cx, "build naming cancel");
+
+    // The write went, and the change came after it, before its undo.
+    read_first(cx);
+    let deleted = without_review(&line);
+    yard.answer_for("Line", "depot", "yardr", &deleted.to_string());
+    click_on(cx, "build stage review");
+    click_on(cx, "build delete review");
+    click_on(cx, "build confirm delete");
+    wait(cx, "the line without it", |cx| {
+        told(&view, cx) == "review deleted"
+            && !drawn(cx, "build stage review")
+            && view.read_with(cx, |v, _| !v.line_held())
+    });
+    let changed = with_security(&deleted, "approved").to_string();
+    yard.answer_for("Line", "depot", "yardr", &changed);
+    click_on(cx, "toast undo deletion");
+    wait(cx, "the undo's refusal", |cx| {
+        told(&view, cx) == "Not restored: default changed since."
+    });
+    assert_eq!(standin::calls(&program).len(), 1);
+}
+
+/// A rename moves the stage's file and its routes as the yard has them then,
+/// and nothing where a route changed with no word of it yet; its Undo takes
+/// back no route another set since.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_rename_takes_no_file_or_route_back(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    takes_renames(&program);
+    let route = |id: &str, stage: &str, group: &str| {
+        json!({"result": [{"id": id, "stage": stage, "depot": "yardr", "group": group}]})
+            .to_string()
+    };
+    click_on(cx, "build rename");
+    cx.simulate_input("check");
+    yard.answer("Routes", &route("r1", "review", "assembly"));
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| drawn(cx, "build rename refused"));
+    view.read_with(cx, |v, _| {
+        let open = v.build_rename.as_ref().unwrap();
+        assert_eq!(
+            open.said.as_deref(),
+            Some("Not renamed: The routes changed. Check them again.")
+        );
+    });
+    assert!(standin::calls(&program).is_empty());
+    wait(cx, "the routes", |cx| {
+        view.read_with(cx, |v, _| {
+            let routes = v.model.as_ref().unwrap().routes().unwrap_or_default();
+            !v.line_held() && routes.iter().any(|route| route.group == "assembly")
+        })
+    });
+
+    // The file was written meanwhile, which changes no word of the flow.
+    let newer = panel_line("Check it twice.\n").to_string();
+    yard.answer_once_status("Line", 200, &newer);
+    yard.answer_for("Line", "depot", "yardr", &review_named("check").to_string());
+    cx.simulate_keystrokes("enter");
+    wait(cx, "renamed", |cx| {
+        told(&view, cx) == "review renamed to check"
+            && drawn(cx, "build stage check")
+            && view.read_with(cx, |v, _| !v.line_held())
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("stage")).unwrap(),
+        "Check it twice.\n"
+    );
+    let calls = standin::calls(&program).len();
+    yard.answer("Routes", &route("r2", "check", "reviewers"));
+    click_on(cx, "toast undo deletion");
+    wait(cx, "the undo's refusal", |cx| {
+        told(&view, cx).ends_with("The route in yardr changed.")
+    });
+    assert_eq!(standin::calls(&program).len(), calls);
+}
+
+/// Another worker chosen for a stage and not saved stays chosen where someone
+/// else changed who works it, and is a choice no more where it is the same.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_worker_chosen_stays_as_the_line_is_read_again(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    assembly_chosen(cx);
+    for (by, chosen) in [("others", "assembly"), ("assembly", "")] {
+        let mut line = panel_line(&numbered("the check", 12));
+        line["result"]["flows"][0]["stages"][1]["route"]["chain"][0]["name"] = json!(by);
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        view.update(cx, |v, cx| v.build_read_again("yardr", cx));
+        wait(cx, "the line", |cx| {
+            view.read_with(cx, |v, _| !v.line_held())
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let edit = v.build_worker.as_ref().unwrap();
+            assert_eq!(edit.fields.worker, chosen, "worked by {by}");
+        });
+        assert_eq!(drawn(cx, "build worker save"), !chosen.is_empty(), "{by}");
+    }
+}
