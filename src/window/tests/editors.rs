@@ -460,5 +460,9 @@ fn a_stage_file_saved_from_build_says_so_in_its_panel(cx: &mut TestAppContext) {
         drawn(cx, &format!("{editor} confirm"))
     });
     assert_eq!(yard.asked("PutStageFile").len(), 1);
+    // It is looked at and left, and is there still.
+    assert!(!drawn(cx, saved));
     click_on(cx, &format!("{editor} cancel"));
+    wait(cx, "the line once more", |cx| drawn(cx, saved));
+    assert!(drawn(cx, restore));
 }

@@ -965,7 +965,13 @@ impl Footplate {
             said: None,
             reach,
         });
-        self.stage_saved = None;
+        // What the last save of this stage file left is said again where the
+        // editor is cancelled: its way back is still one.
+        let kept =
+            (self.stage_saved.as_ref()).is_some_and(|saved| at.stage().is_some() && saved.at == at);
+        if !kept {
+            self.stage_saved = None;
+        }
         if review {
             self.show_stage_review(&at);
         }
@@ -2035,10 +2041,12 @@ impl Footplate {
         (warning, section)
     }
 
-    /// The last save, while the stage's file is the one it saved.
+    /// The last save, while the stage's file is the one it saved and no editor
+    /// stands over it.
     fn stage_saved_at(&self, at: &StageAt, stage: &LineStage) -> Option<&StageSaved> {
         self.stage_saved.as_ref().filter(|saved| {
             saved.at.stage() == Some(at)
+                && self.stage_edit_at(at).is_none()
                 && (stage.stage_file.as_ref()).is_some_and(|file| file.digest == saved.digest)
         })
     }
