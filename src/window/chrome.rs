@@ -5822,6 +5822,7 @@ pub(crate) struct LeaveState {
     pub build_delete: bool,
     /// The field a stage of Build's is renamed in.
     pub build_rename: bool,
+    pub build_worker: bool,
     /// The usage panel at the flow head's chip.
     pub usage: bool,
     /// The Teammates pane's Invite form.
@@ -5916,6 +5917,8 @@ pub(crate) enum LeaveStep {
     BuildPlus,
     BuildDelete,
     BuildRename,
+    /// Another worker chosen for the picked stage and not saved.
+    BuildWorker,
     Usage,
     Invite,
     GroupPrompt,
@@ -5987,6 +5990,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
         _ if state.build_rename && !sheet => LeaveStep::BuildRename,
+        _ if state.build_worker && !sheet => LeaveStep::BuildWorker,
         _ if state.usage => LeaveStep::Usage,
         // The Teammates pane's Invite form shuts first, filing nothing.
         _ if state.invite => LeaveStep::Invite,
@@ -6118,6 +6122,7 @@ impl Footplate {
             build_plus: building && self.build_plus.is_some(),
             build_delete: building && self.build_delete.is_some(),
             build_rename: building && self.build_rename.is_some(),
+            build_worker: building && self.worker_chosen(),
             usage: self.usage_shown(),
             invite: self.invite.is_some(),
             group_prompt: self.group_prompt_shown(),
@@ -6204,6 +6209,7 @@ impl Footplate {
             LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
+            LeaveStep::BuildWorker => self.build_cancel_worker(window, cx),
             LeaveStep::Usage => {
                 self.usage_open = false;
                 cx.notify();

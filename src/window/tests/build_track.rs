@@ -608,3 +608,36 @@ fn a_refused_stage_keeps_its_form_and_the_group_it_made(cx: &mut TestAppContext)
     assert_eq!(made("[group] [add]"), 1, "{calls:?}");
     assert_eq!(made("[flow] [set]"), 1, "{calls:?}");
 }
+
+/// A Type tile's list shut with nobody picked leaves the stage of the type it
+/// was, and Esc lets go of a worker chosen and not saved, as Cancel does.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
+#[gpui::test]
+fn a_type_tile_pressed_by_mistake_is_left_with_esc(cx: &mut TestAppContext) {
+    use crate::setup::standin;
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    let (view, cx) = on_review(&yard, &program, cx);
+    let kind = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.build_worker.as_ref().unwrap().fields.kind)
+    };
+    click_on(cx, "build type exec off");
+    wait(cx, "the command groups", |cx| drawn(cx, "worker assembly"));
+    assert_eq!(kind(&view, cx), Some("exec"));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the list shut", |cx| !drawn(cx, "worker assembly"));
+    assert_eq!(kind(&view, cx), None);
+    assert!(!drawn(cx, "build worker save"));
+
+    click_on(cx, "build type exec off");
+    wait(cx, "the command groups", |cx| drawn(cx, "worker assembly"));
+    click_on(cx, "worker assembly");
+    wait(cx, "Save", |cx| drawn(cx, "build worker save"));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "as it was", |cx| !drawn(cx, "build worker save"));
+    assert_eq!(kind(&view, cx), None);
+    assert!(drawn(cx, "build panel name"), "the panel stays");
+    assert!(standin::calls(&program).is_empty());
+}

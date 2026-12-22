@@ -61,6 +61,7 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::BuildPlus, |s| s.build_plus = true),
         arm(LeaveStep::BuildDelete, |s| s.build_delete = true),
         arm(LeaveStep::BuildRename, |s| s.build_rename = true),
+        arm(LeaveStep::BuildWorker, |s| s.build_worker = true),
         arm(LeaveStep::Usage, |s| s.usage = true),
         arm(LeaveStep::Invite, |s| s.invite = true),
         arm(LeaveStep::GroupPrompt, |s| {
@@ -174,35 +175,36 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::BuildPlus => 12,
         LeaveStep::BuildDelete => 13,
         LeaveStep::BuildRename => 14,
-        LeaveStep::Usage => 15,
-        LeaveStep::Invite => 16,
-        LeaveStep::GroupPrompt => 17,
-        LeaveStep::GroupEdit => 18,
-        LeaveStep::RouteEdit => 19,
-        LeaveStep::RouteDelete => 20,
-        LeaveStep::ShellCards => 21,
-        LeaveStep::BandPopover => 22,
-        LeaveStep::Menu => 23,
-        LeaveStep::Toast { .. } => 24,
-        LeaveStep::Settings => 25,
-        LeaveStep::Yard => 26,
-        LeaveStep::Pages => 27,
-        LeaveStep::FirstRun => 28,
-        LeaveStep::Declining => 29,
-        LeaveStep::Filter => 30,
-        LeaveStep::Field => 31,
-        LeaveStep::BuildCards => 32,
-        LeaveStep::Drawer => 33,
-        LeaveStep::Context => 34,
-        LeaveStep::InlineCard => 35,
-        LeaveStep::History => 36,
-        LeaveStep::Parked { .. } => 37,
-        LeaveStep::Secret => 38,
-        LeaveStep::Number => 39,
-        LeaveStep::Line => 40,
-        LeaveStep::Pick { .. } => 41,
-        LeaveStep::Words { .. } => 42,
-        LeaveStep::Nothing => 43,
+        LeaveStep::BuildWorker => 15,
+        LeaveStep::Usage => 16,
+        LeaveStep::Invite => 17,
+        LeaveStep::GroupPrompt => 18,
+        LeaveStep::GroupEdit => 19,
+        LeaveStep::RouteEdit => 20,
+        LeaveStep::RouteDelete => 21,
+        LeaveStep::ShellCards => 22,
+        LeaveStep::BandPopover => 23,
+        LeaveStep::Menu => 24,
+        LeaveStep::Toast { .. } => 25,
+        LeaveStep::Settings => 26,
+        LeaveStep::Yard => 27,
+        LeaveStep::Pages => 28,
+        LeaveStep::FirstRun => 29,
+        LeaveStep::Declining => 30,
+        LeaveStep::Filter => 31,
+        LeaveStep::Field => 32,
+        LeaveStep::BuildCards => 33,
+        LeaveStep::Drawer => 34,
+        LeaveStep::Context => 35,
+        LeaveStep::InlineCard => 36,
+        LeaveStep::History => 37,
+        LeaveStep::Parked { .. } => 38,
+        LeaveStep::Secret => 39,
+        LeaveStep::Number => 40,
+        LeaveStep::Line => 41,
+        LeaveStep::Pick { .. } => 42,
+        LeaveStep::Words { .. } => 43,
+        LeaveStep::Nothing => 44,
     };
     after + 1
 }
@@ -227,7 +229,7 @@ fn leave_takes_the_first_step_that_applies() {
             let goes = match &first.step {
                 // A sheet stands where Build does, and its forms wait under
                 // it: the sheet's goes.
-                LeaveStep::BuildPlus | LeaveStep::BuildRename
+                LeaveStep::BuildPlus | LeaveStep::BuildRename | LeaveStep::BuildWorker
                     if both.settings || both.yard || both.pages =>
                 {
                     later.step.clone()
@@ -285,6 +287,7 @@ fn esc_passes_over_what_is_open_out_of_view() {
         let mut state = LeaveState {
             build_plus: true,
             build_rename: true,
+            build_worker: true,
             shell_cards: true,
             // The removals are the settings', and the rest are the Yard
             // view's: each stands only where it is not in view.

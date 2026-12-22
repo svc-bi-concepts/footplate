@@ -424,19 +424,18 @@ impl Footplate {
         {
             let pick = pick.clone();
             let fields = add::WorkerFields::new(w, cx);
-            cx.subscribe_in(
-                &fields.group,
-                w,
-                |this, _, event: &InputEvent, _, cx| match event {
+            // Return saves from each of the form's fields.
+            for input in [&fields.group, &fields.cmd] {
+                cx.subscribe_in(input, w, |this, _, event: &InputEvent, _, cx| match event {
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
                     } => this.save_worker(cx),
                     InputEvent::Change => this.station_typed(cx),
                     _ => {}
-                },
-            )
-            .detach();
+                })
+                .detach();
+            }
             self.build_worker = Some(WorkerEdit {
                 pick,
                 fields,
@@ -503,14 +502,9 @@ impl Footplate {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(
-                        ui::button_bezel("build worker cancel", "Cancel").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.build_worker = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
+                    .child(ui::button_bezel("build worker cancel", "Cancel").on_click(
+                        cx.listener(|this, _, window, cx| this.build_cancel_worker(window, cx)),
+                    ))
                     .child(
                         ui::button_filled(
                             "build worker save",
@@ -524,6 +518,26 @@ impl Footplate {
                     ),
             ),
         )
+    }
+
+    /// Whether another worker is chosen for the picked stage and not saved:
+    /// its Cancel stands, and Esc presses it. Not under an editor's sheet or
+    /// the cards, which are over the panel.
+    pub(crate) fn worker_chosen(&self) -> bool {
+        self.stage_edit.is_none()
+            && self.build_cards.is_none()
+            && self.build_worker.as_ref().is_some_and(|edit| {
+                !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
+            })
+    }
+
+    /// Cancel, or Esc: the stage keeps who works it, and the form lets go of
+    /// what was chosen and typed.
+    pub(crate) fn build_cancel_worker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.build_worker.take().is_some() {
+            window.focus(&self.focus.clone(), cx);
+        }
+        cx.notify();
     }
 
     /// The switch's yardr as the person, where a write of who works a stage

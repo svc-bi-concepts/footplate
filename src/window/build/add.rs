@@ -1,6 +1,7 @@
 //! Insert one stage. Only the final flow write can send beads into it.
 use super::*;
 use crate::api::{Group, Route};
+use gpui::DismissEvent;
 use gpui_kit::component::checkbox::Checkbox;
 
 pub(super) const NEW: &str = "New Group…";
@@ -106,7 +107,7 @@ fn worker_choice(g: &Group) -> Option<Choice> {
 }
 
 fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
-    Picker::new(
+    let picker = Picker::new(
         search,
         |this, value, _, cx| {
             if let Some(p) = this.worker_fields_mut() {
@@ -118,7 +119,19 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
         },
         w,
         cx,
-    )
+    );
+    // The list a Type tile opened was shut with nobody picked: the stage is
+    // of the type it was, and the panel says so again.
+    cx.subscribe(&picker.state, |this, _, _: &DismissEvent, cx| {
+        if let Some(edit) = &mut this.build_worker
+            && edit.fields.worker.is_empty()
+            && edit.fields.kind.take().is_some()
+        {
+            cx.notify();
+        }
+    })
+    .detach();
+    picker
 }
 
 fn template_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {

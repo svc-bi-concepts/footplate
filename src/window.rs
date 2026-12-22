@@ -32376,11 +32376,13 @@ yardr.dev
             let fields = &v.build_worker.as_ref().unwrap().fields;
             let (name, cmd) = (fields.group.clone(), fields.cmd.clone());
             name.update(cx, |f, cx| f.set_value("checkers", window, cx));
-            cmd.update(cx, |f, cx| f.set_value("make check", window, cx));
+            cmd.update(cx, |f, cx| f.set_value("make chec", window, cx));
+            window.focus(&cmd.focus_handle(cx), cx);
         });
         standin::answers(&program, "group-add", 0, &json!({}));
         standin::answers(&program, "route-set", 0, &json!({}));
-        click_on(cx, "build worker save");
+        // Return in the last field saves, as it does in the name above it.
+        cx.simulate_keystrokes("end k enter");
         wait(cx, "the new worker", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().unwrap().notice.text == "checkers now works review"
