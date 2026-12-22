@@ -848,7 +848,7 @@ impl Footplate {
         // The usage panel hangs from the rail once the dials stand there.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("rail-usage") {
-            this.usage_open = Some(super::usage::UsageFrom::Rail);
+            this.usage_open = true;
         }
         // The About shots open with the card standing over the yardmaster's
         // conversation: the first with the yardr the shot script installs,
@@ -1492,7 +1492,7 @@ impl Footplate {
         self.build_rename = None;
         self.build_worker = None;
         self.build_undo = None;
-        self.usage_open = None;
+        self.usage_open = false;
         self.build_delete = None;
         self.build_cards = None;
         self.stage_edit = None;
@@ -2185,15 +2185,10 @@ impl Footplate {
                         effects.extend(model.set_flow_view(crate::model::FlowView::Build));
                     }
                     // The board of a flow with more stages than the pane has
-                    // room for, and a flow's list with the usage chip's panel
-                    // open, each as a press opens it. A debug build's alone.
+                    // room for, as a press opens it. A debug build's alone.
                     #[cfg(debug_assertions)]
-                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
-                        Ok("lines-board-wide") => {
-                            effects.extend(model.set_flow_view(crate::model::FlowView::Board))
-                        }
-                        Ok("lines-usage") => self.usage_open = Some(super::usage::UsageFrom::Head),
-                        _ => {}
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-board-wide") {
+                        effects.extend(model.set_flow_view(crate::model::FlowView::Board));
                     }
                     // The crew shots open the drawer on the yardmaster's
                     // conversation, as a press on its Context button
@@ -6031,7 +6026,7 @@ impl Footplate {
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
             LeaveStep::Usage => {
-                self.usage_open = None;
+                self.usage_open = false;
                 cx.notify();
             }
             LeaveStep::Invite => self.shut_invite(Some(window), cx),
@@ -9357,7 +9352,6 @@ fn shot_selected() -> Option<Selected> {
         Ok(
             "lines-flow"
             | "lines-folded"
-            | "lines-usage"
             | "lines-board-wide"
             | "lines-view-refused"
             | "lines-view-failed"

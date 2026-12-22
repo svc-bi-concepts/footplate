@@ -601,16 +601,11 @@ pub(crate) const LINE_HEAD: f32 = 4.5;
 /// in pixels at the usual text size, and the head's two gaps beside it.
 const FLOW_VIEWS: f32 = 176.;
 
-/// Whether one row of a flow's head holds its crumbs, the usage chip and the
-/// choice of views: `crumbs` and `chip` are the pixels they ask for, `chip`
-/// 0 where the window has none, and `pane` is the pane's width. Where it
-/// does not the chip has a second row for itself, since it is never cut.
-pub(crate) fn flow_head_fits(pane: f32, rem: f32, crumbs: f32, chip: f32) -> bool {
-    let gaps = match chip > 0. {
-        true => 2. * 0.75 * rem,
-        false => 0.75 * rem,
-    };
-    crumbs + chip + FLOW_VIEWS * rem / 16. + gaps <= pane - 2. * PANE_SIDE
+/// Whether one row of a flow's head holds its crumbs, which ask for `crumbs`
+/// pixels, and the choice of views, in a pane `pane` pixels wide. Where it
+/// does not the flow's own crumb has a second row.
+pub(crate) fn flow_head_fits(pane: f32, rem: f32, crumbs: f32) -> bool {
+    crumbs + FLOW_VIEWS * rem / 16. + 0.75 * rem <= pane - 2. * PANE_SIDE
 }
 
 /// What `chars` characters at the label's size take at the most, in pixels.
@@ -1026,28 +1021,18 @@ mod tests {
     }
 
     #[test]
-    fn a_flow_s_head_has_the_usage_chip_a_second_row_where_one_is_too_short() {
-        // Crumbs of a depot and a flow of this yard, and the chip of one, two
-        // and three dials with the kind of account after each.
-        let (crumbs, chips) = (words_wide(16, 16.) + 24., [118., 220., 322.]);
-        let fits = |window: f32| {
-            let pane = pane_width(px(window), 16., true);
-            chips.map(|chip| flow_head_fits(pane, 16., crumbs, chip))
-        };
-        assert_eq!(fits(1280.), [true, true, true]);
-        assert_eq!(fits(960.), [true, false, false]);
-        assert_eq!(fits(624.), [false, false, false]);
-        // With no chip the crumbs, which can end in an ellipsis, and the
-        // views share the one row at the first launch's size and at 960.
-        assert!(flow_head_fits(
-            pane_width(px(960.), 16., true),
-            16.,
-            crumbs,
-            0.
-        ));
-        // At a larger text the same window has less room.
-        let pane = pane_width(px(1280.), 20., true);
-        assert!(!flow_head_fits(pane, 20., crumbs * 1.25, 322. * 1.25));
+    fn a_flow_s_crumbs_and_views_share_one_row_where_they_fit() {
+        // Crumbs of a depot and a flow of this yard.
+        let crumbs = words_wide(16, 16.) + 24.;
+        let pane = |window: f32| pane_width(px(window), 16., true);
+        assert!(flow_head_fits(pane(1280.), 16., crumbs));
+        assert!(flow_head_fits(pane(960.), 16., crumbs));
+        // A long flow's name has a row of its own, sooner at a larger text.
+        let long = words_wide(50, 16.) + 24.;
+        assert!(flow_head_fits(pane(1280.), 16., long));
+        assert!(!flow_head_fits(pane(960.), 16., long));
+        let pane = pane_width(px(960.), 20., true);
+        assert!(!flow_head_fits(pane, 20., long * 1.25));
     }
 
     #[test]

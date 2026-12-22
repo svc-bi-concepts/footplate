@@ -2236,12 +2236,12 @@ impl Footplate {
     }
 
     /// The flow pane's head: the depot with the flow under it, and at the
-    /// right how far the providers are used and the choice of List, Board and
-    /// Build. The depot opens the depot's page. Under Build the depot and the
-    /// flow are each a picker in the crumbs' place, and a second row says what
-    /// changes wait, or what the flow is and where its stage files come from.
-    /// Where one row does not hold them all (`flow_head_fits`) the usage chip
-    /// has a second row for itself: it is never cut.
+    /// right the choice of List, Board and Build. The depot opens the depot's
+    /// page. Under Build the depot and the flow are each a picker in the
+    /// crumbs' place, and a second row says what changes wait, or what the
+    /// flow is and where its stage files come from.
+    /// Where one row does not hold them all (`flow_head_fits`) the flow's own
+    /// crumb has the second one.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_list_head(
         &self,
@@ -2270,7 +2270,7 @@ impl Footplate {
         }
         // Where the views leave the crumbs too little, the flow's own stands
         // on the second row, whole.
-        let crumbs_fit = flow_head_fits(pane_width, rem, crumbs, 0.);
+        let crumbs_fit = flow_head_fits(pane_width, rem, crumbs);
         let here = match building {
             true => self.build_flow_picker(&flow.name).into_any_element(),
             false => tipped_row(
@@ -2349,26 +2349,12 @@ impl Footplate {
                 }
             }),
         );
-        // How far the providers are used, before the views.
-        let chip = self.usage_chip(model, palette, cx);
-        let one_row = crumbs_fit
-            && chip
-                .as_ref()
-                .is_none_or(|(_, wide)| flow_head_fits(pane_width, rem, crumbs, wide * rem / 16.));
-        let mut chip = chip.map(|(chip, _)| chip);
-        let head = match one_row.then(|| chip.take()).flatten() {
-            Some(chip) => head.trail(chip),
-            None => head,
-        }
-        .trail(views);
-        // Set back by its own padding, so that its first dial and not its
-        // edge stands at the pane's side.
-        let chip = chip.map(|chip| div().ml(px(-8.)).max_w_full().child(chip));
+        let head = head.trail(views);
         let mut line = building
             .then(|| self.build_line(model, depot, flow, pane_width, rem, palette, cx))
             .flatten();
         let beside = tail.is_some().then(|| line.take()).flatten();
-        let row = (tail.is_some() || chip.is_some()).then(|| {
+        let row = tail.is_some().then(|| {
             div()
                 .w_full()
                 .flex()
@@ -2379,7 +2365,6 @@ impl Footplate {
                 .children(tail)
                 // Beside the flow's own picker there is room for its line.
                 .children(beside)
-                .children(chip)
                 .into_any_element()
         });
         let second: Vec<AnyElement> = row.into_iter().chain(line).collect();

@@ -1,5 +1,4 @@
-//! Window tests of Lines: the list, a flow, the boards, the usage chip and a
-//! bead's page.
+//! Window tests of Lines: the list, a flow, the boards and a bead's page.
 
 use super::*;
 
@@ -208,48 +207,41 @@ fn build_s_head_opens_another_flow_of_the_depot(cx: &mut TestAppContext) {
     assert!(drawn(cx, "build source words") && drawn(cx, "build source copy"));
 }
 
-/// The usage chip is never cut: with three dials it stands whole inside the
-/// pane at every width, on the crumbs' row where that has room and on a row
-/// of its own where not.
+/// The providers' usage stands at the rail's foot alone: a flow's head says
+/// nothing of it in any of its views, at any width, and the choice of views
+/// has the head's end to itself.
 #[gpui::test]
-fn the_usage_chip_stands_whole_at_every_width(cx: &mut TestAppContext) {
+fn a_flow_s_head_leaves_the_usage_to_the_rail(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
     yard.answer("Providers", &steps_answer(json!({})));
     yard.answer("ProviderStatus", &three_dials());
+    let line = panel_line(&numbered("the check", 12)).to_string();
+    yard.answer_for("Line", "depot", "yardr", &line);
     let (view, cx) = on_lines(&yard, 1280., cx);
     view.update_in(cx, |v, window, cx| {
         let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
         v.select(flow, window, cx)
     });
-    wait(cx, "three dials", |cx| drawn(cx, "usage meter 2"));
-    let mut one_row = Vec::new();
-    for width in [1280., 960., 624.] {
-        cx.simulate_resize(gpui::size(px(width), px(700.)));
-        cx.run_until_parked();
-        let (chip, views) = (bounds_of(cx, "usage chip"), bounds_of(cx, "flow list"));
-        one_row.push(chip.top() < views.bottom());
-        let pane = view.update_in(cx, |v, window, _| v.pane(window));
-        assert!(
-            chip.left() >= px(width - pane) && chip.right() <= px(width),
-            "{width} {chip:?}"
-        );
-        for at in 0..3 {
-            let meter = bounds_of(cx, &format!("usage meter {at}"));
-            let account = format!("usage meter {at} account");
-            let right = match drawn(cx, &account) {
-                true => bounds_of(cx, &account).right(),
-                false => meter.right(),
-            };
-            assert!(
-                meter.left() >= chip.left() && right <= chip.right(),
-                "{width} {at} {meter:?} {chip:?}"
-            );
-            assert!(meter.bottom() <= chip.bottom());
+    wait(cx, "three dials", |cx| drawn(cx, "rail usage meter 2"));
+    for (to, at) in [
+        (FlowView::List, "flow list"),
+        (FlowView::Board, "flow board"),
+        (FlowView::Build, "flow build"),
+    ] {
+        view.update(cx, |v, cx| v.set_flow_view(to, cx));
+        for width in [1280., 960., 624.] {
+            cx.simulate_resize(gpui::size(px(width), px(700.)));
+            cx.run_until_parked();
+            for gone in ["usage chip", "usage meter 0"] {
+                assert!(!drawn(cx, gone), "{at} {width} {gone}");
+            }
+            assert!(drawn(cx, "rail usage meter 0"), "{at} {width}");
+            let views = bounds_of(cx, at);
+            assert!(views.right() <= px(width), "{at} {width} {views:?}");
         }
     }
-    assert_eq!(one_row, [true, false, false]);
 }
 
 /// A view's head has the keys' zoom as buttons, and Zoom to Fit does what

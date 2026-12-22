@@ -349,7 +349,6 @@ pub const STATES: &[&str] = &[
     "lines-lamps",
     "lines-flow",
     "lines-folded",
-    "lines-usage",
     "lines-board-wide",
     "lines-view-refused",
     "lines-view-failed",
@@ -2656,7 +2655,6 @@ fn populate(yard: &Yard, state: &str) {
     let state = match state {
         "lines-lamps" => "lines-arrivals",
         "lines-folded"
-        | "lines-usage"
         | "lines-board-wide"
         | "lines-view-refused"
         | "lines-view-failed"
@@ -3243,11 +3241,10 @@ fn populate(yard: &Yard, state: &str) {
             // the first two). The three entries' own shots
             // read the yard's groups and routes as well, and the fresh yard
             // has none of either.
-            // Build's agent shot has the providers' usage too, so that
-            // the flow head's usage chip and its panel stand in it.
-            if matches!(named, "build-agent" | "lines-usage") {
+            // Build's agent shot has the providers' usage at the rail's foot.
+            if named == "build-agent" {
                 yard.answer("Providers", &providers_ledger_shot());
-                yard.answer("ProviderStatus", &usage_status_shot(named == "lines-usage"));
+                yard.answer("ProviderStatus", &usage_status_shot(false));
             }
             if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
@@ -8205,7 +8202,6 @@ mod tests {
                 | "lines-lamps"
                 | "lines-flow"
                 | "lines-folded"
-                | "lines-usage"
                 | "lines-board-wide"
                 | "lines-view-refused"
                 | "lines-view-failed"

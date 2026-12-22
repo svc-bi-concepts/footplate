@@ -660,8 +660,8 @@ pub struct Footplate {
     /// another worker), which ⌘Z takes back after its toast has gone: until
     /// the next write, or a read of the line that differs from what it left.
     build_undo: Option<model::Undo>,
-    /// The control the usage panel floats from, while it is open.
-    usage_open: Option<usage::UsageFrom>,
+    /// Whether the usage panel floats from the dials at the rail's foot.
+    usage_open: bool,
     /// The depot whose changes Save laid out as cards, while that view
     /// stands over the pane: what the yardmaster will be asked to file,
     /// before the mail goes.
@@ -1585,7 +1585,7 @@ impl Footplate {
             build_rename: None,
             build_worker: None,
             build_undo: None,
-            usage_open: None,
+            usage_open: false,
             build_cards: None,
             build_hot: None,
             stage_edit: None,
@@ -31804,19 +31804,11 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
-    /// A station of a store flow is renamed in Build's panel, at once, by
-    /// the switch's yardr: the flow with every move to it renamed, its stage
-    /// file under the new name, and the depot's own route restated for it;
-    /// what holds a name is said under the field, and the toast's Undo puts
-    /// the flow and the route back. Discuss puts the stage's file in the
-    /// yardmaster's line beside Build.
-    // The stand-in yardr is a shell script.
-    #[cfg(unix)]
-    /// The flow head says how far the providers are used: the chip names
-    /// the window used furthest, a press floats each provider's windows
-    /// from it, Esc shuts the panel, and its link opens the Providers page.
+    /// The rail's foot says how far the providers are used, over a flow too: a
+    /// press floats each provider's windows from the dial, Esc shuts the
+    /// panel, and its link opens the Providers page.
     #[gpui::test]
-    fn the_flow_head_floats_the_providers_usage(cx: &mut TestAppContext) {
+    fn the_rail_floats_each_window_of_a_provider(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -31837,14 +31829,10 @@ yardr.dev
             &panel_line(&numbered("the check", 12)).to_string(),
         );
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-        wait(cx, "the chip", |cx| {
-            drawn(cx, "usage chip") && drawn(cx, "usage meter 0")
-        });
-        assert!(!drawn(cx, "usage meter 1") && !drawn(cx, "usage more"));
-        // The account's kind stands after the dial.
-        assert!(drawn(cx, "usage meter 0 account"));
+        wait(cx, "the dial", |cx| drawn(cx, "rail usage meter 0"));
+        assert!(!drawn(cx, "rail usage meter 1") && !drawn(cx, "rail usage more"));
         assert!(!drawn(cx, "usage panel"));
-        click_on(cx, "usage chip");
+        click_on(cx, "rail usage");
         wait(cx, "the panel", |cx| {
             drawn(cx, "usage panel") && drawn(cx, "usage window 0 0 bar")
         });
@@ -31858,16 +31846,24 @@ yardr.dev
         assert!(drawn(cx, "build stage new"));
         cx.simulate_keystrokes("escape");
         wait(cx, "shut", |cx| !drawn(cx, "usage panel"));
-        click_on(cx, "usage chip");
+        click_on(cx, "rail usage");
         wait(cx, "the panel again", |cx| drawn(cx, "usage providers"));
         click_on(cx, "usage providers");
         wait(cx, "the providers page", |cx| drawn(cx, "agents content"));
         view.read_with(cx, |v, _| {
-            assert_eq!(v.usage_open, None);
+            assert!(!v.usage_open);
             assert_eq!(v.agents_entry, YardEntry::Providers);
         });
     }
 
+    /// A station of a store flow is renamed in Build's panel, at once, by
+    /// the switch's yardr: the flow with every move to it renamed, its stage
+    /// file under the new name, and the depot's own route restated for it;
+    /// what holds a name is said under the field, and the toast's Undo puts
+    /// the flow and the route back. Discuss puts the stage's file in the
+    /// yardmaster's line beside Build.
+    // The stand-in yardr is a shell script.
+    #[cfg(unix)]
     #[gpui::test]
     fn build_renames_retypes_and_discusses_a_station_in_place(cx: &mut TestAppContext) {
         use crate::setup::standin;

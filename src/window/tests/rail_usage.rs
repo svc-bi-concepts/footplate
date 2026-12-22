@@ -101,37 +101,11 @@ fn the_dials_float_the_usage_beside_the_rail(cx: &mut TestAppContext) {
     click_on(cx, "usage providers");
     assert!(drawn(cx, "agents content") && !drawn(cx, "usage panel"));
     view.read_with(cx, |v, _| {
-        assert_eq!((v.usage_open, v.agents_entry), (None, YardEntry::Providers))
+        assert_eq!(
+            (v.usage_open, v.agents_entry),
+            (false, YardEntry::Providers)
+        )
     });
-}
-
-/// In Lines the head's chip and the rail's dials each float the panel from
-/// themselves, and never two at once.
-#[gpui::test]
-fn the_panel_hangs_from_the_dials_that_were_pressed(cx: &mut TestAppContext) {
-    let yard = Yard::start();
-    a_yard_that_tells(&yard, THREE);
-    yard.answer("Flows", &panel_flows());
-    yard.answer_for(
-        "Line",
-        "depot",
-        "yardr",
-        &panel_line(&numbered("the check", 12)).to_string(),
-    );
-    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-    wait(cx, "both", |cx| drawn(cx, "usage chip") && drawn(cx, DIALS));
-    let from = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.usage_open);
-    click_on(cx, "usage chip");
-    wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
-    let head = bounds_of(cx, "usage panel");
-    assert_eq!(from(cx), Some(usage::UsageFrom::Head));
-    click_on(cx, DIALS);
-    assert_eq!(from(cx), Some(usage::UsageFrom::Rail));
-    assert!(bounds_of(cx, "usage panel").left() < head.left());
-    click_on(cx, "usage chip");
-    assert_eq!(from(cx), Some(usage::UsageFrom::Head));
-    click_on(cx, "usage chip");
-    assert_eq!(from(cx), None);
 }
 
 /// In a low window every tile of the foot is whole and one dial stands, the
@@ -263,30 +237,6 @@ fn a_page_gives_way_to_the_usage_panel(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "usage panel") && drawn(cx, "page web"));
     assert!(!seen.hidden.get());
     assert_eq!(seen.dropped.get(), 0);
-}
-
-/// The flow head's panel left open by a change of view is not in view, and
-/// takes no Esc from what is.
-#[gpui::test]
-fn the_head_s_panel_takes_no_esc_where_it_is_not_drawn(cx: &mut TestAppContext) {
-    let yard = Yard::start();
-    a_yard_that_tells(&yard, THREE);
-    yard.answer("Flows", &panel_flows());
-    yard.answer_for(
-        "Line",
-        "depot",
-        "yardr",
-        &panel_line(&numbered("the check", 12)).to_string(),
-    );
-    let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-    wait(cx, "the chip", |cx| drawn(cx, "usage chip"));
-    click_on(cx, "usage chip");
-    wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
-    cx.simulate_keystrokes("secondary-,");
-    assert!(view.read_with(cx, |v, _| v.settings_open));
-    assert!(!drawn(cx, "usage panel"));
-    cx.simulate_keystrokes("escape");
-    assert!(!view.read_with(cx, |v, _| v.settings_open));
 }
 
 /// At the largest text the panel is as much wider as its words are, and
