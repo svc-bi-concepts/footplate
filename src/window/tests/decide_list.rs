@@ -106,6 +106,122 @@ fn the_column_follows_the_card_the_keys_open(cx: &mut TestAppContext) {
     assert_eq!(offset(cx), px(0.));
 }
 
+/// Whether the row `id` stands whole in the list.
+fn in_list(cx: &mut VisualTestContext, id: &str) -> bool {
+    cx.run_until_parked();
+    let (list, row) = (bounds_of(cx, "rows"), bounds_of(cx, id));
+    list.top() <= row.top() && row.bottom() <= list.bottom()
+}
+
+/// The keys go on through the unfolded history, and the column follows them
+/// there too. A press on a row of it leaves the column where it stands.
+#[gpui::test]
+fn the_column_follows_the_history_too(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+    let rows: Vec<_> = (1..=12)
+        .map(|n| {
+            json!({"bead": format!("bead-d{n}"), "bead_title": "Old business", "ask": n,
+                   "question": format!("Shall it be number {n}?"), "asker": "yardmaster",
+                   "state": "answered", "option": 1, "option_label": "Yes",
+                   "since": "2026-10-09T10:00:00Z"})
+        })
+        .collect();
+    queue["result"]["decided"] = json!(rows);
+    yard.answer("UserAsks", &queue.to_string());
+    let (view, cx) = on_decide(&yard, "decided toggle", cx);
+    view.update(cx, |v, cx| {
+        v.toggle_decided(cx);
+        v.rows.set_offset(gpui::Point::default());
+    });
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    cx.run_until_parked();
+    let mut seen = 0;
+    for _ in 0..20 {
+        cx.simulate_keystrokes("tab");
+        let Some(Selected::Decided(bead, ask)) = open_row(&view, cx) else {
+            continue;
+        };
+        assert!(
+            in_list(cx, &format!("decided head {bead} {ask}")),
+            "{bead} is out of view"
+        );
+        seen += 1;
+        if seen == 12 {
+            break;
+        }
+    }
+    assert_eq!(seen, 12);
+    let offset = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.rows.offset().y)
+    };
+    let stands = offset(cx);
+    assert!(stands < px(0.));
+    assert!(in_list(cx, "decided head bead-d11 11"));
+    click_on(cx, "decided head bead-d11 11");
+    assert_eq!(
+        open_row(&view, cx),
+        Some(Selected::Decided("bead-d11".into(), 11))
+    );
+    assert_eq!(offset(cx), stands);
+}
+
+/// A card opened from another place, as by a link in the mail or a step of
+/// the Yard view's Providers, has its row in view in the column.
+#[gpui::test]
+fn a_card_opened_from_elsewhere_has_its_row_in_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let open: Vec<_> = (1..=12)
+        .map(|n| {
+            json!({"bead": format!("bead-{n:02}"), "bead_title": "Move the links", "ask": n,
+                   "question": format!("Shall it be number {n}?"), "asker": "yardmaster",
+                   "since": format!("2026-10-10T10:{n:02}:00Z")})
+        })
+        .collect();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": []}}).to_string(),
+    );
+    let (view, cx) = on_decide(&yard, "decide row bead-01 1", cx);
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    cx.run_until_parked();
+    // The card that stands last in the column.
+    let last = view.read_with(cx, |v, _| {
+        let cards = v.model.as_ref().unwrap().decide_cards();
+        cards.last().cloned().unwrap()
+    });
+    let (bead, ask, row) = (
+        last.bead.clone(),
+        last.ask.unwrap(),
+        format!("decide row {}", decide::card_key(&last)),
+    );
+    for from_mail in [true, false] {
+        view.update_in(cx, |v, window, cx| {
+            v.rows.set_offset(gpui::Point::default());
+            v.set_mode(Mode::Decisions, window, cx);
+            v.step_decide(-20, cx);
+        });
+        cx.run_until_parked();
+        assert!(!in_list(cx, &row));
+        view.update_in(cx, |v, window, cx| match from_mail {
+            true => v.open_reference(
+                select::RefTarget::Ask {
+                    bead: bead.clone(),
+                    ask,
+                    open: true,
+                },
+                window,
+                cx,
+            ),
+            false => v.open_card(bead.clone(), ask, cx),
+        });
+        assert!(in_list(cx, &row), "from mail: {from_mail}");
+    }
+}
+
 /// Add a Note does what `i` does: each draws the note's line in its place
 /// and types in it, and the line goes with nothing typed as another card
 /// opens.

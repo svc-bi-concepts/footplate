@@ -50,8 +50,8 @@ use gpui::{
     ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta,
-    ScrollEvent, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    canvas, div, prelude::FluentBuilder as _, px, rems,
+    ScrollEvent, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _, Icon, IconName,
@@ -71,8 +71,9 @@ use super::painted::PageText;
 use super::providers::{meta_line, when};
 use super::ui::{
     button_bezel, button_filled, button_plain, button_symbol, empty_state, file_glyph, group,
-    group_row, in_row, kit_link, measure, pane_head, section_label, segmented, set_textarea_value,
-    setting_note, textarea as kit_textarea, tip_of, tip_words, tipped, tipped_row,
+    group_row, in_row, kit_link, measure, pane_head, scrolls, section_label, segmented,
+    set_textarea_value, setting_note, textarea as kit_textarea, tip_of, tip_words, tipped,
+    tipped_row,
 };
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
 use crate::model::{self, Model};
@@ -760,6 +761,8 @@ pub(crate) struct Pages {
     /// The sheet stands where the conversation is.
     pub(crate) open: bool,
     pub(crate) list: Listed,
+    /// Where the list stands.
+    pub(crate) rows: ScrollHandle,
     /// The page picked in the list; none is the first listed.
     pub(crate) picked: Option<String>,
     /// The page shown, by its id, as it was read.
@@ -1453,6 +1456,7 @@ impl Footplate {
         };
         if let Some(id) = step_page(rows, self.page_shown().as_deref(), by) {
             self.open_page(id, cx);
+            self.row_to.set(true);
         }
     }
 
@@ -1561,6 +1565,7 @@ impl Footplate {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.pages.rows)
             .py_1();
         let body = match &self.pages.list {
             Listed::Asking => body.child(said(words(
@@ -1571,16 +1576,18 @@ impl Footplate {
             Listed::Failed(why) => body.child(said(words("pages failed", why.clone(), palette))),
             Listed::Rows(rows) => {
                 let now = chrono::Local::now();
-                body.children(rows.iter().map(|row| {
+                body.children(rows.iter().enumerate().map(|(at, row)| {
                     let id = row.id.clone();
                     let selector = format!("page row {}", row.id);
+                    let chosen = shown.as_ref() == Some(&row.id);
                     tipped_row(
-                        row_shell(selector.clone(), shown.as_ref() == Some(&row.id), palette),
+                        row_shell(selector.clone(), chosen, palette),
                         &selector,
                         tip_words(row.title.clone())
                             .help(version_words(&row.author, &row.published_at)),
                     )
                     .min_h(px(ROW_TWO))
+                    .children(self.row_in_view_of(&self.pages.rows, chosen, at == 0))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_page(id.clone(), cx)))
                     .child(
                         div()
@@ -1633,7 +1640,7 @@ impl Footplate {
                 }))
             }
         };
-        div().flex_1().min_h_0().flex().flex_col().child(body)
+        scrolls(body, &self.pages.rows)
     }
 
     /// The page shown: its head, whom it is for and where it came from, its

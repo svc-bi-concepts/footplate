@@ -1191,7 +1191,6 @@ impl Footplate {
                         && this.yard == yard
                     {
                         this.select(row, window, cx);
-                        this.row_to = true;
                     }
                 })
             });
@@ -4097,6 +4096,7 @@ impl Footplate {
         self.shut_sheets();
         self.change(cx, |m| m.select(Selected::Decision(bead.clone())));
         self.select_ask(bead, ask, cx);
+        self.row_to.set(true);
     }
 
     /// The read of `read` stamped `stamp` failed, in the yard of the
@@ -5436,6 +5436,21 @@ impl Footplate {
         self.notice(format!("not sent to {whom}: {}", unsent.why), cx);
     }
 
+    /// A press on a row of the list: it opens, and the list stays where it
+    /// stands.
+    pub(crate) fn row_pressed(
+        &mut self,
+        sel: Selected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(sel, window, cx);
+        self.row_to.set(false);
+    }
+
+    /// Opens `sel`, whose row comes in view in the list, wherever it was
+    /// opened from but the row itself ([`Footplate::row_pressed`]). A bead has
+    /// no row of its own there.
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
         if YardEntry::of_people(&sel).is_some() {
             return self.show_people(&sel, window, cx);
@@ -5451,6 +5466,7 @@ impl Footplate {
         self.shut_sheets();
         // An answer still waited for does not take the person from here.
         self.answer_wanted = None;
+        self.row_to.set(!matches!(sel, Selected::Bead(_)));
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
     }
@@ -5563,7 +5579,6 @@ impl Footplate {
             return self.step_agents(by, cx);
         }
         if self.panel.plugin.is_some() && !self.sheet_open() {
-            self.row_to = true;
             return self.step_panel(by, window, cx);
         }
         // The list is not drawn while Build is open: there are no rows to
@@ -5574,7 +5589,7 @@ impl Footplate {
         self.shut_sheets();
         let mode = self.mode();
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
-        self.row_to = true;
+        self.row_to.set(true);
         self.focus_row(window, cx);
     }
 
@@ -6849,6 +6864,7 @@ impl Footplate {
         self.wanted_row = None;
         self.shut_sheets();
         self.change(cx, |m| m.select(row));
+        self.row_to.set(true);
     }
 
     /// Start in the status row: `yardr up`. Safe to repeat, so starting
@@ -8689,11 +8705,22 @@ impl Footplate {
     }
 
     /// What brings a row of [`Footplate::list_body`] in view, in the frame
-    /// after a step, Go To or a notification opened it (`row_to`), where it
-    /// is the chosen one; the `first` of its list with the head over it.
+    /// after it was opened from elsewhere than by a press on it (`row_to`),
+    /// where it is the chosen one; the `first` of its list with the head over
+    /// it. Of an ask that has two rows, the first alone.
     pub(crate) fn row_in_view(&self, chosen: bool, first: bool) -> Option<AnyElement> {
-        (chosen && self.row_to)
-            .then(|| super::agents::brings_in_view(&self.rows, first).into_any_element())
+        self.row_in_view_of(&self.rows, chosen, first)
+    }
+
+    /// The same in a list that scrolls by `rows`.
+    pub(crate) fn row_in_view_of(
+        &self,
+        rows: &ScrollHandle,
+        chosen: bool,
+        first: bool,
+    ) -> Option<AnyElement> {
+        (chosen && self.row_to.take())
+            .then(|| super::agents::brings_in_view(rows, first).into_any_element())
     }
 
     /// Chat's list: this yard's crew, the linked yards' people, this
@@ -8927,7 +8954,9 @@ impl Footplate {
         let says = row.says().map(str::to_string);
         let shell = row_shell(id.clone(), row.selected, palette)
             .when(says.is_some(), |el| el.min_h(px(ROW_TWO)).items_start())
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)));
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.row_pressed(sel.clone(), window, cx)),
+            );
         super::ui::tipped_row(shell, &id, {
             // The row itself says its line only where its mark does not.
             let tip = super::ui::tip_words(super::words::capital(&row.line));

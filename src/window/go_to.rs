@@ -434,7 +434,6 @@ impl Footplate {
                     self.set_mode(Mode::Timetable, window, cx);
                 }
                 self.select(row, window, cx);
-                self.row_to = true;
             }
             To::Ask { bead, ask } => {
                 self.set_mode(Mode::Decisions, window, cx);
@@ -446,7 +445,7 @@ impl Footplate {
                 });
                 if let Some(card) = card {
                     self.open_decide(card, cx);
-                    self.row_to = true;
+                    self.row_to.set(true);
                 }
             }
         }

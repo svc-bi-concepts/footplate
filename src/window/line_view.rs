@@ -432,6 +432,7 @@ impl Footplate {
         });
         self.panel.reset();
         self.panel.plugin = Some(plugin);
+        self.row_to.set(true);
         cx.notify();
     }
 

@@ -621,12 +621,13 @@ pub struct Footplate {
     /// What had the keys as that drawer became a page, and has them again
     /// once it is none ([`Footplate::sync_room`]).
     keys_wait: Option<context::KeysWait>,
-    /// The left list's own scroll. A step, Go To or a notification moves it
-    /// by as little as brings the row it opened in view (`row_to`, for the
-    /// next frame alone); a press on a row and what the yard says never do.
+    /// The left list's own scroll. A step, Go To, a notification or a link
+    /// from elsewhere moves it by as little as brings the row it opened in
+    /// view (`row_to`, for the next frame alone); a press on a row and what
+    /// the yard says never do.
     /// The arrivals shots stand at its end, where the arrivals row is.
     rows: ScrollHandle,
-    row_to: bool,
+    row_to: Cell<bool>,
     /// What is selected of the open conversation's messages.
     selection: Entity<Selection>,
     /// The images of the conversations and cards that were open, by hash:
@@ -1667,7 +1668,7 @@ impl Footplate {
             context_room: None,
             keys_wait: None,
             rows: ScrollHandle::new(),
-            row_to: false,
+            row_to: Cell::new(false),
             selection,
             images: HashMap::new(),
             ask_texts: HashMap::new(),
@@ -2224,7 +2225,7 @@ impl Render for Footplate {
         }
         // The chosen row of a list has brought itself in view as it was
         // drawn; one this frame does not draw is asked for no longer.
-        self.row_to = false;
+        self.row_to.set(false);
         self.agents_row_to = false;
         self.build_foot_to = false;
         shown.children(self.layers(palette, window, cx))

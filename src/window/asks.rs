@@ -1730,6 +1730,7 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead.clone(), ask)));
             effects
         });
+        self.row_to.set(true);
         self.schedule_approval_pairing_end_in(session, cx);
     }
 
@@ -2638,6 +2639,7 @@ impl Footplate {
             effects.extend(m.select(Selected::Decided(bead, ask)));
             effects
         });
+        self.row_to.set(true);
     }
 
     /// Whether the history holds the ask.
@@ -3332,7 +3334,10 @@ impl Footplate {
             .when(!row.selected, |el| {
                 el.hover(|style| style.border_color(palette.line))
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
+            .children(self.row_in_view(row.selected, false))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.row_pressed(sel.clone(), window, cx)),
+            )
     }
 
     /// Several look-alikes folded into one row, in a dealt with row's

@@ -47,6 +47,52 @@ fn the_pages_stand_in_a_list_of_two_line_rows(cx: &mut TestAppContext) {
     assert!(new.left() >= px(RAIL) && new.right() <= head.left());
 }
 
+/// The list follows the page the keys show, and a press on a row leaves it
+/// where it stands.
+#[gpui::test]
+fn the_list_of_pages_follows_the_keys(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx, _) = at_pages(&yard, None, cx);
+    let rows: Vec<_> = (1..=14)
+        .map(|n| {
+            json!({"id": format!("pg-{n:02}"), "title": format!("Page {n}"), "originator": "jo",
+                   "version": 1, "published_at": format!("2026-11-{:02}T09:30:00Z", 28 - n),
+                   "author": "assembly"})
+        })
+        .collect();
+    yard.answer("Pages", &json!({ "result": rows }).to_string());
+    view.update(cx, |v, cx| {
+        v.pages.picked = Some("pg-01".into());
+        v.read_pages(cx)
+    });
+    wait(cx, "the pages", |cx| drawn(cx, "page row pg-14"));
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    let in_list = |cx: &mut VisualTestContext, id: &str| {
+        cx.run_until_parked();
+        let (list, row) = (
+            bounds_of(cx, "pages rows"),
+            bounds_of(cx, &format!("page row {id}")),
+        );
+        list.top() <= row.top() && row.bottom() <= list.bottom()
+    };
+    for n in 2..=14 {
+        cx.simulate_keystrokes("down");
+        let id = format!("pg-{n:02}");
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.page_shown()), Some(id.clone()));
+        assert!(in_list(cx, &id), "{id} is out of view");
+    }
+    let stands = view.read_with(cx, |v, _| v.pages.rows.offset().y);
+    assert!(stands < px(0.));
+    assert!(in_list(cx, "pg-13"));
+    click_on(cx, "page row pg-13");
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |v, _| (v.page_shown(), v.pages.rows.offset().y)),
+        (Some("pg-13".to_string()), stands)
+    );
+}
+
 /// Where the yard has no web view the page says the way there, and one press
 /// leads to Connection. The yard of this machine has its usual one, so the
 /// row is gone.

@@ -1158,7 +1158,7 @@ impl Footplate {
         };
         let card = cards[at].clone();
         self.open_decide(card, cx);
-        self.row_to = true;
+        self.row_to.set(true);
     }
 
     /// Opens a card's band: its bead's row, then its ask, each through the
@@ -1882,6 +1882,7 @@ impl Footplate {
                         }
                         m.select(open)
                     });
+                    this.row_to.set(true);
                 }))
                 .child(
                     div()
