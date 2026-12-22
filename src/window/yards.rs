@@ -1906,6 +1906,17 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(text_measured("switch under", under))
         });
+        // Nobody was asked yet: the yard runs on, and Stop… is the way.
+        let let_go = self.stop_let_go_shown().then(|| {
+            div()
+                .debug_selector(|| "stop let go".to_string())
+                .w_full()
+                .max_w(rems(LIST / 16.))
+                .pl(px(ROW_LAMP + 8.))
+                .pb_1p5()
+                .text_color(palette.faint)
+                .child(STOP_LET_GO)
+        });
         // No wider than a list column, so that the button stands by its words
         // where the row runs across a whole pane.
         let said = div()
@@ -1944,7 +1955,8 @@ impl Footplate {
                 .flex_col()
                 .text_size(rems(TYPE_META))
                 .child(said)
-                .children(under),
+                .children(under)
+                .children(let_go),
         )
     }
     /// Does what the status row's button says: the one place a fix is done,
@@ -3090,6 +3102,10 @@ const NOT_PAIRED: &str = "Not paired";
 /// The act that answers it, by one name wherever it stands: short enough for
 /// [`NOT_PAIRED`] to be read beside it in a list column.
 const PAIR_DEVICE: &str = "Pair Device\u{2026}";
+
+/// What stands under Stop… once a stop was let go of before its question was
+/// asked: nothing was stopped, and how it is asked for.
+const STOP_LET_GO: &str = "Not stopped: Stop\u{2026} asks first";
 
 /// About how high the question before stopping stands, in pixels: what says
 /// on which side of its button it hangs.

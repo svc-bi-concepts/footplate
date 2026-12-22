@@ -66,8 +66,8 @@ use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_addr
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
-    About, Adding, Anchor, Away, Counts, Held, MailSeen, NOT_OPENED, Place, SwitchBusy,
-    rail_counts, waiting,
+    About, Adding, Anchor, Away, Counts, Held, MailSeen, NOT_OPENED, Place, StopLetGo, SwitchBusy,
+    SwitchState, rail_counts, waiting,
 };
 use super::ui::button_danger;
 use super::ui::{
@@ -2462,6 +2462,11 @@ impl Footplate {
                                      "state": "blocked"}]}"#,
                             )
                             .ok();
+                        }
+                        // A stop whose question found nobody at it.
+                        Ok("yard-stop-let-go") => {
+                            self.agents_open = true;
+                            self.stop_let_go = Some(StopLetGo::of(self.yard.clone()));
                         }
                         // The Yard view's Connection, of this machine's
                         // yard and of a far one behind the edge.
@@ -7041,6 +7046,7 @@ impl Footplate {
             return;
         }
         self.switch_busy = Some(SwitchBusy::Starting);
+        self.stop_let_go = None;
         self.troubles_healed();
         self.switch_note = None;
         cx.notify();
@@ -7097,7 +7103,8 @@ impl Footplate {
     /// no agent it stops the yard at once, and asks nothing. The Yard view
     /// opens first, wherever this was asked from: the question hangs from
     /// its Stop, and the window has the keys, so that Return answers
-    /// nothing.
+    /// nothing. Where the person has gone on by the time yardr answers, the
+    /// stop is let go of ([`Footplate::ask_at_stop`]).
     pub(crate) fn stop_yard(&mut self, cx: &mut Context<Self>) {
         let Some(yardr) = self.switch_yardr() else {
             return;
@@ -7105,10 +7112,11 @@ impl Footplate {
         if self.switch_busy.is_some() || self.switch_question.is_some() {
             return;
         }
-        self.at_stop(cx, |_, _| {});
+        self.go_to_stop(cx);
+        self.stop_let_go = None;
         self.switch_busy = Some(SwitchBusy::Asking);
         cx.notify();
-        let opening = self.opening;
+        let (opening, yard) = (self.opening, self.yard.clone());
         cx.spawn(async move |this, cx| {
             let down = cx
                 .background_executor()
@@ -7116,16 +7124,16 @@ impl Footplate {
                 .await;
             this.update(cx, |this, cx| {
                 if this.opening != opening {
+                    // Another yard shows, or this one opened anew.
+                    if down.is_ok_and(|down| down.confirm) {
+                        this.stop_let_go = Some(StopLetGo::of(yard));
+                        cx.notify();
+                    }
                     return;
                 }
                 this.switch_busy = None;
                 match down {
-                    Ok(down) if down.confirm => {
-                        // The person may have gone elsewhere while yardr was
-                        // asked: the view its Stop is in opens again under
-                        // the question.
-                        this.at_stop(cx, move |this, _| this.switch_question = Some(down));
-                    }
+                    Ok(down) if down.confirm => this.ask_at_stop(down, cx),
                     Ok(down) => {
                         let troubles = down.troubles();
                         if !troubles.is_empty() {
@@ -7143,31 +7151,89 @@ impl Footplate {
     }
 
     /// Opens the Yard view, where it does not show, with the keys in the
-    /// window, and does `then` there: what stands at the view's Stop.
-    fn at_stop(
+    /// window: the question before stopping stands at the view's Stop.
+    fn go_to_stop(&mut self, cx: &mut Context<Self>) {
+        self.later(cx, |this, window, cx| {
+            if !this.agents_shown() || this.settings_open {
+                this.agents_open = false;
+                this.toggle_agents(window, cx);
+            }
+            window.focus(&this.focus, cx);
+        });
+    }
+
+    /// The question before stopping, which yardr took its time to: it hangs
+    /// from the Yard view's Stop where the person is there still. Where they
+    /// went elsewhere meanwhile the stop is let go of, as it is where the
+    /// question is left for another view, and a line under Stop says so: no
+    /// one is taken from what they are at, and nothing is stopped.
+    fn ask_at_stop(&mut self, down: setup::Down, cx: &mut Context<Self>) {
+        self.later(cx, move |this, window, cx| {
+            match this.stays_at_stop(window, cx) {
+                true => {
+                    window.focus(&this.focus, cx);
+                    this.switch_question = Some(down);
+                }
+                false => this.stop_let_go = Some(StopLetGo::of(this.yard.clone())),
+            }
+        });
+    }
+
+    /// Whether the person is at the Yard view's Stop: the next Esc would
+    /// leave the view, so that nothing stands over it or is open in it, no
+    /// field of it is typed in, and the yard still answers.
+    fn stays_at_stop(&self, window: &Window, cx: &App) -> bool {
+        // What a toast tells took nobody anywhere.
+        let state = LeaveState {
+            fault: false,
+            ..self.leave_state(window, cx)
+        };
+        self.yard_answers()
+            && leave_step(&state) == LeaveStep::Yard
+            && !self.in_yard_field(window, cx)
+            && !self.device_name.focus_handle(cx).is_focused(window)
+    }
+
+    /// Does `then` with the window, once the key or click that asked is no
+    /// longer on its way: the window is not to be had while it is. Not where
+    /// another yard was opened by then.
+    fn later(
         &mut self,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let (handle, this, opening) = (self.handle, cx.entity(), self.opening);
-        // Afterwards: the window is not to be had while the key or click
-        // that asked is still on its way.
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    if this.opening != opening {
-                        return;
+                    if this.opening == opening {
+                        then(this, window, cx);
+                        cx.notify();
                     }
-                    if !this.agents_shown() || this.settings_open {
-                        this.agents_open = false;
-                        this.toggle_agents(window, cx);
-                    }
-                    window.focus(&this.focus, cx);
-                    then(this, cx);
-                    cx.notify();
                 })
             });
         });
+    }
+
+    /// The line a stop that was let go of leaves goes with the view it was
+    /// read in, however that is left. Called at the start of each frame.
+    pub(crate) fn sync_stop_let_go(&mut self) {
+        let shown = self.stop_let_go_shown();
+        self.stop_let_go = (self.stop_let_go.take())
+            .filter(|left| shown || !left.read)
+            .map(|left| StopLetGo {
+                read: left.read || shown,
+                ..left
+            });
+    }
+
+    /// Whether the Yard view says that a stop was let go of: under the Stop
+    /// of the yard it was of, where that is offered.
+    pub(crate) fn stop_let_go_shown(&self) -> bool {
+        self.agents_shown()
+            && !self.settings_open
+            && self.switch_now() == SwitchState::Running
+            && (self.stop_let_go.as_ref()).is_some_and(|left| left.yard == self.yard)
     }
 
     /// "Stop them": `down` again, with the flag. The turn each agent is

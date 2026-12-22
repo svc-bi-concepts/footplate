@@ -827,9 +827,7 @@ fn a_yard_chosen_while_it_is_away_is_typed_to_when_it_answers(cx: &mut TestAppCo
 }
 
 /// "Stop the yard?" hangs from the Yard view and goes with it: the settings,
-/// the Pages and another mode show at their keys, and the yard runs on. Its
-/// answer from yardr that comes after the person has gone elsewhere opens the
-/// view again under it, with the keys in the window.
+/// the Pages and another mode show at their keys, and the yard runs on.
 #[cfg(unix)]
 #[gpui::test]
 fn the_question_before_stopping_goes_with_the_yard_view(cx: &mut TestAppContext) {
@@ -877,20 +875,144 @@ fn the_question_before_stopping_goes_with_the_yard_view(cx: &mut TestAppContext)
         .filter(|call| call.starts_with("[down]"))
         .count();
     assert_eq!(downs, 3);
+}
 
-    // To Crew, with the keys in the line, while yardr is being asked.
+/// What the stand-in yardr says to Stop: a yard that runs, with agents to be
+/// agreed to first.
+#[cfg(unix)]
+fn stop_asks(
+    view: &Entity<Footplate>,
+    dir: &std::path::Path,
+    cx: &mut VisualTestContext,
+) -> PathBuf {
+    use crate::setup::standin;
+
+    let (means, program, _) = stand_in_means(dir, true);
+    standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+    standin::answers(&program, "status", 0, &standin::status(true, false));
+    standin::answers(&program, "down", 1, &standin::down_confirm());
+    view.update(cx, |v, _| v.means = means);
+    view.update(cx, |v, cx| v.refresh_switch(cx));
+    wait(cx, "the running yard read", |cx| {
+        settled(view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+    });
+    program
+}
+
+/// A person who has gone on while yardr is asked about Stop is left where they
+/// are, with the keys and the words they are typing: in another mode, in the
+/// settings, in a field of the Yard view itself. The stop is let go of, and a
+/// line under Stop says so the next time the view shows, and that time alone.
+#[cfg(unix)]
+#[gpui::test]
+fn a_stop_that_is_left_before_its_question_leaves_the_person_where_they_are(
+    cx: &mut TestAppContext,
+) {
+    use crate::setup::standin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    let program = stop_asks(&view, dir.path(), cx);
+    let let_go = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+        wait(cx, "yardr's answer", |cx| settled(view, cx));
+        assert!(!drawn(cx, "stop question"));
+        view.read_with(cx, |v, _| {
+            assert!(v.switch_question.is_none() && v.stop_let_go.is_some());
+        });
+    };
+
+    // To Crew, with words half typed in the line.
     view.update(cx, |v, cx| v.stop_yard(cx));
     view.update_in(cx, |v, window, cx| {
         v.set_mode(Mode::Chat, window, cx);
         window.focus(&v.line.focus_handle(cx), cx);
     });
+    cx.simulate_input("Half a");
+    let_go(&view, cx);
+    assert!(!view.read_with(cx, |v, _| v.agents_shown()));
+    assert!(line_focused(&view, cx));
+    cx.simulate_input(" thought");
+    assert_eq!(typed(&view, cx), "Half a thought");
+    // The Yard view says it, and asks nothing: Stop is there to press.
+    cx.simulate_keystrokes("secondary-shift-y");
+    assert!(drawn(cx, "stop let go") && drawn(cx, "switch stop"));
+    assert!(!drawn(cx, "stop question"));
+    cx.simulate_keystrokes("secondary-shift-y");
+    cx.simulate_keystrokes("secondary-shift-y");
+    assert!(drawn(cx, "switch stop") && !drawn(cx, "stop let go"));
+
+    // The settings over it, and the cheatsheet over the view, are elsewhere.
+    view.update(cx, |v, cx| v.stop_yard(cx));
+    view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
+    let_go(&view, cx);
+    assert!(settings_open(&view, cx));
+    cx.simulate_keystrokes("secondary-shift-y");
+    assert!(drawn(cx, "stop let go"));
+    view.update(cx, |v, cx| v.stop_yard(cx));
+    view.update(cx, |v, cx| v.toggle_keys(cx));
+    let_go(&view, cx);
+    assert!(drawn(cx, "stop let go"));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.agents_shown() && !v.show_keys));
+
+    // So is a field of the view that is being typed in.
+    view.update(cx, |v, cx| {
+        v.agents_entry = YardEntry::Connection;
+        v.stop_yard(cx);
+    });
+    let field = view.read_with(cx, |v, cx| v.view.focus_handle(cx));
+    view.update_in(cx, |_, window, cx| window.focus(&field, cx));
+    let_go(&view, cx);
+    assert!(cx.update(|window, _| field.is_focused(window)));
+
+    // Pressed again with the person there, it asks at once, and the line has
+    // gone.
+    click_on(cx, "switch stop");
     wait(cx, "the question", |cx| {
         settled(&view, cx) && drawn(cx, "stop question")
     });
-    assert!(view.read_with(cx, |v, _| v.agents_shown()));
-    assert!(window_has_keys(&view, cx));
+    assert!(window_has_keys(&view, cx) && !drawn(cx, "stop let go"));
     cx.simulate_keystrokes("escape");
     assert!(!drawn(cx, "stop question"));
+    let calls = standin::calls(&program);
+    assert!(
+        calls.iter().all(|call| !call.contains("--yes")),
+        "{calls:?}"
+    );
+}
+
+/// Another yard opened while yardr is asked about Stop: that yard is asked
+/// nothing and told nothing, and the one that was to be stopped says it was
+/// not when it shows again.
+#[cfg(unix)]
+#[gpui::test]
+fn a_stop_that_is_left_for_another_yard_is_said_at_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (near, second) = (Yard::start(), Yard::start());
+    a_yard_of_jo(&near);
+    a_second_yard_of_jo(&second);
+    let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &Told::new(), false, cx);
+    stop_asks(&view, dir.path(), cx);
+    view.update(cx, |v, cx| v.stop_yard(cx));
+    to_second(&view, cx);
+    wait(cx, "yardr's answer", |cx| {
+        view.read_with(cx, |v, _| v.stop_let_go.is_some())
+    });
+    assert!(line_focused(&view, cx));
+    cx.simulate_keystrokes("secondary-shift-y");
+    wait(cx, "the second yard's Stop", |cx| drawn(cx, "switch stop"));
+    assert!(!drawn(cx, "stop question") && !drawn(cx, "stop let go"));
+    cx.simulate_keystrokes("secondary-1");
+    wait(cx, "this machine's yard again", |cx| {
+        texts(&view, cx) == ["Shall I land it?"]
+    });
+    if !view.read_with(cx, |v, _| v.agents_shown()) {
+        cx.simulate_keystrokes("secondary-shift-y");
+    }
+    wait(cx, "its Stop", |cx| drawn(cx, "switch stop"));
+    assert!(drawn(cx, "stop let go") && !drawn(cx, "stop question"));
 }
 
 /// Whether the window itself has the keys, and no field or line of it.

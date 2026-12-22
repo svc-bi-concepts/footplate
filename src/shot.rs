@@ -141,6 +141,7 @@ pub const STATES: &[&str] = &[
     "yard-shell-cards",
     "yard-shell-cards-confirm",
     "yard-stop",
+    "yard-stop-let-go",
     "yard-shell-cards-on",
     "yard-shell-cards-old",
     "yard-shell-cards-far",
@@ -3048,6 +3049,7 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-shell-cards"
         | "yard-shell-cards-confirm"
         | "yard-stop"
+        | "yard-stop-let-go"
         | "yard-shell-cards-on"
         | "yard-shell-cards-old"
         | "yard-shell-cards-far"
@@ -7823,6 +7825,7 @@ mod tests {
                 | "yard-start-at-login-on"
                 | "yard-shell-cards"
                 | "yard-stop"
+                | "yard-stop-let-go"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
                 | "yard-shell-cards-old"

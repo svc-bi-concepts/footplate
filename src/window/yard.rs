@@ -980,9 +980,14 @@ impl Footplate {
     /// Esc in one of the view's typed fields: what is typed stays in it, and
     /// leaving it this way keeps nothing, as Esc never did.
     pub(crate) fn escape_yard_field(&mut self, window: &Window, cx: &App) {
-        self.yard_field_escaped = [&self.view, &self.run, &self.operator_about]
+        self.yard_field_escaped = self.in_yard_field(window, cx);
+    }
+
+    /// Whether one of the view's typed fields has the keys.
+    pub(crate) fn in_yard_field(&self, window: &Window, cx: &App) -> bool {
+        [&self.view, &self.run, &self.operator_about]
             .into_iter()
-            .any(|field| field.focus_handle(cx).is_focused(window));
+            .any(|field| field.focus_handle(cx).is_focused(window))
     }
 
     /// Whether a field of the view that lost the keys was left by the person,

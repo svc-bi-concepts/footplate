@@ -368,6 +368,21 @@ pub(crate) struct Removal {
     pub goes: String,
 }
 
+/// A stop of the yard called `yard` that was let go of: its question came
+/// when the person was no longer there to be asked. `read` once the line that
+/// says so was in view.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StopLetGo {
+    pub yard: String,
+    pub read: bool,
+}
+
+impl StopLetGo {
+    pub(crate) fn of(yard: String) -> StopLetGo {
+        StopLetGo { yard, read: false }
+    }
+}
+
 /// What a yard's counts say where nothing in it waits.
 pub(crate) const NOTHING_WAITS: &str = "nothing waiting";
 

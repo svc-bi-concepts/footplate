@@ -1201,6 +1201,9 @@ pub struct Footplate {
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
+    /// A stop whose question nobody was there to be asked, until the Yard
+    /// view has said that nothing was stopped.
+    stop_let_go: Option<state::StopLetGo>,
     /// The question before a yard is taken off the list, at its ⋯ in the
     /// settings.
     yard_removing: Option<state::Removal>,
@@ -1917,6 +1920,7 @@ impl Footplate {
             switch_note: None,
             login_said: None,
             switch_question: None,
+            stop_let_go: None,
             yard_removing: None,
             operator_style: 0,
             operator_about,
@@ -2069,6 +2073,7 @@ impl Render for Footplate {
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
+        self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
         // The one place the text size is set: every size that goes with the
