@@ -28,7 +28,7 @@ pub(super) fn unlock_stands(
 }
 
 /// The same prompt, with whether the window took it away.
-fn unlock_stands_until(
+pub(super) fn unlock_stands_until(
     view: &Entity<Footplate>,
     cx: &mut VisualTestContext,
 ) -> (async_channel::Sender<bool>, std::rc::Rc<Cell<bool>>) {

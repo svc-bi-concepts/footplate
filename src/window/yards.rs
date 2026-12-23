@@ -2746,6 +2746,8 @@ impl Footplate {
             .h_full()
             .flex()
             .flex_col()
+            // Its cards have the keys a conversation's have.
+            .key_context(super::keys::THREAD_CONTEXT)
             .debug_selector(|| "yard pane".to_string());
         let unread = model.notices().iter().filter(|n| !n.read).count();
         // The one `x` marks, and its button with it.

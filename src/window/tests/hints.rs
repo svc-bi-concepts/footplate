@@ -647,6 +647,7 @@ fn a_run_card_past_the_fold_keeps_its_promise_beside_the_pinned_approve(cx: &mut
     let (view, cx) =
         opened_on_a_run_ask_about(&yard, "Take more mail from airy?", &told, &file, cx);
     cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    super::decide_list::nothing_read_yet(&view, cx);
     wait(cx, "the pinned moves", |cx| {
         pinned(&view, cx) && drawn(cx, "pinned show command bead-s 7")
     });

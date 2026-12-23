@@ -1,0 +1,548 @@
+//! Whether what a run card's approval runs was read: in Decide, in a
+//! conversation, on a bead's page and among the yard's notices alike. The asker
+//! decides how much stands over a command and how long it is, and a card
+//! promises that nothing is approved that was not shown. So the command counts
+//! as read once its start and after that its end were in view with nothing
+//! over them, each in two frames one after the other: a window that was resized
+//! draws one frame at the old place before its list stands where it belongs,
+//! and what passed in that one nobody has seen.
+//!
+//! The rules are plain functions; [`Footplate::measured`] draws what they are
+//! asked of.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{Bounds, Context, Div, Pixels, Window, div, px};
+
+use super::Footplate;
+use crate::{model::Model, select};
+
+/// How much of a command is its first line, with the padding over it.
+const FIRST_LINE: f32 = 28.;
+
+/// Two places closer than this are one.
+const NEAR: f32 = 0.5;
+
+/// Where what a run card's approval runs, its command and what the yard runs
+/// after it, stood in the window in the last frame that drew it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Drawn {
+    /// The card ([`card_key`]).
+    card: u64,
+    /// The frame, by [`Footplate::frame`].
+    frame: u64,
+    top: f32,
+    end: f32,
+}
+
+/// Which part of that a measured block is: the first has its start, the last
+/// its end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Part {
+    pub first: bool,
+    pub last: bool,
+}
+
+/// Whether the start and the end of a command that stands from `top` to `end`,
+/// between the sides `(left, right)`, are in view, between `from` and `to` of
+/// the window, and clear of the `toast`.
+fn sight(
+    (top, end): (f32, f32),
+    (left, right): (f32, f32),
+    (from, to): (f32, f32),
+    toast: Option<Bounds<Pixels>>,
+) -> (bool, bool) {
+    let clear = |top: f32, end: f32| {
+        let size = gpui::size(px(right - left), px((end - top).max(0.)));
+        let part = Bounds::new(gpui::point(px(left), px(top)), size);
+        toast.is_none_or(|toast| !toast.intersects(&part))
+    };
+    let first = (top + FIRST_LINE).min(end);
+    let start = top >= from - NEAR && first <= to + NEAR && clear(top, first);
+    let all = end > from && end <= to + NEAR && clear(top.max(from), end);
+    (start, all)
+}
+
+/// How far a command was read.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct Read {
+    /// The words it had: others are to be read again.
+    text: u64,
+    /// Its start was in view, and after that its end.
+    start: bool,
+    end: bool,
+    /// The last frame that had it, what was in sight there, and what was in the
+    /// one right before.
+    frame: u64,
+    now: (bool, bool),
+    before: (bool, bool),
+    /// Whether the frame after that one would tell more, and whether one has
+    /// said yet whether it was read.
+    more: bool,
+    known: bool,
+    /// Whether its words changed under its reader, who is to be told.
+    turned: bool,
+}
+
+/// How far each command was read, by its card ([`card_key`]).
+pub(crate) type Reads = Rc<RefCell<HashMap<u64, Read>>>;
+
+impl Read {
+    /// Takes in a frame, in which the start and the end were in `sight` or not.
+    /// A conversation stands at its end, so that the last lines of a long
+    /// command are in view first: its end counts once its start was in view.
+    fn takes(&mut self, text: u64, frame: u64, sight: (bool, bool)) {
+        if self.text != text {
+            *self = Read {
+                text,
+                turned: self.frame > 0,
+                ..Default::default()
+            };
+        }
+        self.before = match self.frame + 1 == frame {
+            true => self.now,
+            false => (false, false),
+        };
+        (self.frame, self.now) = (frame, sight);
+        self.start |= sight.0 && self.before.0;
+        self.end |= self.start && sight.1 && self.before.1;
+        self.more = match self.start {
+            true => sight.1 && !self.end,
+            false => sight.0,
+        };
+        self.known |= !self.more;
+    }
+}
+
+/// A run card, by the following session of its yard and its ask.
+pub(super) fn card_key(session: u64, bead: &str, ask: u64) -> u64 {
+    select::key((session, bead, ask))
+}
+
+/// How far Show Command scrolls, from where the command starts and ends and
+/// where the room for the card does, each from the view's top: to its start
+/// under the pane's inset, or, where that was `started` and is passed, on by a
+/// page with a line or two of the last one kept, and no further than its end
+/// needs.
+fn command_step(started: bool, top: f32, end: f32, floor: f32) -> f32 {
+    let to_start = top - super::metrics::PANE_SIDE;
+    // Not seen yet, below the view's top, or scrolled past altogether.
+    if !started || to_start > 1. || end <= 0. {
+        return to_start;
+    }
+    (end + super::metrics::PANE_SIDE - floor).clamp(0., (floor - PAGE_KEPT).max(1.))
+}
+
+/// What a page of Show Command keeps of the one before it.
+const PAGE_KEPT: f32 = 40.;
+
+/// The words of what an ask's approval, its pick or its value goes to: a
+/// prompt of the system's unlock is for these and no others. Each is none while
+/// it is not known, as of an ask that is open no more or a bead that is read
+/// again.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Weighed {
+    /// What its queue row says: the command with its files, whom it maps, what
+    /// it wants a value for.
+    row: Option<u64>,
+    /// What runs after it. Of an ask put aside its bead says so.
+    follows: Option<u64>,
+    /// What its bead says it asks, with the options a pick is one of.
+    asks: Option<u64>,
+}
+
+impl Weighed {
+    /// What the ask of `model` is about now.
+    pub(super) fn of(model: &Model, bead: &str, ask: u64) -> Self {
+        let run = model.run(bead, ask).map(|run| {
+            let files: Vec<_> = (run.files.iter())
+                .map(|file| (file.name.as_str(), file.text.as_str()))
+                .collect();
+            select::key((run.line(), files))
+        });
+        let maps = (model.identity(bead, ask)).map(|id| select::key((&id.source, &id.sender)));
+        let wants = (model.secret(bead, ask))
+            .map(|of| select::key((&of.source, &of.harness, &of.login, &of.env)));
+        let full = model.bead_ask(bead, ask);
+        let known = model.asks_still(bead, ask) || full.is_some();
+        let follows = known.then(|| {
+            let lines: Vec<_> = (model.follows(bead, ask).iter())
+                .map(|follow| (follow.option, follow.line()))
+                .collect();
+            select::key(lines)
+        });
+        let asks = full.map(|full| {
+            let options: Vec<_> = (full.options.iter())
+                .map(|option| (option.label.as_str(), option.consequence.as_str()))
+                .collect();
+            select::key((full.question.as_str(), options))
+        });
+        Weighed {
+            row: run.or(maps).or(wants),
+            follows,
+            asks,
+        }
+    }
+
+    /// Whether `now` is known to be about something else.
+    pub(super) fn changed(&self, now: &Weighed) -> bool {
+        let differs = |then: Option<u64>, now: Option<u64>| {
+            then.zip(now).is_some_and(|(then, now)| then != now)
+        };
+        differs(self.row, now.row)
+            || differs(self.follows, now.follows)
+            || differs(self.asks, now.asks)
+    }
+}
+
+impl Footplate {
+    /// What the approval of a run card runs, as one number: the command, the
+    /// files it carries and what the yard runs after it. The same ask with
+    /// other words is another thing to read.
+    fn approval_text(&self, bead: &str, ask: u64) -> u64 {
+        let weighed = (self.model.as_ref()).map(|model| Weighed::of(model, bead, ask));
+        // Follow-ons that are not known yet are none until they are drawn.
+        let none = select::key(Vec::<(u64, String)>::new());
+        select::key(weighed.map(|weighed| (weighed.row, weighed.follows.unwrap_or(none))))
+    }
+
+    /// `block`, a `part` of what a run card's approval runs, measured into `at`
+    /// as it is painted, where what of it is in view counts as read. Not as it
+    /// is laid out: a conversation lays its rows out again within a frame where
+    /// one is led to (F6), and what stood in view in the first of the two
+    /// nobody saw. What floats over it is laid out before anything is painted,
+    /// so that the toast's place and the pinned `foot`'s are this frame's.
+    pub(super) fn measured(
+        &self,
+        at: Rc<Cell<Option<Drawn>>>,
+        foot: Option<Rc<Cell<Option<f32>>>>,
+        (bead, ask): (&str, u64),
+        part: Part,
+        block: impl IntoElement,
+    ) -> Div {
+        let card = card_key(self.session, bead, ask);
+        let (text, frame) = (self.approval_text(bead, ask), self.frame);
+        let hidden = self.hides_panes();
+        let (reads, toast) = (self.commands_read.clone(), self.toast_at.clone());
+        let clear = self.toast_commands.clone();
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                let seen = bounds.intersect(&window.content_mask().bounds);
+                if seen.size.height > px(0.) {
+                    clear.borrow_mut().push(seen);
+                }
+            },
+            move |bounds, _, window, _| {
+                // The part over it was painted right before.
+                let over = (at.get()).filter(|at| at.card == card && at.frame == frame);
+                let top = match over {
+                    Some(over) if !part.first => over.top,
+                    _ => f32::from(bounds.top()),
+                };
+                let end = f32::from(bounds.bottom());
+                at.set(Some(Drawn {
+                    card,
+                    frame,
+                    top,
+                    end,
+                }));
+                if !part.last {
+                    return;
+                }
+                let view = window.content_mask().bounds;
+                let floor = foot.and_then(|foot| foot.get()).unwrap_or(f32::MAX);
+                let view = (view.top().into(), f32::from(view.bottom()).min(floor));
+                let sides = (bounds.left().into(), bounds.right().into());
+                let sight = match hidden {
+                    true => (false, false),
+                    false => sight((top, end), sides, view, toast.get()),
+                };
+                let mut reads = reads.borrow_mut();
+                reads.entry(card).or_default().takes(text, frame, sight);
+            },
+        );
+        (div().relative().child(block)).child(measure.absolute().inset_0())
+    }
+
+    /// Where the last frame had the command of the open card in Decide, or of
+    /// the card in place, and between which heights of the window it is in
+    /// view.
+    fn command_drawn(&self, (bead, ask): (&str, u64), inline: bool) -> Option<(Drawn, (f32, f32))> {
+        let card = card_key(self.session, bead, ask);
+        let (at, view) = match inline {
+            true => {
+                let card = self.inline_cards.get(&(bead.to_string(), ask))?;
+                let view = match self.inline_scroll() {
+                    Some(scroll) => scroll.bounds(),
+                    None => self.mail.viewport_bounds(),
+                };
+                (card.command.get(), (view.top(), view.bottom()))
+            }
+            false => {
+                let pane = self.decision.bounds();
+                (
+                    self.decide_command.get(),
+                    (pane.top(), px(self.command_floor())),
+                )
+            }
+        };
+        let at = at.filter(|at| at.card == card && at.frame == self.frame)?;
+        Some((at, (view.0.into(), view.1.into())))
+    }
+
+    /// The run cards that stand in the window: the open one in Decide, and the
+    /// ones in place.
+    fn commands_shown(&self) -> Vec<(String, u64)> {
+        let Some(model) = self.model.as_ref() else {
+            return Vec::new();
+        };
+        let inline = (self.inline_cards.keys())
+            .filter(|(bead, ask)| model.run(bead, *ask).is_some())
+            .cloned();
+        self.open_command(model).into_iter().chain(inline).collect()
+    }
+
+    /// How far a card's command was read, as the yard has it now.
+    fn read_so_far(&self, (bead, ask): (&str, u64)) -> Option<Read> {
+        let reads = self.commands_read.borrow();
+        let read = reads.get(&card_key(self.session, bead, ask))?;
+        (read.text == self.approval_text(bead, ask)).then_some(*read)
+    }
+
+    /// Whether the words of a card's command changed while the card stood, told
+    /// once. It takes no press for a moment then, as a card that opened by
+    /// itself.
+    fn command_turned(&mut self, (bead, ask): (&str, u64), cx: &mut Context<Self>) -> bool {
+        let card = card_key(self.session, bead, ask);
+        let turned = (self.commands_read.borrow_mut().get_mut(&card))
+            .is_some_and(|read| std::mem::take(&mut read.turned));
+        if turned {
+            self.card_shows(cx);
+        }
+        turned
+    }
+
+    /// Whether a run card's approval is known to run what was not read: its
+    /// button leads there then. Of a command that was just drawn, or has other
+    /// words since, the next frame says, so that the button of a short one says
+    /// Approve from the start; a press before that approves nothing either
+    /// ([`Footplate::show_unread`]).
+    pub(super) fn command_unread(&self, of: (&str, u64)) -> bool {
+        (self.read_so_far(of)).is_some_and(|read| read.known && !read.end)
+    }
+
+    /// The same of the open card in Decide.
+    pub(super) fn open_command_unread(&self) -> bool {
+        let open = (self.model.as_ref()).and_then(|model| self.open_command(model));
+        open.is_some_and(|(bead, ask)| self.command_unread((&bead, ask)))
+    }
+
+    /// Draws again after the frame where a card's button says another thing by
+    /// now, or where the next frame would tell more of what is in view.
+    pub(crate) fn recheck_commands(&self, window: &Window, cx: &mut Context<Self>) {
+        let shown = self.commands_shown();
+        if shown.is_empty() {
+            return;
+        }
+        let unread = |this: &Self, shown: &[(String, u64)]| -> Vec<bool> {
+            let shown = shown.iter();
+            shown
+                .map(|(bead, ask)| this.command_unread((bead, *ask)))
+                .collect()
+        };
+        let (view, drawn) = (cx.entity().downgrade(), unread(self, &shown));
+        window.on_next_frame(move |_, cx| {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            view.update(cx, |this, cx| {
+                let mut more = false;
+                for (bead, ask) in &shown {
+                    this.command_turned((bead, *ask), cx);
+                    more |= (this.read_so_far((bead, *ask)))
+                        .is_some_and(|read| read.more && read.frame == this.frame);
+                }
+                if more || unread(this, &shown) != drawn {
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    /// Shows what the approval of a run card runs where that was not read, and
+    /// says whether it did: the press that asked for the approval approves
+    /// nothing then. It leads to the command's start, and from there a page at
+    /// a time while its end is out of view, and a toast that stands over it
+    /// goes. What it shows is to be read, so the next press is held as on a
+    /// card that opened by itself. The key that is down is held once the end is
+    /// in view alone: a press before that approves nothing, and with the
+    /// modifier kept down a Mac tells of no Return let go, so that the pages
+    /// after the first would wait for it.
+    pub(super) fn show_unread(
+        &mut self,
+        (bead, ask): (&str, u64),
+        inline: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let turned = self.command_turned((bead, ask), cx);
+        let read = self.read_so_far((bead, ask));
+        if read.is_some_and(|read| read.end) {
+            // Its words changed a moment ago: this press was for the others.
+            return turned;
+        }
+        // Not drawn, it is not led to: another place stands where it was. Nor
+        // is it twice from one place: a number's field tells of its Return in
+        // two ways, and the frame after says where the command went.
+        let Some((at, (from, to))) = self.command_drawn((bead, ask), inline) else {
+            return true;
+        };
+        let started = read.is_some_and(|read| read.start);
+        let floor = to - from;
+        let step = command_step(started, at.top - from, at.end - from, floor);
+        let scroll = match inline {
+            true => {
+                if let Some(card) = self.inline_cards.get(&(bead.to_string(), ask)) {
+                    card.command.set(None);
+                }
+                self.inline_scroll()
+            }
+            false => {
+                self.decide_command.set(None);
+                Some(self.decision.clone())
+            }
+        };
+        match scroll {
+            Some(scroll) => {
+                let mut offset = scroll.offset();
+                offset.y = (offset.y - px(step)).clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+            }
+            None => self.mail.scroll_by(px(step)),
+        }
+        if self.toast_at.get().is_some() {
+            self.notice(String::new(), cx);
+        }
+        match at.end - from - step <= floor + NEAR {
+            true => self.card_shows(cx),
+            false => self.card_waits(),
+        }
+        cx.notify();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIDES: (f32, f32) = (300., 900.);
+    const VIEW: (f32, f32) = (50., 650.);
+    const SEEN: (bool, bool) = (true, true);
+
+    /// What a card's frames show of its command, one after another.
+    fn read(sights: &[(bool, bool)]) -> Read {
+        let mut read = Read::default();
+        for (sight, frame) in sights.iter().zip(1..) {
+            read.takes(7, frame, *sight);
+        }
+        read
+    }
+
+    #[test]
+    fn a_command_is_in_sight_by_its_first_line_and_its_end() {
+        let at = |top: f32, end: f32| sight((top, end), SIDES, VIEW, None);
+        assert_eq!(at(60., 200.), (true, true));
+        assert_eq!(at(50., 650.), (true, true));
+        // Its start over the view, its end under it, or both.
+        assert_eq!(at(40., 200.), (false, true));
+        assert_eq!(at(60., 700.), (true, false));
+        assert_eq!(at(-500., 1200.), (false, false));
+        // Out of view whole, over it and under it.
+        assert_eq!(at(-300., 40.), (false, false));
+        assert_eq!(at(660., 700.), (false, false));
+        // The padding over its first line is not its first line.
+        assert_eq!(at(640., 900.), (false, false));
+    }
+
+    #[test]
+    fn a_toast_over_a_part_of_it_hides_that_part() {
+        let at = |top: f32, end: f32, toast: (f32, f32, f32)| {
+            let (left, over, high) = toast;
+            let toast = Bounds::new(
+                gpui::point(px(left), px(over)),
+                gpui::size(px(400.), px(high)),
+            );
+            sight((top, end), SIDES, VIEW, Some(toast))
+        };
+        assert_eq!(at(60., 600., (800., 560., 80.)), (true, false));
+        assert_eq!(at(60., 600., (800., 60., 20.)), (false, false));
+        assert_eq!(at(60., 500., (800., 560., 80.)), (true, true));
+        assert_eq!(at(60., 600., (900., 560., 80.)), (true, true));
+    }
+
+    #[test]
+    fn one_frame_is_not_enough_and_a_gap_between_two_neither() {
+        assert!(!read(&[SEEN]).end);
+        assert!(read(&[SEEN]).more && !read(&[SEEN]).known);
+        assert!(read(&[SEEN, SEEN]).end);
+        let passed = read(&[(false, true), SEEN, (false, true), (false, true)]);
+        assert!(!passed.start && !passed.end && passed.known && !passed.more);
+        let mut read = read(&[SEEN]);
+        read.takes(7, 3, SEEN);
+        assert!(!read.end);
+        read.takes(7, 4, SEEN);
+        assert!(read.end);
+    }
+
+    #[test]
+    fn the_end_counts_once_the_start_was_in_view() {
+        let (start, end) = ((true, false), (false, true));
+        assert!(!read(&[end, end, end]).end);
+        assert!(!read(&[end, end, start, start]).end);
+        let whole = read(&[start, start, (false, false), end, end]);
+        assert!(whole.end && !whole.more);
+        // Seen once, it is read wherever the card is scrolled to.
+        assert!(read(&[start, start, end, end, (false, false)]).end);
+    }
+
+    #[test]
+    fn other_words_are_read_anew_and_told_of_once_drawn() {
+        let mut read = read(&[SEEN, SEEN]);
+        assert!(!read.turned);
+        read.takes(8, 3, SEEN);
+        assert!(!read.start && !read.end && read.turned);
+        read.takes(8, 4, SEEN);
+        assert!(read.end);
+    }
+
+    #[test]
+    fn show_command_goes_to_the_start_and_then_by_pages() {
+        let floor = 500.;
+        let pane = super::super::metrics::PANE_SIDE;
+        // Below, above, or started but scrolled past.
+        assert_eq!(command_step(false, 900., 2900., floor), 900. - pane);
+        assert_eq!(command_step(false, -300., 400., floor), -300. - pane);
+        assert_eq!(command_step(true, -900., -10., floor), -900. - pane);
+        // On by a page, and no further than its end needs.
+        assert_eq!(command_step(true, pane, 2000., floor), floor - PAGE_KEPT);
+        assert_eq!(command_step(true, -400., 600., floor), 100. + pane);
+        assert_eq!(command_step(true, -400., 300., floor), 0.);
+    }
+    #[test]
+    fn other_words_are_another_thing_to_unlock() {
+        let of = |row, follows, asks| Weighed { row, follows, asks };
+        let then = of(Some(1), Some(2), Some(3));
+        assert!(!then.changed(&then));
+        assert!(then.changed(&of(Some(9), Some(2), Some(3))));
+        assert!(then.changed(&of(Some(1), Some(9), Some(3))));
+        assert!(then.changed(&of(Some(1), Some(2), Some(9))));
+        // Not known for a moment, as while a bead is read, or gone from the
+        // queue, it did not change.
+        assert!(!then.changed(&of(Some(1), None, None)));
+        assert!(!then.changed(&of(None, Some(2), Some(3))));
+        assert!(!of(None, None, None).changed(&then));
+    }
+}

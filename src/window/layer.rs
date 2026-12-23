@@ -311,14 +311,19 @@ impl Footplate {
     }
 
     /// Whether the cards of a conversation or a bead's page have their keys:
-    /// with nothing over them, and in the conversation beside Build, once it
-    /// has the keys, under Build's forms and sheets, which stand over the line
-    /// alone. Its question is answered or left first: Return is no card's.
+    /// with nothing over them, and in the conversation beside Build or beside a
+    /// group's prompt, once it has the keys, under Build's forms and sheets and
+    /// that prompt's, which stand over the line or the page alone. Build's
+    /// question is answered or left first: Return is no card's.
     fn talk_answers(&self, window: &Window, cx: &App) -> bool {
         match self.layer_over() {
             None => true,
             Some(
-                Layer::BuildPlus | Layer::BuildRename | Layer::BuildEditor | Layer::BuildCards,
+                Layer::BuildPlus
+                | Layer::BuildRename
+                | Layer::BuildEditor
+                | Layer::BuildCards
+                | Layer::GroupPrompt,
             ) => {
                 self.line.focus_handle(cx).is_focused(window)
                     || self.inline_focused(window, cx).is_some()

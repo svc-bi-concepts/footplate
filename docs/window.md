@@ -514,17 +514,22 @@ Directly under the block is the filled button, which names the yard and its
 key, `Approve in plantime ⌘↵` (**Approve on This Machine** for this machine's
 own): `cmd+enter`, which no other card answers to. Enter alone approves
 nothing, and the card says so. Nor is a command approved that was not in view
-to its end: while it runs below the pane, **Show Command** stands in Approve's
-place at the pane's foot, and it or `cmd+enter` scrolls through the command a
-page at a time before the next press approves. A card put aside has no Show
-Command, but the key does the same there. While you decline a command nothing
+from its start to its end: until it was, **Show Command** stands in Approve's
+place, on the card and at the pane's foot, and it or `cmd+enter` leads to the
+command's start and then through it a page at a time before the next press
+approves. What a sheet, a menu or a toast stood over was not in view. A
+command that changes while its card is open is shown again, and a card put
+aside does the same. While you decline a command nothing
 approves it: not `cmd+enter`, the Card menu, the number typed back or an
 unlock passed late, and no digit or arrow leaves the decline, only **Cancel**
 or `esc`. Words left half written there are in view again at the next
 **Decline…**, and Enter sends them. A decline that you begin while the
 system's unlock is asked for ends that unlock, and so does putting the card
 aside: its prompt goes away, and passed at that very moment it runs nothing,
-even once you left the decline. **Approve** then asks anew. Approving calls
+even once you left the decline. **Approve** then asks anew. An unlock is also
+only for what the card said as you pressed: where the command, what runs after
+it or an option changes while the prompt stands, the prompt goes away, nothing is
+sent and the card says why. Approving calls
 `ApproveAsk`, which names the ask and nothing of the command: the yard runs
 what it stored. The notice says `Approved, command ran`, with the command and
 what it printed, or `Approved, being carried out` where the yard will run it
@@ -694,9 +699,10 @@ The mail draft stays in its own line, and what you type on the card stays with
 its question, so it stands in Decide too. Depot pushes, commands and
 follow-ons have the same controls as in Decide, a weighty approval asks for
 the system unlock or for the card's number as it does there. A command that
-was not in view from its start to its end is shown before it is approved:
-**Show Command** stands in Approve's place, and it or `cmd+enter` leads to the
-command's start. Both name that key only while the card has the keys. An Enter
+was not in view from its start to its end is shown before it is approved, as in
+Decide: **Show Command** stands in Approve's place, and it or `cmd+enter`
+leads to the command's start. Read in one of the two places it is approved in
+the other. Both name that key only while the card has the keys. An Enter
 pressed right after one that answered a card sends nothing from your draft.
 **Open in Decide** opens the whole card for the other moves. A secret, a
 sign-in code and an identity mapping are answered in Decide alone: their card

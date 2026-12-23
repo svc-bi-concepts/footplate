@@ -722,6 +722,16 @@ pub(super) fn a_long_command(yard: &Yard, state: &str) {
     yard.answer("Bead", &bead.to_string());
 }
 
+/// Forgets which commands were read: a test's window opens large, where a short
+/// one is in view whole before the window has the size the test is about.
+pub(super) fn nothing_read_yet(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    view.update(cx, |v, cx| {
+        v.commands_read.borrow_mut().clear();
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
 /// The window on that ask put aside, its card open and read.
 fn on_a_long_command_put_aside<'a>(
     yard: &Yard,
@@ -813,6 +823,7 @@ fn the_number_s_field_approves_no_command_below_the_fold(cx: &mut TestAppContext
     let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
     unlock_as(&view, cx, false, false);
     cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    nothing_read_yet(&view, cx);
     let shows = "pinned show command bead-s 7";
     wait(cx, "the pinned row", |cx| {
         next_frame(cx);

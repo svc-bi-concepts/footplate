@@ -904,131 +904,30 @@ impl Footplate {
             pinned: true,
             next,
             options,
-            unread: self.command_unread(),
+            unread: self.open_command_unread(),
         }
     }
 
-    /// `block`, a part of what a run card's approval runs, measured as it is
-    /// laid out: the first part says where the command starts, and each where
-    /// it ends.
-    pub(crate) fn command_measured(
-        &self,
-        (bead, ask): (&str, u64),
-        (follows, text): (usize, u64),
-        first: bool,
-        block: impl IntoElement,
-    ) -> Div {
-        let card = command_card(self.session, bead, ask, follows);
-        let at = self.decide_command.clone();
-        div().relative().child(block).child(
-            gpui::canvas(
-                move |bounds, _, _| {
-                    let (top, end) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
-                    let top = match at.get().filter(|at| !first && at.card == card) {
-                        Some(before) => before.top,
-                        None => top,
-                    };
-                    at.set(Some(CommandAt {
-                        card,
-                        text,
-                        top,
-                        end,
-                    }));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-    }
-
-    /// The open run card, as [`CommandAt::card`] names it: one that waits, or
-    /// one put aside, which is approved from its own card too.
-    fn open_command(&self, model: &Model) -> Option<u64> {
+    /// The open run card: one that waits, or one put aside, which is approved
+    /// from its own card too.
+    pub(super) fn open_command(&self, model: &Model) -> Option<(String, u64)> {
         let (bead, ask) = match model.selected()? {
             Selected::Decided(bead, ask) => (bead.clone(), *ask),
             _ => model.current_ask()?,
         };
         model.approving(&bead, ask)?;
-        let follows = self.follows_drawn(&bead, ask);
-        Some(command_card(self.session, &bead, ask, follows))
+        Some((bead, ask))
     }
 
-    /// Whether the open run card's row stands pinned over a command that has
-    /// not been in view to its end: the asker decides how much stands over
-    /// it, and the card promises that the command is seen before it is
-    /// approved. The row then leads to it (`Footplate::show_command`), and so
-    /// does the key that approves. A card put aside pins no row: its own
-    /// stands under the command, and the key alone could go before it.
-    pub(crate) fn command_unread(&self) -> bool {
-        let Some(model) = self.model.as_ref() else {
-            return false;
-        };
-        let Some(card) = self.open_command(model) else {
-            return false;
-        };
-        // Read once is read, but not where the yard has it say another thing
-        // since.
-        let drawn = self.decide_command.get().filter(|at| at.card == card);
-        if (self.commands_read.get(&card))
-            .is_some_and(|read| drawn.is_none_or(|at| at.text == *read))
-        {
-            return false;
-        }
-        let dealt = matches!(model.selected(), Some(Selected::Decided(_, _)));
-        (dealt || self.decide_pinned(model)) && !self.command_seen(card)
-    }
-
-    /// Whether the end of the command of `card` stands in the pane now, over
-    /// the pinned foot where there is one, by the last frame's places.
-    fn command_seen(&self, card: u64) -> bool {
-        let Some(at) = self.decide_command.get().filter(|at| at.card == card) else {
-            return false;
-        };
-        let pane = self.decision.bounds();
-        at.end > f32::from(pane.top()) && at.end <= self.command_floor(card) + 0.5
-    }
-
-    /// Where the pane's room for the card ends: at the pinned foot's top, or
-    /// at the pane's own.
-    fn command_floor(&self, card: u64) -> f32 {
+    /// Where the pane's room for the open card ends: at the pinned foot's top,
+    /// or at the pane's own.
+    pub(super) fn command_floor(&self) -> f32 {
         let bottom = f32::from(self.decision.bounds().bottom());
-        let pinned = (self.model.as_ref()).is_some_and(|model| self.decide_pinned(model));
-        match self
-            .decide_foot_top
-            .get()
-            .filter(|(drawn, _)| *drawn == card)
-        {
-            _ if !pinned => bottom,
-            Some((_, top)) => top,
-            // The frame that draws it says; until then a high one is meant.
-            None => bottom - FOOT_HIGH,
+        if !self.model.as_ref().is_some_and(|m| self.decide_pinned(m)) {
+            return bottom;
         }
-    }
-
-    /// Scrolls to what the open card's approval runs: to its start, and from
-    /// there a page at a time while its end is below the foot. What it shows
-    /// is to be read, so the next press is held as on a card that opened by
-    /// itself. The key that is down is held once the end is in view alone: a
-    /// press before that approves nothing, and with the modifier kept down a Mac
-    /// tells of no Return let go, so that the pages after the first would
-    /// wait for it.
-    pub(crate) fn show_command(&mut self, cx: &mut Context<Self>) {
-        let card = (self.model.as_ref()).and_then(|model| self.open_command(model));
-        let Some(at) = (self.decide_command.get()).filter(|at| Some(at.card) == card) else {
-            return;
-        };
-        let top = f32::from(self.decision.bounds().top());
-        let floor = self.command_floor(at.card) - top;
-        let step = command_step(at.top - top, at.end - top, floor);
-        let mut offset = self.decision.offset();
-        offset.y = (offset.y - px(step)).clamp(-self.decision.max_offset().y, px(0.));
-        self.decision.set_offset(offset);
-        match at.end - top - step <= floor + 0.5 {
-            true => self.card_shows(cx),
-            false => self.card_waits(),
-        }
-        cx.notify();
+        // The frame that draws it says; until then a high one is meant.
+        (self.decide_foot_top.get()).unwrap_or(bottom - FOOT_HIGH)
     }
 
     /// The options of the open card, where it is a question with some, and
@@ -1114,7 +1013,6 @@ impl Footplate {
         window.on_next_frame(move |window, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
-                    this.note_command();
                     let now = (this.model.as_ref())
                         .map(|m| this.decide_foot(m, window))
                         .unwrap_or_default();
@@ -1126,19 +1024,6 @@ impl Footplate {
         });
     }
 
-    /// Once seen, a command is not asked to be shown again. Under a sheet
-    /// nobody sees it.
-    fn note_command(&mut self) {
-        if self.hides_panes() {
-            return;
-        }
-        let read = (self.model.as_ref())
-            .and_then(|m| self.open_command(m))
-            .filter(|card| self.command_seen(*card));
-        let drawn = self.decide_command.get();
-        (self.commands_read).extend(read.zip(drawn.map(|at| at.text)));
-    }
-
     /// The same for a card under Put Aside or Answered, which pins nothing:
     /// after the frame its command may be in view, and what was asked to be
     /// shown of it is where that frame laid it out.
@@ -1147,7 +1032,6 @@ impl Footplate {
         window.on_next_frame(move |_, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| {
-                    this.note_command();
                     if this.dealt_shows.take()
                         && let Some(row) = this.dealt_row.get()
                     {
@@ -1270,11 +1154,10 @@ impl Footplate {
                     .children(options)
                     .child(answers),
             ));
-        let card = self.open_command(model).unwrap_or_default();
         let top = self.decide_foot_top.clone();
         let pinned = pinned.child(
             gpui::canvas(
-                move |bounds, _, _| top.set(Some((card, f32::from(bounds.top())))),
+                move |bounds, _, _| top.set(Some(f32::from(bounds.top()))),
                 |_, _, _, _| {},
             )
             .absolute()
@@ -2216,43 +2099,9 @@ pub(crate) struct Foot {
     pub unread: bool,
 }
 
-/// Where a run card's command, with what the yard runs after it, stood in
-/// the window in the last frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct CommandAt {
-    /// The card and how many follow-ons it drew ([`command_card`]).
-    pub card: u64,
-    /// The words of what it runs.
-    pub text: u64,
-    pub top: f32,
-    pub end: f32,
-}
-
-/// A run card by what its approval runs: a follow-on filed since makes it
-/// another, to be read again.
-fn command_card(session: u64, bead: &str, ask: u64, follows: usize) -> u64 {
-    select::key((session, bead, ask, follows))
-}
-
-/// How far Show Command scrolls, from where the command starts and ends and
-/// where the room for the card does, each from the pane's top: to its start
-/// under the pane's inset, or, where that is passed, on by a page with a
-/// line or two of the last one kept, and no further than its end needs.
-pub(super) fn command_step(top: f32, end: f32, floor: f32) -> f32 {
-    let to_start = top - PANE_SIDE;
-    // Below the pane's top, or scrolled past altogether.
-    if to_start > 1. || end <= 0. {
-        return to_start;
-    }
-    (end + PANE_SIDE - floor).clamp(0., (floor - PAGE_KEPT).max(1.))
-}
-
 /// The height a run card's pinned foot is taken for before it was drawn: its
 /// moves on two lines, the next card's line and what it promises of Enter.
 const FOOT_HIGH: f32 = 160.;
-
-/// What a page of Show Command keeps of the one before it.
-const PAGE_KEPT: f32 = 40.;
 
 /// The most the pinned foot gives a refusal, in rems: four lines of it.
 const REFUSED_HIGH: f32 = 4. * TYPE_BODY * select::LEADING;

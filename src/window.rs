@@ -65,6 +65,7 @@ mod rail;
 mod renderer;
 mod route_edit;
 mod screen;
+mod seen;
 mod shellcards;
 mod shortcuts;
 mod stagefile;
@@ -331,6 +332,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("t", InlineAction::Number, card),
         KeyBinding::new("o", InlineAction::Open, card),
         KeyBinding::new("?", ShowKeys, card),
+        // The notices' own keys go on over a card that stands among them.
+        KeyBinding::new("x", Dismiss, card),
+        KeyBinding::new("shift-x", DismissAll, card),
         KeyBinding::new("enter", InlineAction::Answer, card),
         key("secondary-enter", InlineAction::Approve, card, cx),
     ]);
@@ -809,18 +813,23 @@ pub struct Footplate {
     toast_timer: Option<chrome::ToastTimer>,
     /// Answer buttons and the composer laid out in this frame.
     toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    /// What of the run cards' commands is in view in it.
+    toast_commands: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
+    /// Where the toast stands in it.
+    toast_at: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// How many frames were drawn.
+    frame: u64,
     /// Where the top of the open card's options stood in the last frame, in
     /// the window: what Decide's pinned foot asks of them
     /// (`decide::Foot`).
     decide_options_top: std::rc::Rc<Cell<Option<f32>>>,
     /// Where what the open run card's approval runs stood in the last frame,
-    /// and the pinned foot's top with the card it was drawn for.
-    decide_command: std::rc::Rc<Cell<Option<decide::CommandAt>>>,
-    decide_foot_top: std::rc::Rc<Cell<Option<(u64, f32)>>>,
-    /// The run cards whose commands have been in view to their end
-    /// (`Footplate::command_unread`), by [`decide::CommandAt::card`], each with
-    /// the words it had then.
-    commands_read: std::collections::HashMap<u64, u64>,
+    /// and the pinned foot's top where that frame had one.
+    decide_command: std::rc::Rc<Cell<Option<seen::Drawn>>>,
+    decide_foot_top: std::rc::Rc<Cell<Option<f32>>>,
+    /// How far each run card's command was read: read once in one place it is
+    /// approved in every other.
+    commands_read: seen::Reads,
     /// Where the fields and the buttons of the card open under Put Aside or
     /// Answered stood in the last frame, and whether they are to be shown
     /// after the next one (`Footplate::recheck_dealt`).
@@ -1814,6 +1823,9 @@ impl Footplate {
             late: None,
             toast_timer: None,
             toast_avoid: Default::default(),
+            toast_commands: Default::default(),
+            toast_at: Default::default(),
+            frame: 0,
             decide_options_top: Default::default(),
             decide_command: Default::default(),
             decide_foot_top: Default::default(),
@@ -2102,6 +2114,10 @@ impl Render for Footplate {
         // the view or the sandbox origin is asked again only while one is.
         self.rows_shown.set(false);
         self.toast_avoid.borrow_mut().clear();
+        self.toast_commands.borrow_mut().clear();
+        self.toast_at.set(None);
+        self.decide_foot_top.set(None);
+        self.frame += 1;
         // Whether the yardmaster's column has the room is the window's to
         // say, before what it changes is laid out.
         self.sync_room(window, cx);
@@ -2124,7 +2140,8 @@ impl Render for Footplate {
         self.sync_stop_let_go();
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
-        self.recheck_inline(window, cx);
+        self.drop_changed_unlocks(cx);
+        self.recheck_commands(window, cx);
         self.sync_typed_on(cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -2444,6 +2461,7 @@ mod tests {
     mod rail_frame;
     mod rail_usage;
     mod reaching;
+    mod read_first;
     mod route_rows;
     mod seams;
     mod settings_pane;

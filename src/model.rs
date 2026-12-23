@@ -8486,6 +8486,13 @@ impl Model {
             .as_ref()
     }
 
+    /// The open ask runs `command` from now on, as a read of the queue says.
+    #[cfg(test)]
+    pub fn reword_run(&mut self, bead: &str, ask: u64, command: &str) {
+        let row = (self.open.iter_mut()).find(|a| a.bead == bead && a.ask == ask);
+        row.and_then(|row| row.run.as_mut()).expect("a run").command = command.to_string();
+    }
+
     /// What the control on the ask's card approves: the command of a run
     /// ask that is open or put aside. One that was approved, declined or
     /// taken back has no control: a command runs once for one ask, and the

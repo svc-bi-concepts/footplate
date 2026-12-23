@@ -231,9 +231,13 @@ The window, its state and the yard:
     write of the ask but a note, ends an unlock of it whose prompt stands
     (`let_unlock_go`, over `Footplate::unlocks`): the prompt is closed
     (`unlock::Prompt::close`), its late answer is nobody's even once the
-    decline was left, and the card approves by a press of its own at once.
+    decline was left, and the card approves by a press of its own at once. An
+    ask has one prompt at a time, for the last press (`unlock_then`, over
+    `unlocks_of`), and a prompt goes as well once its ask says another thing
+    than it was asked for (`drop_changed_unlocks`, at each frame and as one is
+    passed, over `seen::Weighed`): nothing is sent, and the card says so.
     `Footplate::test_prompt` lets a test hold that prompt
-    (`src/window/tests/declines.rs`).
+    (`src/window/tests/declines.rs`, `read_first.rs`).
 
     A press never answers the card that opened under it. A card that opened by
     itself, as the yard took the one before it, takes no answer for
@@ -241,17 +245,10 @@ The window, its state and the yard:
     is down does nothing until it is let go (`card_turns`, `card_held`,
     `typing_on`, `hold_key` in `go_to.rs`). A card the person opened answers
     at once (`card_opened`), but one opened in the place of its own list,
-    whose double click would answer it. The key that approves a run shows its
-    command first where that was not in view to its end: `decide.rs` has it
-    for the pane, `approve_inline` for a card in a letter or on a page, by its
-    key, its button and its number's field alike. Its button says Show Command
-    until the command was in view from start to end (`inline_unread`,
-    `recheck_inline`), which counts what was painted alone
-    (`inline_measured`): the list lays its rows out twice in the frame in
-    which F6 leads to a card, and what is painted under a sheet or a menu
-    nobody has seen (`hides_panes` in `acts.rs`, asked in Decide too). A
-    command whose words changed since is read again, here and in Decide
-    (`approved_text`).
+    whose double click would answer it. A run is approved by its key, its
+    button and its number's field alike only once its command was read, and
+    shows it first until then: `seen.rs` has that one rule for every place a
+    card stands in.
 
     What a card weighs is drawn by `consequence_line`, and so is a grant's in
     `access.rs`. A run ask's block is its command, its help line and each file
@@ -468,9 +465,8 @@ The window, its state and the yard:
     (`open_band`; `asks.rs` draws the card itself), and a card taller than the
     pane keeps its answer row pinned at the foot, with why the yard refused it
     (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`). A run's
-    row pinned over a command that was not in view to its end leads there
-    instead of approving, and so does the key (`command_unread`,
-    `show_command`). `open_card` and `DecideCard::selected` keep each ask of a
+    row, pinned or its own, leads to a command that was not read instead of
+    approving, and so does the key (`seen.rs`). `open_card` and `DecideCard::selected` keep each ask of a
     bead distinct. Under an ask's card stand what the work is and what
     happened to it (`band_activity`). A parked card has its line only once a
     note is asked for (`i`) or needed (`noting_move`); its moves are
@@ -512,8 +508,10 @@ The window, its state and the yard:
     again after (`edit_panel_prompt`). `stagefile.rs`'s editor stands in a
     sheet over the pane (`group_prompt_sheet`), with Discuss
     (`prompt_discuss_words`), and the yardmaster's conversation in the list's
-    place (`group_prompt_column`), as it does beside Build; mail from it
-    carries `group_prompt_on`. A prompt is read through a depot's `Line`:
+    place (`group_prompt_column`), as it does beside Build, with its cards
+    answered there (`group_prompt_talks`, over which `talk_covered` in
+    `chrome.rs` says that no sheet covers it); mail from it carries
+    `group_prompt_on`. A prompt is read through a depot's `Line`:
     `prompt_depots` lists the depots whose routes name the group, and
     `sync_group_prompt`, at each frame's start, has the model read one after
     another (`Model::open_assist`; `close_assist` gives the line back to Build
@@ -726,6 +724,24 @@ The window, its state and the yard:
     estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
+  - `src/window/seen.rs`: whether what a run card's approval runs was read, one
+    rule for Decide, a conversation, a bead's page and Yard Notices. A command
+    is read once its start and after that its end were in view, each in two
+    frames one after the other (`Read::takes`), with nothing over them: no
+    sheet or menu (`hides_panes` in `acts.rs`), no pinned foot, no toast
+    (`sight`), which stands clear of a command where there is room
+    (`toast_place` in `chrome.rs`). One frame is not enough, since a window
+    that was resized, or whose text was, paints one at the old place before its
+    list stands where it belongs. `measured` counts it as the block is painted
+    and not as it is laid out, since the list lays its rows out twice in the
+    frame in which F6 leads to a card. What was read is kept by card and words
+    (`Footplate::commands_read`, `card_key`, `approval_text`): read in one place
+    it is approved in every other, and with other words it is read again and
+    takes no press for a moment (`command_turned`). `command_unread` puts Show
+    Command in Approve's place, `recheck_commands` draws again where that turns,
+    and `show_unread` is what every approval asks first: it leads to the start
+    and then by pages (`command_step`) and says whether it did. `Weighed` is
+    what a prompt of the system's unlock was asked for.
   - `src/window/shellcards.rs`: the Shell cards switch under the Yard view's
     Agents & You (`shell_cards_row`), for the operator's window alone and not
     while the yard is away (`shell_cards_shown`), standing as

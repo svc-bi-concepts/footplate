@@ -174,6 +174,14 @@ impl Footplate {
             && self.yard_entry() == YardEntry::Groups
     }
 
+    /// Whether the yardmaster's conversation stands beside that editor
+    /// ([`Footplate::group_prompt_column`]).
+    pub(crate) fn group_prompt_talks(&self) -> bool {
+        self.group_prompt_shown()
+            && !self.settings_open
+            && (self.model.as_ref()).is_some_and(|model| model.assisting() && model.room())
+    }
+
     /// Whether `at` is the prompt whose editor has opened in the Yard view,
     /// whatever page is open now.
     pub(crate) fn group_prompt_opened(&self, at: &EditAt) -> bool {
@@ -357,7 +365,7 @@ impl Footplate {
         top: f32,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if !self.group_prompt_shown() || !model.assisting() || !model.room() {
+        if !self.group_prompt_talks() {
             return None;
         }
         let thread = self

@@ -252,6 +252,37 @@ pub(crate) struct ToastTimer {
 const TOAST_WIDTH: f32 = 480.;
 const TOAST_GAP: f32 = 12.;
 
+/// Where a toast of `size` stands in `room`: at the end of its foot, lifted
+/// over each of the `buttons` it would cover, and over a command that is to be
+/// read before it is approved, unless it would stand on the window's top line
+/// then: a command as tall as that it stands over, and it counts as not seen
+/// (`seen::Drawn`).
+fn toast_place(
+    room: gpui::Bounds<Pixels>,
+    size: gpui::Size<Pixels>,
+    buttons: &[gpui::Bounds<Pixels>],
+    commands: &[gpui::Bounds<Pixels>],
+) -> gpui::Point<Pixels> {
+    let gap = px(TOAST_GAP);
+    let mut at = gpui::point(
+        room.right() - size.width - gap,
+        room.bottom() - gap - size.height,
+    );
+    // Each with whether it is cleared at any height.
+    let buttons = buttons.iter().map(|over| (over, true));
+    let commands = commands.iter().map(|over| (over, false));
+    let mut clear: Vec<_> = buttons.chain(commands).collect();
+    clear.sort_by_key(|(over, _)| std::cmp::Reverse(over.bottom()));
+    let under_line = px(crate::titlebar::HEIGHT) + gap;
+    for (over, always) in clear {
+        let lifted = over.top() - size.height - gap;
+        if gpui::Bounds::new(at, size).intersects(over) && (always || lifted >= under_line) {
+            at.y = lifted.max(gap);
+        }
+    }
+    at
+}
+
 /// What stands under the pointer on a toast's act: the command as its menu
 /// says it, with ⌘Z's keys where that key does the very same. A Show, and
 /// a Change of an answer that is not the last one, have no key and no tip,
@@ -3118,7 +3149,7 @@ impl Footplate {
     /// is open, the settings are not over it, and its view is above its
     /// newest.
     pub(crate) fn shows_jump(&self) -> bool {
-        !self.bottom_pending && !self.sheet_open() && self.mail_open() && !self.at_bottom()
+        !self.bottom_pending && !self.talk_covered() && self.mail_open() && !self.at_bottom()
     }
 
     /// Puts the conversation at its newest: the list is told to stand past
@@ -3500,7 +3531,7 @@ impl Footplate {
     /// before the top is reached, so that reading upwards rarely waits
     /// there.
     pub(crate) fn reach_top(&mut self, cx: &mut Context<Self>) {
-        if self.sheet_open() {
+        if self.talk_covered() {
             return;
         }
         let Some(model) = self.model.as_mut() else {
@@ -3564,7 +3595,7 @@ impl Footplate {
             .model
             .as_ref()
             .is_some_and(|m| m.selected_conversation().is_some());
-        !self.sheet_open()
+        !self.talk_covered()
             && self.mail_open()
             && (open
                 || self.line.focus_handle(cx).is_focused(window)
@@ -4644,10 +4675,11 @@ impl Footplate {
         // Prepaint last so even a card opened by the same answer has
         // placed its buttons. Lift only when their rectangles intersect.
         let avoid = self.toast_avoid.clone();
+        let commands = self.toast_commands.clone();
+        let stands = self.toast_at.clone();
         Some(
             gpui::canvas(
                 move |bounds, window, cx| {
-                    let gap = px(TOAST_GAP);
                     let size = toast.layout_as_root(
                         gpui::size(
                             gpui::AvailableSpace::MaxContent,
@@ -4656,17 +4688,8 @@ impl Footplate {
                         window,
                         cx,
                     );
-                    let mut at = gpui::point(
-                        bounds.right() - size.width - gap,
-                        bounds.bottom() - gap - size.height,
-                    );
-                    let mut buttons = avoid.borrow_mut();
-                    buttons.sort_by_key(|b| std::cmp::Reverse(b.bottom()));
-                    for button in buttons.iter() {
-                        if gpui::Bounds::new(at, size).intersects(button) {
-                            at.y = (button.top() - size.height - gap).max(gap);
-                        }
-                    }
+                    let at = toast_place(bounds, size, &avoid.borrow(), &commands.borrow());
+                    stands.set(Some(gpui::Bounds::new(at, size)));
                     toast.prepaint_at(at, window, cx);
                     toast
                 },
@@ -5921,12 +5944,15 @@ impl Footplate {
 
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
-    pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
         }
-        self.later_now(cx);
+        // It is no key of a card in place, which has Decide for that.
+        if self.inline_focused(window, cx).is_none() {
+            self.later_now(cx);
+        }
     }
 
     /// Marks every notice read, on the open yard row: shift-x and the
@@ -6520,6 +6546,13 @@ impl Footplate {
     /// told of as seen.
     pub(crate) fn sheet_open(&self) -> bool {
         self.settings_open || self.agents_shown() || self.pages_shown()
+    }
+
+    /// Whether a sheet stands over the open conversation and its cards. The
+    /// yardmaster's stands beside the editor of a group's prompt, in the Yard
+    /// view, and is read, scrolled and answered there as anywhere.
+    pub(crate) fn talk_covered(&self) -> bool {
+        self.sheet_open() && !self.group_prompt_talks()
     }
 
     /// Shuts the sheet that stands where the conversation is, whichever:
@@ -9992,6 +10025,29 @@ fn pose_shot_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A toast stands at the foot's end, over each button it would cover and
+    /// over a command that is to be read: not over one so tall that it would
+    /// stand on the window's top line, which it leaves where it is.
+    #[test]
+    fn a_toast_stands_clear_of_buttons_and_of_a_command_with_room_over_it() {
+        let at = |x: f32, y: f32, wide: f32, high: f32| {
+            gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(wide), px(high)))
+        };
+        let room = at(0., 0., 1000., 700.);
+        let place = |buttons: &[_], commands: &[_]| {
+            let size = gpui::size(px(400.), px(80.));
+            f32::from(toast_place(room, size, buttons, commands).y)
+        };
+        assert_eq!(place(&[], &[]), 608.);
+        assert_eq!(place(&[], &[at(0., 640., 580., 40.)]), 608.);
+        assert_eq!(place(&[at(700., 640., 90., 28.)], &[]), 548.);
+        assert_eq!(place(&[], &[at(300., 500., 600., 150.)]), 408.);
+        // Over the button it would cover the command, and goes over that.
+        let (button, command) = (at(700., 660., 90., 28.), at(300., 500., 600., 150.));
+        assert_eq!(place(&[button], &[command]), 408.);
+        assert_eq!(place(&[button], &[at(300., 60., 600., 590.)]), 568.);
+    }
 
     /// One tile of the rail is lit at most: the sheet's while one stands,
     /// else the view's while there are rows to show, else none.

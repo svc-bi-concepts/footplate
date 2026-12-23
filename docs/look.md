@@ -245,7 +245,8 @@ each of them alone in the shot state `pieces` (`gallery`).
 - **A toast** says what was done and holds one button for what can be done
   about it: Undo, Change… or Show. One stands at a time, at the pane's
   bottom right, 12 from its edges and 480 wide at the most, clear of a
-  card's buttons and a pane's foot (`clear_of_toast`, `foot_clear`). It goes
+  card's buttons and a pane's foot (`clear_of_toast`, `foot_clear`), and of a
+  command that is to be approved where there is room over it. It goes
   after six seconds, not while the pointer is on it. A fault stays until
   Close or Esc.
 - **Nothing to show is a page of its own** (`empty_state`): a glyph, a

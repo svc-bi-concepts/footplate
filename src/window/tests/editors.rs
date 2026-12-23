@@ -188,7 +188,7 @@ fn a_prompt_s_review_shows_all_it_reaches_over_its_weight(cx: &mut TestAppContex
 
 /// The Yard view's Agent Groups with the builders' Edit panel open, its
 /// number of agents one more than it was.
-fn an_edit_panel<'a>(
+pub(super) fn an_edit_panel<'a>(
     yard: &Yard,
     routes: &str,
     cx: &'a mut TestAppContext,

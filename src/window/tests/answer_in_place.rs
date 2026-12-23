@@ -12,13 +12,13 @@ use crate::window::bead::crew_note_leads;
 use crate::window::words::arrives;
 
 /// An open ask of bead-a as the queue has it.
-fn queued(ask: u64) -> Value {
+pub(super) fn queued(ask: u64) -> Value {
     json!({"bead": "bead-a", "bead_title": "Move the links", "ask": ask,
         "question": "q", "asker": "yardmaster", "since": "2026-10-10T11:00:00Z"})
 }
 
 /// The queue with these open asks.
-fn queue(open: &[Value]) -> String {
+pub(super) fn queue(open: &[Value]) -> String {
     json!({"result": {"open": open, "decided": []}}).to_string()
 }
 
@@ -38,7 +38,7 @@ fn page_of<'a>(
     (view, cx)
 }
 
-fn to_page(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
+pub(super) fn to_page(view: &Entity<Footplate>, bead: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| {
         v.select(Selected::Bead(bead.into()), window, cx)
     });
@@ -991,7 +991,7 @@ fn a_long_command_is_shown_in_place_before_it_is_approved(cx: &mut TestAppContex
 /// The window on a long command, in a conversation or on its bead's page, moved
 /// to its end: the card's button is in view, and the command's start is not.
 /// `about` says more of the ask, to the yard, before it is read.
-fn at_the_end_of_a_long_command<'a>(
+pub(super) fn at_the_end_of_a_long_command<'a>(
     page: bool,
     yard: &Yard,
     about: impl FnOnce(&Yard),
@@ -1013,7 +1013,7 @@ fn at_the_end_of_a_long_command<'a>(
 }
 
 /// The pane, or the conversation, at its end.
-fn to_end(page: bool, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+pub(super) fn to_end(page: bool, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         view.update(cx, |v, cx| {
             match page {
@@ -1031,8 +1031,8 @@ fn to_end(page: bool, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
     }
 }
 
-const SHOWS: &str = "show command bead-s 7";
-const APPROVES: &str = "approve bead-s 7";
+pub(super) const SHOWS: &str = "show command bead-s 7";
+pub(super) const APPROVES: &str = "approve bead-s 7";
 
 /// The button of a command whose start was not in view leads there and
 /// approves nothing, with the pointer as with the key, and a press made twice
@@ -1348,6 +1348,9 @@ fn a_number_typed_in_place_approves_no_command_out_of_view(cx: &mut TestAppConte
         cx.run_until_parked();
         assert!(yard.asked("ApproveAsk").is_empty(), "page: {page}");
         assert_eq!(number(cx), "7");
+        // Its start stands in view for more than a frame.
+        next_frame(cx);
+        cx.run_until_parked();
         to_end(page, &view, cx);
         assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS), "page: {page}");
         click_on(cx, APPROVES);

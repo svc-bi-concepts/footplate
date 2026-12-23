@@ -27,6 +27,13 @@ impl Footplate {
     /// tell apart the places whose keys go by the focus.
     pub(crate) fn key_context(&self, window: &Window, cx: &App) -> &'static str {
         // What stands over the panes has the keys, and says where they answer.
+        // A card in the conversation beside a group's prompt has its own.
+        if self.group_prompt_talks()
+            && self.layer_over() == Some(super::layer::Layer::GroupPrompt)
+            && (self.inline_cards.values()).any(|card| card.focus.is_focused(window))
+        {
+            return keys::INLINE_CONTEXT;
+        }
         if let Some(context) = self.layer_context() {
             return context;
         }
