@@ -454,8 +454,10 @@ A refusal stands on the card behind the red triangle, as a sentence, and over
 the row at the pane's foot as it does there, four lines of it at the most
 before it scrolls. While what the filled button needs is out of view a bezel
 stands in its place that leads there: Show Command, Write Answer… or the
-secret's `Enter <name>…`. On a weighty card with no system unlock the filled
-button is off until the ask's number is typed.
+secret's `Enter <name>…`. Show Command has the room and the key of the Approve
+it turns into, so that nothing moves as it does. On a weighty card with no
+system unlock the filled button is off until the ask's number is typed; while
+the ask is being declined that number's field is gone.
 
 Under the card stand the bead it is about, folded behind Show Whole Bead, and
 the bead's last notes under `Activity`, newest first (the crew's conversation

@@ -1,0 +1,282 @@
+//! Window tests of the foot of an open card: that what stands pinned there
+//! covers no command that is approved, that what is typed over it and why the
+//! yard refused it stay in view, and that a button which turned under its
+//! reader holds its approval and nothing else.
+
+use super::*;
+
+use super::answer_in_place::{at_the_end_of_a_long_command, queue};
+use super::decide_cards::{hold_cards, later, let_go};
+use super::decide_list::nothing_read_yet;
+use super::declines::{focus_the_line, to_card};
+use super::read_first::{approves, asks_for, command_of, frames, in_a_low_pane};
+
+/// Decide on the command ask 7 in a window of `size`, as it opens there.
+fn in_decide<'a>(
+    yard: &Yard,
+    file: &std::path::Path,
+    size: (f32, f32),
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let (view, cx) = opened_on_the_ask(env_on(yard, file), file, cx);
+    cx.simulate_resize(gpui::size(px(size.0), px(size.1)));
+    frames(cx);
+    nothing_read_yet(&view, cx);
+    frames(cx);
+    (view, cx)
+}
+
+/// Where the room for the open card ends: at what is pinned, or at the pane's
+/// foot.
+fn floor(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> gpui::Pixels {
+    match drawn(cx, "decide pinned") {
+        true => bounds_of(cx, "decide pinned").top(),
+        false => view.read_with(cx, |v, _| v.decision.bounds().bottom()),
+    }
+}
+
+/// Begins to decline the open command by its key.
+fn begins_to_decline(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("d");
+    let_go(cx, "d");
+    frames(cx);
+}
+
+/// At no height of the window does a command say Approve whose end stands
+/// under the pinned foot: the foot is as high before the command was read as
+/// after.
+#[gpui::test]
+fn no_height_approves_a_command_under_the_foot(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(8), &["airy asks for it."; 4]);
+    let (view, cx) = in_decide(&yard, &file, (960., 760.), cx);
+    let mut said = [0, 0];
+    for high in (420..700).step_by(3) {
+        cx.simulate_resize(gpui::size(px(960.), px(high as f32)));
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        });
+        frames(cx);
+        nothing_read_yet(&view, cx);
+        frames(cx);
+        let (run, floor) = (bounds_of(cx, "run bead-s 7"), floor(&view, cx));
+        let clear = run.bottom() <= floor + px(1.);
+        assert_eq!(approves(cx), clear, "{high}: {run:?} {floor:?}");
+        said[clear as usize] += 1;
+    }
+    assert!(said[0] > 0 && said[1] > 0, "{said:?}");
+}
+
+/// A short command that the person opens takes their first press, at any height
+/// of the window that shows it whole.
+#[gpui::test]
+fn a_short_command_takes_the_first_press_as_it_opens(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let mut row = queued_run("", false);
+    row["run"]["command"] = json!("yardr source ls");
+    let question = "Do we cut it out in place?";
+    let tall = json!({"bead": "yd-p1js", "bead_title": "The core", "ask": 31590,
+        "question": question, "asker": "yardmaster", "since": "2026-12-01T09:00:00Z"});
+    yard.answer("UserAsks", &queue(&[row, tall]));
+    let bead = bead_run_about("Take more mail from airy?", &["airy asks for it."; 4]);
+    let mut bead: Value = serde_json::from_str(&bead).unwrap();
+    bead["result"]["asks"][0]["run"]["command"] = json!("yardr source ls");
+    yard.answer_for("Bead", "bead", "bead-s", &bead.to_string());
+    let tall = long_bead("yd-p1js", 31590, question);
+    yard.answer_for("Bead", "bead", "yd-p1js", &tall);
+    let (view, cx) = opened_at(env_on(&yard, &file), &file, cx);
+    wait(cx, "decisions", |cx| {
+        to_decisions(&view, cx);
+        view.read_with(cx, |v, _| {
+            (v.model.as_ref()).is_some_and(|m| m.decide_cards().len() == 2)
+        })
+    });
+    to_card(&view, "bead-s", cx);
+    to_card(&view, "yd-p1js", cx);
+    let clock = hold_cards(&view, cx);
+    let mut opened = 0;
+    for high in (420..900).step_by(10) {
+        cx.simulate_resize(gpui::size(px(960.), px(high as f32)));
+        to_card(&view, "yd-p1js", cx);
+        frames(cx);
+        nothing_read_yet(&view, cx);
+        later(&clock, 5_000);
+        to_card(&view, "bead-s", cx);
+        frames(cx);
+        if approves(cx) {
+            opened += 1;
+            let waits = view.read_with(cx, |v, _| v.approval_turned.is_some());
+            assert!(!waits, "{high}");
+        }
+    }
+    assert!(opened > 10, "{opened}");
+}
+
+/// A decline goes with the Return typed right after its words, though its
+/// field brought the command's end into view.
+#[gpui::test]
+fn a_decline_typed_at_once_goes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(30), &["airy asks for it."; 8]);
+    yard.answer("DeclineAsk", "{}");
+    let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
+    let clock = hold_cards(&view, cx);
+    later(&clock, 5_000);
+    assert!(drawn(cx, "pinned show command bead-s 7"));
+    begins_to_decline(cx);
+    for letter in ["n", "o", "t", "n", "o", "w"] {
+        later(&clock, 150);
+        cx.simulate_input(letter);
+        let_go(cx, letter);
+        frames(cx);
+    }
+    later(&clock, 150);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the decline", |_| !yard.asked("DeclineAsk").is_empty());
+}
+
+/// So does a message, though a run's card came into view as it was typed.
+#[gpui::test]
+fn a_message_goes_as_a_command_comes_into_view(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let short = |yard: &Yard| asks_for(yard, "yardr source ls", &["airy asks for it."; 30]);
+    let (view, cx) = at_the_end_of_a_long_command(false, &yard, short, cx);
+    let clock = hold_cards(&view, cx);
+    view.update(cx, |v, cx| {
+        v.mail.scroll_by(px(-2_000.));
+        cx.notify();
+    });
+    frames(cx);
+    nothing_read_yet(&view, cx);
+    frames(cx);
+    later(&clock, 5_000);
+    focus_the_line(&view, cx);
+    cx.simulate_input("land it");
+    view.update(cx, |v, cx| {
+        v.mail.scroll_to_end();
+        cx.notify();
+    });
+    frames(cx);
+    later(&clock, 200);
+    cx.simulate_keystrokes("enter");
+    frames(cx);
+    assert_eq!(typed(&view, cx), "");
+}
+
+/// A page key kept down goes on to the card's end, past the command's.
+#[gpui::test]
+fn a_page_key_kept_down_goes_past_a_command(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let told = ["airy asks for it."; 3];
+    asks_for(&yard, &command_of(120), &told);
+    let mut bead: Value =
+        serde_json::from_str(&bead_run_about("Take more mail from airy?", &told)).unwrap();
+    bead["result"]["asks"][0]["run"]["command"] = json!(command_of(120));
+    let note = |n: u64| {
+        json!({"seq": n, "at": "2026-10-10T09:00:00Z", "by": "yardmaster",
+            "text": format!("note {n}"), "kind": "note"})
+    };
+    bead["result"]["notes"] = (1..40).map(note).collect();
+    yard.answer("Bead", &bead.to_string());
+    let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
+    let clock = hold_cards(&view, cx);
+    later(&clock, 5_000);
+    for _ in 0..30 {
+        cx.simulate_keystrokes("pagedown");
+        frames(cx);
+        later(&clock, 50);
+    }
+    let (at, end) = view.read_with(cx, |v, _| {
+        (v.decision.offset().y, v.decision.max_offset().y)
+    });
+    assert!(at <= px(2.) - end, "{at:?} {end:?}");
+}
+
+/// The end of what is typed for a decline stays in view as its field grows, and
+/// goes on under nothing that is pinned.
+fn typed_in_view(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    begins_to_decline(cx);
+    let pane = view.read_with(cx, |v, _| v.decision.bounds());
+    for _ in 0..10 {
+        cx.simulate_input("not this week since the crew is out of town, so ");
+        frames(cx);
+        let (words, floor) = (bounds_of(cx, "words bead-s 7"), floor(view, cx));
+        assert!(
+            words.bottom() <= floor && words.bottom() > pane.top() + px(40.),
+            "{words:?} {floor:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_decline_grows_in_view(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(30), &["airy asks for it."; 8]);
+    let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
+    typed_in_view(&view, cx);
+}
+
+/// In the smallest window, and why the yard refused it is in view then too. The
+/// number an approval takes has no place there meanwhile.
+fn declined_in_a_low_pane(size: u8, cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let (view, cx) = in_a_low_pane(&yard, &dir.path().join("footplate/settings.json"), size, cx);
+    yard.answer("DeclineAsk", r#"{"error": "airy is no peer of this yard"}"#);
+    typed_in_view(&view, cx);
+    assert!(!drawn(cx, "typeback bead-s 7"));
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| {
+        !refused_of(&view, cx, "bead-s", 7).is_empty()
+    });
+    frames(cx);
+    let refused = match drawn(cx, "pinned refused bead-s 7") {
+        true => "pinned refused bead-s 7",
+        false => "refused bead-s 7",
+    };
+    let (at, pane) = (
+        bounds_of(cx, refused),
+        view.read_with(cx, |v, _| v.decision.bounds()),
+    );
+    assert!(
+        at.top() >= pane.top() && at.bottom() <= pane.bottom(),
+        "{size}: {at:?} {pane:?}"
+    );
+    // The approval's own words are back once the decline is left.
+    cx.simulate_keystrokes("escape");
+    frames(cx);
+    assert!(drawn(cx, "typeback bead-s 7"));
+}
+
+/// Each size of the text in a window of its own: two at once draw each other
+/// anew for ever.
+#[gpui::test]
+fn a_decline_grows_in_the_lowest_pane_at_the_usual_text(cx: &mut TestAppContext) {
+    declined_in_a_low_pane(16, cx);
+}
+
+#[gpui::test]
+fn a_decline_grows_in_the_lowest_pane_at_a_large_text(cx: &mut TestAppContext) {
+    declined_in_a_low_pane(18, cx);
+}
+
+#[gpui::test]
+fn a_decline_grows_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    declined_in_a_low_pane(settings::TEXT_MAX, cx);
+}

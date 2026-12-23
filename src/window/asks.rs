@@ -14,7 +14,6 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
-    button::Button,
     checkbox::Checkbox,
     input::{
         Copy as InputCopy, Cut as InputCut, Enter, InputEvent, InputState, RopeExt as _,
@@ -1063,14 +1062,16 @@ impl Footplate {
     }
 
     /// What the number typed back on the ask's card is for, where the card
-    /// takes one: the pinned answer row has the field beside it.
+    /// takes one: the pinned answer row has the field beside it. A decline
+    /// takes none.
     pub(crate) fn card_gate(&self, bead: &str, ask: &DecisionAsk) -> Option<&'static str> {
         let gated = !ask.weight.is_empty()
             && !(ask.run.is_some()
                 && self
                     .approve_elsewhere
                     .contains(&(bead.to_string(), ask.ask)));
-        (gated && self.card_approval(bead, ask.ask) == Approval::TypeBack).then(|| gate_verb(ask))
+        let takes = gated && !self.declines(bead, ask.ask);
+        (takes && self.card_approval(bead, ask.ask) == Approval::TypeBack).then(|| gate_verb(ask))
     }
 
     /// Where the ask's card stands with the yard for a write, while it is
@@ -1604,23 +1605,6 @@ impl Footplate {
             Some(card) => self.measured(card.command.clone(), None, of, part, block),
             None => div().child(block),
         }
-    }
-
-    /// The way to a command in Decide, in Approve's place while that was not
-    /// read.
-    fn show_command_act(
-        &self,
-        prefix: &str,
-        (bead, ask): (&str, u64),
-        cx: &mut Context<Self>,
-    ) -> Button {
-        card_act(
-            format!("{prefix}show command {bead} {ask}"),
-            SHOW_COMMAND.to_string(),
-            false,
-            tip_of(SHOW_COMMAND, Some(spell(keys::APPROVE_KEY, MAC))),
-            Some(cx.listener(|this, _, _, cx| this.approve(cx))),
-        )
     }
 
     /// Approves the open card's run ask: its key and its button.
@@ -4851,7 +4835,7 @@ impl Footplate {
                 let command = model::approve_command(&bead_id, ask_seq);
                 card =
                     card.child(self.approve_elsewhere_lines(&bead_id, ask_seq, command, palette));
-            } else if matches!(approval, Approval::TypeBack) {
+            } else if matches!(approval, Approval::TypeBack) && !declining {
                 let verb = gate_verb(ask);
                 // While the answer row is pinned the field stands there, and
                 // its room is kept here, so that nothing moves by it.
@@ -5121,7 +5105,11 @@ impl Footplate {
     /// The field for what is typed on a card, in a quiet frame: the caret
     /// says that it has the keys.
     pub(crate) fn note_frame(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
+        let at = self.words_at.clone();
+        let measure = gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {});
         self.clear_of_toast(self.composer_box_with(false, cx))
+            .relative()
+            .child(measure.absolute().inset_0())
             .debug_selector(move || selector)
             .mx_0()
             .rounded(px(RADIUS_CONTROL))
@@ -5824,19 +5812,16 @@ impl Footplate {
                 // It leads to the command, whatever its approval waits for.
                 true if sends && !waiting && self.command_unread((&bead_id, ask_seq)) => {
                     let bead = bead_id.clone();
-                    card_act(
-                        format!("show command {bead_id} {ask_seq}"),
-                        SHOW_COMMAND.to_string(),
-                        false,
-                        tip_of(SHOW_COMMAND, keyed.then(|| spell(keys::APPROVE_KEY, MAC))),
-                        Some(cx.listener(move |this, _, _, cx| {
-                            this.approve_inline(bead.clone(), ask_seq, cx)
-                        })),
-                    )
+                    let id = format!("show command {bead_id} {ask_seq}");
+                    let click = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.approve_inline(bead.clone(), ask_seq, cx)
+                    });
+                    let unlock = approval == Approval::Unlock;
+                    approve_act(id, true, &self.yard, unlock, keyed, Some(click))
                 }
                 true => {
                     let unlock = approval == Approval::Unlock;
-                    approve_act(id, &self.yard, unlock, keyed, click)
+                    approve_act(id, false, &self.yard, unlock, keyed, click)
                 }
                 false => card_act(id, label, true, commands::tip(Id::CardAnswer), click),
             };
@@ -5914,15 +5899,16 @@ impl Footplate {
                 tip_of(SEND_DECLINE, Some(spell("enter", MAC))),
                 click,
             ))
-        } else if run && (sends || !prefix.is_empty()) && self.command_unread((&bead_id, ask_seq)) {
+        } else if run {
             // What it runs was not in view from its start to its end: the row
             // leads there, and approves once it was.
-            Some(self.show_command_act(prefix, (&bead_id, ask_seq), cx))
-        } else if run {
-            let click = (sends && numbered && self.approving.is_none() && !held && !waiting)
-                .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+            let shows = (sends || !prefix.is_empty()) && self.command_unread((&bead_id, ask_seq));
+            let free = sends && numbered && self.approving.is_none() && !held && !waiting;
+            let click = (shows || free).then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+            let id = if shows { "show command" } else { "approve" };
             Some(approve_act(
-                format!("{prefix}approve {at}"),
+                format!("{prefix}{id} {at}"),
+                shows,
                 &self.yard,
                 approval == Approval::Unlock,
                 true,
@@ -7333,7 +7319,11 @@ impl Footplate {
                         model::approve_command(bead, ask),
                         palette,
                     ));
-                } else if approving && sends && matches!(approval, Approval::TypeBack) {
+                } else if approving
+                    && sends
+                    && matches!(approval, Approval::TypeBack)
+                    && !self.declines(bead, ask)
+                {
                     let number = self.typeback_lines(bead, ask, "approve", true, palette, cx);
                     body = body.child(self.dealt_measured(number));
                 }
@@ -7482,14 +7472,15 @@ impl Footplate {
                         click,
                     ))
                 }
-                false if approving && sends && self.command_unread((bead, ask)) => {
-                    Some(self.show_command_act("", (bead, ask), cx))
-                }
                 false if detail.run.is_some() => (approving && sends).then(|| {
-                    let click = (numbered && self.approving.is_none() && !held && !waiting)
-                        .then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+                    let shows = self.command_unread((bead, ask));
+                    let free = numbered && self.approving.is_none() && !held && !waiting;
+                    let click =
+                        (shows || free).then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+                    let id = if shows { "show command" } else { "approve" };
                     approve_act(
-                        format!("approve {bead} {ask}"),
+                        format!("{id} {bead} {ask}"),
+                        shows,
                         &self.yard,
                         approval == Approval::Unlock,
                         true,
@@ -8002,10 +7993,6 @@ const DECLINE_BEGUN: &str = "You began to decline this";
 
 /// What the filled act says once a decline's words were asked for.
 const SEND_DECLINE: &str = "Send Decline";
-
-/// What stands in Approve's place at the pane's foot until the command has
-/// been in view.
-const SHOW_COMMAND: &str = "Show Command";
 
 /// What the line asks for once a decline waits for its words.
 fn why_decline(mac: bool) -> String {

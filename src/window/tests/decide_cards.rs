@@ -2155,8 +2155,8 @@ fn a_command_runs_again_once_its_decline_is_left(cx: &mut TestAppContext) {
     assert!(yard.asked("DeclineAsk").is_empty());
 }
 
-/// A weighty command's number typed back approves nothing either while the
-/// decline waits, from the number's own field.
+/// A weighty command's number, typed back before, approves nothing either while
+/// the decline waits: its field is gone meanwhile, and back with what it held.
 #[cfg(unix)]
 #[gpui::test]
 fn a_number_typed_back_runs_nothing_while_the_decline_waits(cx: &mut TestAppContext) {
@@ -2165,17 +2165,20 @@ fn a_number_typed_back_runs_nothing_while_the_decline_waits(cx: &mut TestAppCont
     let yard = Yard::start();
     let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
     yard.answer("DeclineAsk", "{}");
-    cx.simulate_keystrokes("d");
-    cx.simulate_input("not this week");
     click_on(cx, "typeback bead-s 7");
     cx.simulate_input("7");
-    for keys in ["enter", "secondary-enter"] {
-        cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
-    }
+    click_on(cx, "decline bead-s 7");
+    cx.simulate_input("not this week");
+    assert!(!drawn(cx, "typeback bead-s 7"));
+    cx.simulate_keystrokes("secondary-enter");
+    cx.run_until_parked();
     assert!(yard.asked("ApproveAsk").is_empty());
     assert_eq!(typed(&view, cx), "not this week");
     assert!(drawn(cx, "send decline bead-s 7"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(drawn(cx, "typeback bead-s 7"));
+    assert_eq!(typeback_text(&view, cx), "7");
 }
 
 /// A person who begins to decline a command while the system's unlock for its

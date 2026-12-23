@@ -14,7 +14,7 @@ use super::declines::{
 use super::editors::an_edit_panel;
 
 /// Draws until what the layout of one frame leaves to the next is done.
-fn frames(cx: &mut VisualTestContext) {
+pub(super) fn frames(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         next_frame(cx);
         cx.run_until_parked();
@@ -31,7 +31,7 @@ fn noted(yard: &Yard, seq: u64, bead: &str) {
 }
 
 /// The run ask 7 of bead-s, asked for `command` under the lines `told`.
-fn asks_for(yard: &Yard, command: &str, told: &[&str]) {
+pub(super) fn asks_for(yard: &Yard, command: &str, told: &[&str]) {
     let mut row = queued_run("", false);
     row["run"]["command"] = json!(command);
     yard.answer("UserAsks", &queue(&[row]));
@@ -41,7 +41,7 @@ fn asks_for(yard: &Yard, command: &str, told: &[&str]) {
     yard.answer("Bead", &bead.to_string());
 }
 
-fn command_of(args: usize) -> String {
+pub(super) fn command_of(args: usize) -> String {
     let args: Vec<String> = (0..args).map(|n| format!("--crew=builder-{n}")).collect();
     format!("yardr source grant {}", args.join(" "))
 }
@@ -824,7 +824,7 @@ fn a_toast_over_a_command_covers_no_link_with_room_over_it(cx: &mut TestAppConte
 /// A weighty card in the smallest window with a text of `size`, where no
 /// unlock is offered and the ask's number is typed back. What stands pinned at
 /// the foot of that pane may leave the card no room.
-fn in_a_low_pane<'a>(
+pub(super) fn in_a_low_pane<'a>(
     yard: &Yard,
     file: &std::path::Path,
     size: u8,
@@ -852,7 +852,7 @@ fn in_a_low_pane<'a>(
 }
 
 /// Whether a row of the open card approves: its own or the pinned one.
-fn approves(cx: &mut VisualTestContext) -> bool {
+pub(super) fn approves(cx: &mut VisualTestContext) -> bool {
     drawn(cx, "pinned approve bead-s 7") || drawn(cx, APPROVES)
 }
 

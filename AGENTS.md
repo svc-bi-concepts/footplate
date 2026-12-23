@@ -469,21 +469,23 @@ The window, its state and the yard:
     The pane (`talk_decide`) draws only the picked card, from its top
     (`open_band`; `asks.rs` draws the card itself), and a card taller than the
     pane keeps its answer row pinned at the foot, with why the yard refused it
-    (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but where
-    that would leave a run's card less than four lines to be read in
+    (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but
+    where that would leave a run's card less than four lines to be read in
     (`foot_crowds`): its own row is brought into view as it is needed then
-    (`show_answer_row`, `card_foot_in_view`). A run's row, pinned or its own,
-    leads to a command that was not read instead of approving, and so does the
-    key (`seen.rs`). `open_card` and `DecideCard::selected` keep each ask of a
-    bead distinct. Under an ask's card stand what the work is and what
-    happened to it (`band_activity`). A parked card has its line only once a
-    note is asked for (`i`) or needed (`noting_move`); its moves are
-    `waiting.rs`'s. The Put Aside and Answered lists have a key context of
-    their own (`decide_history_list`), since the last waiting card may still
-    be selected under them; a row there opens `Selected::Decided`. A card the
-    yard took (`Model::taken`) offers Change… (`Model::open_change`), or on a
-    closed bead `model::DEFAULT_STANDS`; a refused pick on an ask with a
-    default reads it again (`Model::write_refused`).
+    (`show_answer_row`, `card_foot_in_view`). The end of what is typed on a
+    card stays in view as its field grows (`recheck_words`). A run's row,
+    pinned or its own, leads to a command that was not read instead of
+    approving, and so does the key (`seen.rs`). `open_card` and
+    `DecideCard::selected` keep each ask of a bead distinct. Under an ask's
+    card stand what the work is and what happened to it (`band_activity`). A
+    parked card has its line only once a note is asked for (`i`) or needed
+    (`noting_move`); its moves are `waiting.rs`'s. The Put Aside and Answered
+    lists have a key context of their own (`decide_history_list`), since the
+    last waiting card may still be selected under them; a row there opens
+    `Selected::Decided`. A card the yard took (`Model::taken`) offers Change…
+    (`Model::open_change`), or on a closed bead `model::DEFAULT_STANDS`; a
+    refused pick on an ask with a default reads it again
+    (`Model::write_refused`).
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
@@ -750,8 +752,12 @@ The window, its state and the yard:
     every approval asks first: it leads to the start and then by pages
     (`command_step`), takes a toast away from the command's column, and says
     whether it did. As Show Command turns to Approve, by a page or by the
-    wheel, the card takes no press for a moment. `Weighed` is what a prompt of
-    the system's unlock was asked for.
+    wheel, the card's approval alone waits for a moment (`command_turned`,
+    `approval_waits`): a message, a decline or a page key was not meant for
+    it. `approve_act` in `ask.rs` draws both in one room, since a row that
+    wrapped as the one turned to the other would put the pinned foot over the
+    end that was in view a frame ago. `Weighed` is what a prompt of the
+    system's unlock was asked for.
   - `src/window/shellcards.rs`: the Shell cards switch under the Yard view's
     Agents & You (`shell_cards_row`), for the operator's window alone and not
     while the yard is away (`shell_cards_shown`), standing as

@@ -808,14 +808,24 @@ pub(crate) fn card_act(
     )
 }
 
+/// The words of the way to a command that was not read.
+pub(crate) const SHOW_COMMAND: &str = "Show Command";
+
 /// The act that approves a run, filled, with its key beside its words
 /// whatever the window says of keys elsewhere: Return alone approves
 /// nothing, so the card says what does. Where the system's unlock stands in
 /// front, the words say that it comes first. `keyed` is whether the key
 /// approves now: a conversation's card has it only with the keys in it, and
 /// names none that would do nothing.
+///
+/// While it `shows`, what it runs was not in view from its start to its end:
+/// it is a bezel that leads there, by the same key. It takes the same room
+/// then, or the row would wrap as the one turns into the other, and what
+/// stands pinned at the pane's foot come to stand over the command's end that
+/// was in view a frame ago.
 pub(crate) fn approve_act(
     id: String,
+    shows: bool,
     yard: &str,
     unlock: bool,
     keyed: bool,
@@ -827,25 +837,48 @@ pub(crate) fn approve_act(
     };
     // Which yard it approves in is said whole, on a second line where the
     // card is narrow.
+    let named = match shows {
+        true => SHOW_COMMAND.to_string(),
+        false => label.clone(),
+    };
     let button = card_kit_button(id.clone(), click.is_some())
-        .primary()
+        .when(!shows, |el| el.primary())
+        .border_1()
         .h_auto()
         .min_h(rems(CONTROL_H / 16.))
         .py_1()
         .px_3()
         .max_w_full()
-        .accessibility_label(label.clone())
+        .accessibility_label(named)
         .when_some(click, |el, click| el.on_click(click))
         .child(
             div()
+                .relative()
                 .min_w_0()
-                .whitespace_normal()
                 .text_size(rems(TYPE_LABEL))
-                .child(label),
+                .child(
+                    div()
+                        .whitespace_normal()
+                        .when(shows, |el| el.invisible())
+                        .child(label),
+                )
+                .child(div().h_0().invisible().child(SHOW_COMMAND))
+                .when(shows, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(SHOW_COMMAND),
+                    )
+                }),
         );
-    let tip = match keyed {
-        true => commands::tip(Id::CardApprove),
-        false => tip_of(commands::command(Id::CardApprove).title, None),
+    let tip = match (shows, keyed) {
+        (true, _) => tip_of(SHOW_COMMAND, keyed.then(|| spell(APPROVE_KEY, MAC))),
+        (false, true) => commands::tip(Id::CardApprove),
+        (false, false) => tip_of(commands::command(Id::CardApprove).title, None),
     };
     let key = format!("{id} key");
     tipped(button, &id, tip).when(keyed, |el| {

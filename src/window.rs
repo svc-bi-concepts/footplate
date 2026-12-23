@@ -844,6 +844,11 @@ pub struct Footplate {
     /// after the next one (`Footplate::recheck_dealt`).
     dealt_row: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     dealt_shows: Cell<bool>,
+    /// Where the last frame had the field of what is typed on the open card, and
+    /// how high it was in the frame before, by its card
+    /// (`Footplate::recheck_words`).
+    words_at: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    words_high: Cell<Option<(u64, Pixels)>>,
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
@@ -853,6 +858,9 @@ pub struct Footplate {
     /// The card open now opened by itself, and takes no answer yet
     /// (`Footplate::card_held`).
     card_turned: Option<std::time::Instant>,
+    /// The run card whose button turned a moment ago, and when: its approval
+    /// waits (`Footplate::approval_waits`).
+    approval_turned: Option<(u64, std::time::Instant)>,
     /// The key pressed last, while it has not been let go.
     key_down: Option<gpui::Keystroke>,
     /// The switcher's list is shown as a popover at the rail's head: the
@@ -1845,9 +1853,12 @@ impl Footplate {
             commands_read: Default::default(),
             dealt_row: Default::default(),
             dealt_shows: Default::default(),
+            words_at: Default::default(),
+            words_high: Default::default(),
             answer_wanted: None,
             filed_from: None,
             card_turned: None,
+            approval_turned: None,
             key_down: None,
             switching: None,
             going: None,
@@ -2156,6 +2167,7 @@ impl Render for Footplate {
         self.sync_inline_fields(window, cx);
         self.drop_changed_unlocks(cx);
         self.recheck_commands(window, cx);
+        self.recheck_words(window, cx);
         self.sync_typed_on(cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -2450,6 +2462,7 @@ mod tests {
     mod doors;
     mod editors;
     mod first_run;
+    mod foot_room;
     mod going_to;
     mod hints;
     // Unix alone: Build's forms and the first run are of this machine's yardr,

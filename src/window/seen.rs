@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Div, Pixels, Window, px};
@@ -80,28 +81,29 @@ pub(crate) struct Read {
     frame: u64,
     now: (bool, bool),
     before: (bool, bool),
-    /// Whether the frame after that one would tell more, and whether one has
-    /// said yet whether it was read.
+    /// Whether the frame after that one would tell more, and when one first
+    /// said whether it was read.
     more: bool,
-    known: bool,
-    /// Whether its card's button says another thing under its reader, who is to
-    /// be told: its words changed, or its end came into view after the button
-    /// had led there.
-    turned: bool,
+    said: Option<Instant>,
+    /// Its card's button says another thing under its reader, who is to be
+    /// told: its words changed, or its end came into view after the button had
+    /// led there. For how long it had said the first.
+    turned: Option<Duration>,
 }
 
 /// How far each command was read, by its card ([`card_key`]).
 pub(crate) type Reads = Rc<RefCell<HashMap<u64, Read>>>;
 
 impl Read {
-    /// Takes in a frame, in which the start and the end were in `sight` or not.
+    /// Takes in a frame, drawn at `now`, in which the start and the end were in
+    /// `sight` or not.
     /// A conversation stands at its end, so that the last lines of a long
     /// command are in view first: its end counts once its start was in view.
-    fn takes(&mut self, text: u64, frame: u64, sight: (bool, bool)) {
+    fn takes(&mut self, text: u64, frame: u64, now: Instant, sight: (bool, bool)) {
         if self.text != text {
             *self = Read {
                 text,
-                turned: self.frame > 0,
+                turned: (self.frame > 0).then_some(Duration::MAX),
                 ..Default::default()
             };
         }
@@ -111,14 +113,18 @@ impl Read {
         };
         (self.frame, self.now) = (frame, sight);
         self.start |= sight.0 && self.before.0;
-        let ends = !self.end && self.start && sight.1 && self.before.1;
-        self.end |= ends;
-        self.turned |= ends && self.known;
+        if !self.end && self.start && sight.1 && self.before.1 {
+            self.end = true;
+            let since = self.said.map(|said| now.saturating_duration_since(said));
+            self.turned = self.turned.max(since);
+        }
         self.more = match self.start {
             true => sight.1 && !self.end,
             false => sight.0,
         };
-        self.known |= !self.more;
+        if !self.more {
+            self.said.get_or_insert(now);
+        }
     }
 }
 
@@ -233,7 +239,11 @@ impl Footplate {
         block: impl IntoElement,
     ) -> Div {
         let card = card_key(self.session, bead, ask);
-        let (text, frame) = (self.approval_text(bead, ask), self.frame);
+        let (text, frame, now) = (
+            self.approval_text(bead, ask),
+            self.frame,
+            (self.means.now)(),
+        );
         let hidden = self.hides_panes();
         let (reads, toast) = (self.commands_read.clone(), self.toast_at.clone());
         let measure = gpui::canvas(
@@ -265,7 +275,10 @@ impl Footplate {
                     false => sight((top, end), sides, view, toast.get()),
                 };
                 let mut reads = reads.borrow_mut();
-                reads.entry(card).or_default().takes(text, frame, sight);
+                reads
+                    .entry(card)
+                    .or_default()
+                    .takes(text, frame, now, sight);
             },
         );
         (self.past_toast(block, &self.toast_commands)).child(measure.absolute().inset_0())
@@ -316,18 +329,33 @@ impl Footplate {
         (read.text == self.approval_text(bead, ask)).then_some(*read)
     }
 
-    /// Whether a card's button says another thing by now ([`Read`]), told once:
-    /// its command's words changed, or Show Command is Approve. It takes no
-    /// press for a moment then, as a card that opened by itself, nor from the
-    /// key that is down.
-    fn command_turned(&mut self, (bead, ask): (&str, u64), cx: &mut Context<Self>) -> bool {
+    /// Takes in that a card's button says another thing by now ([`Read`]): its
+    /// command's words changed, or Show Command is Approve. Its approval waits
+    /// for a moment then ([`Footplate::approval_waits`]), and a Return that is
+    /// down does no more. Nothing else waits: what a message or a decline is
+    /// sent by was not meant for that button. Nor does the approval of a card
+    /// that only just opened and settles where it stands.
+    fn command_turned(&mut self, (bead, ask): (&str, u64), cx: &mut Context<Self>) {
         let card = card_key(self.session, bead, ask);
-        let turned = (self.commands_read.borrow_mut().get_mut(&card))
-            .is_some_and(|read| std::mem::take(&mut read.turned));
-        if turned {
-            self.card_shows(cx);
+        let turned =
+            (self.commands_read.borrow_mut().get_mut(&card)).and_then(|read| read.turned.take());
+        let hold = self.means.card_hold;
+        let stood = |stood: Duration| stood >= hold || self.approval_waits(card);
+        if !hold.is_zero() && turned.is_some_and(stood) {
+            self.approval_turned = Some((card, (self.means.now)()));
+            if self.key_down.as_ref().is_some_and(|key| key.key == "enter") {
+                self.hold_key(cx);
+            }
         }
-        turned
+    }
+
+    /// Whether a card's approval waits: its button turned a moment ago, so that
+    /// a press now was meant for what it said before.
+    fn approval_waits(&self, card: u64) -> bool {
+        let now = (self.means.now)();
+        (self.approval_turned).is_some_and(|(of, at)| {
+            of == card && now.saturating_duration_since(at) < self.means.card_hold
+        })
     }
 
     /// Whether a run card's approval is known to run what was not read: its
@@ -336,7 +364,7 @@ impl Footplate {
     /// Approve from the start; a press before that approves nothing either
     /// ([`Footplate::show_unread`]).
     pub(super) fn command_unread(&self, of: (&str, u64)) -> bool {
-        (self.read_so_far(of)).is_some_and(|read| read.known && !read.end)
+        (self.read_so_far(of)).is_some_and(|read| read.said.is_some() && !read.end)
     }
 
     /// The same of the open card in Decide.
@@ -382,7 +410,7 @@ impl Footplate {
     /// nothing then. It leads to the command's start, and from there a page at
     /// a time while its end is out of view, as fast as it is pressed, and a
     /// toast in its column goes. The end is to be read, so that the press after
-    /// it is held ([`Footplate::command_turned`]). Not one before: that approves
+    /// it waits ([`Footplate::command_turned`]). Not one before: that approves
     /// nothing, and with the modifier kept down a Mac tells of no Return let go,
     /// so that the pages after the first would wait for it.
     pub(super) fn show_unread(
@@ -391,13 +419,19 @@ impl Footplate {
         inline: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let turned = self.command_turned((bead, ask), cx);
+        self.command_turned((bead, ask), cx);
+        let card = card_key(self.session, bead, ask);
         let read = self.read_so_far((bead, ask));
         if read.is_some_and(|read| read.end) {
-            // It says so since a moment ago: this press was for what it said
-            // before.
-            return turned && self.card_held();
+            // The moment starts again with each press that is let go by, so
+            // that neither a second nor a held key approves.
+            let waits = self.approval_waits(card);
+            if waits {
+                self.approval_turned = Some((card, (self.means.now)()));
+            }
+            return waits;
         }
+        self.approval_turned = Some((card, (self.means.now)()));
         // Not drawn, it is not led to: another place stands where it was. Nor
         // is it twice from one place: a number's field tells of its Return in
         // two ways, and the frame after says where the command went.
@@ -451,7 +485,7 @@ mod tests {
     fn read(sights: &[(bool, bool)]) -> Read {
         let mut read = Read::default();
         for (sight, frame) in sights.iter().zip(1..) {
-            read.takes(7, frame, *sight);
+            read.takes(7, frame, Instant::now(), *sight);
         }
         read
     }
@@ -491,14 +525,14 @@ mod tests {
     #[test]
     fn one_frame_is_not_enough_and_a_gap_between_two_neither() {
         assert!(!read(&[SEEN]).end);
-        assert!(read(&[SEEN]).more && !read(&[SEEN]).known);
+        assert!(read(&[SEEN]).more && read(&[SEEN]).said.is_none());
         assert!(read(&[SEEN, SEEN]).end);
         let passed = read(&[(false, true), SEEN, (false, true), (false, true)]);
-        assert!(!passed.start && !passed.end && passed.known && !passed.more);
+        assert!(!passed.start && !passed.end && passed.said.is_some() && !passed.more);
         let mut read = read(&[SEEN]);
-        read.takes(7, 3, SEEN);
+        read.takes(7, 3, Instant::now(), SEEN);
         assert!(!read.end);
-        read.takes(7, 4, SEEN);
+        read.takes(7, 4, Instant::now(), SEEN);
         assert!(read.end);
     }
 
@@ -516,10 +550,10 @@ mod tests {
     #[test]
     fn other_words_are_read_anew_and_told_of_once_drawn() {
         let mut read = read(&[SEEN, SEEN]);
-        assert!(!read.turned);
-        read.takes(8, 3, SEEN);
-        assert!(!read.start && !read.end && read.turned);
-        read.takes(8, 4, SEEN);
+        assert!(read.turned.is_none());
+        read.takes(8, 3, Instant::now(), SEEN);
+        assert!(!read.start && !read.end && read.turned.is_some());
+        read.takes(8, 4, Instant::now(), SEEN);
         assert!(read.end);
     }
 

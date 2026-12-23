@@ -1024,21 +1024,31 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         let (pane, at) = (self.decision.bounds(), self.decision.offset());
-        let mut to = at;
         // A card dealt with has its foot there too, though no row of it stands
         // pinned.
-        let band = self.decision.bounds_for_item(0).filter(|band| {
+        let foot = (self.decision.bounds_for_item(0)).filter(|band| {
             let (top, end) = (f32::from(band.top()), f32::from(band.bottom()));
             foot_below(top, end, f32::from(at.y), f32::from(pane.bottom()))
         });
-        if let Some(band) = band {
-            // With the inset under it that the pane has at its end.
-            to.y = pane.bottom() - band.bottom() - px(GROUP_GAP);
-        }
+        self.scroll_to_foot(foot.map(|band| band.bottom() + at.y), part, cx);
+    }
+
+    /// The same for a `foot` that ends elsewhere, in the window as `part` is.
+    fn scroll_to_foot(
+        &mut self,
+        foot: Option<gpui::Pixels>,
+        part: Option<gpui::Bounds<gpui::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.decision.bounds();
+        // With the inset under it that the pane has at its end.
+        let mut by = foot.map_or(px(0.), |foot| pane.bottom() - foot - px(GROUP_GAP));
         if let Some(part) = part {
-            to.y += (pane.top() + px(PANE_SIDE) - (part.top() + to.y - at.y)).max(px(0.));
+            by += (pane.top() + px(PANE_SIDE) - (part.top() + by)).max(px(0.));
         }
-        if to != at {
+        if by != px(0.) {
+            let mut to = self.decision.offset();
+            to.y += by;
             self.decision.set_offset(to);
             cx.notify();
         }
@@ -1089,6 +1099,52 @@ impl Footplate {
                     }
                 });
             }
+        });
+    }
+
+    /// After the frame, brings the end of what is typed on the open card into
+    /// view where its field grew out of it: below the pane, or in a low one
+    /// under what is pinned at its foot. What the card has under the field comes
+    /// along as far as there is room.
+    pub(crate) fn recheck_words(&self, window: &Window, cx: &mut Context<Self>) {
+        let (view, line) = (cx.entity().downgrade(), self.line.focus_handle(cx));
+        window.on_next_frame(move |window, cx| {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            view.update(cx, |this, cx| {
+                let Some(mut words) = this.words_at.take() else {
+                    return;
+                };
+                let (card, high) = (select::key(this.answering()), words.size.height);
+                let before = this.words_high.replace(Some((card, high)));
+                let grew = before.is_some_and(|(of, before)| of == card && high > before);
+                if !grew || !line.is_focused(window) {
+                    return;
+                }
+                let open = this.model.as_ref().and_then(|m| m.selected());
+                let decide = this.mode() == crate::model::Mode::Decisions;
+                let dealt = matches!(open, Some(Selected::Decided(_, _)));
+                let floor = match decide && !dealt {
+                    true => px(this.command_floor()),
+                    false => this.decision.bounds().bottom(),
+                };
+                if words.bottom() <= floor {
+                    return;
+                }
+                // The words go on in its last line.
+                let last = (window.rem_size() * 2.).min(high);
+                words.origin.y = words.bottom() - last;
+                words.size.height = last;
+                match decide && !dealt {
+                    true => this.card_foot_in_view(Some(words), cx),
+                    false => {
+                        let row = this.dealt_row.get().filter(|_| dealt);
+                        let foot = row.map_or(words.bottom(), |row| row.bottom());
+                        this.scroll_to_foot(Some(foot), Some(words), cx);
+                    }
+                }
+            });
         });
     }
 
