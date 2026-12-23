@@ -41451,6 +41451,11 @@ yardr.dev
         wait(cx, "this machine's yard", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
         });
+        // The far yard is followed too, and its first read keeps a marker in
+        // the settings: it is there before they are compared whole below.
+        wait(cx, "the far yard's marker", |_| {
+            Settings::read(&file).timetable_seen_of("far") == Some(40)
+        });
         cx.simulate_keystrokes("secondary-,");
         click_on(cx, "settings section yards");
         let set = Settings::read(&file);
