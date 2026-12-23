@@ -1672,28 +1672,28 @@ Setup, release and tests:
   (`scripts/shot-states.sh`). Each draws any state with a larger text, as a
   system that is no Mac, or with the key hints, by the switches of
   `docs/building.md`. The `demo` state has Build, Decide, the pages, a
-  conversation and the usage in one yard, to try the window by hand with. The
-  launchers install `scripts/shot-yardr.sh` as the local yardr. Its writes
-  call only the shot window's fake socket (`src/fake.rs`: `shot_flow_set`,
-  which updates Line and emits flow_set for Delete and Undo, and `shot_depot`
-  for `yardr depot`). Linux shots are
-  taken by `scripts/shot-linux.sh` (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`,
-  overridden with `SHOT_CPUS`, so other builds can run beside it; `SHOT_IMAGE`
-  names another Debian image than `debian:13`, such as `debian:sid`, whose WPE
-  WebKit has WPEPlatform, started with bubblewrap and the docker profile it
-  needs, in a build volume of its own); the states are named in
-  `docs/building.md`. The X11 window's icon, which sway has no place for, is
-  shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar). On a Mac
-  `scripts/shot-png.sh <state> <light|dark> <out.png>` draws a state off
-  screen to a PNG, with no window shown and no screen recorded: the ignored
-  test `shot::picture::a_shot_state_is_drawn_to_a_png` (the `picture` module
-  at the foot of `src/shot.rs`) opens the real window in gpui's
-  `HeadlessAppContext` with the Mac's text system and the headless Metal
-  renderer (`gpui-pre-apple`'s `test-support`, a Mac dev-dependency), stands
-  it as a Mac's with `Footplate::reaching_up`, and paints the traffic lights
-  in. It alone can hold the pointer over an element (`FOOTPLATE_SHOT_HOVER`
-  with its debug selector, and `FOOTPLATE_SHOT_PRESS`). Several run side by
-  side.
+  conversation and the usage in one yard, and six smaller yards beside it for
+  the switcher (`DEMO_YARDS`), to try the window by hand with. The launchers
+  install `scripts/shot-yardr.sh` as the local yardr. Its writes call only the
+  shot window's fake socket (`src/fake.rs`: `shot_flow_set`, which updates
+  Line and emits flow_set for Delete and Undo, and `shot_depot` for `yardr
+  depot`). Linux shots are taken by `scripts/shot-linux.sh` (capped at 4 CPUs
+  and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`, so other builds can
+  run beside it; `SHOT_IMAGE` names another Debian image than `debian:13`,
+  such as `debian:sid`, whose WPE WebKit has WPEPlatform, started with
+  bubblewrap and the docker profile it needs, in a build volume of its own);
+  the states are named in `docs/building.md`. The X11 window's icon, which
+  sway has no place for, is shot by `scripts/shot-x11.sh` (Xvfb and icewm's
+  taskbar). On a Mac `scripts/shot-png.sh <state> <light|dark> <out.png>`
+  draws a state off screen to a PNG, with no window shown and no screen
+  recorded: the ignored test `shot::picture::a_shot_state_is_drawn_to_a_png`
+  (the `picture` module at the foot of `src/shot.rs`) opens the real window in
+  gpui's `HeadlessAppContext` with the Mac's text system and the headless
+  Metal renderer (`gpui-pre-apple`'s `test-support`, a Mac dev-dependency),
+  stands it as a Mac's with `Footplate::reaching_up`, and paints the traffic
+  lights in. It alone can hold the pointer over an element
+  (`FOOTPLATE_SHOT_HOVER` with its debug selector, and
+  `FOOTPLATE_SHOT_PRESS`). Several run side by side.
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
   a yardr in one or at one over 25 MiB, which the site's host refuses as a
   file (`Cargo.toml`'s release profile strips the symbols to stay under it),

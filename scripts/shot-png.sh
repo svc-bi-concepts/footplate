@@ -91,7 +91,7 @@ case "$state" in
     far|settings-yards-rename)
         printf '{"yards": [{"name": "far", "address": "https://yard.example.net", "token_file": "far.token"}], "open": "far", "look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;
-    away|switcher|switcher-shut|switcher-many|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
+    away|demo|switcher|switcher-shut|switcher-many|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
     *)
         printf '{"look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;

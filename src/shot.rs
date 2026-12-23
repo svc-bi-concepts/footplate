@@ -1927,6 +1927,9 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             std::sync::Arc::new(plantime),
         ];
     }
+    if state == "demo" {
+        shot.extra = demo_yards();
+    }
     if state == "switcher-member" {
         // The member shot's hosted yards, held from the start: an own yard
         // and a member yard of another account's behind one edge, each with
@@ -2260,6 +2263,181 @@ fn write_switcher_settings(adventuretime_at: &str, plantime_at: &str) {
                 std::process::exit(1);
             });
     }
+}
+
+/// Six yards more for the demo, on two machines by their names and addresses,
+/// so that its switcher is searched and ordered: each with mails, beads of its
+/// own and a question or none, and news of another age. They are listed in the
+/// settings the demo writes for itself; where a file stands already it is left
+/// as it is, and the demo has its one yard.
+fn demo_yards() -> Vec<std::sync::Arc<Yard>> {
+    let Some(file) = crate::settings::file().filter(|file| !file.exists()) else {
+        return Vec::new();
+    };
+    let mut set = crate::settings::Settings {
+        look: look_asked(),
+        ..Default::default()
+    };
+    let dir = file.parent().unwrap_or_else(|| Path::new("."));
+    let mut yards = Vec::new();
+    for (name, host, mail, asks, minutes, beads) in DEMO_YARDS {
+        let yard = Yard::start_tcp();
+        demo_yard(&yard, *mail, *asks, *minutes, beads);
+        let at = yard.address().replace("127.0.0.1", host);
+        let token = format!("yard-{name}.token");
+        let kept = (set.with_yard(
+            None,
+            crate::settings::Yard::far(name, &at, &token),
+            Some(&file),
+        ))
+        .and_then(|more| {
+            let edge = crate::api::Address::parse(&at).map_err(|error| error.to_string())?;
+            crate::yard::token_place(&dir.join(&token))
+                .and_then(|place| place.keep(crate::fake::TOKEN, &edge))
+                .map_err(|error| error.to_string())?;
+            Ok(more)
+        });
+        set = kept.unwrap_or_else(|error| {
+            eprintln!("footplate: the demo's {name} is not listed: {error}");
+            std::process::exit(1);
+        });
+        yards.push(std::sync::Arc::new(yard));
+    }
+    if let Err(error) = set.write(&file) {
+        eprintln!("footplate: the demo keeps no settings: {error}");
+        std::process::exit(1);
+    }
+    yards
+}
+
+/// A yard of [`demo_yards`]: its name, its host, its mails, whether its first
+/// bead asks something, how many minutes ago it was heard of, and its beads:
+/// each with its id, its title, its stage and whether it is worked on.
+type DemoYard = (
+    &'static str,
+    &'static str,
+    usize,
+    bool,
+    i64,
+    &'static [(&'static str, &'static str, &'static str, bool)],
+);
+
+const DEMO_YARDS: &[DemoYard] = &[
+    (
+        "web-mini",
+        "localhost",
+        2,
+        true,
+        4,
+        &[
+            ("we-31", "Move the login page", "decide", false),
+            ("we-34", "Smaller pictures on the start page", "build", true),
+        ],
+    ),
+    (
+        "shop-mini",
+        "localhost",
+        0,
+        false,
+        95,
+        &[("sh-7", "Round the prices", "review", false)],
+    ),
+    (
+        "books-mini",
+        "localhost",
+        1,
+        false,
+        60 * 26,
+        &[
+            ("bo-12", "Close the month", "review", false),
+            ("bo-14", "Match the invoices", "build", false),
+            ("bo-15", "Report for the board", "build", false),
+        ],
+    ),
+    (
+        "data-cloud",
+        "127.0.0.1",
+        0,
+        false,
+        12,
+        &[("da-5", "Nightly load is late", "build", true)],
+    ),
+    (
+        "mail-cloud",
+        "127.0.0.1",
+        5,
+        true,
+        40,
+        &[("ma-9", "Newsletter for January", "decide", false)],
+    ),
+    ("ads-cloud", "127.0.0.1", 0, false, 60 * 24 * 6, &[]),
+];
+
+/// Serves one of [`DEMO_YARDS`].
+fn demo_yard(
+    yard: &Yard,
+    mail: usize,
+    asks: bool,
+    minutes: i64,
+    beads: &[(&str, &str, &str, bool)],
+) {
+    populate(yard, "switcher");
+    yard.answer("ProviderStatus", &usage_status_shot(true));
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let mails: Vec<_> = (0..mail)
+        .map(|n| {
+            json!({"seq": 40 + n, "at": at, "from": "yardmaster", "to": "jo",
+                   "text": format!("Mail {} of this yard.", n + 1), "read": false})
+        })
+        .collect();
+    yard.answer(
+        "UserInbox",
+        &json!({"result": {"mail": mails, "unread": mail, "last": 39 + mail,
+                           "from": ["yardmaster"]}})
+        .to_string(),
+    );
+    let asked = |bead: &str| {
+        json!({"ask": 1, "to": "jo", "asker": "yardmaster", "since": at, "question": "Go ahead?",
+               "context": [], "options": [], "state": "open", "bead": bead})
+    };
+    let mut open = Vec::new();
+    let mut stages = std::collections::BTreeMap::<&str, Vec<serde_json::Value>>::new();
+    for (n, (bead, title, stage, working)) in beads.iter().enumerate() {
+        let of_bead = match asks && n == 0 {
+            true => vec![asked(bead)],
+            false => Vec::new(),
+        };
+        open.extend(of_bead.iter().cloned().map(|mut ask| {
+            ask["bead_title"] = json!(title);
+            ask
+        }));
+        yard.answer_for(
+            "Bead",
+            "bead",
+            bead,
+            &json!({"result": {"id": bead, "title": title, "body": "", "stage": stage,
+                               "labels": [], "notes": [], "asks": of_bead}})
+            .to_string(),
+        );
+        let row = json!({"bead": bead, "title": title, "working": working,
+                         "entered_stage_at": at});
+        stages.entry(stage).or_default().push(row);
+    }
+    let stages: Vec<_> = (stages.iter())
+        .map(|(stage, beads)| json!({"stage": stage, "beads": beads}))
+        .collect();
+    yard.answer(
+        "UserAsks",
+        &json!({"result": {"open": open, "decided": []}}).to_string(),
+    );
+    let landed = json!({"bead": "old-1", "title": "Landed before", "landed_at": at});
+    let flow = json!({"name": "default", "type": "", "stages": stages, "landings": [landed]});
+    yard.answer(
+        "Flows",
+        &json!({"result": {"travelling": beads.len(),
+                           "depots": [{"name": "work", "flows": [flow]}]}})
+        .to_string(),
+    );
 }
 
 /// Twelve yards more for the `switcher-many` shot, on two machines and behind
@@ -10240,6 +10418,26 @@ mod tests {
         assert_eq!(loaded.me, "jo");
         assert_eq!(loaded.unread.len(), 12);
         assert!(loaded.asks.open.is_empty());
+    }
+
+    /// The demo's other yards are read as any is: each has its mails, its
+    /// question and its beads, and is heard of by its age.
+    #[test]
+    fn the_demo_s_other_yards_have_what_their_row_says() {
+        for (name, _, mail, asks, minutes, beads) in DEMO_YARDS {
+            let yard = Yard::start();
+            demo_yard(&yard, *mail, *asks, *minutes, beads);
+            let loaded = session::load(&yard.client(), "shot").unwrap();
+            assert_eq!(loaded.unread.len(), *mail, "{name}");
+            assert_eq!(loaded.asks.open.len(), usize::from(*asks), "{name}");
+            let model = crate::model::Model::new_aside(loaded);
+            assert_eq!(model.travelling(), beads.len(), "{name}");
+            for (bead, ..) in *beads {
+                assert!(model.beads_told().iter().any(|told| told.bead == *bead));
+            }
+            let ago = chrono::Utc::now() - model.last_heard().unwrap();
+            assert_eq!(ago.num_minutes(), *minutes, "{name}");
+        }
     }
 
     /// The states that write their own settings open in the look the script

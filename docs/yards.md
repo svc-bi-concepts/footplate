@@ -441,8 +441,8 @@ Under the field stands what the yards are ordered by, by a press or by Tab and
 Shift+Tab, and the window keeps the choice:
 
 - **Added**: the order of the settings' list.
-- **Beads**: most beads waiting for you first (on an answer, or to be moved),
-  then most in transit. The second line has both numbers.
+- **Beads**: most to decide first, then most to move, then most in transit. The
+  second line has the numbers.
 - **Activity**: where something is worked on now first, then the latest news:
   an event, a mail, a notice, a question or a bead that landed. The second line
   says how long ago that was.

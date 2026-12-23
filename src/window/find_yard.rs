@@ -65,8 +65,10 @@ struct Facts {
     machine: String,
     /// The host its address names and the account signed in to it.
     reach: String,
-    /// The beads that wait for the person, on an answer or to be moved.
-    on_you: usize,
+    /// The questions that wait for the person, and the beads that are parked
+    /// for their move.
+    to_decide: usize,
+    to_move: usize,
     travelling: usize,
     working: usize,
     last: Option<DateTime<Utc>>,
@@ -145,7 +147,8 @@ fn ordered(facts: &[Facts], order: YardOrder) -> Vec<usize> {
         YardOrder::Name => at.sort_by_key(name),
         YardOrder::Beads => at.sort_by_key(|n| {
             let of = &facts[*n];
-            (std::cmp::Reverse((of.on_you, of.travelling)), name(n))
+            let most = (of.to_decide, of.to_move, of.travelling);
+            (std::cmp::Reverse(most), name(n))
         }),
         // Where something is worked on now, then by the latest news.
         YardOrder::Activity => at.sort_by_key(|n| {
@@ -251,14 +254,18 @@ fn active_words(working: usize, last: Option<DateTime<Utc>>, now: &DateTime<Utc>
     }
 }
 
-/// What a yard's row says of its beads: those that wait for the person, and
-/// those in transit.
-fn beads_words(on_you: usize, travelling: usize) -> String {
-    let on_you = count_words(on_you, "waits for you", "wait for you");
-    let told: Vec<String> = on_you
-        .into_iter()
-        .chain((travelling > 0).then(|| format!("{travelling} in transit")))
-        .collect();
+/// What a yard's row says of its beads: those the person is asked of and
+/// those that are theirs to move, as the rail's tooltips say them, and those
+/// in transit.
+fn beads_words(to_decide: usize, to_move: usize, travelling: usize) -> String {
+    let told: Vec<String> = [
+        count_words(to_decide, "to decide", "to decide"),
+        count_words(to_move, "to move", "to move"),
+        count_words(travelling, "in transit", "in transit"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     match told.is_empty() {
         true => "no beads in transit".to_string(),
         false => told.join(" \u{b7} "),
@@ -356,7 +363,8 @@ impl Footplate {
                     name: yard.name.clone(),
                     machine,
                     reach: format!("{} {}", settings::host_of(&yard.address), yard.account),
-                    on_you: counts.decisions + counts.parked,
+                    to_decide: counts.decisions,
+                    to_move: counts.parked,
                     travelling: model.map_or(0, Model::travelling),
                     working: model.map_or(0, Model::working),
                     last: model.and_then(Model::last_heard),
@@ -513,7 +521,7 @@ impl Footplate {
         let words = match self.settings.yard_order {
             YardOrder::Beads => {
                 let counts = Counts::of(model);
-                beads_words(counts.decisions + counts.parked, model.travelling())
+                beads_words(counts.decisions, counts.parked, model.travelling())
             }
             YardOrder::Activity => active_words(model.working(), model.last_heard(), &Utc::now()),
             YardOrder::Added | YardOrder::Name | YardOrder::Machine => return None,
@@ -622,7 +630,7 @@ mod tests {
         let at = |hour| DateTime::parse_from_rfc3339(&format!("2026-10-08T{hour:02}:00:00Z"));
         let yards = [
             Facts {
-                on_you: 3,
+                to_decide: 3,
                 last: at(9).ok().map(Into::into),
                 ..facts("web-mini")
             },
@@ -632,7 +640,8 @@ mod tests {
                 ..facts("Data-big")
             },
             Facts {
-                on_you: 2,
+                to_decide: 2,
+                to_move: 20,
                 travelling: 9,
                 working: 1,
                 last: at(8).ok().map(Into::into),
@@ -714,10 +723,13 @@ mod tests {
 
     #[test]
     fn a_row_says_how_many_beads_there_are() {
-        assert_eq!(beads_words(0, 0), "no beads in transit");
-        assert_eq!(beads_words(1, 0), "1 waits for you");
-        assert_eq!(beads_words(0, 4), "4 in transit");
-        assert_eq!(beads_words(3, 12), "3 wait for you \u{b7} 12 in transit");
+        assert_eq!(beads_words(0, 0, 0), "no beads in transit");
+        assert_eq!(beads_words(1, 0, 0), "1 to decide");
+        assert_eq!(beads_words(0, 0, 4), "4 in transit");
+        assert_eq!(
+            beads_words(3, 30, 12),
+            "3 to decide \u{b7} 30 to move \u{b7} 12 in transit"
+        );
     }
 
     #[test]

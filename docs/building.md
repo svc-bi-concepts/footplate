@@ -518,7 +518,8 @@ rail's Crew under the pointer:
 The states are `yardmaster` (the conversation with the yardmaster, with a few
 mails), `demo` (the yard to try the window by hand with: Build's flow and
 groups, Decide's cards and parked beads, the pages, a conversation and the
-providers' usage, all in one), `pieces` (every shared piece of
+providers' usage, all in one, with six smaller yards beside it for the
+switcher's search and orders), `pieces` (every shared piece of
 `src/window/ui.rs` in each of its states, beside that list), `crew` (chat with
 the sidebar's groups full: crew working and stopped, a linked yard's people,
 this yard's people, and unread notices), `rail-usage` (that chat with the

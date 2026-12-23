@@ -370,7 +370,7 @@ impl YardOrder {
     pub fn about(self) -> &'static str {
         match self {
             YardOrder::Added => "In the order you added them",
-            YardOrder::Beads => "Most beads waiting for you first, then most in transit",
+            YardOrder::Beads => "Most to decide first, then to move and in transit",
             YardOrder::Activity => "Worked in now first, then the latest news",
             YardOrder::Name => "By name",
             YardOrder::Machine => "Together by the machine they are on",
