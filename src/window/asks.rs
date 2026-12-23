@@ -3650,7 +3650,7 @@ impl Footplate {
                     )
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => frame.child(line(why.clone())).into_any_element(),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())).into_any_element(),
             Some(Picture::Asked) | None => {
                 let hash = file.hash.clone();
                 let bytes = file.bytes;
@@ -3846,7 +3846,7 @@ impl Footplate {
                         .max_h_full()
                         .object_fit(ObjectFit::ScaleDown),
                 ),
-            Some(Picture::Not(why)) => frame.child(line(why.clone())),
+            Some(Picture::Not { why, .. }) => frame.child(line(why.clone())),
             Some(Picture::Asked) | None => {
                 frame.child(line(format!("image, {}…", model::size(file.bytes))))
             }

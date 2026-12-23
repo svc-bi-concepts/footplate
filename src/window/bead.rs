@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, ClipboardEntry, ClipboardItem, Context,
     Div, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit,
-    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window, anchored,
-    deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px, relative, rems,
-    rgba, white,
+    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, Task, WeakEntity, Window,
+    anchored, deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px,
+    relative, rems, rgba, white,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
@@ -55,6 +55,7 @@ use crate::model::{
 };
 use crate::save;
 use crate::select;
+use crate::session;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 
@@ -71,6 +72,11 @@ const RISE_MS: u64 = 120;
 /// How long the yard's mail takes to settle from faint to solid where it
 /// takes a pending one's place, in milliseconds.
 const SETTLE_FADE_MS: u64 = 150;
+
+/// How often an image is asked for at the most while its fetch fails for a
+/// reason that passes. After the last its line stays until the yard is read
+/// again.
+pub(crate) const PICTURE_ASKS: u32 = 3;
 
 /// The items of the conversation's list that stand before its mail: the
 /// line above the oldest mail, which `talk_conversation` puts first.
@@ -178,21 +184,6 @@ impl Footplate {
             .filter(|hash| !self.images.contains_key(*hash))
             .map(str::to_string)
             .collect();
-        for hash in new {
-            self.images.insert(hash.clone(), Picture::Asked);
-            self.ask(
-                cx,
-                {
-                    let hash = hash.clone();
-                    move |client, _| client.blob(&hash)
-                },
-                move |this, answer, cx| {
-                    let picture = Picture::of(&hash, answer);
-                    this.images.insert(hash, picture);
-                    cx.notify();
-                },
-            );
-        }
         // The texts an open card shows in place, read as its pictures are.
         let texts: Vec<String> = model
             .ask_texts()
@@ -200,6 +191,9 @@ impl Footplate {
             .filter(|hash| !self.ask_texts.contains_key(*hash))
             .map(str::to_string)
             .collect();
+        for hash in new {
+            self.fetch_picture(hash, PICTURE_ASKS, cx);
+        }
         for hash in texts {
             self.ask_texts.insert(hash.clone(), AskText::Asked);
             self.ask(
@@ -216,6 +210,53 @@ impl Footplate {
         }
         self.view_probe(cx);
         self.run_probe(cx);
+    }
+
+    /// Asks the yard for the image `hash`, `asks` times at the most: where
+    /// the yard or the edge could not answer just then, the line that says
+    /// so stands for [`session::RETRY`] and the image is asked for again.
+    /// An answer that will not change is the last.
+    pub(crate) fn fetch_picture(&mut self, hash: String, asks: u32, cx: &mut Context<Self>) {
+        self.images.insert(hash.clone(), Picture::Asked);
+        self.ask(
+            cx,
+            {
+                let hash = hash.clone();
+                move |client, _| client.blob(&hash)
+            },
+            move |this, answer, cx| {
+                let passes = matches!(&answer, Err(err) if err.passes());
+                let mut picture = Picture::of(&hash, answer);
+                if let Picture::Not { again, .. } = &mut picture
+                    && passes
+                    && asks > 1
+                {
+                    *again = Some(this.picture_again(hash.clone(), asks - 1, cx));
+                }
+                this.images.insert(hash, picture);
+                cx.notify();
+            },
+        );
+    }
+
+    /// The wait after which the image `hash`, whose fetch failed, is asked
+    /// for again. Nothing is asked of a yard that is down: what it did not
+    /// give is asked for when it is read again.
+    fn picture_again(&self, hash: String, asks: u32, cx: &mut Context<Self>) -> Task<()> {
+        let opening = self.opening;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(session::RETRY).await;
+            this.update(cx, |this, cx| {
+                if this.opening == opening
+                    && this.down.is_none()
+                    && matches!(this.images.get(&hash), Some(Picture::Not { .. }))
+                {
+                    this.fetch_picture(hash, asks, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
     }
 
     /// What the open conversation's composer stands in, as the line its
@@ -1478,7 +1519,7 @@ impl Footplate {
                     })
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => {
+            Some(Picture::Not { why, .. }) => {
                 let why = why.clone();
                 div()
                     .id(SharedString::from(format!("image line {hash}")))
@@ -1912,7 +1953,7 @@ impl Footplate {
                     }))
                     .into_any_element()
             }
-            Some(Picture::Not(why)) => line(why.clone()).into_any_element(),
+            Some(Picture::Not { why, .. }) => line(why.clone()).into_any_element(),
             // The bytes are not there yet: a click opens the overlay all
             // the same, with this line, and the image shows when they
             // come.

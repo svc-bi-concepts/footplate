@@ -525,13 +525,14 @@ pub struct Footplate {
     /// What is selected of the open conversation's messages.
     selection: Entity<Selection>,
     /// The images of the conversations and cards that were open, by hash:
-    /// an image never changes under its hash, so each is asked for once.
+    /// an image never changes under its hash, so each is asked for once, or
+    /// a few times where its fetch fails for a reason that passes
+    /// ([`Footplate::fetch_picture`]).
     images: HashMap<String, Picture>,
     /// The films fetched or saved from a mail's or a note's row, by hash: a
     /// second Play opens the copy that stands.
     films: HashMap<String, Film>,
-    /// The texts of the open cards' asks, by hash, as [`Self::images`]:
-    /// each asked for once.
+    /// The texts of the open cards' asks, by hash: each asked for once.
     ask_texts: HashMap<String, AskText>,
     /// The image shown full size over the window, while one is: a click
     /// on a thumbnail opens it, and Esc, a click outside or its × shuts
@@ -2946,7 +2947,7 @@ mod tests {
         view.read_with(cx, |v, _| match v.images.get(hash) {
             Some(Picture::Here(_)) => "here".to_string(),
             Some(Picture::Asked) => "asked".to_string(),
-            Some(Picture::Not(why)) => why.clone(),
+            Some(Picture::Not { why, .. }) => why.clone(),
             None => String::new(),
         })
     }
@@ -8694,6 +8695,7 @@ yardr.dev
         let held = "ab".repeat(32);
         let gone = "cd".repeat(32);
         yard.blob(&held, &png());
+        yard.blob_unanswered(&held, 1);
         yard.answer("Bead", &bead_note_pictures(&held, &gone));
         cx.update(|cx| {
             bind_keys(cx);
@@ -8713,14 +8715,22 @@ yardr.dev
         });
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
         // Folded, the thread under the cards already asks for the note's
-        // images: the image the yard holds stands there compact, and the
-        // one it holds no longer is a line that says so.
+        // images. A failed fetch keeps its reason until the wait ends, then
+        // asks again; the image the yard holds stands there compact.
+        wait(cx, "why the picture is not here", |cx| {
+            picture(&view, cx, &held).contains("the yard does not answer")
+        });
+        assert_eq!(asked_for(&yard, &held), 1);
+        cx.executor().advance_clock(session::RETRY);
         wait(cx, "the thread's image", |cx| {
             picture(&view, cx, &held) == "here"
         });
+        assert_eq!(asked_for(&yard, &held), 2);
+        // The one the yard no longer has will not come: asked for once.
         wait(cx, "that the other image is gone", |cx| {
             picture(&view, cx, &gone) == "image cdcdcdcd: the yard no longer has it"
         });
+        assert_eq!(asked_for(&yard, &gone), 1);
         // The newest note stands directly under the cards, before the
         // older note in the same thread.
         let first = bounds_of(cx, "thread note bead-a 0");
@@ -8768,7 +8778,79 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        assert_eq!(yard.blobs_asked().len(), 2);
+        // A page version's image takes the same retry path.
+        let chart = "12".repeat(32);
+        yard.blob(&chart, &png());
+        yard.blob_unanswered(&chart, 1);
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&"34".repeat(32), &chart, &"56".repeat(32), &[]),
+        );
+        click_on(cx, "pages tile");
+        wait(cx, "why the page's image is not here", |cx| {
+            picture(&view, cx, &chart).contains("the yard does not answer")
+        });
+        cx.executor().advance_clock(session::RETRY);
+        wait(cx, "the page's image", |cx| {
+            picture(&view, cx, &chart) == "here"
+        });
+        assert_eq!(asked_for(&yard, &chart), 2);
+
+        // Keep checking the same picture path: after every failure it is
+        // asked again twice, then waits for the next read of the yard.
+        click_on(cx, "rail decisions");
+        yard.blob_unanswered(&gone, usize::MAX);
+        let failed = |cx: &mut VisualTestContext, asked: usize| {
+            wait(cx, &format!("failure {asked}"), |cx| {
+                asked_for(&yard, &gone) == asked
+                    && picture(&view, cx, &gone).contains("the yard does not answer")
+            });
+        };
+        let up = |cx: &mut VisualTestContext| {
+            let state = session::load(&yard.client(), "jo").unwrap();
+            view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+        };
+        up(cx);
+        for asked in 2..=4 {
+            failed(cx, asked);
+            // Not before the wait is over.
+            cx.executor().advance_clock(session::RETRY / 2);
+            cx.run_until_parked();
+            assert_eq!(asked_for(&yard, &gone), asked);
+            cx.executor().advance_clock(session::RETRY / 2);
+        }
+        cx.executor().advance_clock(session::RETRY * 4);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 4);
+        assert!(picture(&view, cx, &gone).contains("the yard does not answer"));
+
+        // The yard is read again, and once more within the wait of the
+        // failure that follows: the third to come is of the last read.
+        up(cx);
+        failed(cx, 5);
+        cx.executor().advance_clock(session::RETRY / 2);
+        up(cx);
+        failed(cx, 6);
+        cx.executor().advance_clock(session::RETRY / 2);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 6);
+
+        // The wait ends while the yard is down: nothing is asked.
+        view.update(cx, |v, cx| {
+            v.told(Update::Down("the yard went away".into(), "away"), cx)
+        });
+        cx.executor().advance_clock(session::RETRY);
+        cx.run_until_parked();
+        assert_eq!(asked_for(&yard, &gone), 6);
+        assert!(picture(&view, cx, &gone).contains("the yard does not answer"));
+    }
+
+    /// How many times `yard` was asked for the image `hash`.
+    fn asked_for(yard: &Yard, hash: &str) -> usize {
+        yard.blobs_asked().iter().filter(|h| *h == hash).count()
     }
 
     /// The window on `yard`, whose bead-a asks three, its note naming

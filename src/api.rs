@@ -173,6 +173,19 @@ impl Error {
         matches!(self, Error::Refused { code, .. } if matches!(code.as_str(), "away" | "no_answer" | "busy"))
     }
 
+    /// Whether what failed may pass by itself, so that a read is worth
+    /// asking again in a while: nothing answered, or not in time, or what
+    /// answered was the edge or a gateway and not the yard. An answer of
+    /// the yard's, a device or session that is let in no longer and what
+    /// cannot be read come back the same.
+    pub fn passes(&self) -> bool {
+        match self {
+            Error::Slow { .. } | Error::Down(_) | Error::Silent | Error::Gateway => true,
+            Error::Refused { .. } => self.edge_link(),
+            Error::Protocol(_) | Error::NotLetIn | Error::NotSignedIn | Error::NoDevice => false,
+        }
+    }
+
     /// Whether the call may have run all the same: the edge sent it down
     /// the link and heard nothing back in time. (Away and busy are
     /// answered before it is sent.)
@@ -4882,9 +4895,10 @@ impl Client {
     /// Who the token is: the user every call is made as, the device and
     /// the yard. Of a yard at an address only; the socket has no such path.
     pub fn me(&self) -> Result<Me> {
-        let (status, bytes, request) = self.get_body("/me", "", Some(CALL_TIMEOUT), |status| {
-            status == 200 || self.hosted() && status == 403
-        })?;
+        let (status, bytes, request, _) =
+            self.get_body("/me", "", Some(CALL_TIMEOUT), |status| {
+                status == 200 || self.hosted() && status == 403
+            })?;
         let sent = Sent {
             verb: "GET",
             path: "/me",
@@ -4957,7 +4971,8 @@ impl Client {
     }
 
     /// Sends a finite GET and reads the body where its status needs one,
-    /// and gives the status, the body and the edge's id for the request. A
+    /// and gives the status, the body, the edge's id for the request and
+    /// what the edge refused it for ([`Body::refusal`]). A
     /// timeout anywhere in the request or body gets the same one retry: the
     /// yard's `/me` and blob answers are safe to ask for again. A body that
     /// cannot be read leaves its line ([`Sent`]), as a try that fails
@@ -4968,7 +4983,7 @@ impl Client {
         headers: &str,
         timeout: Option<Duration>,
         read_body: impl Fn(u16) -> bool,
-    ) -> Result<(u16, Vec<u8>, Option<String>)> {
+    ) -> Result<Got> {
         if self.sealed() {
             // A sealed GET, whole like a sealed call: the same tries,
             // on the timeouts a plain GET is tried again for.
@@ -4989,7 +5004,9 @@ impl Client {
                             true => bytes,
                             false => Vec::new(),
                         };
-                        return Ok((status, bytes, request));
+                        // What the edge refuses outside the seal is an
+                        // error of the exchange already.
+                        return Ok((status, bytes, request, None));
                     }
                     Err(Error::Slow { sent: false, .. }) if tries > 1 => {
                         tries -= 1;
@@ -5023,7 +5040,7 @@ impl Client {
                     body.read_to_end(&mut bytes)
                         .map_err(|err| sent.failed(err.into()))?;
                 }
-                Ok((status, bytes, body.request))
+                Ok((status, bytes, body.request, body.refusal))
             })();
             match result {
                 // A GET whose connect gave up is asked again too: it sent
@@ -6421,11 +6438,11 @@ impl Client {
             return Ok(None);
         }
         let path = format!("/blobs/{hash}");
-        let (status, bytes, request) = self.get_body(
+        let (status, bytes, request, refusal) = self.get_body(
             &path,
             "Connection: close\r\n",
             Some(CALL_TIMEOUT),
-            |status| status == 200 || self.hosted() && status == 403,
+            |status| status == 200 || self.hosted() && matches!(status, 403 | 503 | 504 | 429),
         )?;
         let sent = Sent {
             verb: "GET",
@@ -6434,19 +6451,26 @@ impl Client {
             request: request.as_deref(),
             status: Some(status),
         };
-        self.blob_of(hash, status, bytes)
+        self.blob_of(hash, status, refusal.as_deref(), bytes)
             .map_err(|err| sent.failed(err))
     }
 
     /// The image `hash`, from the answer to its request: its bytes, none
     /// for one the yard does not hold, or why it is neither.
-    fn blob_of(&self, hash: &str, status: u16, bytes: Vec<u8>) -> Result<Option<Vec<u8>>> {
+    fn blob_of(
+        &self,
+        hash: &str,
+        status: u16,
+        refusal: Option<&str>,
+        bytes: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
         // Through the edge, a 403 is the router's noYard where no yard
-        // is ready, not this call's own refusal; of any other shape
-        // today's arms run, on the status alone.
+        // is ready, and a 503, 504 or 429 its refuseCall for the link,
+        // not this call's own refusal; of any other shape today's arms
+        // run, on the status alone.
         if self.hosted()
-            && status == 403
-            && let Some(edge) = no_yard(status, &bytes)
+            && let Some(edge) =
+                no_yard(status, &bytes).or_else(|| edge_call_refusal(status, refusal, &bytes))
         {
             return Err(edge);
         }
@@ -7314,6 +7338,11 @@ fn respond_with_location(conn: Conn) -> Result<(u16, Option<String>, Refuser, Bo
         },
     ))
 }
+
+/// What a finite GET answered ([`Client::get_body`]): the status, the body
+/// where its status needs one, and what [`Body`] keeps of the edge's: its id
+/// for the request, and what it refused it for.
+type Got = (u16, Vec<u8>, Option<String>, Option<String>);
 
 /// The body of a response, as the server frames it. Go's server sends a
 /// short reply with its length and a long or a streamed one in chunks.
@@ -10011,6 +10040,15 @@ mod tests {
                 [refused("POST", "/call/Head", status, "30s")],
                 "{set}"
             );
+            // An image is refused in the same words, as what passes.
+            let err = client.blob(HASH).unwrap_err();
+            assert!(err.passes(), "{set}: {err:?}");
+            assert_eq!(err.to_string(), message, "{set}");
+            assert_eq!(
+                take_said(),
+                [refused("GET", &format!("/blobs/{HASH}"), status, "30s")],
+                "{set}"
+            );
         }
         assert_eq!(yard.requests(), 0);
 
@@ -10243,6 +10281,34 @@ mod tests {
         // No other refusal is one for its size.
         assert!(!refused("away", "the yard is away").too_large());
         assert!(!Error::Protocol("PutBlob: status 413".into()).too_large());
+    }
+
+    /// What is worth asking again by itself: no answer, a late one, and the
+    /// words of the edge or a gateway. Never what the yard said, nor what a
+    /// person must right.
+    #[test]
+    fn what_passes_is_no_answer_and_no_word_of_the_yard() {
+        let slow = |idempotent, sent| Error::Slow { idempotent, sent };
+        for (err, passes) in [
+            (Error::Down(io::ErrorKind::ConnectionRefused.into()), true),
+            (slow(true, true), true),
+            (slow(false, false), true),
+            (Error::Silent, true),
+            (Error::Gateway, true),
+            (refused("away", "the yard is away"), true),
+            (refused("no_answer", "the yard gave no answer"), true),
+            (refused("busy", "the link is full"), true),
+            (refused("no_yard", "the yard is building"), false),
+            (refused(TOO_LARGE, "the call is too large"), false),
+            (refused(NOT_FOUND, "no such image"), false),
+            (refused("error", "no"), false),
+            (Error::Protocol("status 500".into()), false),
+            (Error::NotLetIn, false),
+            (Error::NotSignedIn, false),
+            (Error::NoDevice, false),
+        ] {
+            assert_eq!(err.passes(), passes, "{err:?}");
+        }
     }
 
     #[test]
@@ -15344,7 +15410,7 @@ mod tests {
             second.write_all(reply).unwrap();
         });
         let client = Client::remote(Address::parse(&address).unwrap(), TOKEN);
-        let (status, bytes, request) = client
+        let (status, bytes, request, _) = client
             .get_body("/me", "", Some(Duration::from_millis(100)), |_| true)
             .unwrap();
         assert_eq!(status, 200);

@@ -63,6 +63,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::agents::key_bar_fitted;
 use super::ask::move_button;
+use super::bead::PICTURE_ASKS;
 use super::chrome::row_shell;
 use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
 use super::painted::PageText;
@@ -1074,19 +1075,7 @@ impl Footplate {
             })
             .unwrap_or_default();
         for hash in hashes {
-            self.images.insert(hash.clone(), super::Picture::Asked);
-            self.ask(
-                cx,
-                {
-                    let hash = hash.clone();
-                    move |client, _| client.blob(&hash)
-                },
-                move |this, answer, cx| {
-                    let picture = super::Picture::of(&hash, answer);
-                    this.images.insert(hash, picture);
-                    cx.notify();
-                },
-            );
+            self.fetch_picture(hash, PICTURE_ASKS, cx);
         }
         self.view_probe(cx);
     }

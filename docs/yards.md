@@ -61,7 +61,7 @@ never otherwise: the microphone is open only while a session stands.
 | `Pages` | the rail's Pages and the list it opens ([Pages](window.md#pages)): the published pages the window's own user may read, newest first, each with its title, who it is for, its version, when and by whom that was published, and whether it is shared; once as the list opens. A comment re-reads that page with `Bead`. A hosted yard serves it down the link from its edge to the paired device's own user, so it is asked there as anywhere |
 | `Bead`, with `viewer` | the page the list opens: its versions (its notes with files, oldest first), its comments (its notes without) and the bead that published it (`page_from`). A page the window's user may not read is answered as missing |
 | `GET /health` of the web view | who the view acts as (`view.as`), as the Pages list opens: a page opens in the browser only where that is the window's own user |
-| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash; a page or any other file when its row's Save is pressed, and an MP4 when its Play is pressed and no saved copy stands |
+| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash (where the yard or the edge did not answer, or was away or busy, again 3 seconds later, three times in all); a page or any other file when its row's Save is pressed, and an MP4 when its Play is pressed and no saved copy stands |
 
 | It writes | When |
 |---|---|

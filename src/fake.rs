@@ -167,6 +167,9 @@ struct State {
     /// The images the yard holds, by hash, and every hash asked for.
     blobs: HashMap<String, Vec<u8>>,
     blobs_asked: Vec<String>,
+    /// How many more requests for an image go with no answer, by its hash
+    /// ([`Yard::blob_unanswered`]).
+    blobs_unanswered: HashMap<String, usize>,
     /// The conversations the yard holds, by whom they are with: a call of
     /// `Conversation` with that party is answered from its letters, by the
     /// call's `after`, `limit` and `before`.
@@ -710,6 +713,19 @@ impl Yard {
             .unwrap()
             .blobs
             .insert(hash.into(), bytes.to_vec());
+    }
+
+    /// The next `times` requests for the image are taken and the connection
+    /// closed with no reply, as by a server that goes away over them: a
+    /// failure that passes. The one after them is answered as ever.
+    #[cfg(test)]
+    pub fn blob_unanswered(&self, hash: &str, times: usize) {
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .blobs_unanswered
+            .insert(hash.into(), times);
     }
 
     /// The yard holds the conversation with `with`, these letters oldest
@@ -1508,6 +1524,12 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
         let blob = {
             let mut state = shared.state.lock().unwrap();
             state.blobs_asked.push(hash.to_string());
+            if let Some(left) = state.blobs_unanswered.get_mut(hash)
+                && *left > 0
+            {
+                *left -= 1;
+                return Ok(());
+            }
             state.blobs.get(hash).cloned()
         };
         match blob {

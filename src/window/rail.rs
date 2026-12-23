@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point};
+use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point, Task};
 
 use super::state::YardIdentity;
 use crate::api::{self, BlobFile, BlobRef, Client, Reach};
@@ -18,8 +18,14 @@ pub(crate) enum Picture {
     /// The yard is asked for it.
     Asked,
     Here(Arc<Image>),
-    /// Why there is none to show, in a line.
-    Not(String),
+    /// Why there is none to show, in a line, and the wait to ask again
+    /// where what failed passes. The wait is the failure's own: it ends
+    /// with this entry, so an image that is dropped or asked for anew has
+    /// no older wait that asks beside it.
+    Not {
+        why: String,
+        again: Option<Task<()>>,
+    },
 }
 
 /// What became of a mail's or a note's film, by its hash, once Play or Save
@@ -37,17 +43,18 @@ impl Picture {
     /// What the yard answered for the image `hash`.
     pub(crate) fn of(hash: &str, answer: api::Result<Option<Vec<u8>>>) -> Picture {
         let short = hash.get(..8).unwrap_or(hash);
+        let not = |why: String| Picture::Not { why, again: None };
         match answer {
             Ok(Some(bytes)) => {
                 match model::image_type(&bytes).and_then(ImageFormat::from_mime_type) {
                     Some(format) => Picture::Here(Arc::new(Image::from_bytes(format, bytes))),
-                    None => Picture::Not(format!(
+                    None => not(format!(
                         "image {short}: neither a PNG nor a JPEG, and not shown"
                     )),
                 }
             }
-            Ok(None) => Picture::Not(format!("image {short}: the yard no longer has it")),
-            Err(err) => Picture::Not(format!("image {short}: {err}")),
+            Ok(None) => not(format!("image {short}: the yard no longer has it")),
+            Err(err) => not(format!("image {short}: {err}")),
         }
     }
 }
