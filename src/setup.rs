@@ -1503,13 +1503,36 @@ pub fn apple_tools() -> Result<(), String> {
         .map_err(|err| format!("Apple's installer could not be asked ({err})."))
 }
 
+/// The page a login is signed in on, with what yardr says beside it.
+#[derive(Clone, Default, PartialEq)]
+pub struct Page {
+    /// Always an `https://` address.
+    pub url: String,
+    /// The code to type on the page, where the sign-in is a device's: yardr
+    /// asks for nothing back then. It is kept nowhere.
+    pub code: Option<String>,
+    /// A sentence to read before signing in.
+    pub note: Option<String>,
+}
+
+/// The code is left out, so that no line of the log can hold it.
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Page")
+            .field("url", &self.url)
+            .field("code", &self.code.as_ref().map(|_| ".."))
+            .field("note", &self.note)
+            .finish()
+    }
+}
+
 /// What a login needs next of the person, or how it ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Need {
     /// One of these ways to log in.
     Choose { text: String, options: Vec<String> },
-    /// The page to sign in on: always an `https://` address.
-    Page(String),
+    /// The page to sign in on.
+    Page(Page),
     /// What the page gave, to type in. It is kept nowhere.
     Input { text: String },
     /// Whether to make the one real call that proves the login.
@@ -1561,7 +1584,14 @@ impl Need {
                     .unwrap_or_default(),
             }),
             // Nothing but a page on the web is ever opened.
-            "open_url" => is_page(&text("url")).then(|| Need::Page(text("url"))),
+            "open_url" => is_page(&text("url")).then(|| {
+                let said = |key: &str| Some(text(key)).filter(|said| !said.trim().is_empty());
+                Need::Page(Page {
+                    url: text("url"),
+                    code: said("code"),
+                    note: said("note"),
+                })
+            }),
             "input" => Some(Need::Input { text: text("text") }),
             "confirm" => Some(Need::Confirm { text: text("text") }),
             _ => None,
@@ -1647,6 +1677,19 @@ impl Login {
     /// Whether the one real call is made.
     pub fn confirm(&mut self, yes: bool) -> Result<(), String> {
         self.say(json!({ "confirm": yes }))
+    }
+}
+
+/// A login for a screenshot: nothing runs, and it asks for nothing. A debug
+/// build's alone, and a unix one's, as the first run's poses are.
+#[cfg(all(debug_assertions, unix))]
+impl Login {
+    pub fn posed() -> Login {
+        Login {
+            child: None,
+            input: None,
+            needs: async_channel::unbounded().1,
+        }
     }
 }
 
@@ -1811,7 +1854,9 @@ pub mod standin {
 # A stand-in for yardr in footplate's tests. The answer to a command is the
 # file answers/<command>.json beside this script, or answers/<command>.<n>.json
 # for its n-th call where there is one; its exit status is in a file of the
-# same name ending in .status, else 0.
+# same name ending in .status, else 0. A login is led as Claude Code's is, or,
+# where answers/harness-login.json stands, says that page alone and waits for
+# its input to close, as a device sign-in does until the person has signed in.
 D=$(dirname "$0")
 key=$1
 case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
@@ -1825,6 +1870,12 @@ case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
     fi
     printf '\n'
 } >> "$D/calls"
+if [ "$key" = harness-login ] && [ -e "$D/answers/harness-login.json" ]; then
+    cat "$D/answers/harness-login.json"
+    echo
+    cat > /dev/null
+    exit 1
+fi
 if [ "$key" = harness-login ]; then
     echo '{"need":"choose","text":"How do you log in to Claude Code?","options":["Claude subscription","Anthropic Console (API usage billing)"]}'
     IFS= read -r line || { echo '{"error":"stdin closed before a method was chosen"}'; exit 1; }
@@ -1880,6 +1931,18 @@ exit 0
         let answers = program.parent().unwrap().join("answers");
         fs::write(answers.join(format!("{key}.json")), json.to_string()).unwrap();
         fs::write(answers.join(format!("{key}.status")), status.to_string()).unwrap();
+    }
+
+    /// The one page the stand-in beside `program` says to a login from here
+    /// on; None is the login that is led as Claude Code's.
+    pub fn login_page(program: &Path, page: Option<&serde_json::Value>) {
+        match page {
+            Some(page) => answers(program, "harness-login", 0, page),
+            None => {
+                let answers = program.parent().unwrap().join("answers");
+                fs::remove_file(answers.join("harness-login.json")).unwrap();
+            }
+        }
     }
 
     /// What the stand-in beside `program` says to `edge connect`: `first` at
@@ -3074,7 +3137,10 @@ mod tests {
         login.choose(&options[0]).unwrap();
         assert_eq!(
             next(&login),
-            Need::Page("https://claude.com/cai/oauth/authorize?code=true".into())
+            Need::Page(Page {
+                url: "https://claude.com/cai/oauth/authorize?code=true".into(),
+                ..Page::default()
+            })
         );
         assert!(matches!(next(&login), Need::Input { .. }));
         login.input("good#code".to_string()).unwrap();
@@ -3725,7 +3791,9 @@ mod tests {
         assert_eq!(asks(&debian, "zsh"), 1);
     }
 
-    /// Only a page on the web is handed to the system's opener.
+    /// Only a page on the web is handed to the system's opener. What yardr
+    /// says beside its address is read where it is there, and the code is in
+    /// nothing that is printed of it.
     #[test]
     fn only_an_https_address_is_a_page() {
         assert!(is_page("https://claude.com/cai/oauth/authorize?x=1"));
@@ -3740,9 +3808,33 @@ mod tests {
             assert!(!is_page(no), "{no}");
         }
         assert_eq!(
-            Need::read(r#"{"need":"open_url","url":"file:///etc/passwd"}"#),
+            Need::read(r#"{"need":"open_url","url":"file:///etc/passwd","code":"ABCD-1234"}"#),
             None
         );
+        let url = "https://auth.openai.com/codex/device";
+        for (beside, code, note) in [
+            ("", None, None),
+            (r#","code":"","note":"""#, None, None),
+            (r#","code":"ABCD-1234""#, Some("ABCD-1234"), None),
+            (r#","note":"Turn it on.""#, None, Some("Turn it on.")),
+            (
+                r#","code":"ABCD-1234","note":"Turn it on.""#,
+                Some("ABCD-1234"),
+                Some("Turn it on."),
+            ),
+        ] {
+            let need = Need::read(&format!(r#"{{"need":"open_url","url":"{url}"{beside}}}"#));
+            assert_eq!(
+                need,
+                Some(Need::Page(Page {
+                    url: url.into(),
+                    code: code.map(str::to_string),
+                    note: note.map(str::to_string),
+                })),
+                "{beside}"
+            );
+            assert!(!format!("{need:?}").contains("ABCD-1234"), "{beside}");
+        }
     }
 
     /// The base branch of a folder is the one it has checked out, and a

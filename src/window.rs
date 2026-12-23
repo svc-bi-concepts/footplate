@@ -44072,6 +44072,48 @@ yardr.dev
             )
         );
 
+        // A device sign-in: the note over the page's button, and under it
+        // the code to type there, larger than the note, which is copied by
+        // its button and selected with the mouse. Leaving it lets go of
+        // both, and of what was selected; and a page that comes with
+        // neither shows neither.
+        let url = "https://auth.openai.com/codex/device";
+        standin::login_page(
+            &program,
+            Some(&json!({"need": "open_url", "url": url, "code": "ABCD-1234",
+                "note": "Turn on the device code sign-in first."})),
+        );
+        click_on(cx, "setup log in");
+        wait(cx, "the code to type", |cx| drawn(cx, "setup page code"));
+        assert!(!drawn(cx, "setup code"));
+        let [note, page, code] =
+            ["setup page note", "setup page", "setup page code"].map(|part| bounds_of(cx, part));
+        assert!(
+            note.bottom() <= page.top() && page.bottom() <= code.top(),
+            "{note:?} {page:?} {code:?}"
+        );
+        assert!(code.size.height > note.size.height, "{note:?} {code:?}");
+        click_on(cx, "setup copy code");
+        assert_eq!(clipboard(cx).as_deref(), Some("ABCD-1234"));
+        assert_eq!(setup_said(&view, cx), "Copied.");
+        drag(
+            cx,
+            gpui::point(code.left() + px(1.), code.center().y),
+            gpui::point(code.right() - px(1.), code.center().y),
+        );
+        assert_eq!(selected(&view, cx).as_deref(), Some("ABCD-1234"));
+        click_on(cx, "setup stop login");
+        assert!(drawn(cx, "setup log in"));
+        assert!(!drawn(cx, "setup page code") && !drawn(cx, "setup page note"));
+        assert_eq!(selected(&view, cx), None);
+        assert_eq!(setup_said(&view, cx), "");
+        standin::login_page(&program, Some(&json!({"need": "open_url", "url": url})));
+        click_on(cx, "setup log in");
+        wait(cx, "a page with no code", |cx| drawn(cx, "setup page"));
+        assert!(!drawn(cx, "setup page code") && !drawn(cx, "setup page note"));
+        click_on(cx, "setup stop login");
+        standin::login_page(&program, None);
+
         // The login: the ways yardr names as buttons, the page as a
         // button, the code in a field that keeps nothing, and the
         // question before the one real call.
@@ -44094,6 +44136,7 @@ yardr.dev
         wait(cx, "the question before the real call", |cx| {
             drawn(cx, "setup prove")
         });
+        assert!(!drawn(cx, "setup page"));
         click_on(cx, "setup prove");
         at_step(&view, cx, Step::Start);
         assert_eq!(setup_said(&view, cx), "Logged in, and the harness answers.");
@@ -44188,6 +44231,9 @@ yardr.dev
         assert_eq!(
             after_init,
             [
+                // The two device sign-ins that were left, and the login.
+                format!("[harness] [login] {tail} [--] [claude]"),
+                format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[up] {tail}"),
                 format!("[up] {tail}"),

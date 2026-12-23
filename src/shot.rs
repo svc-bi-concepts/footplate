@@ -288,6 +288,7 @@ pub const STATES: &[&str] = &[
     "answered",
     "setup",
     "setup-terminal",
+    "setup-login",
     "setup-other",
     "setup-linux",
     "setup-copy",
@@ -1815,12 +1816,13 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
 /// the setup shot is the first run posed at step 2, the setup-terminal shot
-/// at the step that asks about the PATH line, and the setup-other shot at
+/// at the step that asks about the PATH line, the setup-login shot at a
+/// device sign-in with its code, and the setup-other shot at
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
@@ -1857,6 +1859,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "refusal"
             | "setup"
             | "setup-terminal"
+            | "setup-login"
             | "setup-other"
             | "setup-linux"
             | "setup-copy"
@@ -2456,6 +2459,18 @@ pub(crate) fn setup_doctor() -> crate::setup::Doctor {
         "faults": []
     }))
     .expect("the setup shot's doctor")
+}
+
+/// The page of the `setup-login` shot: a device sign-in with its code, and
+/// the sentence to read before it.
+pub(crate) fn setup_page() -> crate::setup::Page {
+    crate::setup::Page {
+        url: "https://auth.openai.com/codex/device".to_string(),
+        code: Some("ABCD-1234".to_string()),
+        note: Some(
+            "First turn on the device code sign-in in ChatGPT's security settings.".to_string(),
+        ),
+    }
 }
 
 /// Doctor's answer for the `setup-other` shot: git and herdr installed, a
@@ -7692,7 +7707,7 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup`, `setup-terminal`, `setup-other`, `setup-linux`, `setup-copy`
+    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`
     /// and `hosted` listen nowhere:
     /// their run's socket names a yard that is down.
     #[test]
@@ -7704,6 +7719,7 @@ mod tests {
                     | "refusal"
                     | "setup"
                     | "setup-terminal"
+                    | "setup-login"
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"

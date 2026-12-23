@@ -96,6 +96,8 @@
 # `setup-terminal` (the step that asks whether the line that puts
 # `~/.local/bin` on the PATH goes in the shell's startup file, posed on zsh
 # with yardr, herdr and claude in that directory),
+# `setup-login` (the login's step at a device sign-in: a note, the page's
+# button and the code to type there, with "copy"),
 # `setup-other` (the step that lists what the machine has, posed with a
 # claude on PATH that is not Claude Code, what it printed, and the claude
 # fetched to `~/.local/bin` standing behind it), `setup-linux` (that step on

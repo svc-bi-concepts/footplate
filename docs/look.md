@@ -64,8 +64,9 @@ meta 12, code 12. The constants are `TYPE_QUESTION`, `TYPE_TITLE`,
 
 The mono face is the first face in `select::MONO` that the machine has
 (Menlo first, Courier New last), picked by `select::mono`; no other face
-is set anywhere. It is set at the question's size in one place, the
-sign-in code of a code card, the text the person reads off the card and
+is set anywhere. It is set at the question's size for a code alone, the
+sign-in code of a code card or of the first run's login, or the one that
+connects the yard to its edge, the text the person reads off the window and
 types on another page: the mono face at the code role would be small for
 that, and the question's size is the scale's large one. The window's root text stands at the person's text
 setting over this scale; the rail's labels are fixed at 10 pixels, as

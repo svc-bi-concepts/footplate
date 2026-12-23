@@ -32,13 +32,13 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
 };
 
-use super::ui::{input as kit_input, set_input_value};
+use super::ui::{input as kit_input, mono_words, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
-use crate::select;
-use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
-use crate::theme::Palette;
+use crate::select::{self, Selection};
+use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Page, Reach, Yardr};
+use crate::theme::{Palette, TYPE_QUESTION};
 use crate::titlebar::{self, Gesture};
 use crate::update::Checks;
 use crate::voice::{Mic, Queue, Start, Update};
@@ -322,12 +322,15 @@ pub struct FirstRun {
     model_pick: Option<String>,
     style: usize,
     /// The login that is underway, what it needs now, and the page it
-    /// named. The field's text is what the page gave: it goes to yardr and
-    /// is in the field no longer.
+    /// named, with the code to type there. The field's text is what the
+    /// page gave: it goes to yardr and is in the field no longer.
     login: Option<Login>,
     need: Option<Need>,
-    page: Option<String>,
+    page: Option<Page>,
     code: Entity<InputState>,
+    /// The window's one selection, which its Copy key copies: the code to
+    /// type on the page is selected with the mouse, as a card's is.
+    selection: Entity<Selection>,
     _leading: Option<Task<()>>,
     /// The automatic re-check's countdown: its stored spawn, the seconds
     /// until it looks again, and the delay the next one waits.
@@ -371,11 +374,12 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.find(cx);
         this
     }
@@ -389,11 +393,12 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let harness = this.doctor.as_ref().and_then(|doctor| {
             doctor
@@ -415,11 +420,12 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let home = PathBuf::from("/Users/jo");
         this.reach = Some(Reach {
@@ -445,18 +451,40 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         doctor: Doctor,
         said: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, window, cx);
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
         this.shadowed = doctor.shadowed(|_| true);
         this.doctor = Some(doctor);
         this.step = Step::Needs;
         this.said = said.map(str::to_string);
         this.again_in = Some(7);
+        this
+    }
+
+    /// The login's step posed for a screenshot, at a device sign-in that
+    /// waits for the person: the page, the note before it and the code to
+    /// type there. A debug build's alone, and a unix one's: no login runs.
+    #[cfg(all(debug_assertions, unix))]
+    pub fn shot_login(
+        means: Means,
+        socket: &Path,
+        name: &str,
+        selection: &Entity<Selection>,
+        handle: AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
+        this.form.harness = "codex".to_string();
+        this.login = Some(Login::posed());
+        this.page = Some(crate::shot::setup_page());
+        this.step = Step::Login;
         this
     }
 
@@ -466,6 +494,7 @@ impl FirstRun {
         means: Means,
         socket: &Path,
         name: &str,
+        selection: &Entity<Selection>,
         handle: AnyWindowHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -530,6 +559,7 @@ impl FirstRun {
             login: None,
             need: None,
             page: None,
+            selection: selection.clone(),
             code,
             _leading: None,
             _again: None,
@@ -1064,6 +1094,11 @@ impl FirstRun {
                         let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                     });
                 }
+                // The question comes once the sign-in is made: its page is
+                // done with, and a code to type there would mislead.
+                if matches!(need, Need::Confirm { .. }) {
+                    self.leave_page(cx);
+                }
                 self.need = Some(need);
             }
         }
@@ -1075,8 +1110,17 @@ impl FirstRun {
         self.login = None;
         self._leading = None;
         self.need = None;
-        self.page = None;
+        self.leave_page(cx);
         set_input_value(self.handle, &self.code, String::new(), cx);
+    }
+
+    /// The page is done with: the code to type there goes with it, and so
+    /// does a selection over that.
+    fn leave_page(&mut self, cx: &mut Context<Self>) {
+        if self.page.take().is_some_and(|page| page.code.is_some()) {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
     }
 
     /// An answer to the login that is underway.
@@ -1414,10 +1458,10 @@ impl FirstRun {
         row.into_any_element()
     }
 
-    /// "copy": puts the command alone on the clipboard, for a person to
-    /// paste in a terminal, and says so.
-    fn copy(&mut self, command: &str, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+    /// "copy": puts the command alone, or the sign-in code, on the clipboard,
+    /// for a person to paste where it goes, and says so.
+    fn copy(&mut self, words: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
         self.said = Some("Copied.".to_string());
         cx.notify();
     }
@@ -1959,26 +2003,65 @@ impl FirstRun {
     }
 
     /// What the login that is underway needs: the ways to log in as
-    /// buttons, the page as a button, the code as a field, and the
-    /// question before the one real call.
+    /// buttons, the page as a button with the code to type there, the code
+    /// the page gives as a field, and the question before the one real call.
     fn login_asks(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut asks: Vec<AnyElement> = Vec::new();
         if let Some(page) = &self.page {
-            let page = page.clone();
+            let url = page.url.clone();
             asks.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child("Sign in on the harness's page. It may have opened by itself.")
+                    // A device sign-in opens no page by itself.
+                    .child(match page.code {
+                        Some(_) => "Sign in on the harness's page.",
+                        None => "Sign in on the harness's page. It may have opened by itself.",
+                    })
+                    .children(page.note.clone().map(|note| {
+                        div()
+                            .debug_selector(|| "setup page note".to_string())
+                            .child(note)
+                    }))
                     .child(
                         div().flex().child(
                             self.button("setup page".to_string(), "open the page", palette)
-                                .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| this.open(&url, cx))),
                         ),
                     )
                     .into_any_element(),
             );
+            asks.extend(page.code.clone().map(|code| {
+                let said = mono_words(
+                    "setup page code".to_string(),
+                    select::key(("setup", "page code", code.as_str())),
+                    code.clone(),
+                    TYPE_QUESTION,
+                    &self.selection,
+                    cx,
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("Type this code on the page:")
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(said)
+                            .child(
+                                self.button("setup copy code".to_string(), "copy", palette)
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.copy(&code, cx)),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            }));
         }
         match &self.need {
             None => asks.push(
@@ -2062,6 +2145,9 @@ impl FirstRun {
                         .debug_selector(|| "setup stop login".to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.leave_login(cx);
+                            // What is said is of the login that is left:
+                            // its code was copied, say.
+                            this.said = None;
                             cx.notify();
                         })),
                 )

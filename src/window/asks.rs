@@ -5450,8 +5450,7 @@ impl Footplate {
             .child(place)
     }
 
-    /// Words to compare or to type elsewhere, a code or a key: in the mono
-    /// face at `size`, as they are, selectable.
+    /// `ui::mono_words` over the window's selection.
     pub(crate) fn mono_words(
         &self,
         selector: String,
@@ -5460,14 +5459,7 @@ impl Footplate {
         size: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let said = div()
-            .debug_selector(move || selector.clone())
-            .text_size(rems(size))
-            .child(select::verbatim(key, words, &self.selection));
-        match select::mono(cx) {
-            Some(mono) => said.font_family(mono),
-            None => said,
-        }
+        super::ui::mono_words(selector, key, words, size, &self.selection, cx)
     }
 
     /// A press on a code card's `Copy`: the code the model holds now goes

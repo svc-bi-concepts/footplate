@@ -375,6 +375,7 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
                     this.handle,
                     window,
                     cx,
@@ -392,6 +393,25 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
+                    this.handle,
+                    window,
+                    cx,
+                )
+            });
+            this.first_run = Some(first_run);
+        }
+        // The setup-login shot is the login's step at a device sign-in: the
+        // page to open, the note before it, and the code to type there. A
+        // debug build's alone, and with a socket, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-login") {
+            let first_run = cx.new(|cx| {
+                FirstRun::shot_login(
+                    this.means.clone(),
+                    &this.env.socket,
+                    &this.name,
+                    &this.selection,
                     this.handle,
                     window,
                     cx,
@@ -420,6 +440,7 @@ impl Footplate {
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
+                    &this.selection,
                     this.handle,
                     doctor,
                     said,
@@ -5903,8 +5924,9 @@ impl Footplate {
             self.env.socket.clone(),
             self.name.clone(),
         );
-        let handle = self.handle;
-        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, window, cx));
+        let (handle, selection) = (self.handle, self.selection.clone());
+        let first_run =
+            cx.new(|cx| FirstRun::new(means, &socket, &name, &selection, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
             this.first_run = None;
             // The switch stood aside while the first run owned fetching:

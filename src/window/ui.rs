@@ -18,7 +18,28 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use crate::model::Outcome;
+use crate::select::{self, Selection};
 use crate::theme::{Palette, TYPE_META};
+
+/// Words to compare or to type elsewhere, a code or a key: in the mono face
+/// at `size`, as they are, selectable.
+pub(crate) fn mono_words(
+    selector: String,
+    key: u64,
+    words: String,
+    size: f32,
+    selection: &Entity<Selection>,
+    cx: &App,
+) -> Div {
+    let said = div()
+        .debug_selector(move || selector.clone())
+        .text_size(rems(size))
+        .child(select::verbatim(key, words, selection));
+    match select::mono(cx) {
+        Some(mono) => said.font_family(mono),
+        None => said,
+    }
+}
 
 /// Counts keep the same type, ink and surface in headings and tabs.
 pub(super) fn count_chip(count: usize, p: Palette) -> Div {

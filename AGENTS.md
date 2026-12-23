@@ -801,7 +801,8 @@ The window, its state and the yard:
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
-    band of its top (`ui::band`), `ui::kit_link` and `ui::keys_hint` around
+    band of its top (`ui::band`), a code or key to type elsewhere
+    (`ui::mono_words`), `ui::kit_link` and `ui::keys_hint` around
     gpui-kit's `Link`, the shared
     `Choice` `SelectItem`, `ChoiceList` delegate and `Picker` wrapper around
     gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
