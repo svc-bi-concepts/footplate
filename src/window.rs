@@ -4894,6 +4894,94 @@ mod tests {
         assert_eq!(current_ask_of(&view, cx), 4);
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Decisions);
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
+
+        // What the yard says next leaves the person on the card: mail from
+        // the conversation the chip was in, which stays unread, another
+        // card, and the crew read again.
+        let stood = stood_of(&view, cx);
+        assert_eq!(stood.keys, "window");
+        the_yard_goes_on(&yard, &view, cx);
+        assert_eq!(stood_of(&view, cx), stood);
+        assert_eq!(current_ask_of(&view, cx), 4);
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+
+        // The card answered elsewhere, the next one opens, in Decide.
+        let mut queue: Value = serde_json::from_str(&asks_three()).unwrap();
+        for ask in queue["result"]["open"].as_array_mut().unwrap() {
+            ask["bead"] = json!("bead-b");
+        }
+        yard.answer("UserAsks", &queue.to_string());
+        yard.emit(r#"{"seq": 31, "kind": "noted", "bead": "bead-a", "actor": "assembly", "at": "2026-10-08T09:33:00Z"}"#);
+        wait_reread(cx, "the next card", |cx| {
+            open_row(&view, cx) == Some(Selected::Decision("bead-b".into()))
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Decisions);
+        assert_eq!(stood_of(&view, cx).keys, "window");
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+    }
+
+    /// Where the person stands in the window.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Stood {
+        mode: Mode,
+        row: Option<Selected>,
+        list_offset: gpui::Point<gpui::Pixels>,
+        /// What holds the keys.
+        keys: &'static str,
+        /// The bead of the bead drawer.
+        drawer: Option<String>,
+        /// What the context drawer stands on.
+        context: Option<model::ContextSubject>,
+        /// The view of a plugin whose panel shows.
+        panel: Option<String>,
+        view: model::FlowView,
+        /// Whether the yardmaster's conversation stands beside Build.
+        beside: bool,
+        decided_expanded: bool,
+        expanded: std::collections::HashSet<(String, u64)>,
+    }
+
+    fn stood_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Stood {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            let model = v.model.as_ref().unwrap();
+            let keys = match () {
+                _ if v.focus.is_focused(window) => "window",
+                _ if v.line.focus_handle(cx).is_focused(window) => "line",
+                _ => "elsewhere",
+            };
+            Stood {
+                mode: v.mode(),
+                row: model.selected().cloned(),
+                list_offset: v.rows.offset(),
+                keys,
+                drawer: v.drawer.clone(),
+                context: v.context.as_ref().map(|open| open.subject.clone()),
+                panel: v.panel.plugin.as_ref().map(|plugin| plugin.id.clone()),
+                view: model.flow_view(),
+                beside: model.beside(),
+                decided_expanded: model.decided_expanded(),
+                expanded: model.expanded().clone(),
+            }
+        })
+    }
+
+    /// The yard goes on: the yardmaster writes, a card is asked on another
+    /// bead, and a crew member starts, each read again as its event asks.
+    fn the_yard_goes_on(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        let asked = |yard: &Yard| (yard.asked("UserAsks").len(), yard.asked("Crew").len());
+        let (queue, crew) = asked(yard);
+        yard.emit(r#"{"seq": 21, "kind": "mail", "actor": "yardmaster", "data": {"to": "jo", "to_user": true, "text": "Still there?"}, "at": "2026-10-08T09:31:00Z"}"#);
+        yard.emit(r#"{"seq": 22, "kind": "noted", "bead": "yd-shed", "actor": "assembly", "at": "2026-10-08T09:31:01Z"}"#);
+        yard.emit(r#"{"seq": 23, "kind": "crew_started", "actor": "yard", "at": "2026-10-08T09:31:02Z", "data": {"crew": "assembly"}}"#);
+        wait_reread(cx, "the queue and the crew read again", |cx| {
+            let now = asked(yard);
+            now.0 > queue
+                && now.1 > crew
+                && view.read_with(cx, |v, _| v.model.as_ref().unwrap().events_seen()) == 23
+        });
+        cx.run_until_parked();
     }
 
     #[cfg(unix)]
@@ -5487,6 +5575,162 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.mode()), Mode::Timetable);
         wait(cx, "bead-a read whole", |cx| has_bead(&view, cx, "bead-a"));
         assert!(drawn(cx, "bead back"));
+
+        // The bead stays open through what the yard says next.
+        let stood = stood_of(&view, cx);
+        the_yard_goes_on(&yard, &view, cx);
+        assert_eq!(stood_of(&view, cx), stood);
+        assert_eq!(unread_of(&view, cx, "yardmaster"), 1);
+    }
+
+    /// A yard that goes away and is read again whole leaves the window where
+    /// the person stood: in Decide on the second ask of a bead, on a flow's
+    /// list with its stage's drawer open, in Build with the yardmaster's
+    /// column beside it, and on a view's panel.
+    #[gpui::test]
+    fn a_yard_lost_and_found_leaves_the_window_where_the_person_stood(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_two_beads(&yard);
+        yard.answer("UserAsks", &asks_three());
+        yard.answer(
+            "Line",
+            &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "new", "next": ["review"], "other_routes": [], "open": 1},
+                    {"stage": "review", "next": [], "terminal": true,
+                     "other_routes": [], "open": 1}]}], "crew": []}})
+            .to_string(),
+        );
+        let mut flows: Value = serde_json::from_str(&flows_board()).unwrap();
+        let depots = flows["result"]["depots"].as_array_mut().unwrap();
+        for at in 0..30 {
+            depots.push(json!({
+                "name": format!("line-{at}"),
+                "kind": "dir",
+                "travelling": 1,
+                "flows": [{"name": "default", "type": "", "source": "store", "stages": []}],
+                "elsewhere": []
+            }));
+        }
+        flows["result"]["travelling"] = json!(33);
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+        let dir = tempfile::tempdir().unwrap();
+        let installed = crate::plugins::tests::installed_fixture(dir.path());
+        view.update(cx, |v, cx| {
+            v.installed = installed;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let lost_and_found = |cx: &mut VisualTestContext, place: &str| {
+            let stood = stood_of(&view, cx);
+            view.update(cx, |v, cx| {
+                v.told(Update::Down("the yard went away".into(), "away"), cx)
+            });
+            assert_eq!(stood_of(&view, cx), stood, "{place}, away");
+            let state = session::load(&yard.client(), "jo").unwrap();
+            view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+            assert_eq!(stood_of(&view, cx), stood, "{place}, found again");
+            // What is read as it comes back moves nothing either.
+            the_yard_reads_again(&yard, &view, cx);
+            assert_eq!(stood_of(&view, cx), stood, "{place}, read again");
+        };
+
+        // Decide, on the second of the bead's asks.
+        click_on(cx, "rail decisions");
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 4, cx));
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                let effects = m.toggle_decided();
+                m.toggle_expand("bead-a", 4);
+                m.toggle_texts("bead-a", 4);
+                effects
+            })
+        });
+        let decision_stand = stood_of(&view, cx);
+        assert!(decision_stand.decided_expanded);
+        assert!(decision_stand.expanded.contains(&("bead-a".into(), 4)));
+        lost_and_found(cx, "Decide");
+        assert_eq!(current_ask_of(&view, cx), 4);
+        assert!(view.read_with(cx, |v, _| {
+            v.model.as_ref().is_some_and(model::Model::decided_expanded)
+        }));
+
+        // Lines, on a flow's list, with the drawer of a stage.
+        to_timetable(&view, cx);
+        open_flow_list(&view, cx, "yardr", "default");
+        assert!(view.read_with(cx, |v, _| v.rows.max_offset().y > px(0.)));
+        scroll_on(cx, "rows", gpui::point(px(0.), px(-300.)));
+        let tree_offset = view.read_with(cx, |v, _| v.rows.offset().y);
+        assert!(
+            tree_offset < px(0.),
+            "the Lines tree did not scroll: {tree_offset:?}"
+        );
+        lost_and_found(cx, "Lines");
+        view.update(cx, |v, cx| {
+            v.open_context(
+                "yardr".into(),
+                "default".into(),
+                String::new(),
+                "new".into(),
+                cx,
+            )
+        });
+        let line_read = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().line_read_for("yardr").is_some()
+            })
+        };
+        wait(cx, "the drawer's line", line_read);
+        lost_and_found(cx, "a stage's drawer");
+        wait(cx, "the drawer's line again", line_read);
+
+        // Build, with the conversation beside it and words typed in it.
+        view.update(cx, |v, cx| {
+            v.shut_context(cx);
+            v.set_flow_view(model::FlowView::Build, cx);
+            v.change(cx, |m| m.set_build_chat(true));
+        });
+        wait(cx, "Build's line", line_read);
+        assert!(stood_of(&view, cx).beside, "the column stands beside Build");
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window("move the".into(), Some(window), cx)
+        });
+        lost_and_found(cx, "Build");
+        wait(cx, "Build's line again", line_read);
+        assert_eq!(typed(&view, cx), "move the");
+
+        // A view's panel.
+        click_on(cx, "rail stops");
+        assert_eq!(stood_of(&view, cx).panel.as_deref(), Some("stops"));
+        lost_and_found(cx, "a view's panel");
+    }
+
+    /// The reads that an event asks for, asked for by hand: the queue, the
+    /// crew, the lines and the linked yards, each of which looks for the
+    /// open row again.
+    fn the_yard_reads_again(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        let reads = ["Crew", "Flows", "Peers"];
+        let asked = reads.map(|read| yard.asked(read).len());
+        view.update(cx, |v, cx| {
+            v.run(
+                vec![
+                    model::Effect::Asks(model::Width::Whole),
+                    model::Effect::Crew,
+                    model::Effect::Flows,
+                    model::Effect::Peers,
+                ],
+                cx,
+            )
+        });
+        wait(cx, "the yard read again", |_| {
+            reads
+                .iter()
+                .zip(asked)
+                .all(|(read, before)| yard.asked(read).len() > before)
+        });
+        cx.run_until_parked();
     }
 
     /// The drawer holds the window's right at its grown width, and the
@@ -5715,10 +5959,8 @@ mod tests {
 
         // Back in the conversation: clicking ask 2's chip still opens it in
         // Decide.
-        view.update(cx, |v, cx| {
-            v.change(cx, |m| {
-                m.select(Selected::Conversation("yardmaster".into()))
-            })
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
         cx.run_until_parked();
         click(cx, 12, mail, 6, 1.);
@@ -5731,10 +5973,8 @@ mod tests {
         // 2 inline and click Answer. Decide's AnswerAsk call goes once, the
         // composer draft stays untouched, Decide lists ask 4 answered, and the
         // inline card switches to its answered state with no live pick.
-        view.update(cx, |v, cx| {
-            v.change(cx, |m| {
-                m.select(Selected::Conversation("yardmaster".into()))
-            })
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
         cx.run_until_parked();
         cx.simulate_input("keep this draft");

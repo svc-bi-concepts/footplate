@@ -2644,14 +2644,13 @@ pub struct Model {
     parties: Vec<Party>,
     /// The names the links trust as a user of this yard, with the user.
     trust: BTreeMap<String, String>,
-    /// The list and pane the open row belongs to. A mode switch must not
-    /// leave a row from another list selected when a queue update removes it.
+    /// The list and pane the open row belongs to: the row's own mode, or,
+    /// with none open, the one that was stepped to. It moves with the row
+    /// ([`Model::select`]), since what the yard says next looks for the open
+    /// row in this mode's list ([`Model::reselect`]), and one looked for in
+    /// another's would be taken for gone, and the person elsewhere.
     mode: Mode,
     selected: Option<Selected>,
-    /// The conversation that was open last: the one opened again when the
-    /// open row is gone, so that a decision dealt with leads back to where
-    /// it was opened from.
-    back: Option<String>,
     /// The conversations by whom they are with, each in order of seq, and
     /// those the yard was asked for whole.
     convo: HashMap<String, Vec<Letter>>,
@@ -3101,8 +3100,8 @@ impl Model {
     }
 
     /// The model of a state read again after the yard was lost: what was
-    /// open stays open as in [`Model::new`], and the conversation to come
-    /// back to from a decision stays that one.
+    /// open stays open as in [`Model::new`], with the ask of its card, Build
+    /// and what stands beside it, and the context drawer.
     pub fn resumed(&self, mut state: State, mode: Mode) -> (Model, Vec<Effect>) {
         let head = state.head;
         let unread = state.unread.clone();
@@ -3126,7 +3125,7 @@ impl Model {
                 state,
                 mode,
                 self.selected.clone(),
-                false,
+                self.decided_expanded,
                 self.quiet_expanded,
                 false,
                 FlowView::default(),
@@ -3136,9 +3135,6 @@ impl Model {
         m.notice = self.notice.clone();
         m.last_answered = self.last_answered.clone();
         m.carry_finished(&self.decided);
-        if m.back.is_none() {
-            m.back = self.back.clone();
-        }
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
@@ -3191,6 +3187,19 @@ impl Model {
         m.login_codes.clear();
         effects.retain(|effect| !matches!(effect, Effect::LoginCode { .. }));
         effects.extend(m.code_wanted());
+        // The ask the person has open of a bead with several stays the one
+        // the card shows and the keys act on, where it is still open.
+        m.current = self.current.clone();
+        // These disclosures and filters are the person's place in the view,
+        // as when another yard is shown. Reads that follow can prune entries
+        // for cards the yard no longer serves.
+        m.expand(&self.expanded);
+        m.show_texts(&self.texts);
+        m.set_decided_chip(self.decided_chip);
+        m.show_folds(&self.decided_folds);
+        if !m.aside {
+            effects.extend(m.stand_again(self));
+        }
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -3249,6 +3258,45 @@ impl Model {
             bead: bead.to_string(),
         }));
         (m, effects)
+    }
+
+    /// Stands Build and the context drawer as they stood in `before`, the
+    /// model of the yard before it was lost, and reads anew what they show.
+    /// The generations carry on, so that the answer to a read of the model
+    /// that is gone is still known as older.
+    fn stand_again(&mut self, before: &Model) -> Vec<Effect> {
+        self.line_generation = before.line_generation;
+        self.prime_generation = before.prime_generation;
+        self.room = before.room;
+        let mut effects = self.set_flow_view(before.flow_view);
+        self.build_chat = before.build_chat;
+        effects.extend(self.open_beside());
+        // The drawer of a row that went with the yard's change is shut by
+        // the window, as it is when the person leaves the row.
+        if self.selected != before.selected {
+            return effects;
+        }
+        match before.context.clone() {
+            Some(ContextSubject::Stage {
+                depot,
+                flow,
+                flow_type,
+                stage,
+            }) => {
+                effects.extend(self.open_context(&depot, &flow, &flow_type, &stage));
+            }
+            Some(ContextSubject::Crew { depot, member }) => {
+                effects.extend(self.open_crew_context(&depot, &member));
+            }
+            None => {}
+        }
+        // One line is held: where Build and the drawer both asked for one,
+        // the later read is the one that is taken.
+        let generation = self.line_generation;
+        effects.retain(
+            |effect| !matches!(effect, Effect::Line { generation: read, .. } if *read != generation),
+        );
+        effects
     }
 
     /// The stamps of the reads made of the yard.
@@ -9580,6 +9628,8 @@ impl Model {
         if let Some(bead) = &afresh {
             self.beads.remove(bead);
         }
+        // The row leads and the mode follows, here as on the rail.
+        self.mode = sel.mode();
         self.selected = Some(sel);
         self.opened();
         let mut effects = self.open();
@@ -9674,17 +9724,14 @@ impl Model {
         }
     }
 
-    /// What opening a row does here: the unread mail it shows is seen, a
-    /// conversation is the one to come back to, and a timetable row is
-    /// the one a travelling bead opened next comes back to.
+    /// What opening a row does here: the unread mail it shows is seen, and
+    /// a timetable row is the one a travelling bead opened next comes back
+    /// to.
     fn opened(&mut self) {
         self.see();
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
-        if let Some(Selected::Conversation(sel)) = &self.selected {
-            self.back = Some(sel.clone());
-        }
         if let Some(
             sel @ (Selected::Arrivals
             | Selected::Line(_)
@@ -11406,8 +11453,8 @@ impl Model {
     }
 
     /// The crew as read at `head`. A status the stream told of since is
-    /// newer than the read and stays. When the open row is gone the
-    /// conversation open last is opened, else the first from the top.
+    /// newer than the read and stays. When the open row is gone the first
+    /// from the top is opened.
     pub fn listed(&mut self, head: u64, mut crew: Vec<CrewMember>) -> Vec<Effect> {
         for r in crew.iter_mut().filter(|r| r.state == "running") {
             if let Some(old) = self.member(&r.name)
@@ -11533,9 +11580,9 @@ impl Model {
 
     /// The queue as read again whole: the open rows and the history replace
     /// what the model holds, and the history is seeded. When the open bead
-    /// or the open dealt with is gone the conversation open last is opened,
-    /// else the first row from the top. A bead no longer in the queue leaves
-    /// what the cards kept of it; the open bead is read when it is not yet.
+    /// or the open dealt with is gone the next card is opened
+    /// ([`Model::reselect`]). A bead no longer in the queue leaves what the
+    /// cards kept of it; the open bead is read when it is not yet.
     pub fn asks(&mut self, asks: Asks) -> Vec<Effect> {
         self.queue(Some(asks.open), Some(asks.decided))
     }
@@ -11787,12 +11834,12 @@ impl Model {
         })
     }
 
-    /// When the open row is gone, falls back within its mode. In chat, a
-    /// decision opened from a conversation leads back there; decisions
-    /// stay among their own rows, and the timetable keeps its board,
-    /// line, No line or bead. A travelling bead is never gone: it shows
-    /// what the Bead call returns, whether the yard serves the row still
-    /// or not.
+    /// When the open row is gone, falls back within its mode, whatever the
+    /// row was opened from: what the yard says takes nobody to another view.
+    /// In chat the first row opens; decisions stay among their own rows,
+    /// and the timetable keeps its board, line, No line or bead. A
+    /// travelling bead is never gone: it shows what the Bead call returns,
+    /// whether the yard serves the row still or not.
     fn reselect(&mut self) -> Vec<Effect> {
         // The open asks changed, or may have: a code is held no longer for
         // a card that is answered, put aside or taken back.
@@ -11812,12 +11859,7 @@ impl Model {
             return Vec::new();
         }
         self.selected = match self.mode {
-            Mode::Chat => self
-                .back
-                .clone()
-                .map(Selected::Conversation)
-                .filter(|s| order.contains(s))
-                .or_else(|| order.into_iter().next()),
+            Mode::Chat => order.into_iter().next(),
             // A parked bead that a question of the person's stands on now is
             // where its question is, not the first of the others.
             Mode::Decisions => match &self.selected {
@@ -31318,7 +31360,7 @@ mod tests {
         let mut whole = yard(&[]);
         whole.asks.decided = Some(history());
         let card = Selected::Decided("yd-done".into(), 5);
-        let (m, _) = Model::new_returning(
+        let (mut m, _) = Model::new_returning(
             whole.clone(),
             Mode::Decisions,
             Some(card.clone()),
@@ -31329,9 +31371,17 @@ mod tests {
         );
         assert_eq!(m.selected(), Some(&card));
         assert!(m.seed().is_empty());
+        m.toggle_expand("yd-done", 5);
+        m.toggle_texts("yd-done", 5);
+        m.set_decided_chip(Some(Outcome::Words));
+        m.toggle_decided_fold("yd-done", 5);
         let (back, _) = m.resumed(yard(&[]), Mode::Decisions);
         assert_eq!(back.selected(), Some(&card));
-        assert!(!back.decided_expanded());
+        assert!(back.decided_expanded());
+        assert!(back.expanded().contains(&("yd-done".into(), 5)));
+        assert!(back.texts_shown("yd-done", 5));
+        assert_eq!(back.decided_chip(), Some(Outcome::Words));
+        assert!(back.decided_folds().contains(&("yd-done".into(), 5)));
 
         // A state read whole has the history, and is the newer.
         let mut newer = yard(&[]);
@@ -32815,70 +32865,49 @@ mod tests {
         m
     }
 
+    /// A row opened from a conversation, by an id its mail names, is the
+    /// person's place from there on, as one opened from the rail is: what
+    /// the yard says next, and an answer, lead to no other view.
     #[test]
-    fn a_decision_dealt_with_leads_back_to_the_conversation_open_before_it() {
-        // Picked: `yardmaster` is not the first row, nor the first
-        // conversation; the next decision is.
-        let mut m = evening_from("yardmaster");
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        let effects = m.picked("yardr-n8ta", 3, &[1], "");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-        // The conversation is read as any that is opened, then the queue
-        // and the bead as after every pick.
-        assert_eq!(
-            effects,
-            [
-                page("yardmaster", 0),
-                Effect::Asks(Width::Whole),
-                Effect::Bead {
-                    bead: "yardr-n8ta".into()
-                }
-            ]
-        );
+    fn a_row_opened_from_a_conversation_leads_nowhere_by_itself() {
+        // The yard's lists read again, with nothing in them of the row's.
+        let bead = Selected::Bead("yd-shed".into());
+        for row in [Selected::Decision("yardr-n8ta".into()), bead.clone()] {
+            let mut m = evening_from("yardmaster");
+            m.select(row.clone());
+            assert_eq!(m.mode, row.mode());
+            let crew = m.crew.clone();
+            assert_eq!(m.listed(30, crew), []);
+            m.linked(&[]);
+            m.flows(Flows::default());
+            m.asks(Asks {
+                open: evening(),
+                decided: vec![],
+            });
+            assert_eq!(m.selected(), Some(&row));
+        }
 
-        // Put aside, and declined.
-        m.select(Selected::Decision("yardr-3msx".into()));
-        m.deferred("yardr-3msx", 4);
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
+        // Answered, put aside and declined, each opens the next card.
+        let next = |m: &Model| match m.selected() {
+            Some(Selected::Decision(bead)) => bead.clone(),
+            other => panic!("no card: {other:?}"),
+        };
+        let mut m = evening_from("yardmaster");
         m.select(Selected::Decision("yardr-9f2c".into()));
-        m.declined("yardr-9f2c", 5, "not mine to take");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
+        m.picked("yardr-9f2c", 5, &[1], "");
+        assert_eq!(next(&m), "yardr-3msx");
+        m.deferred("yardr-3msx", 4);
+        assert_eq!(next(&m), "yardr-n8ta");
+        m.declined("yardr-n8ta", 3, "not mine to take");
+        assert_eq!(next(&m), "yardr-7h11");
 
         // Answered in another yard or by someone else: the queue read
-        // again no longer has the open bead.
-        m.select(Selected::Decision("yardr-7h11".into()));
+        // again no longer has the open bead, and Decide stands with none.
         m.asks(Asks {
             open: vec![],
             decided: vec![],
         });
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-    }
-
-    #[test]
-    fn from_one_decision_after_another_it_is_the_conversation_before_the_first() {
-        let mut m = evening_from("yardmaster");
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        // By click, then by key to the next: neither is a conversation.
-        m.select(Selected::Decision("yardr-9f2c".into()));
-        m.step_in(Mode::Decisions, 1);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
-        m.picked("yardr-3msx", 4, &[1], "");
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-
-        // The yard row and one dealt with in between are no conversation
-        // either.
-        m.select(Selected::Yard);
-        m.toggle_decided();
-        m.select(Selected::Decided("yardr-3msx".into(), 4));
-        m.select(Selected::Decision("yardr-n8ta".into()));
-        m.deferred("yardr-n8ta", 3);
-        assert_eq!(m.selected_conversation(), Some("yardmaster"));
-
-        // A conversation opened later is the one to come back to.
-        m.select(Selected::Conversation("clerk@north".into()));
-        m.select(Selected::Decision("yardr-9f2c".into()));
-        m.declined("yardr-9f2c", 5, "no");
-        assert_eq!(m.selected_conversation(), Some("clerk@north"));
+        assert_eq!((m.mode, m.selected()), (Mode::Decisions, None));
     }
 
     #[test]

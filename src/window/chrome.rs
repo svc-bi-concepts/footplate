@@ -1393,7 +1393,7 @@ impl Footplate {
                 let grants_notice = state.grants_notice.take();
                 let teammates_notice = state.teammates_notice.take();
                 let pairing_notice = state.pairing_notice.take();
-                let open = self.model.as_ref().and_then(|m| m.selected().cloned());
+                let open = self.model.as_ref().and_then(Self::line_row);
                 let fresh = self.model.is_none();
                 // The yard was opened: in its remembered mode, on the row
                 // that mode was left on, where that is still there. A
@@ -1431,6 +1431,10 @@ impl Footplate {
                             ) {
                                 effects.extend(drawer_read);
                             }
+                        }
+                        // The row it stood on went while the yard was away.
+                        if model.selected() != before.selected() {
+                            self.context = None;
                         }
                         (model, effects)
                     }
@@ -2474,35 +2478,19 @@ impl Footplate {
                 _ => {}
             }
         }
-        // A decision dealt with by key leaves the focus on the window, and
-        // the yard's answer comes with no window to move it by: what is
-        // typed next is for the conversation it led back to. Not under the
-        // settings, where the window holds the keys.
-        if matches!(
-            (&before_sel, &after_sel),
-            (
-                Some(Selected::Decision(_) | Selected::Decided(_, _)),
-                Some(Selected::Conversation(_)),
-            )
-        ) && !self.sheet_open()
-        {
-            let (handle, focus) = (self.handle, self.line.focus_handle(cx));
-            // Afterwards: the window is not to be had while a key or click
-            // that came through it is still on its way.
-            cx.defer(move |cx| {
-                // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-            });
-        }
         self.turned(before_row, window.as_deref_mut(), cx);
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
-        // old mode's again when the person steps back.
-        if let (Some(before), Some(after)) = (&before_sel, &after_sel) {
-            let (from, to) = (before.mode(), after.mode());
+        // old mode's again when the person steps back. Decide with no card
+        // open is left as such.
+        if let Some(after) = &after_sel {
+            let from = before_sel
+                .as_ref()
+                .map_or_else(|| self.mode(), Selected::mode);
+            let to = after.mode();
             if from != to {
                 let mut kept = self.places.get(&self.yard).cloned().unwrap_or_default();
-                kept.rows[from.index()] = Some(before.clone());
+                kept.rows[from.index()] = before_sel.clone();
                 kept.lists[from.index()] = (px(0.) - self.rows.offset().y).max(px(0.));
                 self.places.insert(self.yard.clone(), kept);
                 if to != self.mode() {
