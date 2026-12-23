@@ -348,7 +348,7 @@ pub(crate) fn expand(dir: &Path, zip: &[u8], view: &Manifest, os: &str) -> Resul
 // marked directories qualify. Other Footplate windows hold their own leases.
 pub struct Stage {
     _dir: TempDir,
-    _lease: File,
+    _lease: FileLock,
 }
 
 fn reclaim(root: &Path) -> Result<()> {
@@ -372,6 +372,7 @@ fn unpack(root: &Path, zip: &[u8], view: &Manifest, os: &str) -> Result<Stage> {
         .tempdir_in(root)?;
     let lease = File::create_new(dir.path().join(".lease"))?;
     lease.try_lock()?;
+    let lease = FileLock(lease);
     drop(guard);
     expand(dir.path(), zip, view, os)?;
     Ok(Stage {
@@ -497,9 +498,10 @@ pub fn installed() -> Vec<Arc<Plugin>> {
         .unwrap_or_default()
 }
 
-struct ViewsLock(File);
+// A lock held on a file: the views lock, or a stage's lease.
+struct FileLock(File);
 
-impl Drop for ViewsLock {
+impl Drop for FileLock {
     fn drop(&mut self) {
         // A child forked by another thread can keep the file open until
         // exec. Release the lock even while that descriptor still exists.
@@ -507,7 +509,7 @@ impl Drop for ViewsLock {
     }
 }
 
-fn lock(dir: &Path) -> Result<ViewsLock> {
+fn lock(dir: &Path) -> Result<FileLock> {
     fs::create_dir_all(dir)?;
     let file = File::options()
         .create(true)
@@ -516,7 +518,7 @@ fn lock(dir: &Path) -> Result<ViewsLock> {
         .open(dir.join(".lock"))?;
     file.try_lock()
         .map_err(|_| "Another window is changing views. Try again.")?;
-    Ok(ViewsLock(file))
+    Ok(FileLock(file))
 }
 
 pub fn install(e: &Entry, local: Option<&Path>) -> Result<()> {
@@ -1145,9 +1147,12 @@ pub(crate) mod tests {
         reclaim(root.path()).unwrap();
         assert!(stage._dir.path().join("render").exists());
         let path = stage._dir.keep();
+        // Keep a duplicate open across the reclaim, as a fork would.
+        let inherited = stage._lease.0.try_clone().unwrap();
         drop(stage._lease);
         reclaim(root.path()).unwrap();
         assert!(!path.exists());
+        drop(inherited);
     }
     #[test]
     fn rejects_tampering_wrong_signer_and_unsafe_paths() {
