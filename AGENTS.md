@@ -272,7 +272,10 @@ The window, its state and the yard:
     a picture opens (gpui has none, so `picture_menu_layer` draws one), and
     the save itself (`save_picture`), which `src/save.rs` writes off the
     window's thread; a page's or a file's row has Save in every state of the
-    web view (`save_file`, the bytes asked of the yard by `Client::blob`). The thread's mail is gpui's `list` (`Footplate::mail`,
+    web view (`save_file`, the bytes asked of the yard by `Client::blob`), and
+    an MP4's has Play (`play_film`: the same save, then `Means::open` on the
+    copy, kept by hash in `Footplate::films` as a `rail.rs` `Film`, and only
+    under a name `save::is_mp4` takes). The thread's mail is gpui's `list` (`Footplate::mail`,
     a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does

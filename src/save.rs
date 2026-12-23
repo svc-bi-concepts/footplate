@@ -57,6 +57,15 @@ pub fn extension(mime: &str) -> &'static str {
     }
 }
 
+/// Whether the file at `path` is one the system may be asked to play: its
+/// name ends in `.mp4`, in any case. The name is the sender's word and picks
+/// the program the system starts, so a film sent as `film.command` is not
+/// opened under that name.
+pub fn is_mp4(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
 /// The name the picture `hash` is saved under: the name its file was sent
 /// with, where that is one the yard's rule takes (draft.rs) and, on Windows,
 /// one that system keeps a file under, else the hash with the extension `ext`
@@ -236,6 +245,23 @@ mod tests {
         assert_eq!(downloads(None, Some(PathBuf::from("jo"))), None);
         assert_eq!(downloads(None, None), None);
         assert_eq!(downloads(Some("dl".into()), None), None);
+    }
+
+    #[test]
+    fn a_film_is_what_ends_in_mp4() {
+        for (name, plays) in [
+            ("film.mp4", true),
+            ("Film.MP4", true),
+            ("film (2).mp4", true),
+            ("film.command", false),
+            ("film.mp4.command", false),
+            ("film.mp4 ", false),
+            ("film", false),
+            ("mp4", false),
+            (".mp4", false),
+        ] {
+            assert_eq!(is_mp4(&here(name)), plays, "{name:?}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::any::Any;
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -31,6 +31,7 @@ use gpui_kit::component::{
 
 use super::Expanded;
 use super::ask::ask_preview_head;
+use super::asks::file_url;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
@@ -38,7 +39,7 @@ use super::metrics::{
     RADIUS_CARD, RADIUS_CONTROL, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
-use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
+use super::rail::{AskText, Film, ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
@@ -56,6 +57,12 @@ use crate::save;
 use crate::select;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
+
+/// Whether `hash` is one a file of the yard's goes under, hex and nothing
+/// else: Play and Save stand on the row of no other.
+fn names_a_blob(hash: &str) -> bool {
+    !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// How long the person's own mail takes to rise in as it is sent, in
 /// milliseconds: quick, a nod to the press and no more.
@@ -1678,14 +1685,30 @@ impl Footplate {
     /// the save goes on every way the window reaches a yard, the edge too,
     /// with or without a web view; they are written off the window's
     /// thread. What came of it is the window's notice.
-    pub(crate) fn save_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+    ///
+    /// With `play` the file is a film, and the system's player opens it once
+    /// it is written. The name picks the program the system starts, so one
+    /// that does not end in `.mp4` gives way to the hash. A film's fetch and
+    /// where it went are kept in `films`, but not those of a Save under
+    /// another ending, which Play could not open.
+    pub(crate) fn save_file(&mut self, file: &BlobRef, play: bool, cx: &mut Context<Self>) {
         let Some(dir) = self.means.downloads.clone() else {
             return self.notice(
                 "not saved: this machine names no Downloads folder".to_string(),
                 cx,
             );
         };
-        let name = save::file_name(&file.name, &file.hash, save::extension(&file.kind));
+        let ext = save::extension(&file.kind);
+        let mut name = save::file_name(&file.name, &file.hash, ext);
+        if play && !save::is_mp4(Path::new(&name)) {
+            name = save::file_name("", &file.hash, ext);
+        }
+        let film =
+            (model::is_film(file) && save::is_mp4(Path::new(&name))).then(|| file.hash.clone());
+        if let Some(hash) = &film {
+            self.films.insert(hash.clone(), Film::Fetching);
+            cx.notify();
+        }
         self.ask(
             cx,
             {
@@ -1696,12 +1719,9 @@ impl Footplate {
                 let bytes = match answer {
                     Ok(Some(bytes)) => bytes,
                     Ok(None) => {
-                        return this.notice(
-                            "not saved: the yard no longer holds this file".to_string(),
-                            cx,
-                        );
+                        return this.not_saved(film, "the yard no longer holds this file", cx);
                     }
-                    Err(err) => return this.notice(format!("not saved: {err}"), cx),
+                    Err(err) => return this.not_saved(film, err, cx),
                 };
                 cx.spawn(async move |this, cx| {
                     let saved = cx
@@ -1712,14 +1732,78 @@ impl Footplate {
                         })
                         .await;
                     this.update(cx, |this, cx| match saved {
-                        Ok(path) => this.done(format!("saved to {}", path.display()), cx),
-                        Err(err) => this.notice(format!("not saved: {err}"), cx),
+                        Ok(path) => {
+                            this.done(format!("saved to {}", path.display()), cx);
+                            if let Some(hash) = film {
+                                if play {
+                                    this.open_film(&path, cx);
+                                }
+                                this.films.insert(hash, Film::Saved(path));
+                            }
+                        }
+                        Err(err) => this.not_saved(film, err, cx),
                     })
                     .ok();
                 })
                 .detach();
             },
         );
+    }
+
+    /// Says why a file was not saved, and has a film's row offer Play again.
+    fn not_saved(
+        &mut self,
+        film: Option<String>,
+        why: impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(hash) = film {
+            self.films.remove(&hash);
+        }
+        self.notice(format!("not saved: {why}"), cx);
+    }
+
+    /// Plays a film: the copy that was saved of it, while a file stands
+    /// there, else one saved now. A press while it is fetched does nothing.
+    fn play_film(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+        match self.films.get(&file.hash) {
+            Some(Film::Fetching) => {}
+            Some(Film::Saved(path)) if path.is_file() => self.open_film(path, cx),
+            _ => self.save_file(file, true, cx),
+        }
+    }
+
+    /// Hands the film at `path` to the system, which opens it in its player.
+    fn open_film(&self, path: &Path, cx: &mut App) {
+        (self.means.open)(&file_url(&path.to_string_lossy(), cfg!(windows)), cx);
+    }
+
+    /// Play on a film's row, which stands whatever the web view says, as
+    /// Save does, and for the same hashes; none on any other file's.
+    fn play_link(
+        &self,
+        file: &BlobRef,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !model::is_film(file) || !names_a_blob(&file.hash) {
+            return None;
+        }
+        let id = format!("file play {}", file.hash);
+        if self.films.get(&file.hash) == Some(&Film::Fetching) {
+            return Some(
+                kit_link(id, "Fetching…")
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .cursor_default(),
+            );
+        }
+        let file = file.clone();
+        Some(
+            kit_link(id, "Play")
+                .text_sm()
+                .on_click(cx.listener(move |this, _, _, cx| this.play_film(&file, cx))),
+        )
     }
 
     /// Save on a page's or a file's row, which takes the file's bytes from
@@ -1732,14 +1816,14 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let hash = &file.hash;
-        if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !names_a_blob(hash) {
             return None;
         }
         let file = file.clone();
         Some(
             kit_link(format!("{what} save {hash}"), "Save")
                 .text_sm()
-                .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, false, cx))),
         )
     }
 
@@ -2033,10 +2117,10 @@ impl Footplate {
     }
 
     /// A file of a mail or of a note, neither an image nor a page: a row
-    /// with its name and its size, Open in the browser, through the
-    /// yard's web view, under the name the browser saves it as, and Save,
-    /// which takes the bytes from the yard and so stands in every state of
-    /// the view but the first, while it is asked. Where the
+    /// with its name and its size, Play where it is a film, Open in the
+    /// browser, through the yard's web view, under the name the browser
+    /// saves it as, and Save. Play and Save take the bytes from the yard and
+    /// so stand in every state of the view, also while it is asked. Where the
     /// yard has no view the row says it is not set, with the way to set
     /// it; where the view does not answer the row says how to start it
     /// instead of opening nowhere, and where it answers a login the browser
@@ -2052,6 +2136,7 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         self.rows_shown.set(true);
         let hash = file.hash.clone();
+        let play = self.play_link(file, palette, cx);
         let save = self.save_link("file", file, cx);
         let row = div()
             .flex()
@@ -2071,6 +2156,7 @@ impl Footplate {
         let Some(base) = self.view_base() else {
             return row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
                     row.child(
@@ -2098,6 +2184,7 @@ impl Footplate {
                 };
                 let open = self.means.open.clone();
                 row.child(label)
+                    .children(play)
                     .child(
                         kit_link(format!("file open {hash}"), "Open")
                             .text_sm()
@@ -2108,6 +2195,7 @@ impl Footplate {
             }
             Some(Reach::Refused) => row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
                     row.child(
@@ -2123,6 +2211,7 @@ impl Footplate {
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
+                .children(play)
                 .children(save)
                 .when(!quiet, |row| {
                     row.child(
@@ -2142,6 +2231,8 @@ impl Footplate {
                     true => format!("file, {}…", model::size(file.bytes)),
                 };
                 row.child(div().text_color(palette.faint).child(pending))
+                    .children(play)
+                    .children(save)
                     .into_any_element()
             }
         }

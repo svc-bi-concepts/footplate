@@ -1326,7 +1326,8 @@ The page beside the list is its title, whom it is for, `shared` where it is,
 and the bead that published it, which opens on the yard's web view. Under that
 stands the version shown, the current one first: its words, its page with its
 size and **Open**, its images drawn as a note's are, and its other files, each
-with the Open and Save of a note's file, which take it through the browser.
+with the Open and Save of a note's file, and Play on an MP4
+([Files](yards.md#what-it-talks-to)).
 Where the page has more than one version they are listed, newest first, and a
 press shows that one, the current one or any before it; `alt+↑` and `alt+↓`
 walk the newer and older versions, stopping at either end. Under them stand the

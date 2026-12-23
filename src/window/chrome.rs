@@ -56,7 +56,7 @@ use super::metrics::{
     READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
     build_pane, list_cap, pane_width,
 };
-use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{Film, PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -1101,6 +1101,9 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
+        // An answer that comes after the yard is left is dropped (`ask`), so
+        // a film on its way would read as fetched for good.
+        self.films.retain(|_, film| *film != Film::Fetching);
         self.ask_texts.clear();
         // An open editor names a stage file or a prompt of the yard that is
         // left.

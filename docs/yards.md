@@ -61,7 +61,7 @@ never otherwise: the microphone is open only while a session stands.
 | `Pages` | the rail's Pages and the list it opens ([Pages](window.md#pages)): the published pages the window's own user may read, newest first, each with its title, who it is for, its version, when and by whom that was published, and whether it is shared; once as the list opens. A comment re-reads that page with `Bead`. A hosted yard serves it down the link from its edge to the paired device's own user, so it is asked there as anywhere |
 | `Bead`, with `viewer` | the page the list opens: its versions (its notes with files, oldest first), its comments (its notes without) and the bead that published it (`page_from`). A page the window's user may not read is answered as missing |
 | `GET /health` of the web view | who the view acts as (`view.as`), as the Pages list opens: a page opens in the browser only where that is the window's own user |
-| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash |
+| `GET /blobs/<hash>` | an image a mail of the open conversation or of the open `yard` row carries, a hook delivery of the open `yard` row, a page version's image or an image in a bead's notes, once for each hash; a page or any other file when its row's Save is pressed, and an MP4 when its Play is pressed and no saved copy stands |
 
 | It writes | When |
 |---|---|
@@ -178,10 +178,16 @@ Save writes it to your Downloads folder, as an image's Save does (below), with
 the bytes read from the yard then, so it needs no web view and goes on every
 way the window reaches a yard, the edge too. A file with no name goes under
 its hash and its type's extension (`pdf`, `html`, `mp4`, else `bin`); one the
-yard no longer holds is saved nowhere, and the line says so. An image is read from the yard once and
+yard no longer holds is saved nowhere, and the line says so. An MP4's row has
+Play too. It saves the film as Save does and opens the copy in the system's
+own player; while the film is fetched the link reads `Fetching…`. Play again
+opens the copy that stands, without another fetch, until the file is gone or
+footplate quits. The name decides which program the system starts, so a film
+whose name does not end in `.mp4` is saved for Play under its hash. An image is read from the yard once and
 kept in memory by its hash, for as long as the window runs. One the yard no
 longer has (`yardr store prune` removes a file no mail names) is a line that
-says so. Footplate never opens a file itself.
+says so. Play is the only thing that has the system open a file that came
+with a mail or a note, and it opens nothing but an `.mp4`.
 
 **Saving an image.** A click on an image shows it full size over the window.
 `esc`, a click outside it or its × shuts it. Save, beside the ×, writes the

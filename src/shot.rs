@@ -1543,6 +1543,10 @@ const MAIL_PAGE_HASH: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
 /// which Open takes to the browser. Named, never served, as the pages.
 const FILE_HASH: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
 
+/// The film in the `page-unset` state: a row with Play and Save, which take
+/// it from the yard. Named, never served, as the file.
+const FILM_HASH: &str = "5656565656565656565656565656565656565656565656565656565656565656";
+
 /// The second and third pages in the `page-unset-many` state: the note's
 /// rows beside `PAGE_HASH`, named, never served, as its pages.
 const PAGE_UNSET_HASH: &str = "1212121212121212121212121212121212121212121212121212121212121212";
@@ -3549,11 +3553,10 @@ fn populate(yard: &Yard, state: &str) {
         }
         "page-unset" | "page-unset-many" => {
             // The plain ask above, on a yard whose web view is unset: the
-            // note carries a page and a file in the first state, so the
-            // sentence stands once under both rows, and three pages and a
-            // file in the second. The pages and the file are never asked
-            // for, since Open would take them to the browser; with no view
-            // there is no Open. The mail carries none.
+            // note carries a page, a film and a file in the first state, so
+            // the sentence stands once under the rows, and three pages and a
+            // file in the second. None is asked for until Save or Play is
+            // pressed; with no view there is no Open. The mail carries none.
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -3594,6 +3597,8 @@ fn populate(yard: &Yard, state: &str) {
                 false => vec![
                     json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
                            "bytes": 42000}),
+                    json!({"hash": FILM_HASH, "type": "video/mp4",
+                           "bytes": 7235174, "name": "walkthrough.mp4"}),
                     json!({"hash": FILE_HASH, "type": "application/pdf",
                            "bytes": 900, "name": "figures.pdf"}),
                 ],
@@ -8698,11 +8703,13 @@ mod tests {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     let bead = yard.client().bead("bead-a").unwrap();
                     assert_eq!(bead.notes.len(), 1, "{state}");
-                    assert_eq!(bead.notes[0].files.len(), 2, "{state}");
+                    assert_eq!(bead.notes[0].files.len(), 3, "{state}");
                     assert!(crate::model::is_page(&bead.notes[0].files[0]), "{state}");
-                    assert!(!crate::model::is_page(&bead.notes[0].files[1]), "{state}");
-                    assert!(!crate::model::is_image(&bead.notes[0].files[1]), "{state}");
-                    assert_eq!(bead.notes[0].files[1].name, "figures.pdf", "{state}");
+                    assert!(crate::model::is_film(&bead.notes[0].files[1]), "{state}");
+                    assert!(!crate::model::is_page(&bead.notes[0].files[2]), "{state}");
+                    assert!(!crate::model::is_image(&bead.notes[0].files[2]), "{state}");
+                    assert!(!crate::model::is_film(&bead.notes[0].files[2]), "{state}");
+                    assert_eq!(bead.notes[0].files[2].name, "figures.pdf", "{state}");
                 }
                 "page-unset-many" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");

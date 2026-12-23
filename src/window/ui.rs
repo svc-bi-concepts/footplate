@@ -393,7 +393,7 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
 /// `Copy` is. `id` names it and the test finds it by that name, on the
 /// words inside, since `Link` takes no selector of its own.
 pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
-    let label = label.into();
+    let label = text_measured(&id, label);
     Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))

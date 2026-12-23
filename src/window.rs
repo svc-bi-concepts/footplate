@@ -78,7 +78,7 @@ use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
-use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
+use rail::{AskText, Film, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
@@ -529,6 +529,9 @@ pub struct Footplate {
     /// The images of the conversations and cards that were open, by hash:
     /// an image never changes under its hash, so each is asked for once.
     images: HashMap<String, Picture>,
+    /// The films fetched or saved from a mail's or a note's row, by hash: a
+    /// second Play opens the copy that stands.
+    films: HashMap<String, Film>,
     /// The texts of the open cards' asks, by hash, as [`Self::images`]:
     /// each asked for once.
     ask_texts: HashMap<String, AskText>,
@@ -1475,6 +1478,7 @@ impl Footplate {
             rows: ScrollHandle::new(),
             selection,
             images: HashMap::new(),
+            films: HashMap::new(),
             ask_texts: HashMap::new(),
             image_open: None,
             picture_menu: None,
@@ -11080,6 +11084,12 @@ yardr.dev
         // Save takes the bytes from the yard, not the view: it stands.
         assert!(drawn(cx, &format!("file save {report}")));
         assert!(drawn(cx, &format!("file save {bare}")));
+        // While the view is asked again the rows keep it, with no Open.
+        view.update(cx, |v, _| v.view_up = ViewUp::Unknown);
+        assert!(drawn_untick(cx, &format!("file save {report}")));
+        assert!(drawn_untick(cx, &format!("file save {bare}")));
+        assert!(!drawn_untick(cx, &format!("file refused {report}")));
+        assert!(!drawn_untick(cx, &format!("file open {report}")));
         // The view answers at its address: each row carries Open, and the
         // yard is asked for none of the files' bytes.
         let base = view_up();
@@ -11171,11 +11181,21 @@ yardr.dev
             opened.borrow().as_slice(),
             [format!("{base_here}/blobs/{here}/figures.pdf")]
         );
+        // A film on its way as the yard is left is forgotten, since its
+        // answer is dropped; one that was saved still plays from its copy.
+        view.update(cx, |v, _| {
+            v.films.insert(here.clone(), Film::Fetching);
+            v.films.insert(away.clone(), Film::Saved("film.mp4".into()));
+        });
         // The other yard, switched to, opens its file at its own address,
         // as it stands: setting the views opened no yard anew.
         cx.simulate_keystrokes("secondary-2");
         wait(cx, "the second home's conversation", |cx| {
             texts(&view, cx) == ["From the second home."]
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.films.get(&here), None);
+            assert_eq!(v.films.get(&away), Some(&Film::Saved("film.mp4".into())));
         });
         wait(cx, "the second home's view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
@@ -13242,6 +13262,158 @@ yardr.dev
         click_on(cx, &format!("page run {page}"));
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), [format!("{run}/blobs/{page}")]);
+    }
+
+    /// A note's film has Play, with no web view: it is saved as Save saves
+    /// it and opened in the system's player, once fetched and once written
+    /// for as long as the copy stands, and only ever under a name that ends
+    /// in `.mp4`.
+    #[gpui::test]
+    fn a_note_s_film_plays_from_the_copy_it_saved(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        a_far_yard_of_jo(&far);
+        far.answer("UserAsks", &asks_three());
+        let film = "ab".repeat(32);
+        let odd = "cd".repeat(32);
+        let report = "ef".repeat(32);
+        let gone = "0a".repeat(32);
+        far.blob(&film, b"a film");
+        far.blob(&odd, b"an odd film");
+        far.blob(&report, b"%PDF figures");
+        let mut bead: Value = serde_json::from_str(&bead_note_file_sets(&[(&[], &[])])).unwrap();
+        bead["result"]["notes"][0]["files"] = json!([
+            {"hash": film, "type": "video/mp4", "bytes": 6, "name": "film.mp4"},
+            {"hash": odd, "type": "video/mp4; codecs=avc1", "bytes": 11, "name": "film.command"},
+            {"hash": report, "type": "application/pdf", "bytes": 12, "name": "figures.pdf"},
+            {"hash": gone, "type": "video/mp4", "bytes": 12, "name": "box.mp4"},
+        ]);
+        far.answer("Bead", &bead.to_string());
+        let file = dir.path().join("footplate/settings.json");
+        Settings {
+            yards: vec![settings::Yard::far("far", far.address(), "yard-far.token")],
+            open: "far".to_string(),
+            ..Settings::default()
+        }
+        .write(&file)
+        .unwrap();
+        yard::keep_token(
+            &dir.path().join("footplate/yard-far.token"),
+            crate::fake::TOKEN,
+        )
+        .unwrap();
+        let env = Env {
+            socket: dir.path().join("yard.sock"),
+            ..Env::default()
+        };
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-a".into())))
+            })
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
+        view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("e");
+        assert!(expanded_of(&view, cx, "bead-a", 3));
+        view.read_with(cx, |v, _| assert_eq!(v.view_base(), None));
+        // Every film has Play beside Save, and the PDF has Save alone.
+        for hash in [&film, &odd, &gone] {
+            assert!(drawn(cx, &format!("file play {hash}")));
+            assert!(drawn(cx, &format!("file save {hash}")));
+        }
+        assert!(drawn(cx, &format!("file save {report}")));
+        assert!(!drawn(cx, &format!("file play {report}")));
+
+        let downloads = dir.path().join("Downloads");
+        view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
+        let opened = opened_pages(&view, cx);
+        let url = |path: &std::path::Path| file_url(&path.to_string_lossy(), cfg!(windows));
+        let played = |cx: &mut VisualTestContext, count: usize| {
+            wait(cx, "the player", |_| opened.borrow().len() == count);
+            opened.borrow().last().unwrap().clone()
+        };
+        let films = |view: &Entity<Footplate>, cx: &mut VisualTestContext, hash: &str| {
+            view.read_with(cx, |v, _| match v.films.get(hash) {
+                Some(Film::Fetching) => "fetching".to_string(),
+                Some(Film::Saved(path)) => path.display().to_string(),
+                None => String::new(),
+            })
+        };
+        // While it is fetched its row says so, and a press asks for nothing.
+        view.update(cx, |v, cx| {
+            v.films.insert(film.clone(), Film::Fetching);
+            cx.notify();
+        });
+        let play = format!("file play {film}");
+        click_on(cx, &play);
+        assert_eq!(measured_text(&play).0, "Fetching…");
+        assert_eq!(far.blobs_asked(), Vec::<String>::new());
+        view.update(cx, |v, cx| {
+            v.films.clear();
+            cx.notify();
+        });
+        // A press writes the yard's bytes and opens exactly that file.
+        click_on(cx, &play);
+        let saved = downloads.join("film.mp4");
+        assert_eq!(played(cx, 1), url(&saved));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"a film");
+        assert_eq!(notice(&view, cx), format!("saved to {}", saved.display()));
+        assert!(drawn(cx, &play));
+        assert_eq!(measured_text(&play).0, "Play");
+        // Another opens the same file: no fetch and no second copy.
+        click_on(cx, &play);
+        assert_eq!(played(cx, 2), url(&saved));
+        assert_eq!(far.blobs_asked(), std::slice::from_ref(&film));
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1);
+        // With the file gone it is fetched again.
+        std::fs::remove_file(&saved).unwrap();
+        click_on(cx, &play);
+        assert_eq!(played(cx, 3), url(&saved));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"a film");
+        assert_eq!(far.blobs_asked(), [film.clone(), film.clone()]);
+        // Save writes a numbered copy as ever and opens nothing; Play opens
+        // the copy that was saved last.
+        click_on(cx, &format!("file save {film}"));
+        let second = downloads.join("film (2).mp4");
+        wait(cx, "the second copy", |cx| {
+            films(&view, cx, &film) == second.display().to_string()
+        });
+        assert_eq!(opened.borrow().len(), 3);
+        click_on(cx, &play);
+        assert_eq!(played(cx, 4), url(&second));
+        assert_eq!(far.blobs_asked().len(), 3);
+
+        // A name with another ending would start another program. What Save
+        // wrote under it is not opened, and Play saves the film by its hash.
+        click_on(cx, &format!("file save {odd}"));
+        let command = downloads.join("film.command");
+        wait(cx, "the odd name saved", |cx| {
+            notice(&view, cx) == format!("saved to {}", command.display())
+        });
+        assert_eq!(films(&view, cx, &odd), "");
+        let hashed = downloads.join(format!("{odd}.mp4"));
+        for count in [5, 6] {
+            click_on(cx, &format!("file play {odd}"));
+            assert_eq!(played(cx, count), url(&hashed));
+        }
+        assert_eq!(std::fs::read(&hashed).unwrap(), b"an odd film");
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
+        assert_eq!(far.blobs_asked().len(), 5);
+
+        // One the yard no longer holds says so, opens nothing, and offers
+        // Play again.
+        click_on(cx, &format!("file play {gone}"));
+        wait(cx, "the film gone", |cx| {
+            notice(&view, cx) == "not saved: the yard no longer holds this file"
+        });
+        assert_eq!(films(&view, cx, &gone), "");
+        assert_eq!(opened.borrow().len(), 6);
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
     }
 
     /// The words of a card are typed in the same line as a mail: shift

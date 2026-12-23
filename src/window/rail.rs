@@ -2,6 +2,7 @@
 //! names, the web view's probes, and the calls that post a draft or
 //! a note.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +20,17 @@ pub(crate) enum Picture {
     Here(Arc<Image>),
     /// Why there is none to show, in a line.
     Not(String),
+}
+
+/// What became of a mail's or a note's film, by its hash, once Play or Save
+/// was pressed on its row.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Film {
+    /// The yard is asked for it, or it is being written.
+    Fetching,
+    /// Where it was written, under a name the system may be asked to play
+    /// (`save::is_mp4`).
+    Saved(PathBuf),
 }
 
 impl Picture {
