@@ -374,6 +374,10 @@ pub const STATES: &[&str] = &[
     "build-plus-pick",
     "build-typed",
     "build-typed-added",
+    "build-repo-review",
+    "build-repo-saved",
+    "build-repo-refused",
+    "build-repo-flow",
     "crew-context",
     "crew-prime",
     "keys",
@@ -2779,6 +2783,29 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
         }
+        // A repository's files, read and saved in place; the refused save is
+        // a push the remote did not take.
+        if state.starts_with("build-repo-") {
+            yard.repository(
+                "yardr",
+                BUILD_REPO_COMMIT,
+                &[
+                    (".yardr/flows/default/review.md", BUILD_REVIEW_FILE),
+                    (".yardr/flows/default/approved.md", BUILD_APPROVED_FILE),
+                    (".yardr/flows/default.flow", BUILD_REPO_FLOW),
+                ],
+            );
+            if state == "build-repo-refused" {
+                yard.answer_for(
+                    "DepotFile",
+                    "read_at",
+                    BUILD_REPO_COMMIT,
+                    &json!({"error": {"code": "error", "message":
+                        "origin took no push of main: it moved since. Nothing was saved."}})
+                    .to_string(),
+                );
+            }
+        }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
         // group's prompt, and review standing unserved.
@@ -2958,6 +2985,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-plus-pick"
         | "build-typed"
         | "build-typed-added"
+        | "build-repo-review"
+        | "build-repo-saved"
+        | "build-repo-refused"
+        | "build-repo-flow"
         | "crew-context"
         | "crew-prime"
         | "line-stage-edit"
@@ -5973,6 +6004,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-plus-pick"
             | "build-typed"
             | "build-typed-added"
+            | "build-repo-review"
+            | "build-repo-saved"
+            | "build-repo-refused"
+            | "build-repo-flow"
     )
 }
 
@@ -6201,8 +6236,21 @@ fn build_line(state: &str) -> serde_json::Value {
             | "build-prompt-edit"
             | "build-prompt-review"
             | "build-command-card"
-    ) {
+    ) || state.starts_with("build-repo-")
+    {
         build_texts(&mut default);
+    }
+    if state.starts_with("build-repo-") {
+        default["source"] = json!(format!("repo@{}", &BUILD_REPO_COMMIT[..7]));
+        for stage in default["stages"].as_array_mut().into_iter().flatten() {
+            let path = format!(
+                ".yardr/flows/default/{}.md",
+                stage["stage"].as_str().unwrap_or_default()
+            );
+            if stage["stage_file"].is_object() {
+                stage["stage_file"]["path"] = json!(path);
+            }
+        }
     }
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [default, design, release],
         "crew": []}})
@@ -6215,6 +6263,11 @@ fn build_line(state: &str) -> serde_json::Value {
 const BUILD_REVIEW_FILE: &str = "Review the bead against its goal, on its branch.\n\nBefore the bead leaves as `done`:\n\n- the goal is met, and nothing outside it changed;\n- the tests the bead names ran, and you read their output;\n- what you could fix, you fixed, and said so in a note.\n\nOutcomes:\n\n- `done`: the bead goes on to approved.\n- `changes`: it goes back to new, with what must change in the note.\n";
 const BUILD_REVIEW_PROMPT: &str = "You review one bead at a time, in its own worktree.\n\nRead the bead first (`yardr prime --bead <id>`).\nJudge the change against its goal, not against how you would have written it.\nFix what you can. Send the bead back only for what you cannot.\n\nSay what you checked, and what you did not.\n";
 const BUILD_APPROVED_FILE: &str = "A person says whether this change lands.\n\n## Ask\nkind: moves\nquestion: Is this change ready to approve?\ncontext:\n- The reviewer found nothing left to fix.\n- The tests the bead names are green.\n";
+
+/// The commit yardr's repository stands at in the `build-repo-` shots, and
+/// the file of its default flow.
+const BUILD_REPO_COMMIT: &str = "abcdef0123456789abcdef0123456789abcdef01";
+const BUILD_REPO_FLOW: &str = "# The way of every bead that names no other flow.\nbacklog -> new\nnew -> review\nreview -> approved on done\nreview -> new on changes\napproved -> merged\n";
 
 /// What the review stage's file is edited into in `build-agent-edit`: one
 /// bullet put in and one line made longer, as the kit's editor shows.
@@ -8278,7 +8331,11 @@ mod tests {
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed"
-                | "build-typed-added" => {
+                | "build-typed-added"
+                | "build-repo-review"
+                | "build-repo-saved"
+                | "build-repo-refused"
+                | "build-repo-flow" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -8364,10 +8421,12 @@ mod tests {
                             );
                             if texts {
                                 let file = file.unwrap();
-                                assert_eq!(
-                                    file.path, "/home/jo/.yardr/flows/default/review.md",
-                                    "{state}"
-                                );
+                                // A repository's file is named in the depot.
+                                let home = match state.starts_with("build-repo-") {
+                                    true => ".yardr/flows/default/review.md",
+                                    false => "/home/jo/.yardr/flows/default/review.md",
+                                };
+                                assert_eq!(file.path, home, "{state}");
                                 // Twelve lines, which the panel folds at eight.
                                 assert_eq!(file.text.lines().count(), 12, "{state}");
                                 let prompt = group.unwrap().prompt.as_ref().unwrap();

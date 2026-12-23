@@ -52,25 +52,12 @@ pub fn prompt_reason(kind: &str, name: &str, yard: &str) -> String {
     }
 }
 
-/// What the system shows with its prompt for copying a depot's repository
-/// flows into the yard: the depot, and in which yard.
-pub fn copy_flows_reason(depot: &str, yard: &str) -> String {
-    match depot.is_empty() {
-        true => format!("copy repository flows into {yard}"),
-        false => format!("copy the repository flows of {depot} into {yard}"),
-    }
-}
-
-/// What the system shows with its prompt for a save of a repository flow's
-/// stage file, which copies the depot's repository flows into the yard first:
-/// one unlock for both changes, so it names both, the copy and the stage, and
-/// in which yard.
-pub fn copy_and_save_reason(stage: &str, depot: &str, yard: &str) -> String {
-    match (stage.is_empty(), depot.is_empty()) {
-        (false, false) => format!(
-            "copy the repository flows of {depot} and change the stage file of {stage} in {yard}"
-        ),
-        _ => format!("copy repository flows and change a stage file in {yard}"),
+/// What the system shows with its prompt for a change to the flow file of a
+/// depot's repository: whose flow, of which depot, and in which yard.
+pub fn flow_file_reason(flow: &str, depot: &str, yard: &str) -> String {
+    match flow.is_empty() || depot.is_empty() {
+        true => format!("change a flow file in {yard}"),
+        false => format!("change the flow file of {flow} of {depot} in {yard}"),
     }
 }
 
@@ -414,23 +401,13 @@ mod tests {
             "change a prompt in plantime"
         );
         assert_eq!(
-            copy_flows_reason("yardr", "plantime"),
-            "copy the repository flows of yardr into plantime"
+            flow_file_reason("default", "web", "plantime"),
+            "change the flow file of default of web in plantime"
         );
-        assert_eq!(
-            copy_flows_reason("", "plantime"),
-            "copy repository flows into plantime"
-        );
-        // One unlock for a save that copies first names both changes, and
-        // is never empty either.
-        assert_eq!(
-            copy_and_save_reason("review", "yardr", "plantime"),
-            "copy the repository flows of yardr and change the stage file of review in plantime"
-        );
-        for (stage, depot) in [("", "yardr"), ("review", ""), ("", "")] {
+        for (flow, depot) in [("", "web"), ("default", ""), ("", "")] {
             assert_eq!(
-                copy_and_save_reason(stage, depot, "plantime"),
-                "copy repository flows and change a stage file in plantime"
+                flow_file_reason(flow, depot, "plantime"),
+                "change a flow file in plantime"
             );
         }
     }

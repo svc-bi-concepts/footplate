@@ -738,7 +738,7 @@ file and the prompts of the groups that serve it, and the crew's prompts. The
 drawer reads it when it opens on a depot, and not again for another stage of
 the same depot while it stays open; Build reads it when it opens on a flow.
 Both read it again once the yard has answered a write of their own (a stage
-file or a prompt saved, a repository flow copied), and a prompt's editor, as
+file, a flow file or a prompt saved), and a prompt's editor, as
 it opens, reads each of the yard's other depots once, to say where the prompt
 is used ([Editing a prompt](#editing-a-prompt)). A filing by mail says to look
 again once the card lands, rather than pretending to be live. A yard from
@@ -858,11 +858,22 @@ stands there.
 
 ### Editing a stage file
 
-A stage file is the text a session in the stage reads when it starts. Every
-stage file has an Edit, in the context drawer's Stage tab and in Build's panel
-(Add stage file where the stage has none), and the edit saves in place: no mail, no card and no
-yardmaster between. A file of a flow whose source this window does not know has
-none. Where a flow's stage files come from is said once, at the top of the flow
+A stage file is the text a session in the stage reads when it starts. A stage
+file has an Edit, in the context drawer's Stage tab and in Build's panel (Add
+instructions, or Add stage file, where the stage has none), and the edit ends
+in one Save: no mail, no card and no yardmaster between. Where it is saved
+follows from where the flow is read from:
+
+- a flow the yard stores, a line's too, is saved in the yard, also where it
+  stands in front of a repository's file;
+- a git depot's own flow is saved in the repository, as one commit on the
+  depot's base ([A repository's file](#a-repositorys-file)). Its flow file has
+  an Edit as well;
+- a directory depot's flow has no Edit. Its line names the file to edit, and
+  the folder it is in;
+- a flow whose source this window does not know has none.
+
+Where a flow's stage files come from is said once, at the top of the flow
 (below), and not under each stage. The drawer's Stage tab draws the section
 under the file's head:
 
@@ -877,44 +888,29 @@ under the file's head:
 #### Where the flow's stage files come from
 
 The flow's top line says it, in a few words, in Build's head under the
-flow's name. The context drawer
-has no such line, since its head names the depot and where the file comes
-from. The words are the flow's source:
+flow's name. The context drawer has no such line, since its head names the
+depot and where the file comes from. The words are the flow's source:
 
-- a repository's flow (`repo@<commit>` for a git depot, `repo (directory)`
-  for a dir depot's): `shared from the repository (abcdef0)`, or `(directory)`.
-  Its file is the repository's, which the yard does not write to, and
-  Copy flows into yard… stands beside the words (below);
-- a store flow that the yard's read says stands in front of a file of the
-  depot's repository (`shadows`, which the yard sends whether or not the flow
-  differs from that file, and whichever window made the copy, so it says the
-  same after a restart): `yardr's flows are copied into the yard from
-  .yardr/flows/default.flow (repo@abcdef0); to go back, run` and the command
-  the yard names for going back, the file and the command each in the code
-  face. The file, the source and the command are the yard's words as the line
-  was last read: the source is the repository as it stands now, and moves with
-  its base. A yard that names no command says no `to go back`. A pack's flow
-  in front of a repository's file was not copied from it, and says what a
-  line's flow says;
-- a store flow from a yard that sends no `shadows` (one from before it says
-  which file a flow stands in front of): the read says nothing of a copy where
-  nothing differs, so the window claims only a copy it saw, for as long as it
-  stands, with the yard's own answer to the copy held for it: `yardr's flows
-  are copied into the yard; to go back, run` and the command that answer
-  named. Any other store flow says `store flow`, and adds `stands in front of
-  the repository's flow` where the yard says the flow reads other than the
-  repository's. Once a read carries `shadows` for a copy, the answer held for
-  it goes;
-- a line's flow: `from line starter: you change the yard's version, applying
-  again leaves it and writes only what the yard lacks`.
+- `Repository · abcdef0` for a git depot's own flow, with the commit the line
+  read it at, and Edit flow file beside it (`alt+f`);
+- `Directory` for a directory depot's, with the file to edit under it;
+- `Yard configuration` for a flow the yard stores, with `Overrides repository`
+  or `Overrides directory` where it stands in front of a file of the depot's:
+  the yard's read says so (`shadows`) whether or not the two differ. A yard
+  that sends no `shadows` says it only where they do;
+- `Yard configuration · From line starter` for a line's flow.
+
+A press on the source (`alt+s`) opens its details: the file, its revision and,
+for a flow in front of a repository's file, what differs and the command the
+yard names for going back.
 
 #### The editor, the review and the gate
 
 Edit opens an editor over the text that stands, with the focus in it, as a
 prompt's does: Enter breaks a line, Esc leaves the field and keeps the
 text, Cancel drops it, and Edit elsewhere, while the open editor holds
-typed text, says to finish or cancel that one first. Save… is held while
-the text is blank or is what stands. It opens the review, which writes
+typed text, says to finish or cancel that one first. Review changes is held
+while the text is blank or is what stands. It opens the review, which writes
 nothing:
 
 - the change line by line, a `-` before each line taken out in red and a
@@ -922,19 +918,11 @@ nothing:
   of a change, and a longer run counted (`12 unchanged lines`). A last
   line with no break at the end is said so, since it is not the line with
   one;
-- on a repository's flow, under the change, once: that the save first
-  copies all of the depot's repository flows into the yard's store, with
-  their stage files, and the yard holds them from then on; that a later
-  change in the repository no longer governs them until the depot's flows
-  are switched back, which the yard names when it is done; and that the
-  change is then saved over the copy;
 - the weight, in the words of a card's: `WEIGHTY · code: changes what
-  every future session in this stage reads`, and on a repository's flow
-  the copy's beside it: `WEIGHTY · code: copies the depot's repository
-  flows into the yard, which then holds them instead of the repository`;
-- Cancel, Back to edit, which keeps what was typed, and Confirm save.
+  every future session in this stage reads`;
+- Cancel, Back to edit, which keeps what was typed, and Save.
 
-Confirm save passes the weighty gate before anything is written: the
+Save passes the weighty gate before anything is written: the
 system's unlock where it offers one (Touch ID or the login password on a
 Mac, polkit on Linux), and where it offers none the stage's name typed
 back into the review's field, with anything else sending nothing. An
@@ -946,7 +934,7 @@ the file says it was saved, or, where the yard found its `## Ask` broken,
 says so in red with the yard's words.
 
 The save is refused where the file moved since it was read: a line read
-again that says the file is another holds Save and Confirm save, with a
+again that says the file is another holds Review changes and Save, with a
 line saying so and the typed text kept, and a yard that refuses the call
 for the same reason, or because it is older than the call, says so in its
 words in red, in the editor, with the review and the text as they were.
@@ -959,49 +947,45 @@ text the file stood as before its last save, passes the same gate and
 writes it over the digest that stands now. It keeps one step back and no
 more: the text the restore replaces becomes the new prior text.
 
-#### The first save on a repository's flow
+#### A repository's file
 
-One review and one gate are for two writes. The unlock's reason names both
-the copy and the stage, and where it offers none, the stage's name is the one
-thing typed back. Passed, the window asks the yard through `CopyRepoFlows`
-with `weighed`, and then, on the flow the yard says it made of this one,
-`PutStageFile` with `weighed`, over the digest the editor read: the copy
-carries the repository's text as it was, so the digest holds. The yard answers
-each flow it copied by the bead type it governs and the store flow it is now
-(the depot's own `default` becomes `<depot>.default`, a typed flow
-`<name>.local`). The window follows the flow you stood on to its copy in the
-drawer and in Build, the open editor with it, reads the
-line again, and the top line of each copied flow says the depot's flows are
-copied into the yard from its file, with the command back that the yard names
-for it (the yard's read says it, as above). Where the drawer has no top line,
-the line under the stage says the flows were copied and the file saved.
+Edit on a stage file of a git depot's own flow reads the file itself first,
+at the tip of the depot's base (`DepotFile`), and opens on that: the text as
+the repository has it, with `{{operator}}` where the read of the line fills in
+a name. A stage with no file opens an empty editor. Edit flow file, beside the
+flow's source in Build, does the same for the file the flow is read from: its
+own (`.yardr/flows/<flow>.flow`), or `.yardr/line.yaml` where it has none. A
+file that could not be read opens nothing, and why stands beside the Edit.
 
-- A copy the yard refuses writes nothing. The editor says so in the yard's
-  words, in red (`not copied, so nothing was saved: …`), over the repository's
-  flow, with the review and the text as they were.
-- A copy that went with a save the yard refuses (the file moved, or any
-  refusal) leaves the copy standing. The editor stays open over the copy, with
-  the text typed, and says in red: `the flows are copied into the yard; the
-  save did not go: ` and the yard's words. Save… over it is a plain save that
-  copies nothing again. A save that got no answer says what the yard does not
-  know, after the words that the flows are copied.
+The review is the one above, and its weight names the commit: `WEIGHTY ·
+code: commits .yardr/flows/default/review.md to the repository of web, and
+changes what every future session in this stage reads`. A flow file's says
+that it changes the stages and moves of every bead in the flow, and the name
+to type back is the flow's. Save commits the text on the depot's base and
+pushes it as the depot's landings push. The line under the file then says so:
+`Saved: commit 4f2c1ab on main of web, pushed to origin.` Where the depot
+pushes nowhere it ends `, on this yard only.`, and where the yard's own base
+is not at the commit yet it adds that the yard follows it from its next fetch.
+What the yard warns of stands after it, in red.
 
-Copy flows into yard…, on the top line of a repository's flow, is the copy
-alone, with no edit. It opens its confirmation under the top line: what it
-copies (the depot's repository flows, with their stage files, into the yard's
-store), that the yard holds them from then on and a later change in the
-repository no longer governs them until the depot's flows are switched back,
-and the weight. Confirm copy passes the same gate, with the depot's name typed
-back where no unlock is offered, and asks the yard through `CopyRepoFlows`
-with `weighed`. The window follows the flow as above. A copy the yard refuses
-says so in the confirmation, which stands for another try.
+- A save the yard refuses keeps the text, with `Not saved: ` and the yard's
+  words under it. Save tries again, and File a bead instead files a task in
+  the depot with the whole text, for a builder to commit.
+- A save that got no answer may have gone. The editor says so and reads the
+  file again: where it reads as you typed it, it is saved.
+- Where the line is read again at another commit, so is the file. One that
+  reads as it did changes nothing for you: the save goes over the new commit.
+  One that changed holds Save, says so and keeps the text.
+- A yard from before the call opens the editor on the text the line read. Its
+  review has File a bead instead and no Save, and says that the yard is older
+  than saving a repository's file in place.
 
 Where the yard says a store flow differs from the repository's file, the
 section says so in the accent colour, for the stage whose file differs and, on
 the others, for the flow as a whole. It does not say which side changed, since
 the yard compares both as they stand now and keeps no record of what a copy was
-made from. Switching back or copying again is yours to do in the yard, and
-this window offers neither.
+made from. Switching back is yours to do in the yard, and this window does not
+offer it.
 
 ### Choosing what serves a stage
 
@@ -1055,10 +1039,9 @@ and `esc`, a press outside it or a second press on the field shut it.
 The flow's name stands over the track, with what it holds under it (where it
 is read from, the bead type it governs, how many stages and groups) and,
 under that, where its stage files come from, ([Where the flow's stage files come
-from](#where-the-flows-stage-files-come-from)): a repository's flow is `shared
-from the repository (abcdef0)` with Copy flows into yard… beside it, whose
-confirmation stands under the line; a flow this window copied says the depot's
-flows are the yard's, with the command back that the yard named.
+from](#where-the-flows-stage-files-come-from)): a repository's flow is
+`Repository · abcdef0` with Edit flow file beside it, which opens the flow's
+file in the sheet below, and what its last save left under it.
 
 Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
 where a herdr group serves the stage, a person where a manual group does,
@@ -1195,9 +1178,9 @@ text whole until another view is chosen (the context drawer folds at 30):
   file, which holds its `## Ask`.
 
 A stage file has an Edit, and an Add stage file where the stage has none, on
-every flow whose source this window knows: a repository's too, whose first
-save copies the depot's flows into the yard (see [Editing a stage
-file](#editing-a-stage-file)). The context drawer's Stage tab keeps Restore
+every flow the yard stores and every git depot's own (see [Editing a stage
+file](#editing-a-stage-file)); a directory depot's names the file to edit in
+its folder. The context drawer's Stage tab keeps Restore
 prior text and the yard's warning of a broken `## Ask`, which Build does not
 draw.
 
@@ -1205,14 +1188,12 @@ The stage file's Edit opens the drawer's editor in a sheet over the
 Build pane, below the line's name: 756 pixels wide and 584 high at the most,
 in from the pane's sides. Its head names the file and the stage, under it
 stand the file's path and where its text comes from, and the editor stands
-whole under that, its field taking the room the sheet leaves. On a
-repository's flow its review says the save copies the depot's flows first, as
-in the drawer, and one gate is for both writes. The track,
+whole under that, its field taking the room the sheet leaves. The track,
 panel stay under the sheet until it closes. It behaves as it
 does in the drawer: Esc in the field leaves it with the text kept,
-Cancel drops the text, Save… shows the change line by line, and Confirm save
-passes the weighty gate before one write to the yard, over the digest the
-file was read at. The line is read again after it, and the panel reads what
+Cancel drops the text, Review changes shows the change line by line, and Save
+passes the weighty gate before one write, over the file as it was read. The
+line is read again after it, and the panel reads what
 the yard holds. At the window's floor the panel is a page under the head, in
 the place of the track, with a way back to the line; the sheet covers that
 page and fills the pane, where it is a few lines taller than the pane, which

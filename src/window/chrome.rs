@@ -1122,9 +1122,8 @@ impl Footplate {
         self.stage_edit = None;
         self.source_details = None;
         self.build_destination = None;
-        self.stage_copy = None;
+        self.repo_opening = None;
         self.stage_saved = None;
-        self.flows_copied.clear();
         self.line_filing = false;
         self.line_served_marks.clear();
         self.line_served_sending = None;
@@ -4445,7 +4444,7 @@ impl Footplate {
                     .detach();
                 }
                 // Made when the drawer or Build stands on a depot anew,
-                // and again after a save or a copy.
+                // and again after a save.
                 Effect::Line { depot, generation } => {
                     self.ask_in(
                         session,
@@ -4461,8 +4460,7 @@ impl Footplate {
                                     Vec::new()
                                 });
                                 if session == this.session {
-                                    this.copies_read(&depot);
-                                    this.stage_line_read(&depot, cx);
+                                    this.repo_line_read(&depot, cx);
                                 }
                                 // The editor's shots open once the line
                                 // is read: a debug build's alone.
@@ -4474,9 +4472,6 @@ impl Footplate {
                                     m.line_failed(&depot, generation, &err);
                                     Vec::new()
                                 });
-                                if session == this.session {
-                                    this.stage_line_failed(&depot, cx);
-                                }
                             }
                         },
                     )
@@ -5230,10 +5225,6 @@ impl Footplate {
             cx.notify();
             return;
         }
-        if self.stage_copy.is_some() && self.model.as_ref().is_some_and(|m| m.building()) {
-            self.cancel_copy_flow(window, cx);
-            return;
-        }
         if self.source_details.take().is_some() && self.model.as_ref().is_some_and(|m| m.building())
         {
             cx.notify();
@@ -5274,7 +5265,6 @@ impl Footplate {
         if !self.home_open
             && self.model.as_ref().is_some_and(Model::building)
             && self.stage_edit.is_none()
-            && self.stage_copy.is_none()
             && !self.build_depot_open(cx)
             && !self.line.focus_handle(cx).is_focused(window)
         {

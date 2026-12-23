@@ -660,24 +660,26 @@ repository's file: …` on the stage whose file differs, `this flow
 differs from the repository's: …` on any other stage of the flow). Then
 the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
 where the yard kept the text before the last save; a repository's stage has
-them too. While the editor stands over the stage the controls give way to it,
+the first alone, and a folder's has a quiet line that names the file to edit
+in their place. While the editor stands over the stage the controls give way to it,
 and the file's rendered text with them.
 
 The line editor names the active source first under the title, beside the
 bead type and counts. Repository lines show a short revision. A stored
-line reads `Yard configuration`. A copy adds `Overrides repository`
+line reads `Yard configuration`, and adds `Overrides repository` where it
+stands in front of a file of the depot's,
 even when the files still match. Directory sources and installed lines
 have their own labels. A chevron on the source opens a floating panel
 (Alt+S) with the file and revision, or a comparison for an override. Opening it keeps the stages
 in place. The narrow stage page keeps the same control beside the back
 button, and the stage file sheet repeats the source label.
 
-A Git-backed line starts with a local draft. **Review changes** offers
-**Apply to yard** and **Propose to repository**. The operator picks one
-before confirming. Only a yard change that requires the first copy shows
-the depot-wide scope and both weights. The source panel also offers a copy
-without edits. A repository stage proposal files the full text in a bead.
-Structural changes go to Yardmaster for the cards or beads shown in review.
+A Git-backed line has Edit flow file, a small outline button, after its
+source (Alt+F). Its files open in the same sheet as a stored line's, and
+**Review changes** ends in the same one **Save**. After a save the yard
+refused, **File a bead instead** stands before it as an outline button; on a
+yard that cannot save the file, it stands alone. A change to the line made on
+the track goes to Yardmaster for the cards or beads shown in review.
 A group's prompt keeps its own review and approval rules.
 
 **Compare sources** shows the yard copy against the repository revision.
@@ -692,17 +694,15 @@ at least 8 rems high. The review opens in its
 place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
 change in a box on the `raised` ground with a hairline and a 6px radius,
 and under it the weight in the accent text colour, as a card's head
-says it (`WEIGHTY · code: …`), never in red; on a repository's flow a second
-weight of the same colour follows it, the copy's, and one sentence in quiet
-text stands between the change and the weights, that the save first copies
-the depot's flows. The change is set in the
+says it (`WEIGHTY · code: …`), never in red; a repository's file names the
+commit in the same line. The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either
 side of a change and a longer run as one quiet row (`12 unchanged
 lines`). Where the system offers no unlock, the stage's name (a prompt's:
 the group's or the crew member's) is typed back in a field under the weight,
-with the words that ask for it above it. Cancel, Back to edit and Confirm save stand under it, the last the
+with the words that ask for it above it. Cancel, Back to edit and Save (a prompt's: Confirm save) stand under it, the last the
 filled button. A refusal and a name that was not typed back stand over
 the buttons in `warn`; a file that moved says so in quiet text.
 What the last save left stands under the section as one quiet

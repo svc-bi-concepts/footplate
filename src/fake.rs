@@ -129,6 +129,9 @@ struct State {
     /// Replies to the calls of a method with one argument a given string,
     /// by (method, argument, its value), before the standing one.
     answers_for: HashMap<(String, String, String), Reply>,
+    /// The depots' repositories `DepotFile` reads and saves in, by depot
+    /// ([`Yard::repository`]).
+    repositories: HashMap<String, Repository>,
     /// Replies given once, before the standing one of `answers`.
     once: HashMap<String, VecDeque<Reply>>,
     /// The methods a call of which is read and never answered.
@@ -549,6 +552,25 @@ impl Yard {
         let why = format!("hook payload for event {seq}: not found");
         let result = serde_json::json!({"error": {"code": "not-found", "message": why}});
         self.answer_for("HookPayload", "seq", &seq.to_string(), &result.to_string());
+    }
+
+    /// The base of `depot`'s repository now stands at `commit` with these
+    /// flow and stage files, for `DepotFile` to read and save: a depot given
+    /// none has no such call. Said again, it is a commit after the last.
+    pub fn repository(&self, depot: &str, commit: &str, files: &[(&str, &str)]) {
+        let files = files
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .collect();
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .repositories
+            .entry(depot.into())
+            .or_default()
+            .commits
+            .push((commit.into(), files));
     }
 
     /// What it answers to the next call of the method only.
@@ -1649,6 +1671,7 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     // answer, from the line the test scripted.
     let written = match scripted {
         Some(_) => None,
+        None if method == "DepotFile" => depot_file(&mut state, &args),
         None => line_write(&mut state, method, &args)
             .or_else(|| group_write(&mut state, method, &args))
             .or_else(|| route_write(&mut state, method, &args)),
@@ -1922,24 +1945,113 @@ pub fn digest(text: &str) -> String {
 /// (docs/api.md): the card shows it in the code's place.
 pub const CODE_GONE: &str = "This code is gone: the login it was for has ended.";
 
+/// The base of a depot's repository: each commit with the flow and stage
+/// files it holds, the newest last.
+#[derive(Default)]
+struct Repository {
+    commits: Vec<(String, HashMap<String, String>)>,
+}
+
+/// What the yard answers to `DepotFile` where a test scripted no answer to
+/// it and gave the depot a repository: a read of the file at the newest
+/// commit, or a commit of the text over it. The checks are the ones the
+/// window must meet: `weighed`, a whole commit it was read at, a file that
+/// did not change since, a text that is not the one there. A save shows in
+/// the scripted lines, as the yard's next read of them would: the stage file
+/// at that path and the commit its flow is read at.
+fn depot_file(state: &mut State, args: &Value) -> Option<Reply> {
+    let repository = state.repositories.get_mut(args["depot"].as_str()?)?;
+    let path = args["path"].as_str()?;
+    let (tip, files) = repository.commits.last()?;
+    let standing = files.get(path).cloned();
+    let reply = |body: Value| Reply {
+        status: 200,
+        body: body.to_string(),
+        chunk: None,
+    };
+    let refusal = |why: String| {
+        Some(reply(
+            serde_json::json!({"error": {"code": "error", "message": why}}),
+        ))
+    };
+    let Some(text) = args["text"].as_str() else {
+        return Some(reply(serde_json::json!({"result": {
+            "path": path, "text": standing.as_deref().unwrap_or_default(),
+            "found": standing.is_some(), "commit": tip,
+        }})));
+    };
+    if args["weighed"] != true {
+        return refusal(NOT_WEIGHED.into());
+    }
+    let read_at = args["read_at"].as_str().unwrap_or_default();
+    let Some((_, then)) = repository.commits.iter().find(|(at, _)| at == read_at) else {
+        return refusal(format!("read_at {read_at:?} is no commit of the base"));
+    };
+    if then.get(path) != standing.as_ref() {
+        return refusal(format!(
+            "{path} changed since it was read. Nothing was written."
+        ));
+    }
+    if standing.as_deref() == Some(text) {
+        return refusal(format!("{path} already reads so. Nothing was written."));
+    }
+    let mut files = files.clone();
+    files.insert(path.into(), text.into());
+    let commit = digest(&format!("{tip}{path}{text}"))[..40].to_string();
+    repository.commits.push((commit.clone(), files));
+    let replies = state
+        .answers_for
+        .iter_mut()
+        .filter(|((method, ..), _)| method == "Line")
+        .map(|(_, reply)| reply)
+        .chain(state.answers.get_mut("Line"));
+    for reply in replies {
+        let Ok(mut line) = serde_json::from_str::<Value>(&reply.body) else {
+            continue;
+        };
+        if line["result"]["depot"] != args["depot"] {
+            continue;
+        }
+        for flow in line["result"]["flows"].as_array_mut().into_iter().flatten() {
+            if !flow["source"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("repo@"))
+            {
+                continue;
+            }
+            flow["source"] = format!("repo@{}", &commit[..7]).into();
+            let name = flow["name"].as_str().unwrap_or_default().to_string();
+            for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+                let stage_name = stage["stage"].as_str().unwrap_or_default();
+                if path == format!(".yardr/flows/{name}/{stage_name}.md") {
+                    stage["stage_file"] =
+                        serde_json::json!({"path": path, "text": text, "digest": digest(text)});
+                }
+            }
+        }
+        reply.body = line.to_string();
+    }
+    Some(reply(serde_json::json!({"result": {
+        "path": path, "commit": commit, "base": "main", "pushed_to": "origin", "behind": false,
+    }})))
+}
+
 /// The refusal the yard says to a call that is weighty and was not made
 /// by a person who passed the gate.
 const NOT_WEIGHED: &str =
     "this change is weighty: the call says it was weighed, and this one did not";
 
-/// What the yard answers to `PutStageFile`, `PutPrompt` and `CopyRepoFlows`
+/// What the yard answers to `PutStageFile` and `PutPrompt`
 /// where a test scripted no answer to them: the answers to `Line` it did
 /// script are the yard's flows, stage files and prompts, and the write
 /// changes those, so that the next read of the line shows what was written,
-/// as a yard's does: each flow a copy makes then stands in front of the
-/// repository file it came from, as `shadows`. None where the call is none
+/// as a yard's does. None where the call is none
 /// of these, or no scripted line has what it names: a yard from before the
 /// calls, which says there is no such method. The yard's checks are the ones
 /// the window must meet — `weighed`, the digest of the file or prompt as it
 /// was read, a store flow and not a repository's, a prompt a card can carry
 /// — and its warning is its own rule for the `## Ask` heading, nothing of
-/// the yard's real grammar. A test of a yard from before `shadows` scripts
-/// the reads that follow a copy itself.
+/// the yard's real grammar.
 fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
     let mut lines: Vec<(&mut Reply, Value)> = state
         .answers_for
@@ -1977,7 +2089,7 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
             };
             if source.starts_with("repo") {
                 return Some(refusal(&format!(
-                    "flow {flow} is a repository flow: copy it into the yard before editing its stages"
+                    "flow {flow} is a repository flow: its stage files are saved in the repository"
                 )));
             }
             let text = args["text"].as_str().unwrap_or_default();
@@ -2137,75 +2249,6 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
                 saved["prior_digest"] = now.into();
             }
             Some(answer(saved))
-        }
-        "CopyRepoFlows" => {
-            let depot = args["depot"].as_str()?;
-            let at = lines
-                .iter()
-                .position(|(_, line)| line["result"]["depot"] == depot)?;
-            if args["weighed"] != true {
-                return Some(refusal(NOT_WEIGHED));
-            }
-            let (reply, line) = &mut lines[at];
-            let mut copied = Vec::new();
-            let mut from = String::new();
-            for flow in line["result"]["flows"].as_array_mut()? {
-                let source = flow["source"].as_str().unwrap_or_default().to_string();
-                if !source.starts_with("repo@") && source != "repo (directory)" {
-                    continue;
-                }
-                let name = flow["name"].as_str().unwrap_or_default().to_string();
-                let flow_type = flow["type"].as_str().unwrap_or_default().to_string();
-                // The depot's own flow takes the depot's name, a typed one
-                // `.local` after its own. The file it stands in front of and
-                // the command back are the yard's: `docs/api.md`'s `shadows`.
-                let (to, file, back) = match flow_type.is_empty() {
-                    true => (
-                        format!("{depot}.{name}"),
-                        ".yardr/flows/default.flow".to_string(),
-                        format!("yardr depot source {depot} flow depot"),
-                    ),
-                    false => (
-                        format!("{name}.local"),
-                        format!(".yardr/flows/type/{flow_type}.flow"),
-                        format!("yardr depot source {depot} flow --type {flow_type} depot"),
-                    ),
-                };
-                let mut stage_files = 0;
-                for stage in flow["stages"].as_array_mut().into_iter().flatten() {
-                    if let Some(file) = stage.get_mut("stage_file").filter(|file| file.is_object())
-                    {
-                        stage_files += 1;
-                        let text = file["text"].as_str().unwrap_or_default().to_string();
-                        file["digest"] = digest(&text).into();
-                    }
-                }
-                // The next read of the line says what the flow stands in
-                // front of, whether or not anything differs.
-                flow["repository_stages"] = flow["stages"].clone();
-                flow["shadows"] = serde_json::json!({"file": file, "source": source, "back": back});
-                copied.push(serde_json::json!({
-                    "type": flow_type, "from": file,
-                    "flow": to, "stage_files": stage_files, "replaced": false, "back": back,
-                }));
-                flow["name"] = to.into();
-                flow["source"] = "store".into();
-                if let Some(flow) = flow.as_object_mut() {
-                    flow.remove("directory");
-                }
-                if from.is_empty() {
-                    from = source;
-                }
-            }
-            if copied.is_empty() {
-                return Some(refusal(&format!(
-                    "depot {depot} has no repository flows to copy"
-                )));
-            }
-            reply.body = line.to_string();
-            Some(answer(serde_json::json!({
-                "depot": depot, "source": from, "flows": copied, "kept": [],
-            })))
         }
         _ => None,
     }

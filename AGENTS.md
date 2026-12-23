@@ -310,16 +310,16 @@ The window, its state and the yard:
     lines (`context.rs`'s `folded`, `build_whole`): an agents' stage its
     stage file and its group's prompt, a script's its `cmd` whole, a
     person's its members and its stage file. The stage file's Edit calls
-    `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
+    `edit_stage_file` and `build_sheet` then draws `file_sheet` (the
     editor of `stagefile.rs`, whole) as a layer over the track and panel,
     below the line's name, 756 by 584 at the most; the track and panel
     stand under it (`build_layer` is that layer for each sheet
     and the cards' view below, with `sheet_head` and `sheet_from` its head
-    and where its text comes from). Esc, Cancel, Save…, the review and Confirm
-    save are that editor's, and a repository flow's file has the same Edit,
-    whose first save copies the depot's flows (`stagefile.rs`). The head
+    and where its text comes from). Esc, Cancel, the review and Save
+    are that editor's, a repository's file included. The head
     (`build_name`) ends with the flow's top line, `stagefile.rs`'s
-    `flow_source_line`, with Copy flows into yard… and its confirmation.
+    `flow_source_line`, with the Edit of a repository flow's own file
+    (`edit_flow_file`, Alt+F), which `build_sheet` draws too.
     At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
     command has an Edit too (`build_command`), whose editor stands in the
@@ -702,12 +702,13 @@ The window, its state and the yard:
     `model::SHELL_CARDS_TOO_OLD`; a far yard that tells `shell_cards` turns
     it the same way for its operator's window.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
-    context drawer's Stage tab and Build's sheet (`stage_file_sheet`, the same editor over a field that takes the
+    context drawer's Stage tab and Build's sheet (`file_sheet`, the same editor over a field that takes the
     sheet's height) draw, and a prompt edited by the same editor, which the
     drawer's Prompt and Role tabs and Build's
     prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
-    editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
-    depot and `model::PromptOwner`, or the third below): the editor, its
+    editor is over is `EditAt` (`StageFile(StageAt)`, `FlowFile` with the flow
+    and its file's path, `Prompt` with its
+    depot and `model::PromptOwner`, or the role file below): the editor, its
     review and its gate are one, and what differs is small: the digest the moved check holds (a
     stage file's, `model::line_stage_file_moved`; a prompt's,
     `model::line_prompt_moved`), the name the gate takes back (the stage's, the
@@ -753,34 +754,29 @@ The window, its state and the yard:
     section is `stage_file_source` whole. Where
     the flow's stage files come from is said once, on the flow's top line
     (`flow_source_line`, over `model::line_source`), which Build draws in
-    its head: a repository flow's
-    has Copy flows into yard… and its confirmation (`StageCopy`, through the
-    same gate), a store flow whose read carries `shadows` (`LineShadow`, in
-    `src/api.rs`) says the depot's flows are copied into the yard from that
-    file, with its source and the yard's command back, whichever window made
-    the copy and so after a restart too. A yard that sends no `shadows`
-    (yardr-449y) is told by the `CopiedFlow` answers the window holds
-    (`FlowCopied`, `Footplate::flows_copied`, never written to disk), which
-    `copies_read` lets go of once a read says the same, and which goes for
-    good with the fallback of `model::line_source` when no such yard is in
-    use. The one
+    its head: a store flow whose read carries `shadows` (`LineShadow`, in
+    `src/api.rs`) says it overrides the depot's file, a repository's has the
+    Edit of its own file, and a directory's names the file to edit in its
+    folder (`model::directory_file_words`), as its stage files' sections do. The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
     typed, and the review (`model::line_diff`, drawn by `change_box`, which
     the cards of Build's Save draw their change with too, at one line of
-    context where the review shows three) where Confirm save passes
+    context where the review shows three) where Save passes
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
     `PutStageFile` over the digest the file was read at, with `weighed`.
-    On a repository flow (`StageSource::copies_first`) the review says under
-    the change that the save copies the depot's flows first, with the copy's
-    weight beside the save's, and the one gate is for two writes
-    (`copy_then_put_in`): `CopyRepoFlows`, which the window follows
-    (`follow_copy`: the picks, the drawer, Build and the open editor move to
-    the store flow each flow became, matched by its bead type), then
-    `PutStageFile` on the copy of the editor's flow over the same digest, the
-    copy carrying the repository's text. A copy the yard refuses writes
-    nothing; a save refused after the copy leaves the editor open over the
-    copy with the text and the yard's words. Restore prior text… opens that
+    A repository's file (`StageSource::Repo`; `RepoFile` in
+    `StageEdit::repo`) is read first by `edit_repo_file`, through
+    `Client::depot_file` (`RepoOpening` while it is on its way, or why it did
+    not open; `read_flow_file` falls back to `.yardr/line.yaml`), and
+    `save_repo_file_in` saves it as one commit over the commit it was read
+    at (`Client::save_depot_file`), whose answer `repo_saved_words` says. A
+    refusal sets `RepoFile::refused`, which offers `file_repo_bead` beside
+    another try; a call with no answer, and a line read at another commit
+    (`repo_line_read`), have `read_repo_again` read the file, which finds it
+    saved, moves `read_at` on or holds the save (`RepoFile::moved`); a yard
+    with no `DepotFile` (`RepoFile::saves` false) opens on the line's text
+    and offers the bead alone. Restore prior text… opens that
     review over the text the file stood as before its last save. A file the
     line read again says moved holds the save, and a refusal leaves the text
     typed. `StageSaved` is the line a save leaves. No mail and no card: a
@@ -1164,10 +1160,10 @@ Platform surface:
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a prompt's, a repository flow's
-  copy); where no unlock is offered, the card takes the ask's number typed
-  back instead (`Approval::TypeBack`), and a stage file's, a prompt's or a
-  copy's review the stage's, the group's or crew member's, or the depot's
+  approval or giving, a stage file's change, a flow file's, a prompt's);
+  where no unlock is offered, the card takes the ask's number typed
+  back instead (`Approval::TypeBack`), and a stage file's, a flow file's or a
+  prompt's review the stage's, the flow's, or the group's or crew member's
   name.
 - `src/titlebar.rs`: the window's title bar options per platform, and on
   macOS, where the content reaches up into it, the drag and double-click on
@@ -1470,13 +1466,14 @@ Setup, release and tests:
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
   answer is the yard's flows, stage files and prompts: where no answer to
-  `PutStageFile`, `PutPrompt` or `CopyRepoFlows` is scripted the yard writes
+  `PutStageFile` or `PutPrompt` is scripted the yard writes
   to them (`weighed`, the digest it was read at, a repository flow refused or
   a prompt no card can carry, the prior text shifted or the prior file named,
-  a warning of an empty `## Ask`, each copied flow's `shadows`), so that the
-  next read shows what was written; a test of a yard from before `shadows`
-  scripts the reads that follow a copy itself, and one of a yard from before
+  a warning of an empty `## Ask`), so that the
+  next read shows what was written; a test of a yard from before
   `PutPrompt` scripts its refusal as `no such method`.
+  `Yard::repository` gives a depot the commits and files `DepotFile` reads
+  and saves in; a depot given none has no such call.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held

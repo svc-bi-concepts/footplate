@@ -661,7 +661,7 @@ depots folded), `departures` (the Arrivals board, the beads by when each is expe
 banner), `arrival` (one
 arrival's bead open from the panel, its body holding the whole-text
 Markdown sample), `flow` (yardr's line open on
-its flow), `line-stage-edit` (the context drawer's Stage tab over yardr's depot page, on a line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Confirm save), `line-stage-drift-drawer` (the context drawer's Stage tab on a store flow's stage whose file was edited since the depot's flows were copied into the yard, with the line in the accent text that says the file differs from the repository's), `old-lines` (the Lines pane against a yard too old to
+its flow), `line-stage-edit` (the context drawer's Stage tab over yardr's depot page, on a line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Save), `line-stage-drift-drawer` (the context drawer's Stage tab on a store flow's stage whose file was edited since the depot's flows were copied into the yard, with the line in the accent text that says the file differs from the repository's), `old-lines` (the Lines pane against a yard too old to
 serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on
@@ -789,6 +789,12 @@ dashed and proposed, with no moves, the head with `1 change`),
 `build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
 kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
+`build-repo-review` (the default flow as the depot's repository holds it,
+review picked, its stage file read and edited, at the review: the commit the
+save makes, its weight and one Save), `build-repo-saved` (that change saved:
+the commit under the file), `build-repo-refused` (that save refused by the
+yard, with File a bead instead), `build-repo-flow` (that flow's own file open
+in the sheet, under the head's Edit flow file),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
 pressed), `build-flow-card` (the stage added and Save pressed: the flow card
 with the stage's change box and the flow as a route strip), `build-plus-types`

@@ -408,6 +408,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("alt+y".into(), "open or close Yardmaster chat".into()),
             ("alt+s".into(), "show or hide line source details".into()),
             (
+                "alt+f".into(),
+                "edits the flow's file, where a repository holds it".into(),
+            ),
+            (
                 "enter".into(),
                 "in the yardmaster's line, sends the draft as one mail".into(),
             ),

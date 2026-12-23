@@ -10428,41 +10428,6 @@ impl Model {
         });
     }
 
-    /// Stands the context drawer, where it is on the stage of the flow
-    /// `from` of `flow_type` in `depot`, on the flow `to` instead: the
-    /// store flow the yard copied it into, which the line read again
-    /// names so.
-    pub fn rename_context_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
-        if let Some(ContextSubject::Stage {
-            depot: at,
-            flow,
-            flow_type: at_type,
-            ..
-        }) = self.context.as_mut()
-            && at == depot
-            && at_type == flow_type
-            && flow == from
-        {
-            *flow = to.to_string();
-        }
-    }
-
-    /// Stands a flow's pane on the flow the yard copied it into, where the
-    /// open row is the flow `from` of `flow_type` in `depot`: the copy
-    /// renames it, and the pane follows it, as the drawer does, instead of
-    /// being left on a name the board no longer serves. The board says the
-    /// new name when it is read again; until then the pane says the flow is
-    /// gone.
-    pub fn rename_selected_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
-        if let Some(Selected::Flow(at, name, at_type)) = self.selected.as_mut()
-            && at == depot
-            && at_type == flow_type
-            && name == from
-        {
-            *name = to.to_string();
-        }
-    }
-
     /// What the context drawer stands open on, while one does.
     pub fn context(&self) -> Option<&ContextSubject> {
         self.context.as_ref()
@@ -12827,6 +12792,10 @@ pub fn put_prompt_too_old(err: &api::Error) -> bool {
 pub const PUT_PROMPT_TOO_OLD: &str =
     "this yard is older than saving a prompt in place; update yardr";
 
+/// What the review says of a yard with no `DepotFile` call, in place of a
+/// Save: a bead with the text is the way on.
+pub const DEPOT_FILE_TOO_OLD: &str = "This yard is older than saving a repository's file in place. Update yardr, or file a bead with the change.";
+
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
@@ -14868,7 +14837,7 @@ pub fn valid_repo_component(name: &str) -> bool {
 }
 
 /// Where a flow's stage files come from, which says whether this window
-/// offers an Edit on them and whether the first save copies the flows first.
+/// offers an Edit on them and what a save writes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StageSource {
     /// The yard's store: its stage files are the yard's own.
@@ -14877,10 +14846,11 @@ pub enum StageSource {
     /// yard's version, and applying the line again leaves them and writes
     /// only what the yard lacks.
     Pack(String),
-    /// A repository's flow, the commit it was read at or `directory`:
-    /// the file is the repository's, and the first save copies the depot's
-    /// repository flows into the yard's store, then saves over the copy.
+    /// A git depot's repository, at the commit it was read at: a save is one
+    /// commit on the depot's base (`DepotFile`).
     Repo(String),
+    /// A directory depot's folder: its files are edited in it.
+    Directory,
     /// A source this window does not know: nothing is claimed of it and
     /// nothing is offered.
     Other,
@@ -14895,9 +14865,9 @@ pub fn line_stage_source(flow: &LineFlow) -> StageSource {
     } else if let Some(pack) = source.strip_prefix("pack ") {
         StageSource::Pack(pack.to_string())
     } else if source == "repo (directory)" {
-        StageSource::Repo("directory".to_string())
-    } else if source.starts_with("repo@") {
-        StageSource::Repo(source.to_string())
+        StageSource::Directory
+    } else if let Some(commit) = source.strip_prefix("repo@") {
+        StageSource::Repo(commit.to_string())
     } else {
         StageSource::Other
     }
@@ -14905,17 +14875,9 @@ pub fn line_stage_source(flow: &LineFlow) -> StageSource {
 
 impl StageSource {
     /// Whether a stage file has an Edit (an Add stage file where it has
-    /// none): every source this window knows. A repository's is saved over a
-    /// copy (`copies_first`), the others over the file the yard holds.
+    /// none): every source this window knows but a folder's.
     pub fn editable(&self) -> bool {
-        !matches!(self, StageSource::Other)
-    }
-
-    /// Whether the first save copies the depot's repository flows into the
-    /// yard's store before it writes: the stage file is the repository's,
-    /// which the yard does not write to.
-    pub fn copies_first(&self) -> bool {
-        matches!(self, StageSource::Repo(_))
+        !matches!(self, StageSource::Directory | StageSource::Other)
     }
 
     /// Shared label for the editor header and stage file sheet.
@@ -14923,59 +14885,41 @@ impl StageSource {
         match self {
             StageSource::Store => Some("Yard configuration".into()),
             StageSource::Pack(pack) => Some(format!("Yard configuration · From line {pack}")),
-            StageSource::Repo(from) if from == "directory" => Some("Directory".into()),
-            StageSource::Repo(from) => {
-                let rev = from.strip_prefix("repo@").unwrap_or(from);
-                Some(format!(
-                    "Repository · {}",
-                    rev.chars().take(7).collect::<String>()
-                ))
-            }
+            StageSource::Directory => Some("Directory".into()),
+            StageSource::Repo(commit) => Some(format!(
+                "Repository · {}",
+                commit.chars().take(7).collect::<String>()
+            )),
             StageSource::Other => None,
         }
     }
 }
 
-/// The active source and any file it overrides. Only the yard can provide
-/// the command that restores the original source.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SourceLine {
-    pub words: String,
-    pub file: Option<String>,
-    pub origin: String,
-    pub back: Option<String>,
+/// The flow's source in a few words. A stored flow in front of a file of the
+/// depot's says so even where the two match; a yard that omits `shadows` says
+/// it only where they differ.
+pub fn line_source(flow: &LineFlow) -> Option<String> {
+    let source = line_stage_source(flow);
+    let words = source.words()?;
+    let shadow = flow.shadows.as_ref();
+    if source != StageSource::Store || shadow.is_none() && !flow.differs_from_repo {
+        return Some(words);
+    }
+    Some(
+        match shadow.is_some_and(|s| s.source == "repo (directory)") {
+            true => format!("{words} · Overrides directory"),
+            false => format!("{words} · Overrides repository"),
+        },
+    )
 }
 
-/// A stored copy still governs the line when its contents match the file.
-/// Older yards omit shadows. Fall back to a copy observed by this window
-/// or a reported difference, never just the depot's kind.
-pub fn line_source(flow: &LineFlow, copied: Option<&str>) -> Option<SourceLine> {
-    let source = line_stage_source(flow);
-    let mut line = SourceLine {
-        words: source.words()?,
-        ..Default::default()
-    };
-    if source == StageSource::Store {
-        let shadow = flow.shadows.as_ref();
-        if shadow.is_some() || copied.is_some() || flow.differs_from_repo {
-            line.words
-                .push_str(if shadow.is_some_and(|s| s.source == "repo (directory)") {
-                    " · Overrides directory"
-                } else {
-                    " · Overrides repository"
-                });
-            let back = match shadow {
-                Some(s) => {
-                    line.file = Some(s.file.clone()).filter(|path| !path.is_empty());
-                    line.origin = s.source.clone();
-                    Some(s.back.as_str())
-                }
-                None => copied,
-            };
-            line.back = back.filter(|cmd| !cmd.is_empty()).map(str::to_owned);
-        }
+/// Which file to edit, and where, for a directory depot's flow: the window
+/// saves no file of a folder.
+pub fn directory_file_words(flow: &LineFlow, path: &str) -> String {
+    match flow.directory.as_str() {
+        "" => format!("To change it, edit {path} in the depot's folder"),
+        folder => format!("To change it, edit {path} in {folder}"),
     }
-    Some(line)
 }
 
 /// What a stage's file section says where the yard says the store flow
@@ -24590,14 +24534,11 @@ mod tests {
     }
 
     /// A flow's top line says where its stage files come from, once, in words
-    /// of the flow's source; every source this window knows offers an Edit,
-    /// and a repository's copies the depot's flows first; a store flow whose
-    /// read carries `shadows` says it is a copy of that file, with its source
-    /// and the command back, whoever made it and whether or not it differs; a
-    /// yard with no `shadows` is told as before, a store flow standing in
-    /// front of the repository's only where the yard says it differs and a
-    /// copy only where this window made it; and an editor over a file knows
-    /// when the file moved under it.
+    /// of the flow's source; every source but a folder's offers an Edit, and a
+    /// folder's names the file to edit; a store flow whose read carries
+    /// `shadows` says it overrides that file whether or not it differs, and on
+    /// a yard with no `shadows` only where the yard says it differs; and an
+    /// editor over a file knows when the file moved under it.
     #[test]
     fn a_stage_file_says_where_it_comes_from_and_whether_it_moved() {
         let flow = |source: &str| LineFlow {
@@ -24608,18 +24549,12 @@ mod tests {
         let source = |source: &str| line_stage_source(&flow(source));
         assert_eq!(source("store"), StageSource::Store);
         assert_eq!(source("pack starter"), StageSource::Pack("starter".into()));
-        assert_eq!(
-            source("repo@abcdef0"),
-            StageSource::Repo("repo@abcdef0".into())
-        );
-        assert_eq!(
-            source("repo (directory)"),
-            StageSource::Repo("directory".into())
-        );
+        assert_eq!(source("repo@abcdef0"), StageSource::Repo("abcdef0".into()));
+        assert_eq!(source("repo (directory)"), StageSource::Directory);
         assert_eq!(source("somewhere else"), StageSource::Other);
         assert_eq!(source(""), StageSource::Other);
-        // Edit is offered on every source but one nothing is known of; only
-        // a repository's flow is copied into the yard by the first save.
+        // Edit is offered on every source but a folder's, whose line names
+        // the file to edit there, and one nothing is known of.
         assert_eq!(
             [
                 source("store"),
@@ -24629,15 +24564,18 @@ mod tests {
                 source("somewhere else"),
                 source(""),
             ]
-            .map(|from| (from.editable(), from.copies_first())),
-            [
-                (true, false),
-                (true, false),
-                (true, true),
-                (true, true),
-                (false, false),
-                (false, false),
-            ]
+            .map(|from| from.editable()),
+            [true, true, true, false, false, false]
+        );
+        let mut folder = flow("repo (directory)");
+        assert_eq!(
+            directory_file_words(&folder, "a.md"),
+            "To change it, edit a.md in the depot's folder"
+        );
+        folder.directory = "/home/jo/notes".into();
+        assert_eq!(
+            directory_file_words(&folder, "a.md"),
+            "To change it, edit a.md in /home/jo/notes"
         );
         assert_eq!(
             source("store").words().as_deref(),
@@ -24661,129 +24599,65 @@ mod tests {
             Some("Repository · 1234567")
         );
 
-        // The top line is `words()` for a flow no copy was seen of, with the
-        // yard's own say added where a store flow differs from the
-        // repository's; and where this window made the copy it names the
-        // depot's flows and the command that goes back, which is the yard's
-        // and which the window draws apart, in the code face. These rows are
-        // a yard that sends no `shadows` (yardr-449y); the ones below it say
-        // what a yard that does sends.
-        let top = |source: &str, differs: bool, copied: Option<&str>| {
+        // The top line is `words()`, with the yard's own say added where a
+        // store flow stands in front of a file of the depot's (`shadows`),
+        // whether or not the two differ, or, on a yard that sends no
+        // `shadows`, where it says they do. Another source's words are its
+        // own whatever the read carries.
+        let top = |source: &str, differs: bool, shadows: Option<&str>| {
             let mut flow = flow(source);
             flow.differs_from_repo = differs;
-            line_source(&flow, copied)
-        };
-        let said = |words: &str| {
-            Some(SourceLine {
-                words: words.into(),
-                ..Default::default()
-            })
-        };
-        assert_eq!(
-            top("repo@abcdef0", false, None),
-            said("Repository · abcdef0")
-        );
-        assert_eq!(top("repo (directory)", false, None), said("Directory"));
-        assert_eq!(top("store", false, None), said("Yard configuration"));
-        assert_eq!(
-            top("store", true, None),
-            said("Yard configuration · Overrides repository")
-        );
-        let back = "yardr depot source yardr flow depot";
-        assert_eq!(
-            top("store", false, Some(back)),
-            Some(SourceLine {
-                words: "Yard configuration · Overrides repository".into(),
-                back: Some(back.into()),
-                ..Default::default()
-            })
-        );
-        // A copy the window saw says so before the yard says anything differs,
-        // and over what the yard says; a yard that named no command says none.
-        assert_eq!(
-            top("store", true, Some(back)),
-            top("store", false, Some(back))
-        );
-        assert_eq!(
-            top("store", false, Some("")),
-            said("Yard configuration · Overrides repository")
-        );
-        // Another source claims no copy, whatever the window holds, and the
-        // yard's difference is a store flow's alone.
-        assert_eq!(
-            top("pack starter", true, Some("back")),
-            said(&source("pack starter").words().unwrap())
-        );
-        assert_eq!(
-            top("repo@abcdef0", true, Some("back")),
-            said("Repository · abcdef0")
-        );
-        assert_eq!(top("somewhere else", true, Some("back")), None);
-
-        // A store flow whose read carries `shadows` is a copy of that file:
-        // the top line names the file, the source it is read at now and the
-        // yard's command back, whether or not the flow differs, and with no
-        // copy of this window's seen: the read says it, so it says it after a
-        // restart. The yard's command is the read's and not the held one's
-        // where both stand, and a yard that named none says none.
-        let shadowed = |source: &str, differs: bool, back: &str, copied: Option<&str>| {
-            let mut flow = flow(source);
-            flow.differs_from_repo = differs;
-            flow.shadows = Some(crate::api::LineShadow {
+            flow.shadows = shadows.map(|source| crate::api::LineShadow {
                 file: ".yardr/flows/default.flow".into(),
-                source: "repo@abcdef0".into(),
-                back: back.into(),
+                source: source.into(),
+                back: "yardr depot source yardr flow depot".into(),
             });
-            line_source(&flow, copied)
+            line_source(&flow)
         };
-        // The file and the command are the code face's, and the source and
-        // the words that lead to the command stand between them.
-        let copy = Some(SourceLine {
-            words: "Yard configuration · Overrides repository".into(),
-            file: Some(".yardr/flows/default.flow".into()),
-            origin: "repo@abcdef0".into(),
-            back: Some(back.into()),
-        });
-        assert_eq!(shadowed("store", false, back, None), copy);
-        assert_eq!(shadowed("store", true, back, None), copy);
-        assert_eq!(shadowed("store", false, back, Some("held")), copy);
-        assert_eq!(
-            shadowed("store", false, "", None),
-            Some(SourceLine {
-                words: "Yard configuration · Overrides repository".into(),
-                file: Some(".yardr/flows/default.flow".into()),
-                origin: "repo@abcdef0".into(),
-                back: None,
-            })
-        );
-        // A dir depot's source is the yard's words, whole.
-        let mut dir = flow("store");
-        dir.shadows = Some(crate::api::LineShadow {
-            file: ".yardr/flows/type/bug.flow".into(),
-            source: "repo (directory)".into(),
-            back: "yardr depot source notes flow --type bug depot".into(),
-        });
-        assert_eq!(
-            line_source(&dir, None),
-            Some(SourceLine {
-                words: "Yard configuration · Overrides directory".into(),
-                file: Some(".yardr/flows/type/bug.flow".into()),
-                origin: "repo (directory)".into(),
-                back: Some("yardr depot source notes flow --type bug depot".into()),
-            })
-        );
-        // A pack's flow in front of a repository file was not copied from
-        // it, and a repository's flow has no `shadows` to say: each keeps its
-        // own words.
-        assert_eq!(
-            shadowed("pack starter", true, back, None),
-            said(&source("pack starter").words().unwrap())
-        );
-        assert_eq!(
-            shadowed("repo@abcdef0", false, back, None),
-            said("Repository · abcdef0")
-        );
-        assert_eq!(shadowed("somewhere else", false, back, None), None);
+        let (git, folder) = (Some("repo@abcdef0"), Some("repo (directory)"));
+        for (source, differs, shadows, words) in [
+            ("repo@abcdef0", false, None, "Repository · abcdef0"),
+            ("repo (directory)", false, None, "Directory"),
+            ("store", false, None, "Yard configuration"),
+            (
+                "store",
+                true,
+                None,
+                "Yard configuration · Overrides repository",
+            ),
+            (
+                "store",
+                false,
+                git,
+                "Yard configuration · Overrides repository",
+            ),
+            (
+                "store",
+                true,
+                git,
+                "Yard configuration · Overrides repository",
+            ),
+            (
+                "store",
+                false,
+                folder,
+                "Yard configuration · Overrides directory",
+            ),
+            (
+                "pack starter",
+                true,
+                git,
+                "Yard configuration · From line starter",
+            ),
+            ("repo@abcdef0", true, git, "Repository · abcdef0"),
+        ] {
+            assert_eq!(
+                top(source, differs, shadows).as_deref(),
+                Some(words),
+                "{source} {differs} {shadows:?}"
+            );
+        }
+        assert_eq!(top("somewhere else", true, git), None);
 
         // Where the yard says the store flow differs from the repository's,
         // the stage's own words are the stage's, even where it has no file
@@ -25576,26 +25450,6 @@ mod tests {
                 generation: 6,
             }]
         );
-        // The drawer stands on the flow the yard copied into its store
-        // once that is its name: another depot's, type's or flow's is left.
-        m.rename_context_flow("notes", "", "default", "notes.default");
-        m.rename_context_flow("yardr", "task", "default", "yardr.default");
-        m.rename_context_flow("yardr", "", "other", "yardr.default");
-        assert_eq!(m.context().map(ContextSubject::depot), Some("yardr"));
-        assert!(matches!(
-            m.context(),
-            Some(ContextSubject::Stage { flow, .. }) if flow == "default"
-        ));
-        m.rename_context_flow("yardr", "", "default", "yardr.default");
-        assert_eq!(
-            m.context(),
-            Some(&ContextSubject::Stage {
-                depot: "yardr".into(),
-                flow: "yardr.default".into(),
-                flow_type: String::new(),
-                stage: "new".into(),
-            })
-        );
         m.leave();
         assert_eq!(m.reread_line("yardr"), Vec::new());
         assert_eq!(m.context(), None);
@@ -25707,19 +25561,6 @@ mod tests {
             ),
             ask("yardr", 2)
         );
-        // A copy of the repository's flows renames the flow a pane stands
-        // on, which the pane follows: only the depot's, type's and name's.
-        let mut m = build_model(build_state());
-        m.select(flow("yardr", "default"));
-        m.rename_selected_flow("notes", "", "default", "notes.default");
-        m.rename_selected_flow("yardr", "task", "default", "yardr.default");
-        m.rename_selected_flow("yardr", "", "other", "yardr.default");
-        assert_eq!(m.selected(), Some(&flow("yardr", "default")));
-        m.rename_selected_flow("yardr", "", "default", "yardr.default");
-        assert_eq!(m.selected(), Some(&flow("yardr", "yardr.default")));
-        m.select(Selected::Arrivals);
-        m.rename_selected_flow("yardr", "", "yardr.default", "again");
-        assert_eq!(m.selected(), Some(&Selected::Arrivals));
         // What a save of a stage file leaves to be read is the line again
         // where Build stands on the depot's flow, as it is where the drawer
         // does, and not under the list, the board or another depot's.

@@ -1008,42 +1008,37 @@ pub struct ReadyGroup {
     pub card: bool,
 }
 
-/// What `CopyRepoFlows` answers: the depot, the repository commit its
-/// flows were copied from, each flow copied into the yard's store, and
-/// the flow files it left in the repository (`kept`).
+/// A flow or stage file of a depot's repository as `DepotFile` reads it at
+/// the tip of the depot's base: the text as the repository has it, with
+/// `{{operator}}` where the `Line` read fills in a name, and the commit it
+/// was read at, which a save is held to. A file that is not there is
+/// `found` false and no error.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CopiedFlows {
-    pub depot: String,
-    /// `repo@<commit>` of the checkout the flows were read at.
+pub struct DepotFile {
+    pub path: String,
     #[serde(default)]
-    pub source: String,
-    #[serde(default, deserialize_with = "or_default")]
-    pub flows: Vec<CopiedFlow>,
-    #[serde(default, deserialize_with = "or_default")]
-    pub kept: Vec<String>,
+    pub text: String,
+    #[serde(default)]
+    pub found: bool,
+    pub commit: String,
 }
 
-/// One flow `CopyRepoFlows` copied into the store: the bead type it
-/// governs, the repository file it came from, the store flow it is now
-/// (the depot's own `default` is `<depot>.default`, a typed flow gets
-/// `.local` after its name), how many stage files came with it, whether
-/// it replaced a flow already there, and the command that goes back to
-/// the repository's.
+/// What `DepotFile` answers to a save: the commit it made, on which base,
+/// and the remote it was pushed to.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CopiedFlow {
-    /// The bead type, `""` for the depot's own: what the flow read before
-    /// the copy is matched to this one by.
-    #[serde(default, rename = "type")]
-    pub flow_type: String,
+pub struct DepotFileSaved {
+    pub commit: String,
+    pub base: String,
+    /// Empty where the depot's landings push nowhere: the commit is the
+    /// yard's alone.
     #[serde(default)]
-    pub from: String,
-    pub flow: String,
+    pub pushed_to: String,
+    /// The remote has the commit and the yard's own base is not at it yet;
+    /// `warning` then says why.
     #[serde(default)]
-    pub stage_files: usize,
+    pub behind: bool,
     #[serde(default)]
-    pub replaced: bool,
-    #[serde(default)]
-    pub back: String,
+    pub warning: String,
 }
 
 /// One crew member of the line, with its prompt where its config
@@ -5633,7 +5628,7 @@ impl Client {
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
     /// the listener a device of the operator's. Made when the context
-    /// drawer or Build stands on a depot anew, after a save or a copy, and
+    /// drawer or Build stands on a depot anew, after a save, and
     /// for each other depot of the yard, once, as a prompt's editor opens,
     /// to say where the prompt is used.
     pub fn line(&self, depot: &str) -> Result<Line> {
@@ -5820,19 +5815,40 @@ impl Client {
         )
     }
 
-    /// Copies the depot's repository flows into the yard's store, whole
-    /// with their stage files, so that they edit in place as store flows
-    /// do; the repository's own are kept, and the yard says the command
-    /// that goes back to them. `weighed` is the client's word that its
-    /// person saw the change's weight and passed its gate: the yard
-    /// refuses the call without it. It goes only where it is said. Not a
-    /// read: a timeout on it may have copied them.
-    pub fn copy_repo_flows(&self, depot: &str, actor: &str, weighed: bool) -> Result<CopiedFlows> {
-        let mut args = json!({ "depot": depot, "actor": actor });
+    /// Reads a flow or stage file of a depot's repository at the tip of its
+    /// base. `DepotFile` with no `text` changes nothing; it is not in
+    /// `READS` all the same, since the same call with a text saves.
+    pub fn depot_file(&self, depot: &str, path: &str) -> Result<DepotFile> {
+        self.answer("DepotFile", json!({ "depot": depot, "path": path }))
+    }
+
+    /// Saves `text` whole as that file, in one commit on the depot's base,
+    /// pushed as the depot's landings push. `read_at` is the commit the file
+    /// was read at: one that changed since is refused, in the yard's words,
+    /// as is a remote that takes no push. `weighed` is the client's word that
+    /// its person saw the change's weight and passed its gate: the yard
+    /// refuses a save without it. Not a read: a timeout on it may have saved
+    /// the file.
+    pub fn save_depot_file(
+        &self,
+        depot: &str,
+        path: &str,
+        text: &str,
+        read_at: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<DepotFileSaved> {
+        let mut args = json!({
+            "depot": depot,
+            "path": path,
+            "text": text,
+            "read_at": read_at,
+            "actor": actor,
+        });
         if weighed {
             args["weighed"] = json!(true);
         }
-        self.answer("CopyRepoFlows", args)
+        self.answer("DepotFile", args)
     }
 
     /// Every grant of the yard's sources: who may make which calls of
@@ -12478,94 +12494,82 @@ mod tests {
         }
     }
 
-    /// A depot's repository flows are copied into the store in their own
-    /// call, which names the depot and the operator, with the client's
-    /// word that its person passed the gate where it is said. The yard
-    /// answers each flow it copied by the bead type it governs, the store
-    /// flow it is now and the command that goes back, and any it left.
+    /// A file of a depot's repository is read and saved by one call: with no
+    /// text it reads, and answers the commit the file was read at, or that
+    /// there is no such file; with one it saves over that commit, for the
+    /// operator, with the client's word that its person passed the gate only
+    /// where it is said.
     #[test]
-    fn a_depots_repository_flows_are_copied_by_name_and_answered_by_type() {
+    fn a_depot_s_file_is_read_and_saved_over_the_commit_it_was_read_at() {
+        let (path, at) = (".yardr/flows/default/new.md", "4f".repeat(20));
         for yard in [Yard::start(), Yard::start_tcp()] {
             let client = yard.client();
             let way = client.place();
+            let save =
+                |weighed: bool| client.save_depot_file("yardr", path, "", &at, "jo", weighed);
             // A yard from before the call says so, as of any method.
-            let err = client.copy_repo_flows("yardr", "jo", true).unwrap_err();
-            assert_eq!(err.to_string(), "no such method CopyRepoFlows", "{way}");
+            for err in [
+                client.depot_file("yardr", path).unwrap_err(),
+                save(true).unwrap_err(),
+            ] {
+                assert_eq!(err.to_string(), "no such method DepotFile", "{way}");
+            }
             yard.answer(
-                "CopyRepoFlows",
-                r#"{"result": {"depot": "yardr", "source": "repo@abcdef0", "flows": [
-                    {"type": "", "from": ".yardr/flows/default.flow", "flow": "yardr.default",
-                     "stage_files": 5, "replaced": false, "back": "yardr depot source yardr flow depot"},
-                    {"type": "train", "from": ".yardr/flows/train.flow", "flow": "yardr.train.local",
-                     "stage_files": 0, "replaced": true, "back": "yardr depot source yardr flow train"}],
-                  "kept": ["type/design"]}}"#,
+                "DepotFile",
+                &json!({"result": {"path": path, "text": "For {{operator}}.\n",
+                    "found": true, "commit": at}})
+                .to_string(),
             );
-            let copied = client.copy_repo_flows("yardr", "jo", true).unwrap();
+            let file = client.depot_file("yardr", path).unwrap();
             assert_eq!(
-                yard.asked("CopyRepoFlows").last(),
-                Some(&json!({"depot": "yardr", "actor": "jo", "weighed": true})),
+                yard.asked("DepotFile").last(),
+                Some(&json!({"depot": "yardr", "path": path})),
                 "{way}"
             );
             assert_eq!(
-                (copied.depot.as_str(), copied.source.as_str()),
-                ("yardr", "repo@abcdef0")
+                (file.text.as_str(), file.found, &file.commit),
+                ("For {{operator}}.\n", true, &at),
+                "{way}"
             );
-            assert_eq!(copied.flows.len(), 2, "{way}");
-            let (own, typed) = (&copied.flows[0], &copied.flows[1]);
+            yard.answer(
+                "DepotFile",
+                &json!({"result": {"path": path, "commit": at, "base": "main",
+                    "pushed_to": "origin", "behind": true, "warning": "the checkout is not clean"}})
+                .to_string(),
+            );
+            // An empty text is a text, and is sent as one.
+            let saved = save(true).unwrap();
             assert_eq!(
-                (
-                    own.flow_type.as_str(),
-                    own.flow.as_str(),
-                    own.stage_files,
-                    own.replaced
+                yard.asked("DepotFile").last(),
+                Some(
+                    &json!({"depot": "yardr", "path": path, "text": "", "read_at": at,
+                    "actor": "jo", "weighed": true})
                 ),
-                ("", "yardr.default", 5, false),
                 "{way}"
             );
-            assert_eq!(own.back, "yardr depot source yardr flow depot", "{way}");
             assert_eq!(
-                (
-                    typed.flow_type.as_str(),
-                    typed.flow.as_str(),
-                    typed.replaced
-                ),
-                ("train", "yardr.train.local", true),
+                (saved.base.as_str(), saved.pushed_to.as_str(), saved.behind),
+                ("main", "origin", true),
                 "{way}"
             );
-            assert_eq!(copied.kept, ["type/design"], "{way}");
-            // Fields the yard leaves out read as empty, and the client's
-            // word is left out where it is not said.
+            assert_eq!(saved.warning, "the checkout is not clean", "{way}");
+            // Fields the yard leaves out read as empty.
             yard.answer(
-                "CopyRepoFlows",
-                r#"{"result": {"depot": "yardr", "flows": [{"flow": "yardr.default"}]}}"#,
-            );
-            let bare = client.copy_repo_flows("yardr", "jo", false).unwrap();
-            assert_eq!(
-                yard.asked("CopyRepoFlows").last(),
-                Some(&json!({"depot": "yardr", "actor": "jo"})),
-                "{way}"
-            );
-            assert_eq!(bare.flows[0].flow_type, "", "{way}");
-            assert!(
-                bare.flows[0].back.is_empty() && bare.kept.is_empty(),
-                "{way}"
-            );
-            // A write is no read: a timeout on it may have copied them.
-            assert!(!reads("CopyRepoFlows"), "{way}");
-            // The yard says no, in its words, whole.
-            let refusal = "depot yardr has no repository flows to copy";
-            yard.answer(
-                "CopyRepoFlows",
-                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
-            );
-            assert_eq!(
-                client
-                    .copy_repo_flows("yardr", "jo", true)
-                    .unwrap_err()
+                "DepotFile",
+                &json!({"result": {"path": path, "commit": at, "base": "main", "behind": false}})
                     .to_string(),
-                refusal,
+            );
+            let bare = save(false).unwrap();
+            assert_eq!(
+                yard.asked("DepotFile").last().unwrap()["weighed"],
+                Value::Null
+            );
+            assert!(
+                bare.pushed_to.is_empty() && bare.warning.is_empty(),
                 "{way}"
             );
+            // The call saves, so a timeout on it may have saved the file.
+            assert!(!reads("DepotFile"), "{way}");
         }
     }
 

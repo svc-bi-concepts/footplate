@@ -187,6 +187,10 @@
 # `build-added` (a stage added there, dashed and proposed), `build-prompt-edit`
 # (review's group prompt in its sheet, a line typed in it),
 # `build-prompt-review` (that sheet with Save… pressed: its review),
+# `build-repo-review` (a repository's stage file edited, at its review),
+# `build-repo-saved` (that change saved, its commit under the file),
+# `build-repo-refused` (that save refused, with File a bead instead),
+# `build-repo-flow` (the flow's own file open in the sheet),
 # `build-command-card` (the script's command proposed and Save pressed) and
 # `build-flow-card` (the stage added and Save pressed), `build-typed` (the
 # design flow, a flow of a bead type, in Build, with the "+" after each

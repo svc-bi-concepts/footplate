@@ -395,13 +395,13 @@ impl Footplate {
             || !self.model.as_ref().is_some_and(Model::building)
             || self.stage_edit.is_some()
             || self.build_cards.is_some()
-            || self.stage_copy.is_some()
         {
             return;
         }
         match e.keystroke.key.as_str() {
             "y" => self.toggle_build_chat(window, cx),
             "s" => self.toggle_line_source(cx),
+            "f" => self.edit_flow_file(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -762,7 +762,7 @@ impl Footplate {
 
     /// Read again: reads the depot's line again, which says what became of
     /// what was mailed.
-    fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
+    pub(super) fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
         let depot = depot.to_string();
         self.change(cx, move |m| m.reread_line(&depot));
     }
@@ -1026,13 +1026,11 @@ impl Footplate {
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, palette, cx);
-        let editing = self
-            .stage_edit
-            .as_ref()
-            .and_then(|edit| edit.at.stage())
-            .filter(|at| {
+        let editing = self.stage_edit.as_ref().filter(|edit| {
+            edit.at.file().is_some_and(|at| {
                 at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
-            });
+            })
+        });
         let picked = self
             .build_pick
             .as_ref()
@@ -1044,8 +1042,8 @@ impl Footplate {
                     .iter()
                     .position(|stage| stage.stage == pick.stage)
             });
-        // The layer over the pane, where one stands: the stage file's
-        // editor, a group's prompt's (of a group a stage of this flow names),
+        // The layer over the pane, where one stands: the editor of a stage
+        // file or of the flow's file, a group's prompt's (of a group a stage of this flow names),
         // or the cards a Save laid out. One stands at a time, since each is
         // a layer that takes the presses.
         let prompting =
@@ -1063,8 +1061,8 @@ impl Footplate {
                     })
                 });
         let single = rail.is_none() && (picked.is_some() || naming.is_some());
-        let sheet: Option<AnyElement> = if let Some(at) = editing {
-            Some(self.build_sheet(at, flow, floor, pane, palette, cx))
+        let sheet: Option<AnyElement> = if let Some(edit) = editing {
+            Some(self.build_sheet(edit, flow, floor, pane, palette, cx))
         } else if let Some(group) = prompting {
             Some(self.build_prompt_sheet(depot, group, flow, floor, pane, palette, cx))
         } else if self.build_cards.as_deref() == Some(depot) {
@@ -1076,16 +1074,12 @@ impl Footplate {
                 } else {
                     "build source panel"
                 };
-                let panel = panel
-                    .id("source content")
-                    .when(self.stage_copy.is_none(), |el| {
-                        el.on_mouse_down_out(cx.listener(
-                            |this, _: &gpui::MouseDownEvent, _, cx| {
-                                this.source_details = None;
-                                cx.notify();
-                            },
-                        ))
-                    });
+                let panel = panel.id("source content").on_mouse_down_out(cx.listener(
+                    |this, _: &gpui::MouseDownEvent, _, cx| {
+                        this.source_details = None;
+                        cx.notify();
+                    },
+                ));
                 // The narrow page has its own source trigger beside Back.
                 // Leave both controls visible above the floating panel.
                 div()
@@ -1138,12 +1132,7 @@ impl Footplate {
                     .child(panel),
             );
         }
-        let body = if single
-            && (floor
-                || sheet.is_none()
-                || self.source_details.is_some()
-                || self.stage_copy.is_some())
-        {
+        let body = if single && (floor || sheet.is_none() || self.source_details.is_some()) {
             body
         } else {
             body.child(name).children(filed).children(moved)
@@ -1645,9 +1634,11 @@ impl Footplate {
 
     /// The stage file read in place: its name, its first eight lines and
     /// the fold, with an Edit (an Add stage file where the stage has none),
-    /// which opens the sheet, on every flow whose source the window knows: a
-    /// repository's too, with the destination chosen in review. On a flow of a source it does not know the stage file's
-    /// section (`stage_file_source`) stands under it instead.
+    /// which opens the sheet, on every flow whose file the window can save,
+    /// a repository's too, and under it why that did not open or what its
+    /// last save left. On a folder's flow, and one of a source it does not
+    /// know, the stage file's section (`stage_file_source`) stands under it
+    /// instead.
     fn build_stage_read(
         &self,
         depot: &str,
@@ -1659,28 +1650,22 @@ impl Footplate {
         let at = StageAt::of(depot, flow, &stage.stage);
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
+        let reading = self.repo_reading(&at);
         let control = source.editable().then(|| {
             let (opens, shown) = (at.clone(), file.cloned());
-            let words = match file {
-                Some(_) => "Edit",
-                None => "Add instructions",
+            let words = match (reading, file) {
+                (true, _) => "Reading…",
+                (false, Some(_)) => "Edit",
+                (false, None) => "Add instructions",
             };
             Button::new("build read stagefile edit")
                 .outline()
                 .small()
-                .label(words.to_string())
+                .label(words)
+                .disabled(reading)
                 .debug_selector(|| "build read stagefile edit".to_string())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
-                    // The sheet opens at its top, however far down the page
-                    // its button was.
-                    if this
-                        .stage_edit
-                        .as_ref()
-                        .is_some_and(|edit| edit.at.stage() == Some(&opens))
-                    {
-                        this.decision.set_offset(gpui::point(px(0.), px(0.)));
-                    }
                 }))
                 .into_any_element()
         });
@@ -1699,16 +1684,10 @@ impl Footplate {
             file.map(|file| file.text.as_str()),
             "No instructions for this stage.".to_string(),
             control,
-            self.stage_saved
-                .as_ref()
-                .filter(|saved| saved.at.stage() == Some(&at) && saved.bead.is_some())
-                .map(|saved| {
-                    div()
-                        .debug_selector(|| "build stage proposal".into())
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(saved.words.clone())
-                }),
+            source
+                .editable()
+                .then(|| self.repo_said(&at, "build read stagefile", palette))
+                .flatten(),
             palette,
             cx,
         );
@@ -1756,11 +1735,6 @@ impl Footplate {
                         .debug_selector(|| "build read prompt edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
-                            // The sheet opens at its top, however far down
-                            // the page its button was.
-                            if this.prompt_edit_at(&depot, &owner).is_some() {
-                                this.decision.set_offset(gpui::point(px(0.), px(0.)));
-                            }
                         }))
                         .into_any_element(),
                 )
@@ -2155,48 +2129,58 @@ impl Footplate {
         )
     }
 
-    /// The sheet the stage file's editor stands in, over the stage `at` of
-    /// this flow: 756 wide at the most and 584 high, in from the pane's
-    /// sides and under the line's name, or the whole pane at the floor.
-    /// Its head names the file and the stage, under it stand where the text
-    /// comes from, and the editor of `src/window/stagefile.rs` is drawn
-    /// whole under that over a field that takes what the sheet leaves. Its
-    /// Cancel, Save…, review and Confirm save are that editor's.
+    /// The sheet the editor of a stage file of this flow, or of the flow's
+    /// own file, stands in: 756 wide at the most and 584 high, in from the
+    /// pane's sides and under the line's name, or the whole pane at the
+    /// floor. Its head names the file and the stage or the flow, under it
+    /// stand where the text comes from, and the editor of
+    /// `src/window/stagefile.rs` is drawn whole under that over a field that
+    /// takes what the sheet leaves. Its Cancel, review and Save are that
+    /// editor's.
     fn build_sheet(
         &self,
-        at: &StageAt,
+        edit: &super::stagefile::StageEdit,
         flow: &LineFlow,
         floor: bool,
         pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
-        let head = sheet_head(
-            "stage file",
-            &at.stage,
-            model::line_flow_heading(flow),
-            mono.clone(),
-            palette,
-        );
-        let path = stage
-            .and_then(|stage| stage.stage_file.as_ref())
-            .map(|file| model::build_path_words(&file.path, 4));
+        let (kind, name, of, selector) = match edit.at.stage() {
+            Some(at) => (
+                "stage file",
+                at.stage.as_str(),
+                model::line_flow_heading(flow),
+                format!("build stagefile {}", at.stage),
+            ),
+            None => (
+                "flow file",
+                flow.name.as_str(),
+                edit.at.depot().to_string(),
+                "build flowfile".into(),
+            ),
+        };
+        let head = sheet_head(kind, name, of, mono.clone(), palette);
+        let path = match &edit.repo {
+            Some(repo) => Some(repo.path.as_str()),
+            None => flow
+                .stages
+                .iter()
+                .find(|stage| stage.stage == name)
+                .and_then(|stage| stage.stage_file.as_ref())
+                .map(|file| file.path.as_str()),
+        };
         let from = sheet_from(
-            path,
-            Some(self.editor_source(&at.depot, flow).words),
+            path.map(|path| model::build_path_words(path, 4)),
+            Some(self.editor_source(flow)),
             mono,
             palette,
         );
-        let editor =
-            self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
+        let editor = self.file_sheet(&edit.at, &selector, palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
-        let editing = self
-            .stage_edit
-            .as_ref()
-            .is_some_and(|e| e.step == super::stagefile::StageStep::Edit);
+        let editing = edit.step == super::stagefile::StageStep::Edit;
         self.build_layer("build sheet", parts, editing, floor, pane, palette)
     }
 

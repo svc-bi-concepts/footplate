@@ -478,9 +478,13 @@ impl Footplate {
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed-added"
+                | "build-repo-review"
+                | "build-repo-saved"
+                | "build-repo-refused"
+                | "build-repo-flow"
         ) || self.stage_edit.is_some()
-            || self.stage_copy.is_some()
-            || !self.flows_copied.is_empty()
+            || self.repo_opening.is_some()
+            || self.stage_saved.is_some()
             || self.build_cmd.is_some()
             || self.build_hot.is_some()
             || self.build_plus.is_some()
@@ -577,6 +581,28 @@ impl Footplate {
                 }
                 cx.notify();
             }
+            "build-repo-review" | "build-repo-saved" | "build-repo-refused" | "build-repo-flow" => {
+                // A repository's flow: the Edit of review's stage file, or
+                // of the flow's own, whose file is read first; what is typed
+                // and pressed then is `shot_repo_file`'s.
+                let stage = match shot {
+                    "build-repo-flow" => "",
+                    _ => "review",
+                };
+                self.build_pick = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: "review".into(),
+                });
+                let at = StageAt {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: stage.into(),
+                };
+                self.edit_repo_file(at, cx);
+            }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
@@ -607,6 +633,35 @@ impl Footplate {
                 cx.notify();
             }
             _ => {}
+        }
+    }
+
+    /// The shots of a repository's file, once its editor is open over what
+    /// `DepotFile` answered: `build-repo-review` types a change over the
+    /// stage file and stands at its review, `build-repo-saved` saves it,
+    /// `build-repo-refused` has the yard refuse that, and `build-repo-flow`
+    /// is the flow file as it opens.
+    #[cfg(unix)]
+    pub(crate) fn shot_repo_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+        if !matches!(
+            shot.as_str(),
+            "build-repo-review" | "build-repo-saved" | "build-repo-refused"
+        ) {
+            return;
+        }
+        if let Some(edit) = self.stage_edit.as_ref() {
+            edit.field.update(cx, |line, cx| {
+                line.set_value(crate::shot::build_review_edited(), window, cx)
+            });
+        }
+        self.review_stage_edit(window, cx);
+        if shot != "build-repo-review" {
+            let typeback = self.stage_edit.as_ref().map(|edit| edit.typeback.clone());
+            if let Some(field) = typeback {
+                field.update(cx, |field, cx| field.set_value("review", window, cx));
+            }
+            self.confirm_stage_edit(cx);
         }
     }
 
