@@ -12,6 +12,7 @@ use super::declines::{
     a_command_and_questions, focus_the_line, passes, to_card, unlock_stands, unlock_stands_until,
 };
 use super::editors::an_edit_panel;
+use super::foot_room::floor;
 
 /// Draws until what the layout of one frame leaves to the next is done.
 pub(super) fn frames(cx: &mut VisualTestContext) {
@@ -101,7 +102,7 @@ fn a_command_in_view_in_one_frame_of_a_resize_is_not_read(cx: &mut TestAppContex
 #[gpui::test]
 fn a_command_in_view_in_one_frame_of_larger_text_is_not_read(cx: &mut TestAppContext) {
     let larger = |cx: &mut VisualTestContext| cx.simulate_keystrokes("secondary-+");
-    grown_at_its_end(140, (1280., 860.), larger, cx);
+    grown_at_its_end(150, (1280., 860.), larger, cx);
 }
 
 /// A person who scrolls through a command without a halt has read it: it is in
@@ -1010,5 +1011,98 @@ fn show_command_pages_as_fast_as_it_is_pressed(cx: &mut TestAppContext) {
     }
     later(&clock, 600);
     cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+}
+
+/// What a card says over its command is no command: the end of a card whose
+/// heading alone was in view leads to the command's start.
+#[gpui::test]
+fn a_heading_in_view_is_no_command(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(300), &["airy asks for it."; 4]);
+    let (view, cx) = opened_on_the_ask(env_on(&yard, &file), &file, cx);
+    let mut met = 0;
+    for high in (420..640).step_by(6) {
+        cx.simulate_resize(gpui::size(px(960.), px(high as f32)));
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        });
+        frames(cx);
+        nothing_read_yet(&view, cx);
+        frames(cx);
+        let floor = floor(&view, cx);
+        let (block, command) = (
+            bounds_of(cx, "run bead-s 7"),
+            bounds_of(cx, "run command bead-s 7"),
+        );
+        if block.top() > floor || command.top() < floor {
+            continue;
+        }
+        met += 1;
+        cx.simulate_keystrokes("secondary-end");
+        frames(cx);
+        assert!(!approves(cx), "{high}");
+    }
+    assert!(met > 1, "{met}");
+}
+
+/// Two commands in view that one read of the queue words anew: neither is
+/// approved by a press that was on its way.
+#[gpui::test]
+fn two_commands_worded_anew_at_once_wait_each_for_itself(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    let ask_for = |word: &str| {
+        let command = |n: u64| json!(format!("yardr source {word} crm-{n}"));
+        let mut one = queued_run("", false);
+        one["run"]["command"] = command(7);
+        let mut two = queued_run_about("And take mail from north?", "", false);
+        two["ask"] = json!(8);
+        two["run"]["command"] = command(8);
+        yard.answer("UserAsks", &queue(&[one, two]));
+        let bead = bead_run_about("Take more mail from airy?", &["It asks."]);
+        let mut bead: Value = serde_json::from_str(&bead).unwrap();
+        bead["result"]["asks"][0]["run"]["command"] = command(7);
+        let mut second = bead["result"]["asks"][0].clone();
+        second["ask"] = json!(8);
+        second["question"] = json!("And take mail from north?");
+        second["run"]["command"] = command(8);
+        bead["result"]["asks"].as_array_mut().unwrap().push(second);
+        yard.answer("Bead", &bead.to_string());
+    };
+    ask_for("grant");
+    let refusal = r#"{"error": {"code": "error", "message": "not now"}}"#;
+    yard.answer("ApproveAsk", refusal);
+    let said = ["ask 7 waits for you", "ask 8 waits for you"];
+    mails(&yard, &said);
+    let (view, cx) = opened(&yard, &said, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(1400.)));
+    wait(cx, "the card", |cx| has_bead(&view, cx, "bead-s"));
+    frames(cx);
+    let clock = hold_cards(&view, cx);
+    later(&clock, 5_000);
+    assert!(drawn(cx, APPROVES) && drawn(cx, "approve bead-s 8"));
+    ask_for("purge");
+    noted(&yard, 21, "bead-s");
+    wait(cx, "the other commands", |cx| {
+        view.read_with(cx, |v, _| {
+            let run = v.model.as_ref().unwrap().run("bead-s", 7);
+            run.is_some_and(|run| run.line().contains("purge"))
+        })
+    });
+    frames(cx);
+    later(&clock, 100);
+    for approve in [APPROVES, "approve bead-s 8"] {
+        click_on(cx, approve);
+        cx.run_until_parked();
+        frames(cx);
+    }
+    assert!(yard.asked("ApproveAsk").is_empty());
+    later(&clock, 600);
+    click_on(cx, "approve bead-s 8");
     wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
 }

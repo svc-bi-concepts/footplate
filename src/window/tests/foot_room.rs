@@ -28,7 +28,7 @@ fn in_decide<'a>(
 
 /// Where the room for the open card ends: at what is pinned, or at the pane's
 /// foot.
-fn floor(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> gpui::Pixels {
+pub(super) fn floor(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> gpui::Pixels {
     match drawn(cx, "decide pinned") {
         true => bounds_of(cx, "decide pinned").top(),
         false => view.read_with(cx, |v, _| v.decision.bounds().bottom()),
@@ -112,7 +112,7 @@ fn a_short_command_takes_the_first_press_as_it_opens(cx: &mut TestAppContext) {
         frames(cx);
         if approves(cx) {
             opened += 1;
-            let waits = view.read_with(cx, |v, _| v.approval_turned.is_some());
+            let waits = view.read_with(cx, |v, _| !v.approval_turned.is_empty());
             assert!(!waits, "{high}");
         }
     }

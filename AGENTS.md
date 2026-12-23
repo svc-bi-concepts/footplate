@@ -478,10 +478,12 @@ The window, its state and the yard:
     (`open_band`; `asks.rs` draws the card itself), and a card taller than the
     pane keeps its answer row pinned at the foot, with why the yard refused it
     (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but
-    where that would leave a run's card less than four lines to be read in
+    where that would leave the card less than four lines to be read in
     (`foot_crowds`): its own row is brought into view as it is needed then
-    (`show_answer_row`, `card_foot_in_view`). The end of what is typed on a
-    card stays in view as its field grows (`recheck_words`). A run's row,
+    (`show_answer_row`, `card_foot_in_view`). The line that is typed on a card
+    stays in view, on one that stands in place too (`keep_caret`): it is
+    followed as the caret moves, and where something but the person's own
+    scrolling pushed it out. A run's row,
     pinned or its own, leads to a command that was not read instead of
     approving, and so does the key (`seen.rs`). `open_card` and
     `DecideCard::selected` keep each ask of a bead distinct. Under an ask's
@@ -744,8 +746,9 @@ The window, its state and the yard:
     the root's element sets its own.
   - `src/window/seen.rs`: whether what a run card's approval runs was read, one
     rule for Decide, a conversation, a bead's page and Yard Notices. A command
-    is read once its start and after that its end were in view, each in two
-    frames one after the other (`Read::takes`), with nothing over them: no
+    is read once its own first line, not what its block says over it, and
+    after that its end were in view, each in two frames one after the other
+    (`Read::takes`), with nothing over them: no
     sheet or menu (`hides_panes` in `acts.rs`), no pinned foot, no toast
     (`sight`), which stands clear of a command where there is room
     (`toast_place` in `chrome.rs`). One frame is not enough, since a window
@@ -760,9 +763,9 @@ The window, its state and the yard:
     every approval asks first: it leads to the start and then by pages
     (`command_step`), takes a toast away from the command's column, and says
     whether it did. As Show Command turns to Approve, by a page or by the
-    wheel, the card's approval alone waits for a moment (`command_turned`,
-    `approval_waits`): a message, a decline or a page key was not meant for
-    it. `approve_act` in `ask.rs` draws both in one room, since a row that
+    wheel, the card's approval alone waits for a moment of its own
+    (`command_turned`, `approval_waits`): a message, a decline or a page key
+    was not meant for it. `approve_act` in `ask.rs` draws both in one room, since a row that
     wrapped as the one turned to the other would put the pinned foot over the
     end that was in view a frame ago. `Weighed` is what a prompt of the
     system's unlock was asked for.

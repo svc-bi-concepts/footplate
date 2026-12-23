@@ -20,9 +20,6 @@ use gpui::{Bounds, Context, Div, Pixels, Window, px};
 use super::Footplate;
 use crate::{model::Model, select};
 
-/// How much of a command is its first line, with the padding over it.
-const FIRST_LINE: f32 = 28.;
-
 /// Two places closer than this are one.
 const NEAR: f32 = 0.5;
 
@@ -35,6 +32,9 @@ pub(crate) struct Drawn {
     /// The frame, by [`Footplate::frame`].
     frame: u64,
     top: f32,
+    /// The command's own first line, under what its block says over it: from
+    /// where to where it stands.
+    first: (f32, f32),
     end: f32,
     sides: (f32, f32),
 }
@@ -47,11 +47,13 @@ pub(super) struct Part {
     pub last: bool,
 }
 
-/// Whether the start and the end of a command that stands from `top` to `end`,
-/// between the sides `(left, right)`, are in view, between `from` and `to` of
-/// the window, and clear of the `toast`.
+/// Whether the start and the end of a command are in view, whose first line
+/// stands from the one to the other of `first` and which goes on to `end`,
+/// between the sides `(left, right)`: between `from` and `to` of the window, and
+/// clear of the `toast`.
 fn sight(
-    (top, end): (f32, f32),
+    first: (f32, f32),
+    end: f32,
     (left, right): (f32, f32),
     (from, to): (f32, f32),
     toast: Option<Bounds<Pixels>>,
@@ -61,9 +63,8 @@ fn sight(
         let part = Bounds::new(gpui::point(px(left), px(top)), size);
         toast.is_none_or(|toast| !toast.intersects(&part))
     };
-    let first = (top + FIRST_LINE).min(end);
-    let start = top >= from - NEAR && first <= to + NEAR && clear(top, first);
-    let all = end > from && end <= to + NEAR && clear(top.max(from), end);
+    let start = first.0 >= from - NEAR && first.1 <= to + NEAR && clear(first.0, first.1);
+    let all = end > from && end <= to + NEAR && clear(first.0.max(from), end);
     (start, all)
 }
 
@@ -127,13 +128,14 @@ pub(super) fn card_key(session: u64, bead: &str, ask: u64) -> u64 {
     select::key((session, bead, ask))
 }
 
-/// How far Show Command scrolls, from where the command starts and ends and
-/// where the room for the card does, each from the view's top: to its start
-/// under the pane's inset, or, where that was `started` and is passed, on by a
-/// page with a line or two of the last one kept, and no further than its end
-/// needs.
-fn command_step(started: bool, top: f32, end: f32, floor: f32) -> f32 {
-    let to_start = top - super::metrics::PANE_SIDE;
+/// How far Show Command scrolls, from where what it shows starts, where the
+/// command's `first` line and all of it end, and where the room for the card
+/// does, each from the view's top: to its start under the pane's inset, but as
+/// far as the first line needs where what is said over it fills a low pane; or,
+/// where that was `started` and is passed, on by a page with a line or two of
+/// the last one kept, and no further than its end needs.
+fn command_step(started: bool, top: f32, first: f32, end: f32, floor: f32) -> f32 {
+    let to_start = (top - super::metrics::PANE_SIDE).max(first - floor);
     // Not seen yet, below the view's top, or scrolled past altogether.
     if !started || to_start > 1. || end <= 0. {
         return to_start;
@@ -236,14 +238,18 @@ impl Footplate {
         let (text, frame) = (self.approval_text(bead, ask), self.frame);
         let hidden = self.hides_panes();
         let (reads, toast) = (self.commands_read.clone(), self.toast_at.clone());
+        let line = self.command_line.clone();
         let measure = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
                 // The part over it was painted right before.
                 let over = (at.get()).filter(|at| at.card == card && at.frame == frame);
-                let top = match over {
-                    Some(over) if !part.first => over.top,
-                    _ => f32::from(bounds.top()),
+                let (top, first) = match over {
+                    Some(over) if !part.first => (over.top, over.first),
+                    _ => {
+                        let top = f32::from(bounds.top());
+                        (top, line.take().unwrap_or((top, top)))
+                    }
                 };
                 let end = f32::from(bounds.bottom());
                 let sides = (bounds.left().into(), bounds.right().into());
@@ -251,6 +257,7 @@ impl Footplate {
                     card,
                     frame,
                     top,
+                    first,
                     end,
                     sides,
                 }));
@@ -262,7 +269,7 @@ impl Footplate {
                 let view = (view.top().into(), f32::from(view.bottom()).min(floor));
                 let sight = match hidden {
                     true => (false, false),
-                    false => sight((top, end), sides, view, toast.get()),
+                    false => sight(first, end, sides, view, toast.get()),
                 };
                 let mut reads = reads.borrow_mut();
                 reads.entry(card).or_default().takes(text, frame, sight);
@@ -326,7 +333,7 @@ impl Footplate {
         let turned = (self.commands_read.borrow_mut().get_mut(&card))
             .is_some_and(|read| std::mem::take(&mut read.turned));
         if turned && !self.means.card_hold.is_zero() {
-            self.approval_turned = Some((card, (self.means.now)()));
+            self.approval_waits_anew(card);
             if self.key_down.as_ref().is_some_and(|key| key.key == "enter") {
                 self.hold_key(cx);
             }
@@ -337,9 +344,15 @@ impl Footplate {
     /// a press now was meant for what it said before.
     fn approval_waits(&self, card: u64) -> bool {
         let now = (self.means.now)();
-        (self.approval_turned).is_some_and(|(of, at)| {
-            of == card && now.saturating_duration_since(at) < self.means.card_hold
-        })
+        (self.approval_turned.get(&card))
+            .is_some_and(|at| now.saturating_duration_since(*at) < self.means.card_hold)
+    }
+
+    /// The moment of a card's approval starts now. Those that are over go.
+    fn approval_waits_anew(&mut self, card: u64) {
+        let (now, hold) = ((self.means.now)(), self.means.card_hold);
+        (self.approval_turned).retain(|_, at| now.saturating_duration_since(*at) < hold);
+        self.approval_turned.insert(card, now);
     }
 
     /// Whether a run card's approval is known to run what was not read: its
@@ -411,7 +424,7 @@ impl Footplate {
             // that neither a second nor a held key approves.
             let waits = self.approval_waits(card);
             if waits {
-                self.approval_turned = Some((card, (self.means.now)()));
+                self.approval_waits_anew(card);
             }
             return waits;
         }
@@ -423,7 +436,8 @@ impl Footplate {
         };
         let started = read.is_some_and(|read| read.start);
         let floor = to - from;
-        let step = command_step(started, at.top - from, at.end - from, floor);
+        let (top, first, end) = (at.top - from, at.first.1 - from, at.end - from);
+        let step = command_step(started, top, first, end, floor);
         let scroll = match inline {
             true => {
                 if let Some(card) = self.inline_cards.get(&(bead.to_string(), ask)) {
@@ -464,6 +478,11 @@ mod tests {
     const VIEW: (f32, f32) = (50., 650.);
     const SEEN: (bool, bool) = (true, true);
 
+    /// A command that stands from `top` to `end` with a first line of 20.
+    fn in_sight(top: f32, end: f32, toast: Option<Bounds<Pixels>>) -> (bool, bool) {
+        sight((top, (top + 20.).min(end)), end, SIDES, VIEW, toast)
+    }
+
     /// What a card's frames show of its command, one after another.
     fn read(sights: &[(bool, bool)]) -> Read {
         let mut read = Read::default();
@@ -475,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_command_is_in_sight_by_its_first_line_and_its_end() {
-        let at = |top: f32, end: f32| sight((top, end), SIDES, VIEW, None);
+        let at = |top: f32, end: f32| in_sight(top, end, None);
         assert_eq!(at(60., 200.), (true, true));
         assert_eq!(at(50., 650.), (true, true));
         // Its start over the view, its end under it, or both.
@@ -485,7 +504,7 @@ mod tests {
         // Out of view whole, over it and under it.
         assert_eq!(at(-300., 40.), (false, false));
         assert_eq!(at(660., 700.), (false, false));
-        // The padding over its first line is not its first line.
+        // A part of its first line is not its first line.
         assert_eq!(at(640., 900.), (false, false));
     }
 
@@ -497,7 +516,7 @@ mod tests {
                 gpui::point(px(left), px(over)),
                 gpui::size(px(400.), px(high)),
             );
-            sight((top, end), SIDES, VIEW, Some(toast))
+            in_sight(top, end, Some(toast))
         };
         assert_eq!(at(60., 600., (800., 560., 80.)), (true, false));
         assert_eq!(at(60., 600., (800., 60., 20.)), (false, false));
@@ -544,15 +563,23 @@ mod tests {
     fn show_command_goes_to_the_start_and_then_by_pages() {
         let floor = 500.;
         let pane = super::super::metrics::PANE_SIDE;
+        // Its first line ends 60 under the block's top.
+        let step = |started, top: f32, end| command_step(started, top, top + 60., end, floor);
         // Below, above, or started but scrolled past.
-        assert_eq!(command_step(false, 900., 2900., floor), 900. - pane);
-        assert_eq!(command_step(false, -300., 400., floor), -300. - pane);
-        assert_eq!(command_step(true, -900., -10., floor), -900. - pane);
+        assert_eq!(step(false, 900., 2900.), 900. - pane);
+        assert_eq!(step(false, -300., 400.), -300. - pane);
+        assert_eq!(step(true, -900., -10.), -900. - pane);
         // On by a page, and no further than its end needs.
-        assert_eq!(command_step(true, pane, 2000., floor), floor - PAGE_KEPT);
-        assert_eq!(command_step(true, -400., 600., floor), 100. + pane);
-        assert_eq!(command_step(true, -400., 300., floor), 0.);
+        assert_eq!(step(true, pane, 2000.), floor - PAGE_KEPT);
+        assert_eq!(step(true, -400., 600.), 100. + pane);
+        assert_eq!(step(true, -400., 300.), 0.);
+        // What is said over it fills the view: on to its first line, and from
+        // there by pages.
+        let low = |started, top: f32| command_step(started, top, top + 60., 900., 50.);
+        assert_eq!(low(false, 200.), 210.);
+        assert_eq!(low(true, -10.), 10.);
     }
+
     #[test]
     fn other_words_are_another_thing_to_unlock() {
         let of = |row, follows, asks| Weighed { row, follows, asks };

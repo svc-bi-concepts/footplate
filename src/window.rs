@@ -844,11 +844,11 @@ pub struct Footplate {
     /// after the next one (`Footplate::recheck_dealt`).
     dealt_row: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     dealt_shows: Cell<bool>,
-    /// Where the last frame had the field of what is typed on the open card, and
-    /// how high it was in the frame before, by its card
-    /// (`Footplate::recheck_words`).
-    words_at: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
-    words_high: Cell<Option<(u64, Pixels)>>,
+    /// How far the pane was scrolled as the last frame drew the field of what is
+    /// typed on the open card, and where the caret of such a field stood in the
+    /// frame before (`Footplate::recheck_words`).
+    words_scrolled: std::rc::Rc<Cell<Option<Pixels>>>,
+    caret_stood: Cell<Option<decide::Caret>>,
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
@@ -860,7 +860,10 @@ pub struct Footplate {
     card_turned: Option<std::time::Instant>,
     /// The run card whose button turned a moment ago, and when: its approval
     /// waits (`Footplate::approval_waits`).
-    approval_turned: Option<(u64, std::time::Instant)>,
+    approval_turned: HashMap<u64, std::time::Instant>,
+    /// The first line of the command that was painted last, from where to where
+    /// it stands (`Footplate::measured`).
+    command_line: std::rc::Rc<Cell<Option<(f32, f32)>>>,
     /// The key pressed last, while it has not been let go.
     key_down: Option<gpui::Keystroke>,
     /// The switcher's list is shown as a popover at the rail's head: the
@@ -1856,12 +1859,13 @@ impl Footplate {
             commands_read: Default::default(),
             dealt_row: Default::default(),
             dealt_shows: Default::default(),
-            words_at: Default::default(),
-            words_high: Default::default(),
+            words_scrolled: Default::default(),
+            caret_stood: Default::default(),
             answer_wanted: None,
             filed_from: None,
             card_turned: None,
-            approval_turned: None,
+            approval_turned: HashMap::new(),
+            command_line: Default::default(),
             key_down: None,
             switching: None,
             going: None,
@@ -2458,6 +2462,7 @@ mod tests {
     mod adding_yard;
     mod answer_in_place;
     mod build_track;
+    mod caret;
     mod colours;
     mod crew_talk;
     mod decide_cards;
@@ -51904,9 +51909,10 @@ yardr.dev
         cx.run_until_parked();
         wait(cx, "pinned at 1200", |cx| pinned(&view, cx));
 
-        // Page Down moves the pane by a page, and the card stays.
+        // Page Down moves the pane by a page, which ends at what is pinned, and
+        // the card stays.
         let line = cx.update(|window, _| window.line_height());
-        let page = pane.size.height - line - line;
+        let page = bounds_of(cx, "decide pinned").top() - pane.top() - line - line;
         let offset = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.decision.offset().y);
         let at = offset(cx);
         cx.simulate_keystrokes("pagedown");
@@ -51947,7 +51953,8 @@ yardr.dev
         wait(cx, "the first card pinned", |cx| pinned(&view, cx));
 
         // Enough Page Downs bring the band's foot into view: the row joins
-        // the band, and the pinned copy goes. Page Up goes back by a page.
+        // the band, and the pinned copy goes. Page Up goes back by a page, the
+        // whole pane's now.
         for _ in 0..20 {
             cx.simulate_keystrokes("pagedown");
         }
@@ -51957,7 +51964,7 @@ yardr.dev
         let at = offset(cx);
         cx.simulate_keystrokes("pageup");
         cx.run_until_parked();
-        assert_eq!(offset(cx), at + page);
+        assert_eq!(offset(cx), at + pane.size.height - line - line);
 
         // The menu by `.`, and its Copy copies the id.
         cx.simulate_keystrokes(".");

@@ -882,22 +882,29 @@ impl Footplate {
         ) && !self.foot_crowds(model)
     }
 
-    /// Whether the pinned foot would leave a run card no room to be read in, as
+    /// Whether the pinned foot would leave a card no room to be read in, as
     /// in the smallest window at the largest text, with a number to type back
     /// or a refusal over the row: the card has the pane then, and its answer
     /// row at its end.
     fn foot_crowds(&self, model: &Model) -> bool {
-        let Some((bead, ask)) = self.open_command(model) else {
+        let Some(key) = self.open_foot(model) else {
             return false;
         };
-        let key = self.foot_key(model, &bead, ask);
         let least = CARD_LEAST * f32::from(self.settings.text);
         (self.decide_foot_high.get()).is_some_and(|(of, high)| {
             of == key && f32::from(self.decision.bounds().size.height) - high < least
         })
     }
 
-    /// What the height of a run card's pinned foot goes by.
+    /// The same of the open card, a parked bead's as well.
+    fn open_foot(&self, model: &Model) -> Option<u64> {
+        let cards = model.decide_cards();
+        let card = &cards[model.open_card(&cards)?];
+        Some(self.foot_key(model, &card.bead, card.ask.unwrap_or(0)))
+    }
+
+    /// What the height of a card's pinned foot goes by, without the options that
+    /// stand in it only where there is room.
     fn foot_key(&self, model: &Model, bead: &str, ask: u64) -> u64 {
         let wide = f32::from(self.decision.bounds().size.width) as i32;
         let refused = self.refused.contains_key(&(bead.to_string(), ask));
@@ -1102,50 +1109,132 @@ impl Footplate {
         });
     }
 
-    /// After the frame, brings the end of what is typed on the open card into
-    /// view where its field grew out of it: below the pane, or in a low one
-    /// under what is pinned at its foot. What the card has under the field comes
-    /// along as far as there is room.
+    /// After the frame, keeps the line that is typed in view, on the open card
+    /// and on one that stands in place: as the words grow or the caret moves in
+    /// them, and where what is pinned at the foot, a refusal, or the size of the
+    /// text or the window pushed it out. Once the person scrolled away from it,
+    /// it stays out until they type on.
     pub(crate) fn recheck_words(&self, window: &Window, cx: &mut Context<Self>) {
-        let (view, line) = (cx.entity().downgrade(), self.line.focus_handle(cx));
+        let view = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
-            let Some(view) = view.upgrade() else {
-                return;
-            };
-            view.update(cx, |this, cx| {
-                let Some(mut words) = this.words_at.take() else {
-                    return;
-                };
-                let (card, high) = (select::key(this.answering()), words.size.height);
-                let before = this.words_high.replace(Some((card, high)));
-                let grew = before.is_some_and(|(of, before)| of == card && high > before);
-                if !grew || !line.is_focused(window) {
-                    return;
-                }
-                let open = this.model.as_ref().and_then(|m| m.selected());
-                let decide = this.mode() == crate::model::Mode::Decisions;
-                let dealt = matches!(open, Some(Selected::Decided(_, _)));
-                let floor = match decide && !dealt {
-                    true => px(this.command_floor()),
-                    false => this.decision.bounds().bottom(),
-                };
-                if words.bottom() <= floor {
-                    return;
-                }
-                // The words go on in its last line.
-                let last = (window.rem_size() * 2.).min(high);
-                words.origin.y = words.bottom() - last;
-                words.size.height = last;
-                match decide && !dealt {
-                    true => this.card_foot_in_view(Some(words), cx),
-                    false => {
-                        let row = this.dealt_row.get().filter(|_| dealt);
-                        let foot = row.map_or(words.bottom(), |row| row.bottom());
-                        this.scroll_to_foot(Some(foot), Some(words), cx);
-                    }
-                }
-            });
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |this, cx| this.keep_caret(window, cx));
+            }
         });
+    }
+
+    fn keep_caret(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let drawn = self.words_scrolled.take();
+        let Some(words) = self.words_typed_in(window, cx) else {
+            self.caret_stood.set(None);
+            return;
+        };
+        // The open card's was scrolled since that frame, or its foot is drawn in
+        // the next one: that says.
+        let pinned = (self.model.as_ref()).is_some_and(|m| self.decide_pinned(m));
+        let moved = drawn != Some(self.decision.offset().y);
+        if words.open && (moved || (pinned && self.decide_foot_top.get().is_none())) {
+            return;
+        }
+        let state = words.field.read(cx);
+        let Some((caret, line)) = state.cursor_layout() else {
+            return;
+        };
+        let typed = select::key((state.value().as_ref(), state.cursor()));
+        // Its line, with the frame around it where that is the first or last.
+        let mut line = gpui::Bounds::new(caret.origin, gpui::size(px(1.), line));
+        line.origin.y += state.scroll_offset().y;
+        let line = line.extend(gpui::Edges {
+            top: px(CARET_ROOM),
+            bottom: px(CARET_ROOM),
+            ..Default::default()
+        });
+        let stood = Caret {
+            of: words.of,
+            typed,
+            scrolled: match &words.scroll {
+                Some(scroll) => (0, scroll.offset().y),
+                None => {
+                    let top = self.mail.logical_scroll_top();
+                    (top.item_ix, top.offset_in_item)
+                }
+            },
+            seen: line.top() >= words.view.0 && line.bottom() <= words.view.1,
+        };
+        let before = self.caret_stood.replace(Some(stood));
+        let follows = before
+            .filter(|before| before.of == stood.of)
+            .is_some_and(|before| {
+                before.typed != stood.typed || (before.seen && before.scrolled == stood.scrolled)
+            });
+        if stood.seen || !follows {
+            return;
+        }
+        let by = match line.top() < words.view.0 {
+            true => words.view.0 - line.top(),
+            false => words.view.1 - line.bottom(),
+        };
+        let below = by < px(0.);
+        match (&words.scroll, self.dealt_row.get()) {
+            // What the card has under the field comes along.
+            (Some(_), row) if below && words.open => {
+                match (self.model.as_ref()).and_then(|m| m.selected()) {
+                    Some(Selected::Decided(_, _)) => {
+                        let foot = row.map_or(line.bottom(), |row| row.bottom());
+                        self.scroll_to_foot(Some(foot), Some(line), cx);
+                    }
+                    _ if self.mode() == model::Mode::Decisions => {
+                        self.card_foot_in_view(Some(line), cx)
+                    }
+                    _ => self.scroll_to_foot(Some(line.bottom()), Some(line), cx),
+                }
+            }
+            (Some(scroll), _) => {
+                let mut to = scroll.offset();
+                to.y += by;
+                scroll.set_offset(to);
+            }
+            (None, _) => self.mail.scroll_by(-by),
+        }
+        cx.notify();
+    }
+
+    /// The field that words are typed in on a card, where one has the keys, and
+    /// what it scrolls in.
+    fn words_typed_in(&self, window: &Window, cx: &gpui::App) -> Option<Words> {
+        let pane = self.decision.bounds();
+        let decide = self.mode() == model::Mode::Decisions;
+        if self.line.focus_handle(cx).is_focused(window) {
+            // Elsewhere it is a conversation's.
+            let open = self.answering()?;
+            let floor = match decide {
+                true => px(self.command_floor()),
+                false => pane.bottom(),
+            };
+            return Some(Words {
+                of: select::key(open),
+                field: self.line.clone(),
+                scroll: Some(self.decision.clone()),
+                view: (pane.top(), floor),
+                open: true,
+            });
+        }
+        let (of, field) = self.inline_cards.iter().find_map(|(of, card)| {
+            let field = card.words.as_ref()?;
+            (field.focus_handle(cx).is_focused(window)).then_some((of, field))
+        })?;
+        let scroll = self.inline_scroll();
+        let view = match &scroll {
+            Some(scroll) => scroll.bounds(),
+            None => self.mail.viewport_bounds(),
+        };
+        Some(Words {
+            of: select::key(of),
+            field: field.clone(),
+            scroll,
+            view: (view.top(), view.bottom()),
+            open: false,
+        })
     }
 
     /// The same for a card under Put Aside or Answered, which pins nothing:
@@ -1256,6 +1345,7 @@ impl Footplate {
                         next.depot
                     )))
             });
+        let bare = options.is_none();
         let pinned = div()
             .debug_selector(|| "decide pinned".to_string())
             .occlude()
@@ -1278,17 +1368,19 @@ impl Footplate {
                     .child(answers),
             ));
         let (top, high) = (self.decide_foot_top.clone(), self.decide_foot_high.clone());
-        let run = (self.open_command(model)).map(|(bead, ask)| self.foot_key(model, &bead, ask));
+        let of = self.open_foot(model).filter(|_| bare);
         let pinned = pinned.child(
             gpui::canvas(
                 move |bounds, _, _| {
                     top.set(Some(f32::from(bounds.top())));
-                    high.set(run.map(|of| (of, f32::from(bounds.size.height))));
+                    high.set(of.map(|of| (of, f32::from(bounds.size.height))));
                 },
                 |_, _, _, _| {},
             )
             .absolute()
-            .inset_0(),
+            .inset_0()
+            // With the line over it, which `inset_0` leaves out.
+            .top(px(-1.)),
         );
         // The toast stands clear of the whole foot, its edge with it.
         Some(
@@ -2226,11 +2318,40 @@ pub(crate) struct Foot {
     pub unread: bool,
 }
 
-/// The height a run card's pinned foot is taken for before it was drawn: its
+/// The field of a card that words are typed in ([`Footplate::keep_caret`]).
+struct Words {
+    /// Its card.
+    of: u64,
+    field: gpui::Entity<gpui_kit::component::input::TextareaState>,
+    /// What it scrolls in: none is a conversation's list.
+    scroll: Option<gpui::ScrollHandle>,
+    /// Between which heights of the window it is seen.
+    view: (gpui::Pixels, gpui::Pixels),
+    /// Whether that is the open card's, in the pane.
+    open: bool,
+}
+
+/// Where the caret of such a field stood in a frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Caret {
+    of: u64,
+    /// The text and the caret's place in it, as one number.
+    typed: u64,
+    /// How far what it scrolls in was scrolled.
+    scrolled: (usize, gpui::Pixels),
+    /// Whether its line was in view.
+    seen: bool,
+}
+
+/// What stays in view over and under the line that is typed: the field's own
+/// frame.
+const CARET_ROOM: f32 = 10.;
+
+/// The height a card's pinned foot is taken for before it was drawn: its
 /// moves on two lines, the next card's line and what it promises of Enter.
 const FOOT_HIGH: f32 = 160.;
 
-/// The least of the pane that a run card's pinned foot leaves to the card, in
+/// The least of the pane that a card's pinned foot leaves to the card, in
 /// rems: four lines of it.
 const CARD_LEAST: f32 = 6.;
 

@@ -5260,8 +5260,11 @@ impl Footplate {
     /// The field for what is typed on a card, in a quiet frame: the caret
     /// says that it has the keys.
     pub(crate) fn note_frame(&self, selector: String, palette: Palette, cx: &Context<Self>) -> Div {
-        let at = self.words_at.clone();
-        let measure = gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {});
+        let (at, scroll) = (self.words_scrolled.clone(), self.decision.clone());
+        let measure = gpui::canvas(
+            move |_, _, _| at.set(Some(scroll.offset().y)),
+            |_, _, _, _| {},
+        );
         self.clear_of_toast(self.composer_box_with(false, cx))
             .relative()
             .child(measure.absolute().inset_0())
@@ -6796,13 +6799,25 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let mono = select::mono(cx);
+        // Where its first line stands, for what asks whether it was read.
+        let at = self.command_line.clone();
+        let first = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let line = select::line_of(TYPE_CODE).to_pixels(window.rem_size());
+                let end = bounds.bottom().min(bounds.top() + line);
+                at.set(Some((bounds.top().into(), end.into())));
+            },
+        );
         let command_line = div()
             .flex_1()
             .min_w_0()
             .debug_selector(move || selector.clone())
             .text_size(rems(TYPE_CODE))
             .when_some(mono.clone(), |el, mono| el.font_family(mono))
-            .child(select::verbatim(key, command.clone(), &self.selection));
+            .relative()
+            .child(select::verbatim(key, command.clone(), &self.selection))
+            .child(first.absolute().inset_0());
         div()
             .flex()
             .flex_row()
