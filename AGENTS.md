@@ -469,9 +469,12 @@ The window, its state and the yard:
     The pane (`talk_decide`) draws only the picked card, from its top
     (`open_band`; `asks.rs` draws the card itself), and a card taller than the
     pane keeps its answer row pinned at the foot, with why the yard refused it
-    (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`). A run's
-    row, pinned or its own, leads to a command that was not read instead of
-    approving, and so does the key (`seen.rs`). `open_card` and `DecideCard::selected` keep each ask of a
+    (`decide_foot`, `pinned_foot`, `pinned_refusal`, `recheck_foot`), but where
+    that would leave a run's card less than four lines to be read in
+    (`foot_crowds`): its own row is brought into view as it is needed then
+    (`show_answer_row`, `card_foot_in_view`). A run's row, pinned or its own,
+    leads to a command that was not read instead of approving, and so does the
+    key (`seen.rs`). `open_card` and `DecideCard::selected` keep each ask of a
     bead distinct. Under an ask's card stand what the work is and what
     happened to it (`band_activity`). A parked card has its line only once a
     note is asked for (`i`) or needed (`noting_move`); its moves are
@@ -522,8 +525,8 @@ The window, its state and the yard:
     another (`Model::open_assist`; `close_assist` gives the line back to Build
     and the drawer), opens the editor over the first that names the prompt,
     and lets go once the editor has shut. With text typed it waits for its
-    page to be back instead. While it stands every letter is text, and Esc
-    shuts it only with nothing typed. `group_prompt_opened` says whether an
+    page to be back instead. While it stands every letter is text, but where a
+    card beside it has the keys, and Esc shuts it only with nothing typed. `group_prompt_opened` says whether an
     editor is the one opened here, whatever page is open.
   - `src/window/invite.rs`: the Teammates page's Invite form (`n` or the
     head's Invite…), floating from its button by `agents.rs`'s `kit_hang`
@@ -551,9 +554,9 @@ The window, its state and the yard:
     nothing under it, so what stands over anything is asked here
     (`layer_over`, `stands`). `acts_rest` has the root's acts rest under a
     layer they are not of, ahead of the window's listeners (a card beside
-    Build keeps its keys while its conversation has the focus,
-    `talk_answers`); `layer_context` is the one context a layer's keys answer
-    in; and a field that kept the focus under Keyboard Shortcuts, the usage
+    Build or a group's prompt keeps its keys while its conversation has the
+    focus, `talk_answers`); `layer_context` is the one context a layer's keys
+    answer in, but for such a card's; and a field that kept the focus under Keyboard Shortcuts, the usage
     panel or the question before a stop takes no key (`field_rests`, asked of
     every key first by `hold_fields`). A drawer beside a pane and the toast
     are no layers.
@@ -561,9 +564,9 @@ The window, its state and the yard:
     place (`main_place`, `settings_place`, `yard_place`, `pages_place`,
     `away_place`, `first_run_place`, `stop_place`), each giving its elements
     from left to right with the rail first, but for the first run, which fills
-    the window; `key_context`, the context the keys answer in: the layer's own
-    (`layer.rs`), else by the place and where the focus is, the first arm that
-    holds; `keys_held`, which stands for a field that is not drawn for a while
+    the window; `key_context`, the context the keys answer in: that of a card
+    beside a group's prompt which has them, else the layer's own (`layer.rs`),
+    else by the place and where the focus is, the first arm that holds; `keys_held`, which stands for a field that is not drawn for a while
     and comes back, so that what is typed meanwhile is no card's key; and
     `layers`, what stands over the place, the later over the earlier. The
     dialogs stand in a layer of the kit's.
@@ -741,12 +744,14 @@ The window, its state and the yard:
     and not as it is laid out, since the list lays its rows out twice in the
     frame in which F6 leads to a card. What was read is kept by card and words
     (`Footplate::commands_read`, `card_key`, `approval_text`): read in one place
-    it is approved in every other, and with other words it is read again and
-    takes no press for a moment (`command_turned`). `command_unread` puts Show
-    Command in Approve's place, `recheck_commands` draws again where that turns,
-    and `show_unread` is what every approval asks first: it leads to the start
-    and then by pages (`command_step`) and says whether it did. `Weighed` is
-    what a prompt of the system's unlock was asked for.
+    it is approved in every other, and with other words it is read again
+    (`command_turned`). `command_unread` puts Show Command in Approve's place,
+    `recheck_commands` draws again where that turns, and `show_unread` is what
+    every approval asks first: it leads to the start and then by pages
+    (`command_step`), takes a toast away from the command's column, and says
+    whether it did. As Show Command turns to Approve, by a page or by the
+    wheel, the card takes no press for a moment. `Weighed` is what a prompt of
+    the system's unlock was asked for.
   - `src/window/shellcards.rs`: the Shell cards switch under the Yard view's
     Agents & You (`shell_cards_row`), for the operator's window alone and not
     while the yard is away (`shell_cards_shown`), standing as

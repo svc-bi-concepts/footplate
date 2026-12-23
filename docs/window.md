@@ -517,8 +517,8 @@ own): `cmd+enter`, which no other card answers to. Enter alone approves
 nothing, and the card says so. Nor is a command approved that was not in view
 from its start to its end: until it was, **Show Command** stands in Approve's
 place, on the card and at the pane's foot, and it or `cmd+enter` leads to the
-command's start and then through it a page at a time before the next press
-approves. What a sheet, a menu or a toast stood over was not in view. A
+command's start and then through it a page at a time, as fast as you press,
+before a press of its own approves. What a sheet, a menu or a toast stood over was not in view. A
 command that changes while its card is open is shown again, and a card put
 aside does the same. While you decline a command nothing
 approves it: not `cmd+enter`, the Card menu, the number typed back or an

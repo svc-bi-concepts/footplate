@@ -820,3 +820,195 @@ fn a_toast_over_a_command_covers_no_link_with_room_over_it(cx: &mut TestAppConte
     );
     assert!(toast.bottom() < link.top(), "{link:?} {toast:?}");
 }
+
+/// A weighty card in the smallest window with a text of `size`, where no
+/// unlock is offered and the ask's number is typed back. What stands pinned at
+/// the foot of that pane may leave the card no room.
+fn in_a_low_pane<'a>(
+    yard: &Yard,
+    file: &std::path::Path,
+    size: u8,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+    let (view, cx) = opened_on_a_weighty_run_ask(yard, file, cx);
+    unlock_as(&view, cx, false, false);
+    let low = (super::super::WINDOW_MIN, super::super::WINDOW_MIN_H);
+    cx.simulate_resize(gpui::size(px(low.0), px(low.1)));
+    view.update(cx, |v, cx| {
+        let settings = v.settings.clone();
+        v.set(
+            Settings {
+                text: size,
+                ..settings
+            },
+            cx,
+        )
+    });
+    frames(cx);
+    nothing_read_yet(&view, cx);
+    frames(cx);
+    assert!(!approves(cx));
+    (view, cx)
+}
+
+/// Whether a row of the open card approves: its own or the pinned one.
+fn approves(cx: &mut VisualTestContext) -> bool {
+    drawn(cx, "pinned approve bead-s 7") || drawn(cx, APPROVES)
+}
+
+/// Scrolled through, a command is read in the lowest pane as in any.
+fn read_by_the_wheel_in_a_low_pane(size: u8, cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let (view, cx) = in_a_low_pane(&yard, &dir.path().join("footplate/settings.json"), size, cx);
+    let max = view.read_with(cx, |v, _| f32::from(v.decision.max_offset().y));
+    let mut at = 0.;
+    while at < max + 24. {
+        view.update(cx, |v, cx| {
+            let to = gpui::point(px(0.), px(-f32::min(at, max)));
+            v.decision.set_offset(to);
+            cx.notify();
+        });
+        frames(cx);
+        at += 24.;
+    }
+    assert!(approves(cx), "{size}");
+}
+
+/// By the keys alone it is read, its number typed where it is seen, approved,
+/// and why the yard refused it is in view.
+fn approved_by_keys_in_a_low_pane(size: u8, cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let yard = Yard::start();
+    let (view, cx) = in_a_low_pane(&yard, &dir.path().join("footplate/settings.json"), size, cx);
+    yard.answer("ApproveAsk", r#"{"error": "airy is no peer of this yard"}"#);
+    let mut presses = 0;
+    while !approves(cx) {
+        assert!(presses < 8, "{size}");
+        cx.simulate_keystrokes("secondary-enter");
+        frames(cx);
+        presses += 1;
+    }
+    let pane = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.decision.bounds());
+    let in_view = |selector, cx: &mut VisualTestContext| {
+        let (at, pane) = (bounds_of(cx, selector), pane(cx));
+        assert!(
+            at.top() >= pane.top() && at.bottom() <= pane.bottom(),
+            "{size}: {selector} at {at:?} in {pane:?}"
+        );
+    };
+    cx.simulate_keystrokes("i");
+    frames(cx);
+    in_view("typeback bead-s 7", cx);
+    cx.simulate_input("7");
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+    wait(cx, "the refusal", |cx| {
+        !refused_of(&view, cx, "bead-s", 7).is_empty()
+    });
+    frames(cx);
+    let refused = match drawn(cx, "pinned refused bead-s 7") {
+        true => "pinned refused bead-s 7",
+        false => "refused bead-s 7",
+    };
+    in_view(refused, cx);
+    // The field above it keeps the keys, for the number typed anew.
+    in_view("typeback bead-s 7", cx);
+}
+
+/// Each size of the text in a window of its own: two at once draw each other
+/// anew for ever.
+#[gpui::test]
+fn a_command_is_read_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    read_by_the_wheel_in_a_low_pane(settings::TEXT_MAX, cx);
+}
+
+#[gpui::test]
+fn a_command_is_read_in_the_lowest_pane_at_a_large_text(cx: &mut TestAppContext) {
+    read_by_the_wheel_in_a_low_pane(18, cx);
+}
+
+#[gpui::test]
+fn a_command_is_approved_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    approved_by_keys_in_a_low_pane(settings::TEXT_MAX, cx);
+}
+
+#[gpui::test]
+fn a_command_is_approved_in_the_lowest_pane_at_a_large_text(cx: &mut TestAppContext) {
+    approved_by_keys_in_a_low_pane(18, cx);
+}
+
+#[gpui::test]
+fn a_command_is_approved_in_the_lowest_pane_at_the_usual_text(cx: &mut TestAppContext) {
+    approved_by_keys_in_a_low_pane(16, cx);
+}
+
+/// Show Command takes a toast away only from the command's own column: a fault
+/// that stands beside it waits for Esc or Close, as ever.
+#[gpui::test]
+fn show_command_leaves_a_toast_that_stands_beside_it(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let (view, cx) = at_the_end_of_a_long_command(false, &yard, |_| (), cx);
+    let fault = "The routes were not saved.";
+    for (wide, stays) in [(1900., true), (960., false)] {
+        cx.simulate_resize(gpui::size(px(wide), px(700.)));
+        to_end(false, &view, cx);
+        nothing_read_yet(&view, cx);
+        view.update(cx, |v, cx| {
+            v.model.as_mut().unwrap().notice = model::Notice::fault(fault.into());
+            cx.notify();
+        });
+        frames(cx);
+        let (toast, run) = (bounds_of(cx, "notice"), bounds_of(cx, "run bead-s 7"));
+        assert_eq!(toast.left() > run.right(), stays, "{toast:?} {run:?}");
+        click_on(cx, SHOWS);
+        frames(cx);
+        assert_eq!(notice(&view, cx), if stays { fault } else { "" });
+    }
+}
+
+/// Show Command goes on through a long command however fast it is pressed, by
+/// its key and by its button, and the page with the command's end takes no
+/// press that came for the one before it.
+#[gpui::test]
+fn show_command_pages_as_fast_as_it_is_pressed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_long_command(&yard, "open");
+    yard.answer("ApproveAsk", "{}");
+    let (view, cx) = opened_on_the_ask(env_on(&yard, &file), &file, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(640.)));
+    let shows = "pinned show command bead-s 7";
+    wait(cx, "the pinned row", |cx| drawn(cx, shows));
+    let clock = hold_cards(&view, cx);
+    for button in [true, false] {
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        });
+        nothing_read_yet(&view, cx);
+        frames(cx);
+        later(&clock, 1_000);
+        let mut pages = 0;
+        while drawn(cx, shows) {
+            match button {
+                true => click_on(cx, shows),
+                false => cx.simulate_keystrokes("secondary-enter"),
+            }
+            super::decide_cards::let_go(cx, "enter");
+            frames(cx);
+            later(&clock, 200);
+            pages += 1;
+            assert!(pages < 40, "{button}: it stands where it stood");
+        }
+        assert!(pages > 2, "{button}: {pages}");
+        cx.simulate_keystrokes("secondary-enter");
+        super::decide_cards::let_go(cx, "enter");
+        frames(cx);
+        assert!(yard.asked("ApproveAsk").is_empty(), "{button}");
+    }
+    later(&clock, 600);
+    cx.simulate_keystrokes("secondary-enter");
+    wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+}

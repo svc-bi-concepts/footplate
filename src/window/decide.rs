@@ -879,7 +879,34 @@ impl Footplate {
             f32::from(band.bottom()),
             f32::from(self.decision.offset().y),
             f32::from(self.decision.bounds().bottom()),
-        )
+        ) && !self.foot_crowds(model)
+    }
+
+    /// Whether the pinned foot would leave a run card no room to be read in, as
+    /// in the smallest window at the largest text, with a number to type back
+    /// or a refusal over the row: the card has the pane then, and its answer
+    /// row at its end.
+    fn foot_crowds(&self, model: &Model) -> bool {
+        let Some((bead, ask)) = self.open_command(model) else {
+            return false;
+        };
+        let key = self.foot_key(model, &bead, ask);
+        let least = CARD_LEAST * f32::from(self.settings.text);
+        (self.decide_foot_high.get()).is_some_and(|(of, high)| {
+            of == key && f32::from(self.decision.bounds().size.height) - high < least
+        })
+    }
+
+    /// What the height of a run card's pinned foot goes by.
+    fn foot_key(&self, model: &Model, bead: &str, ask: u64) -> u64 {
+        let wide = f32::from(self.decision.bounds().size.width) as i32;
+        let refused = self.refused.contains_key(&(bead.to_string(), ask));
+        let state = (
+            refused,
+            self.declines(bead, ask),
+            model.sending(bead, ask).is_some(),
+        );
+        select::key((bead, ask, self.settings.text, wide, state))
     }
 
     /// What the pane's foot holds now ([`Foot`]), from the bounds the last
@@ -983,31 +1010,66 @@ impl Footplate {
                 let Some(view) = view.upgrade() else {
                     return;
                 };
-                view.update(cx, |this, cx| {
-                    // A card dealt with has its foot there too, though no
-                    // row of it stands pinned.
-                    let mut at = this.decision.offset();
-                    let pane = f32::from(this.decision.bounds().bottom());
-                    let Some(band) = this.decision.bounds_for_item(0).filter(|band| {
-                        let (top, end) = (f32::from(band.top()), f32::from(band.bottom()));
-                        foot_below(top, end, f32::from(at.y), pane)
-                    }) else {
-                        return;
-                    };
-                    // With the inset under it that the pane has at its end.
-                    at.y = this.decision.bounds().bottom() - band.bottom() - px(GROUP_GAP);
-                    this.decision.set_offset(at);
-                    cx.notify();
-                });
+                view.update(cx, |this, cx| this.card_foot_in_view(None, cx));
             });
         });
     }
 
+    /// Scrolls to the open card's foot where it is below the pane, as the last
+    /// frame laid it out, but not past the `part` of it that is asked for: in a
+    /// low pane the foot may be the higher of the two.
+    fn card_foot_in_view(
+        &mut self,
+        part: Option<gpui::Bounds<gpui::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let (pane, at) = (self.decision.bounds(), self.decision.offset());
+        let mut to = at;
+        // A card dealt with has its foot there too, though no row of it stands
+        // pinned.
+        let band = self.decision.bounds_for_item(0).filter(|band| {
+            let (top, end) = (f32::from(band.top()), f32::from(band.bottom()));
+            foot_below(top, end, f32::from(at.y), f32::from(pane.bottom()))
+        });
+        if let Some(band) = band {
+            // With the inset under it that the pane has at its end.
+            to.y = pane.bottom() - band.bottom() - px(GROUP_GAP);
+        }
+        if let Some(part) = part {
+            to.y += (pane.top() + px(PANE_SIDE) - (part.top() + to.y - at.y)).max(px(0.));
+        }
+        if to != at {
+            self.decision.set_offset(to);
+            cx.notify();
+        }
+    }
+
+    /// `block`, the field of the number typed back or why the yard refused the
+    /// answer, measured where the open card's foot is to be shown: it is from
+    /// the first of them on, since the field keeps the keys.
+    pub(super) fn foot_part(&self, block: Div) -> Div {
+        if !self.card_foot_shows.get() {
+            return block;
+        }
+        let at = self.card_foot_part.clone();
+        let measure = gpui::canvas(
+            move |bounds, _, _| {
+                let whole = at.get().map_or(bounds, |before| before.union(&bounds));
+                at.set(Some(whole));
+            },
+            |_, _, _, _| {},
+        );
+        (div().relative().child(block)).child(measure.absolute().inset_0())
+    }
+
     /// After the frame, asks again what the foot holds, with the bounds that
     /// frame laid out, and draws again where it changed: a card just opened
-    /// or grown is measured only once it is drawn.
+    /// or grown is measured only once it is drawn. Where nothing stands pinned,
+    /// the card's own foot comes into view if it is asked for
+    /// (`Footplate::show_answer_row`).
     fn recheck_foot(&self, drawn: Foot, window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
+        let shows = self.card_foot_shows.take();
         // What a narrow pane leaves out (`feed_has_days`) goes by its width.
         let wide = self.decision.bounds().size.width;
         window.on_next_frame(move |window, cx| {
@@ -1019,14 +1081,19 @@ impl Footplate {
                     if now != drawn || this.decision.bounds().size.width != wide {
                         cx.notify();
                     }
+                    if shows {
+                        let part = this.card_foot_part.take();
+                        if !now.pinned {
+                            this.card_foot_in_view(part, cx);
+                        }
+                    }
                 });
             }
         });
     }
 
     /// The same for a card under Put Aside or Answered, which pins nothing:
-    /// after the frame its command may be in view, and what was asked to be
-    /// shown of it is where that frame laid it out.
+    /// what was asked to be shown of it is where the frame laid it out.
     pub(crate) fn recheck_dealt(&self, window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.on_next_frame(move |_, cx| {
@@ -1154,10 +1221,14 @@ impl Footplate {
                     .children(options)
                     .child(answers),
             ));
-        let top = self.decide_foot_top.clone();
+        let (top, high) = (self.decide_foot_top.clone(), self.decide_foot_high.clone());
+        let run = (self.open_command(model)).map(|(bead, ask)| self.foot_key(model, &bead, ask));
         let pinned = pinned.child(
             gpui::canvas(
-                move |bounds, _, _| top.set(Some(f32::from(bounds.top()))),
+                move |bounds, _, _| {
+                    top.set(Some(f32::from(bounds.top())));
+                    high.set(run.map(|of| (of, f32::from(bounds.size.height))));
+                },
                 |_, _, _, _| {},
             )
             .absolute()
@@ -2102,6 +2173,10 @@ pub(crate) struct Foot {
 /// The height a run card's pinned foot is taken for before it was drawn: its
 /// moves on two lines, the next card's line and what it promises of Enter.
 const FOOT_HIGH: f32 = 160.;
+
+/// The least of the pane that a run card's pinned foot leaves to the card, in
+/// rems: four lines of it.
+const CARD_LEAST: f32 = 6.;
 
 /// The most the pinned foot gives a refusal, in rems: four lines of it.
 const REFUSED_HIGH: f32 = 4. * TYPE_BODY * select::LEADING;

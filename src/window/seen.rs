@@ -36,6 +36,7 @@ pub(crate) struct Drawn {
     frame: u64,
     top: f32,
     end: f32,
+    sides: (f32, f32),
 }
 
 /// Which part of that a measured block is: the first has its start, the last
@@ -83,7 +84,9 @@ pub(crate) struct Read {
     /// said yet whether it was read.
     more: bool,
     known: bool,
-    /// Whether its words changed under its reader, who is to be told.
+    /// Whether its card's button says another thing under its reader, who is to
+    /// be told: its words changed, or its end came into view after the button
+    /// had led there.
     turned: bool,
 }
 
@@ -108,7 +111,9 @@ impl Read {
         };
         (self.frame, self.now) = (frame, sight);
         self.start |= sight.0 && self.before.0;
-        self.end |= self.start && sight.1 && self.before.1;
+        let ends = !self.end && self.start && sight.1 && self.before.1;
+        self.end |= ends;
+        self.turned |= ends && self.known;
         self.more = match self.start {
             true => sight.1 && !self.end,
             false => sight.0,
@@ -241,11 +246,13 @@ impl Footplate {
                     _ => f32::from(bounds.top()),
                 };
                 let end = f32::from(bounds.bottom());
+                let sides = (bounds.left().into(), bounds.right().into());
                 at.set(Some(Drawn {
                     card,
                     frame,
                     top,
                     end,
+                    sides,
                 }));
                 if !part.last {
                     return;
@@ -253,7 +260,6 @@ impl Footplate {
                 let view = window.content_mask().bounds;
                 let floor = foot.and_then(|foot| foot.get()).unwrap_or(f32::MAX);
                 let view = (view.top().into(), f32::from(view.bottom()).min(floor));
-                let sides = (bounds.left().into(), bounds.right().into());
                 let sight = match hidden {
                     true => (false, false),
                     false => sight((top, end), sides, view, toast.get()),
@@ -310,9 +316,10 @@ impl Footplate {
         (read.text == self.approval_text(bead, ask)).then_some(*read)
     }
 
-    /// Whether the words of a card's command changed while the card stood, told
-    /// once. It takes no press for a moment then, as a card that opened by
-    /// itself.
+    /// Whether a card's button says another thing by now ([`Read`]), told once:
+    /// its command's words changed, or Show Command is Approve. It takes no
+    /// press for a moment then, as a card that opened by itself, nor from the
+    /// key that is down.
     fn command_turned(&mut self, (bead, ask): (&str, u64), cx: &mut Context<Self>) -> bool {
         let card = card_key(self.session, bead, ask);
         let turned = (self.commands_read.borrow_mut().get_mut(&card))
@@ -373,12 +380,11 @@ impl Footplate {
     /// Shows what the approval of a run card runs where that was not read, and
     /// says whether it did: the press that asked for the approval approves
     /// nothing then. It leads to the command's start, and from there a page at
-    /// a time while its end is out of view, and a toast that stands over it
-    /// goes. What it shows is to be read, so the next press is held as on a
-    /// card that opened by itself. The key that is down is held once the end is
-    /// in view alone: a press before that approves nothing, and with the
-    /// modifier kept down a Mac tells of no Return let go, so that the pages
-    /// after the first would wait for it.
+    /// a time while its end is out of view, as fast as it is pressed, and a
+    /// toast in its column goes. The end is to be read, so that the press after
+    /// it is held ([`Footplate::command_turned`]). Not one before: that approves
+    /// nothing, and with the modifier kept down a Mac tells of no Return let go,
+    /// so that the pages after the first would wait for it.
     pub(super) fn show_unread(
         &mut self,
         (bead, ask): (&str, u64),
@@ -388,8 +394,9 @@ impl Footplate {
         let turned = self.command_turned((bead, ask), cx);
         let read = self.read_so_far((bead, ask));
         if read.is_some_and(|read| read.end) {
-            // Its words changed a moment ago: this press was for the others.
-            return turned;
+            // It says so since a moment ago: this press was for what it said
+            // before.
+            return turned && self.card_held();
         }
         // Not drawn, it is not led to: another place stands where it was. Nor
         // is it twice from one place: a number's field tells of its Return in
@@ -420,12 +427,12 @@ impl Footplate {
             }
             None => self.mail.scroll_by(px(step)),
         }
-        if self.toast_at.get().is_some() {
+        // Wherever it stands now, it may stand over what is shown next.
+        let (left, right) = at.sides;
+        if (self.toast_at.get())
+            .is_some_and(|toast| toast.left() < px(right) && toast.right() > px(left))
+        {
             self.notice(String::new(), cx);
-        }
-        match at.end - from - step <= floor + NEAR {
-            true => self.card_shows(cx),
-            false => self.card_waits(),
         }
         cx.notify();
         true

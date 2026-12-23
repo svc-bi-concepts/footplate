@@ -871,7 +871,7 @@ impl Footplate {
     ) {
         if session == self.session {
             if self.open_ask().as_ref() == Some(&at) {
-                self.show_dealt_row();
+                self.show_answer_row();
             }
             self.refused.insert(at, why);
         } else if let Some(held) = self.held.values_mut().find(|h| h.session == session) {
@@ -949,12 +949,12 @@ impl Footplate {
         }
     }
 
-    /// The open card shows what was not in view: it is held as one that
-    /// opened by itself, so that the press that asked for it, held or made
+    /// The open card shows what was not in view: it takes no answer for a moment
+    /// ([`Footplate::card_held`]), as one that opened by itself, so that the press that asked for it, held or made
     /// twice, does not approve it.
     pub(crate) fn card_shows(&mut self, cx: &mut Context<Self>) {
-        self.card_waits();
-        if self.card_turned.is_some() {
+        if !self.means.card_hold.is_zero() {
+            self.card_turned = Some((self.means.now)());
             self.hold_key(cx);
         }
     }
@@ -965,14 +965,6 @@ impl Footplate {
     pub(crate) fn card_opened(&mut self) {
         self.card_turned = None;
         self.key_held.take_if(|(held, _)| held.key != "enter");
-    }
-
-    /// The open card takes no answer for a moment from now
-    /// ([`Footplate::card_held`]).
-    pub(crate) fn card_waits(&mut self) {
-        if !self.means.card_hold.is_zero() {
-            self.card_turned = Some((self.means.now)());
-        }
     }
 
     /// Whether the open card takes no answer yet: it opened by itself a
@@ -1697,6 +1689,9 @@ impl Footplate {
                 // sends nothing: the card stays as it is, and says so.
                 Approval::TypeBack => {
                     if !self.typeback_ok(&bead, ask, cx) {
+                        if self.card().as_ref() == Some(&at) {
+                            self.show_answer_row();
+                        }
                         return self.notice(typeback_mismatch(ask), cx);
                     }
                     self.clear_typeback(&bead, ask, cx);
@@ -3667,8 +3662,7 @@ impl Footplate {
             && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
             && !self.typeback_ok(&bead, ask, cx)
         {
-            // An open card's stands at the pinned row, in view.
-            self.show_dealt_row();
+            self.show_answer_row();
             window.focus(&self.typeback.focus_handle(cx), cx);
             return;
         }
@@ -3698,19 +3692,22 @@ impl Footplate {
     fn show_words_field(&self, window: &Window, cx: &mut Context<Self>) {
         let open = self.model.as_ref().and_then(|m| m.selected());
         if matches!(open, Some(Selected::Decided(_, _))) {
-            self.show_dealt_row();
+            self.show_answer_row();
         } else if self.mode() == Mode::Decisions {
             self.show_card_foot(window, cx);
         }
     }
 
-    /// The same for a card under Put Aside or Answered, which pins no row:
-    /// what it is answered by is brought into view, with why the yard
-    /// refused it, once it is laid out ([`Footplate::recheck_dealt`]).
-    fn show_dealt_row(&self) {
+    /// The same for a card that has no row pinned, as one under Put Aside or
+    /// Answered never has and a run's in a low pane: what it is answered by is
+    /// brought into view, with why the yard refused it, once it is laid out
+    /// ([`Footplate::recheck_dealt`], `recheck_foot`).
+    fn show_answer_row(&self) {
         let open = self.model.as_ref().and_then(|m| m.selected());
         if matches!(open, Some(Selected::Decided(_, _))) {
             self.dealt_shows.set(true);
+        } else if self.mode() == Mode::Decisions {
+            self.card_foot_shows.set(true);
         }
     }
 
@@ -4858,8 +4855,11 @@ impl Footplate {
                 let verb = gate_verb(ask);
                 // While the answer row is pinned the field stands there, and
                 // its room is kept here, so that nothing moves by it.
-                card =
-                    card.child(self.typeback_lines(&bead_id, ask_seq, verb, !pinned, palette, cx));
+                let number = self.typeback_lines(&bead_id, ask_seq, verb, !pinned, palette, cx);
+                card = card.child(match inline {
+                    true => number,
+                    false => self.foot_part(number),
+                });
             } else if !sends && ask.secret.is_some() {
                 card = card.child(self.approve_elsewhere_lines(
                     &bead_id,
@@ -4934,11 +4934,12 @@ impl Footplate {
             // refusal or footplate's words for what else went wrong, as
             // other refusals are said. A new answer clears it.
             if let Some(why) = self.refused.get(&(bead_id.clone(), ask_seq)) {
-                card = card.child(fault_line(
-                    &format!("refused {bead_id} {ask_seq}"),
-                    begun(why),
-                    palette,
-                ));
+                let line = format!("refused {bead_id} {ask_seq}");
+                let why = div().child(fault_line(&line, begun(why), palette));
+                card = card.child(match inline {
+                    true => why,
+                    false => self.foot_part(why),
+                });
             }
             // Under it the answer row, drawn again pinned to the pane's foot
             // while the band's foot is below the fold.

@@ -1057,7 +1057,8 @@ fn a_press_in_place_shows_a_long_command_before_it_approves_it(cx: &mut TestAppC
         assert!(yard.asked("ApproveAsk").is_empty(), "page: {page}");
 
         // Read on to its end, the button approves: not by the press that comes
-        // right after the one that led to it.
+        // as it turns, long after the one that led to the start.
+        later(&clock, 2_000);
         to_end(page, &view, cx);
         assert!(drawn(cx, APPROVES) && !drawn(cx, SHOWS), "page: {page}");
         click_on(cx, APPROVES);

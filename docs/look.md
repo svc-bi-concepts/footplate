@@ -249,7 +249,7 @@ each of them alone in the shot state `pieces` (`gallery`).
   command that is to be approved, and of the link at its card's head, where
   there is room over them. It goes
   after six seconds, not while the pointer is on it. A fault stays until
-  Close or Esc.
+  Close or Esc, or until Show Command shows a command where it stands.
 - **Nothing to show is a page of its own** (`empty_state`): a glyph, a
   title, one sentence and one button at the most, in the middle.
 - **What floats** (`floating`) stands on `float` with the `ring` round it
@@ -448,6 +448,8 @@ to decline this` quiet beside it. The row wraps where the pane is narrow.
 Where the card is taller than the pane the row stands at the pane's foot
 instead, over its whole width under a hairline, with the first options of a
 question over it (`pinned_foot`), or a link to them where the pane is too low.
+A command's card keeps four lines of the pane at the least: where the row would
+leave it fewer, the row stays at the card's own end.
 A refusal stands on the card behind the red triangle, as a sentence, and over
 the row at the pane's foot as it does there, four lines of it at the most
 before it scrolls. While what the filled button needs is out of view a bezel

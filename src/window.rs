@@ -829,6 +829,13 @@ pub struct Footplate {
     /// and the pinned foot's top where that frame had one.
     decide_command: std::rc::Rc<Cell<Option<seen::Drawn>>>,
     decide_foot_top: std::rc::Rc<Cell<Option<f32>>>,
+    /// How high that foot last was, and for what (`Footplate::foot_key`): a low
+    /// pane has none. Whether the card's own foot is to be shown after the next
+    /// frame then, and where that frame has what it must show of it
+    /// (`Footplate::recheck_foot`).
+    decide_foot_high: std::rc::Rc<Cell<Option<(u64, f32)>>>,
+    card_foot_shows: Cell<bool>,
+    card_foot_part: std::rc::Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// How far each run card's command was read: read once in one place it is
     /// approved in every other.
     commands_read: seen::Reads,
@@ -1832,6 +1839,9 @@ impl Footplate {
             decide_options_top: Default::default(),
             decide_command: Default::default(),
             decide_foot_top: Default::default(),
+            decide_foot_high: Default::default(),
+            card_foot_shows: Default::default(),
+            card_foot_part: Default::default(),
             commands_read: Default::default(),
             dealt_row: Default::default(),
             dealt_shows: Default::default(),
