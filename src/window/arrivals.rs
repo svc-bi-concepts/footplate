@@ -514,6 +514,10 @@ impl Footplate {
     /// The arrivals head's toggle sets which view stands: the
     /// departures board where true, the panel where false.
     pub(crate) fn set_departures(&mut self, departures: bool, cx: &mut Context<Self>) {
+        // The two are one row and one scroll: each starts at its top.
+        if (self.model.as_ref()).is_some_and(|m| m.departures() != departures) {
+            self.decision.set_offset(gpui::point(px(0.), px(0.)));
+        }
         self.change(cx, |m| {
             m.set_departures(departures);
             Vec::new()
@@ -1489,11 +1493,11 @@ impl Footplate {
     }
 
     /// The panel: one section per depot with beads under way — each moving
-    /// flow a track of stages with its beads' chips on them, each quiet flow
-    /// one line of its path — and the beads with no flow in their own
-    /// section. What a stage's mark means is said by the stage under the
-    /// pointer. The panel scrolls down over the sections; a track scrolls
-    /// sideways past the pane's edge.
+    /// flow a card with its track of stages and their counts — the beads with no
+    /// flow in their own section, and the quiet flows folded under Quiet
+    /// Lines. What a stage's mark means is said by the stage under the
+    /// pointer. The panel scrolls down over the sections, and a track that
+    /// does not fit goes on in a second row.
     pub(crate) fn panel(
         &self,
         model: &Model,
@@ -2344,9 +2348,6 @@ impl Footplate {
                 flow.name.clone(),
                 flow.flow_type.clone(),
             );
-            let own = (self.model.as_ref())
-                .is_some_and(|model| matches!(model.selected(), Some(Selected::Line(_))));
-            let dots = (own.then(|| self.line_dots(&depot.name, flow, cx))).flatten();
             rows = rows.child(
                 div()
                     .id(Self::flow_element_id("panel quiet", depot, flow))
@@ -2400,8 +2401,7 @@ impl Footplate {
                                 .child(backlog_words(backlog)),
                         )
                     })
-                    .map(|row| self.line_pressed(row, &depot.name, flow, cx))
-                    .children(dots),
+                    .map(|row| self.line_pressed(row, &depot.name, flow, cx)),
             );
         }
         rows
