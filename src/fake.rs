@@ -248,6 +248,7 @@ struct PakeRun {
     confirmed: bool,
 }
 
+#[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
@@ -317,10 +318,7 @@ impl Yard {
         address: Option<String>,
         accept: impl Fn() -> io::Result<Wire> + Send + 'static,
     ) -> Yard {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State::default()),
-            changed: Condvar::new(),
-        });
+        let shared = Arc::new(Shared::default());
         let listener = address.is_some();
         let accept = thread::spawn({
             let shared = shared.clone();
@@ -3266,6 +3264,7 @@ struct EdgeRefusal {
 }
 
 #[cfg(any(test, debug_assertions))]
+#[derive(Default)]
 struct EdgeShared {
     sessions: Mutex<Vec<String>>,
     last_request: Mutex<String>,
@@ -3365,23 +3364,8 @@ impl Router {
             .to_string();
         let shared = Arc::new(EdgeShared {
             sessions: Mutex::new(vec![session.to_string()]),
-            last_request: Mutex::new(String::new()),
-            proxied: Mutex::new(0),
-            relays: Mutex::new(Vec::new()),
-            expire: Mutex::new(0),
-            logins: Mutex::new(0),
-            login_delay: Mutex::new(Duration::ZERO),
-            edge_refusal: Mutex::new(None),
-            turned_away: Mutex::new(Vec::new()),
             yard: yard.shared.clone(),
-            members: Mutex::new(HashMap::new()),
-            login_member: Mutex::new(None),
-            heads: Mutex::new(Vec::new()),
-            beated: Mutex::new(0),
-            opener: Mutex::new(None),
-            pairs: Mutex::new(Vec::new()),
-            rewrite: Mutex::new(None),
-            stopped: Mutex::new(false),
+            ..Default::default()
         });
         let accept = thread::spawn({
             let shared = shared.clone();
@@ -3766,7 +3750,6 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
         )?;
         return conn.flush();
     }
-    *shared.proxied.lock().unwrap() += 1;
     // The Kratos credential never rides on: the yard verifies devices,
     // not the account's session.
     let mut head: String = head
@@ -3780,6 +3763,7 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
         .collect();
     head.push_str("\r\n");
     if asked.starts_with("POST /user/pair ") {
+        *shared.proxied.lock().unwrap() += 1;
         return relay_pair(conn, &head, &body, target, shared);
     }
     relay(
@@ -4037,7 +4021,8 @@ fn serve_pairing(
 }
 
 /// One request proxied to the yard, its answer relayed byte for byte. The
-/// relay is cut when its session is revoked, and forgotten when it ends.
+/// relay is cut when its session is revoked, and forgotten when it ends. A
+/// session revoked since the request passed the check is refused here.
 #[cfg(any(test, debug_assertions))]
 fn relay(
     mut conn: TcpStream,
@@ -4048,11 +4033,25 @@ fn relay(
     shared: &EdgeShared,
 ) -> io::Result<()> {
     let peer = conn.peer_addr().ok();
-    shared
-        .relays
-        .lock()
-        .unwrap()
-        .push((session.to_string(), conn.try_clone()?));
+    {
+        // The session is asked for again as the relay is listed: a revoke
+        // since the check found no relay to cut, and this one would outlive
+        // its session. `Router::revoke` forgets the session before it takes
+        // this lock, so it either finds the relay or is seen here.
+        let mut relays = shared.relays.lock().unwrap();
+        if !shared
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|known| known == session)
+        {
+            drop(relays);
+            return refuse_session(&mut conn);
+        }
+        relays.push((session.to_string(), conn.try_clone()?));
+    }
+    *shared.proxied.lock().unwrap() += 1;
     let result = relay_inner(&mut conn, head, body, target, shared);
     if let Some(peer) = peer {
         shared
@@ -4661,6 +4660,26 @@ impl Live {
 mod tests {
     use super::*;
     use std::net::Shutdown;
+
+    /// Enter relay just after revoke removed the session but found no
+    /// stream to cut. Without a second check the follower would wait for
+    /// its quiet check to learn of the revocation (footplate-sejw).
+    #[test]
+    fn a_session_revoked_as_its_stream_opens_leaves_no_relay() {
+        let shared = EdgeShared::default();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (conn, _) = listener.accept().unwrap();
+        // An empty target makes any attempt to reach the yard fail at once.
+        let head = "GET /user/events?after=0 HTTP/1.1\r\n\r\n";
+        relay(conn, head, b"", "", SESSION, &shared).unwrap();
+        assert!(shared.relays.lock().unwrap().is_empty());
+        assert_eq!(*shared.proxied.lock().unwrap(), 0);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+        assert!(answer.contains("X-Edge-Refusal: session"), "{answer}");
+    }
 
     /// `PutRoute` only changes yard defaults; a depot route stays in the
     /// Line window, for both `set` and `rm`.
