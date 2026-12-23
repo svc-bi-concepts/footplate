@@ -417,7 +417,7 @@ impl Footplate {
             return;
         }
         if let Some((field, _)) = self.build_form_typed(cx) {
-            return window.focus(&field.focus_handle(cx), cx);
+            return self.build_keys_back(&field, window, cx);
         }
         let Some(edit) = self.build_worker.as_mut() else {
             return;
@@ -550,13 +550,11 @@ impl Footplate {
     }
 
     /// Whether another worker is chosen for the picked stage and not saved:
-    /// its Cancel stands, and Esc presses it. Not under an editor's sheet,
-    /// which is over the panel.
+    /// its Cancel stands.
     pub(crate) fn worker_chosen(&self) -> bool {
-        self.stage_edit.is_none()
-            && self.build_worker.as_ref().is_some_and(|edit| {
-                !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
-            })
+        self.build_worker.as_ref().is_some_and(|edit| {
+            !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
+        })
     }
 
     /// Cancel, or Esc: the stage keeps who works it, and the form lets go of

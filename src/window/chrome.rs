@@ -5806,14 +5806,20 @@ impl Footplate {
             self.toggle_quiet(cx);
         }
         self.shut_sheets();
-        // An answer still waited for does not take the person from here, and
-        // no line that is being made does.
+        // An answer still waited for does not take the person from here.
         self.answer_wanted = None;
-        self.rows_opened += 1;
         self.row_to.set(!matches!(sel, Selected::Bead(_)));
         self.change_in_window(Some(window), cx, |m| m.select(sel));
+        self.row_opened();
         self.card_opened();
         self.focus_row(window, cx);
+    }
+
+    /// The person opened a row: a line that is being made does not take them
+    /// from the Overview, where that is the one.
+    fn row_opened(&mut self) {
+        let open = self.model.as_ref().and_then(Model::selected);
+        self.overview_opened = open == Some(&Selected::Arrivals);
     }
 
     /// What is typed goes to a conversation. Elsewhere the window holds
@@ -5933,6 +5939,7 @@ impl Footplate {
         self.shut_sheets();
         let (mode, before) = (self.mode(), self.answering());
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
+        self.row_opened();
         // With one row a step goes nowhere, and what stands may be a card that
         // opened by itself.
         if self.answering() != before {
@@ -6460,9 +6467,12 @@ impl Footplate {
             build_plus: building && self.station_form_shown(StationForm::Add),
             build_delete: building && self.build_delete.is_some(),
             build_rename: building && self.build_rename_shown(),
+            // Not under an editor, which has the panel's place or the drawer's.
             build_worker: building
                 && self.station_form_shown(StationForm::Worker)
-                && self.worker_chosen(),
+                && self.worker_chosen()
+                && !self.build_editor_stands()
+                && !(self.stage_edit.as_ref()).is_some_and(|edit| self.context_shows(&edit.at)),
             usage: self.usage_shown(),
             invite: self.invite.is_some(),
             group_prompt: self.group_prompt_shown(),

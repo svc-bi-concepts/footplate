@@ -679,14 +679,27 @@ impl Footplate {
         .map(|(field, _)| field.clone())
     }
 
+    /// Gives the keys back to `field` of the form that stands in the panel,
+    /// and has the form in view, in a low window too.
+    pub(super) fn build_keys_back(
+        &mut self,
+        field: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&field.focus_handle(cx), cx);
+        self.build_foot_to = true;
+        cx.notify();
+    }
+
     /// Whether another form of the panel does not open now: what is typed in
     /// the one that stands keeps its place, and has the keys.
-    pub(super) fn build_form_waits(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn build_form_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let typed = self.build_form_typed(cx).map(|(field, _)| field);
         let Some(field) = typed.or_else(|| self.build_group_typed(cx)) else {
             return false;
         };
-        window.focus(&field.focus_handle(cx), cx);
+        self.build_keys_back(&field, window, cx);
         true
     }
 

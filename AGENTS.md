@@ -404,7 +404,8 @@ The window, its state and the yard:
       page the form stood on, once the flows are read again (`open_line_in`),
       unless the person went elsewhere meanwhile (`stands_still`, over a
       `Stood`: the yard's own event may have moved the row, which is no going
-      elsewhere, and `Footplate::rows_opened` tells it from the person's own).
+      elsewhere, and `Footplate::overview_opened` tells it from the person's
+      own).
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all

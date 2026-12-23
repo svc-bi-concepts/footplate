@@ -205,14 +205,16 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the field is in view: the flow of its stage stands open, with
-    /// no form of a new line over it.
+    /// Whether the field is in view: the panel of its stage is open, in its
+    /// flow, with no form of a new line over it.
     pub(crate) fn build_rename_shown(&self) -> bool {
         if self.new_line_form().is_some() {
             return false;
         }
         let selected = self.model.as_ref().and_then(Model::selected);
-        self.build_rename.as_ref().is_some_and(|open| {
+        let picked = (self.build_rename.as_ref())
+            .filter(|open| self.build_pick.as_ref() == Some(&open.pick));
+        picked.is_some_and(|open| {
             matches!(selected, Some(Selected::Flow(depot, flow, kind))
                 if *depot == open.pick.depot
                     && *flow == open.pick.flow
@@ -443,11 +445,13 @@ impl Footplate {
             }))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .justify_end()
                     .gap_2()
+                    .children(self.build_foot_in_view())
                     .child(
                         ui::in_row(ui::button_bezel("build rename cancel", "Cancel")).on_click(
                             cx.listener(|this, _, window, cx| this.build_cancel_rename(window, cx)),

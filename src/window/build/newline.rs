@@ -52,14 +52,13 @@ pub(crate) struct BuildNewLine {
 }
 
 /// Where the person stood in Lines as a line was written or taken back: the
-/// open row, how it is shown, and how many they had opened by then.
+/// open row, and how it is shown.
 #[derive(Clone, PartialEq)]
 struct Stood {
     row: Option<Selected>,
     view: FlowView,
     departures: bool,
     plugin: bool,
-    opened: usize,
 }
 
 fn starts_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
@@ -247,7 +246,6 @@ impl Footplate {
             view: model.flow_view(),
             departures: model.departures(),
             plugin: self.panel.plugin.is_some(),
-            opened: self.rows_opened,
         })
     }
 
@@ -261,11 +259,9 @@ impl Footplate {
             return false;
         };
         let gone = matches!(&from.row, Some(row @ Selected::Flow(..)) if !model.flow_stands(row));
-        if gone && now.opened == from.opened && now.row == Some(Selected::Arrivals) {
+        if gone && !self.overview_opened && now.row == Some(Selected::Arrivals) {
             now.row = from.row.clone();
         }
-        // Back where they stood, they stand there.
-        now.opened = from.opened;
         now == *from
     }
 
@@ -461,6 +457,7 @@ impl Footplate {
             return;
         };
         let from = self.stood();
+        self.overview_opened = false;
         self.line_filing = true;
         self.build_undo = None;
         if field.is_some() {
@@ -558,9 +555,8 @@ impl Footplate {
                     let stays = this.session == session
                         && from.as_ref().is_some_and(|from| this.stands_still(from));
                     this.fresh_in(session, model::Read::Flows, stamp, cx, |m| m.flows(board));
+                    // What is open in the flow's panel waits for its flow.
                     if stays {
-                        this.build_pick = None;
-                        this.build_cmd = None;
                         this.change_in(session, cx, |m| m.open_line(open));
                     }
                 }

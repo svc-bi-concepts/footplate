@@ -262,6 +262,47 @@ fn the_overview_that_was_opened_meanwhile_stays(cx: &mut TestAppContext) {
     assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
 }
 
+/// So does someone who steps to it by the keys; and one who opens the row
+/// they stand on once more has gone nowhere.
+#[gpui::test]
+fn a_step_to_the_overview_is_a_move_and_the_same_row_is_none(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = in_build(&yard, dir.path(), "default", cx);
+    form("yardr", &view, cx);
+    let after = flows(Some(own("short")), None);
+    yard.answer("Flows", &after.to_string());
+    yard.answer_for("Line", "depot", "yardr", &short_line("yardr", &SMALLEST));
+    view.update_in(cx, |v, window, cx| {
+        v.build_make_line(cx);
+        assert!(v.line_filing);
+        v.select(flow_row("yardr", "default").unwrap(), window, cx);
+        board(v, &after, cx);
+    });
+    answered(&view, cx);
+    assert_eq!(open_row(&view, cx), flow_row("yardr", "short"));
+
+    let before = flows(None, None);
+    yard.answer("Flows", &before.to_string());
+    yard.answer_once_status("Line", 200, &short_line("yardr", &SMALLEST));
+    yard.answer_for("Line", "depot", "yardr", &line("assembly", "scripts/old"));
+    view.update_in(cx, |v, window, cx| {
+        v.set_flow_view(FlowView::List, cx);
+        v.take_back(window, cx);
+        assert!(v.line_filing);
+        for _ in 0..12 {
+            if v.model.as_ref().unwrap().selected() != Some(&Selected::Arrivals) {
+                v.step(-1, window, cx);
+            }
+        }
+        board(v, &before, cx);
+    });
+    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+    answered(&view, cx);
+    assert_eq!(said(&view, cx), "short removed from yardr");
+    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+}
+
 /// A line that could not be read as it was made has no Undo, which could not
 /// tell whether someone changed it since. And while a line is made the form
 /// says nothing of the flow the depot follows, which may be that line.
@@ -868,6 +909,99 @@ fn what_is_begun_waits_under_a_new_line(cx: &mut TestAppContext) {
     over(cx);
     assert!(drawn(cx, "build rename save"));
     assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"));
+
+    // It waits as well while the line that was made is open.
+    form("notes", &view, cx);
+    yard.answer("Flows", &flows(None, Some("short")).to_string());
+    yard.answer_for("Line", "depot", "notes", &short_line("notes", &SMALLEST));
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the new line", |cx| drawn(cx, "build stage backlog"));
+    answered(&view, cx);
+    view.read_with(cx, |v, _| assert_eq!(v.layer_over(), None));
+    view.update_in(cx, |v, window, cx| {
+        v.select(flow_row("yardr", "default").unwrap(), window, cx)
+    });
+    wait(cx, "the name", |cx| drawn(cx, "build rename save"));
+    assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"));
+}
+
+/// Types `text` in a field of a new group.
+fn in_group(at: &'static str, text: &str, cx: &mut VisualTestContext) {
+    let field = bounds_of(cx, at);
+    cx.simulate_click(
+        gpui::point(field.center().x, field.bottom() - px(8.)),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_input(text);
+}
+
+/// Opens the form of a new group that runs a command, for the stage picked.
+fn new_command_group(cx: &mut VisualTestContext) {
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
+    click_on(cx, "build type exec off");
+    wait(cx, "the list", |cx| drawn(cx, "worker new"));
+    click_on(cx, "worker new");
+    wait(cx, "the form", |cx| drawn(cx, "build group command"));
+}
+
+/// An editor that waits in another flow changes nothing of it: a new group's
+/// text keeps its place, and Esc lets go of the choice.
+#[gpui::test]
+fn an_editor_of_another_flow_leaves_the_panel_alone(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    let open = |name: &str, cx: &mut VisualTestContext| {
+        let row = flow_row("yardr", name).unwrap();
+        view.update_in(cx, |v, window, cx| v.select(row, window, cx));
+        settle(cx);
+    };
+    open("repo", cx);
+    view.update_in(cx, |v, window, cx| {
+        let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+        let flow = line.flows.iter().find(|flow| flow.name == "repo").unwrap();
+        let file = flow.stages[0].stage_file.clone();
+        let at = crate::window::stagefile::StageAt::of("yardr", flow, "new");
+        v.edit_stage_file(at, file.as_ref(), false, window, cx);
+    });
+    cx.run_until_parked();
+    stage_type(&view, cx, "Build it well.\n");
+    open("default", cx);
+    view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+    new_command_group(cx);
+    in_group("build group command", "scripts/check", cx);
+    click_on(cx, "build rename");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "build rename save"));
+    assert_eq!(typed(&view, cx)[3].as_deref(), Some("scripts/check"));
+    let step = cx.update(|window, cx| view.read(cx).leave_state(window, cx).build_worker);
+    assert!(step);
+}
+
+/// In a low window the form whose text is kept comes in view with the keys.
+#[gpui::test]
+fn what_is_typed_comes_in_view_in_a_low_window(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    let height = px(480.);
+    cx.simulate_resize(gpui::size(px(1100.), height));
+    let to_the_top = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    new_command_group(cx);
+    in_group("build group command", "scripts/check", cx);
+    to_the_top(cx);
+    assert!(bounds_of(cx, "build group command").bottom() > height);
+    click_on(cx, "build rename");
+    settle(cx);
+    assert!(bounds_of(cx, "build group command").bottom() <= height);
+    assert!(bounds_of(cx, "build worker save").bottom() <= height);
 }
 
 /// A command whose group works the stage no more has no editor to be refused
