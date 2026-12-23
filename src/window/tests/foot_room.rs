@@ -203,6 +203,41 @@ fn a_page_key_kept_down_goes_past_a_command(cx: &mut TestAppContext) {
         (v.decision.offset().y, v.decision.max_offset().y)
     });
     assert!(at <= px(2.) - end, "{at:?} {end:?}");
+    // It passed where Show Command turned to Approve.
+    assert!(approves(cx));
+}
+
+/// Return kept down on Show Command goes through the command and stops at its
+/// end, however long it is kept down there: a press of its own approves.
+#[gpui::test]
+fn a_return_kept_down_approves_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("footplate/settings.json");
+    let yard = Yard::start();
+    a_yard_of_jo(&yard);
+    asks_for(&yard, &command_of(120), &["airy asks for it."; 3]);
+    yard.answer("ApproveAsk", "{}");
+    let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
+    let clock = hold_cards(&view, cx);
+    let sent = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.write_sending("bead-s", 7).is_some())
+    };
+    later(&clock, 5_000);
+    let mut presses = 0;
+    while !approves(cx) {
+        assert!(presses < 40);
+        cx.simulate_keystrokes("secondary-enter");
+        frames(cx);
+        presses += 1;
+    }
+    assert!(presses > 1, "{presses}");
+    // A system may wait two seconds before it repeats a key.
+    later(&clock, 2_000);
+    cx.simulate_keystrokes("secondary-enter");
+    assert!(!sent(cx));
+    let_go(cx, "enter");
+    cx.simulate_keystrokes("secondary-enter");
+    assert!(sent(cx));
 }
 
 /// The end of what is typed for a decline stays in view as its field grows, and
