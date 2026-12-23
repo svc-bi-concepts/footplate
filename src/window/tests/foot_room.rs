@@ -318,3 +318,62 @@ fn a_decline_grows_in_the_lowest_pane_at_a_large_text(cx: &mut TestAppContext) {
 fn a_decline_grows_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContext) {
     declined_in_a_low_pane(settings::TEXT_MAX, cx);
 }
+
+/// A parked bead's move that is picked, and one the yard refuses, say so in
+/// view, where the pane has no room for a pinned foot: the moves stand at the
+/// card's end then.
+#[gpui::test]
+fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_with_long_moves(&yard);
+    yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+    let bead = "bead-s";
+    let mut full: Value =
+        serde_json::from_str(&bead_parked(bead, "Release the autumn timetable")).unwrap();
+    full["result"]["body"] = json!("The link was made in the spring. ".repeat(40).trim());
+    yard.answer_for("Bead", "bead", bead, &full.to_string());
+    let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+    to_decisions(&view, cx);
+    open_band(&view, cx, bead);
+    wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
+    cx.simulate_resize(gpui::size(px(624.), px(418.)));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    frames(cx);
+    view.update(cx, |v, cx| {
+        let settings = v.settings.clone();
+        v.set(
+            Settings {
+                text: 16,
+                ..settings
+            },
+            cx,
+        )
+    });
+    frames(cx);
+    assert!(!drawn(cx, "decide pinned"), "no foot has room here");
+    let seen = |what: &'static str, cx: &mut VisualTestContext| {
+        let (at, pane) = (
+            bounds_of(cx, what),
+            view.read_with(cx, |v, _| v.decision.bounds()),
+        );
+        at.top() >= pane.top() && at.bottom() <= pane.bottom()
+    };
+    assert!(!seen("decide move bead-s 1", cx));
+    cx.simulate_keystrokes("1");
+    let_go(cx, "1");
+    frames(cx);
+    assert!(seen("decide move bead-s 1", cx));
+    view.update(cx, |v, cx| {
+        v.decision.set_offset(gpui::Point::default());
+        cx.notify();
+    });
+    frames(cx);
+    let said = json!({"error": {"code": "error", "message": "the bead was moved meanwhile"}});
+    yard.answer("MoveBead", &said.to_string());
+    cx.simulate_keystrokes("enter");
+    wait(cx, "the refusal", |cx| {
+        view.read_with(cx, |v, _| !v.refused.is_empty())
+    });
+    frames(cx);
+    assert!(seen("waiting refused bead-s", cx));
+}

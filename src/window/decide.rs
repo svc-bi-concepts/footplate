@@ -1137,13 +1137,18 @@ impl Footplate {
             return;
         }
         let state = words.field.read(cx);
-        let Some((caret, line)) = state.cursor_layout() else {
+        let Some((caret, high)) = state.cursor_layout() else {
             return;
         };
-        let typed = select::key((state.value().as_ref(), state.cursor()));
-        // Its line, with the frame around it where that is the first or last.
-        let mut line = gpui::Bounds::new(caret.origin, gpui::size(px(1.), line));
-        line.origin.y += state.scroll_offset().y;
+        let field = state.input_bounds();
+        // Its line, or the end of the field that it is past: Select All and a
+        // paste leave the field where it was scrolled.
+        let inner = state.scroll_offset().y;
+        let top = (caret.top() + inner)
+            .min(field.bottom() - high)
+            .max(field.top());
+        let line = gpui::Bounds::new(gpui::point(caret.left(), top), gpui::size(px(1.), high));
+        // With the frame around it where that is the first or last.
         let line = line.extend(gpui::Edges {
             top: px(CARET_ROOM),
             bottom: px(CARET_ROOM),
@@ -1151,7 +1156,9 @@ impl Footplate {
         });
         let stood = Caret {
             of: words.of,
-            typed,
+            text: select::key(state.value().as_ref()),
+            at: state.cursor(),
+            inner: (inner, field.size, high),
             scrolled: match &words.scroll {
                 Some(scroll) => (0, scroll.offset().y),
                 None => {
@@ -1162,11 +1169,10 @@ impl Footplate {
             seen: line.top() >= words.view.0 && line.bottom() <= words.view.1,
         };
         let before = self.caret_stood.replace(Some(stood));
+        let keys = window.last_input_was_keyboard();
         let follows = before
             .filter(|before| before.of == stood.of)
-            .is_some_and(|before| {
-                before.typed != stood.typed || (before.seen && before.scrolled == stood.scrolled)
-            });
+            .is_some_and(|before| before.leads_to(&stood, keys));
         if stood.seen || !follows {
             return;
         }
@@ -2335,12 +2341,35 @@ struct Words {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Caret {
     of: u64,
-    /// The text and the caret's place in it, as one number.
-    typed: u64,
+    /// The text, as one number.
+    text: u64,
+    /// The caret's place in it.
+    at: usize,
+    /// How far the field itself was scrolled, with its size and a line's.
+    inner: (gpui::Pixels, gpui::Size<gpui::Pixels>, gpui::Pixels),
     /// How far what it scrolls in was scrolled.
     scrolled: (usize, gpui::Pixels),
     /// Whether its line was in view.
     seen: bool,
+}
+
+impl Caret {
+    /// Whether the line is to be brought into view where it stands `now`: it was
+    /// typed on, or the `keys` moved the caret, or something pushed it out. Not
+    /// where the pointer put it: the pane would move under the button that is
+    /// down, and select what it moved over. Nor where the person scrolled, the
+    /// pane or the field alone.
+    fn leads_to(&self, now: &Caret, keys: bool) -> bool {
+        if self.text != now.text {
+            return true;
+        }
+        if self.at != now.at {
+            return keys;
+        }
+        let wheeled = self.inner.0 != now.inner.0
+            && (self.inner.1, self.inner.2) == (now.inner.1, now.inner.2);
+        self.seen && self.scrolled == now.scrolled && !wheeled
+    }
 }
 
 /// What stays in view over and under the line that is typed: the field's own

@@ -989,7 +989,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         if session == self.session {
-            if self.open_ask().as_ref() == Some(&at) {
+            if self.answering().as_ref() == Some(&at) {
                 self.show_answer_row();
             }
             self.refused.insert(at, why);
@@ -3679,6 +3679,8 @@ impl Footplate {
                 m.choose_move(&bead, option);
                 Vec::new()
             });
+            // Where no foot is pinned, the moves stand at the card's end.
+            self.show_answer_row();
             return;
         }
         let Some((bead, ask)) = self.card() else {

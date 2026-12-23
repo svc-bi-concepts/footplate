@@ -488,8 +488,9 @@ The window, its state and the yard:
     (`foot_crowds`): its own row is brought into view as it is needed then
     (`show_answer_row`, `card_foot_in_view`). The line that is typed on a card
     stays in view, on one that stands in place too (`keep_caret`): it is
-    followed as the caret moves, and where something but the person's own
-    scrolling pushed it out. A run's row,
+    followed as the keys move the caret, not the pointer, and where something
+    but the person's own scrolling pushed it out (`Caret::leads_to`); mail that
+    arrives moves no conversation in which a card has the keys. A run's row,
     pinned or its own, leads to a command that was not read instead of
     approving, and so does the key (`seen.rs`). `open_card` and
     `DecideCard::selected` keep each ask of a bead distinct. Under an ask's

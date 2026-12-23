@@ -244,7 +244,7 @@ impl Footplate {
                 buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
             }
         }
-        block = block.child(self.clear_of_toast(buttons));
+        block = block.child(self.foot_part(self.clear_of_toast(buttons)));
         block = block.child(match noting {
             true => self.note_frame(format!("waiting note {bead}"), palette, cx),
             false => self.add_note(cx),
@@ -252,11 +252,9 @@ impl Footplate {
         // Why the yard did not take the last move, whole, or that it did
         // not answer: it is the card's, until the next move is made.
         if let Some(why) = self.refused.get(&(bead.clone(), 0)) {
-            block = block.child(fault_line(
-                &format!("waiting refused {bead}"),
-                begun(why),
-                palette,
-            ));
+            let line = format!("waiting refused {bead}");
+            block =
+                block.child(self.foot_part(div().child(fault_line(&line, begun(why), palette))));
         }
         if held {
             block = block.child(

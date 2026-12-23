@@ -3053,11 +3053,13 @@ impl Footplate {
                         None => (false, model.mails_after(0)),
                     };
                     if above || below > 0 {
-                        if self.bottom_pending || self.at_bottom() {
+                        let follows = self.inline_keys.is_none();
+                        if follows && (self.bottom_pending || self.at_bottom()) {
                             self.scroll_to_newest();
                         } else {
                             // New mail below a view that stands scrolled
-                            // up: the view does not move by itself, and
+                            // up, or at a card that has the keys: the view
+                            // does not move by itself, and
                             // the jump control carries how many arrived.
                             // Nor does it move for older mail above it.
                             if above {
@@ -3275,7 +3277,9 @@ impl Footplate {
         };
         let items = ROWS_BEFORE_MAIL + rows.rows();
         // A new ask changes the list even without a mail event.
-        let follow = self.at_bottom() && self.anchor.is_none();
+        // But a card that has the keys stays where it is typed on.
+        let held = self.inline_keys.is_some() && !self.bottom_pending;
+        let follow = self.at_bottom() && self.anchor.is_none() && !held;
         let anchor = self.anchor.take();
         let anchor = match self.mail_seen.take() {
             Some(old) if old.yard == self.yard && old.key.row() == key.row() => {
