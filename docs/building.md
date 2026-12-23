@@ -902,8 +902,11 @@ yard from before it served the screen down the link from its
 edge, which refuses the read as such, saying the screen is read
 on the yard's machine, with no Screen offered), `screen-refused`
 (that card on a yard that refuses the read in many words, which wrap
-inside it) and `screen-wide` (that card on a pane of 200 columns,
-wider than the window, scrolled to the end of its lines).
+inside it), `screen-stopped` (that card on a session that ended after
+the first read: its last lines, with "Not updating" in the head, which
+comes two seconds after the window opens) and `screen-wide` (that card
+on a pane of 200 columns, wider than the window, scrolled to the end of
+its lines).
 With no state the first
 screen is shot, as
 above. A state is a debug build's alone: the

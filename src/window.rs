@@ -547,8 +547,9 @@ pub struct Footplate {
     /// The newest read of a session's screen, so a slower earlier answer
     /// cannot replace a refresh.
     screen_read: u64,
-    /// The open screen's own scroll: each answer stands it at the pane's
-    /// bottom, where the input line is.
+    /// The open screen's own scroll: the open and the refresh stand it at
+    /// the pane's bottom, where the input line is, and a read it makes by
+    /// itself keeps it there or where the reader scrolled to.
     screen_scroll: ScrollHandle,
     /// The stage Build has picked, if any: a press on a stage picks it and
     /// another on it lets it go. Its panel opens beside the track, and its
@@ -1359,8 +1360,12 @@ impl Footplate {
         // window. Unmap the page at the visibility change, even where the
         // compositor stops giving the window frames before it can render
         // again.
-        cx.observe_window_visibility(window, |this, visibility, window, _| {
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.pages.window_hidden = !visibility.is_visible();
+            // An open screen is not read while nobody can see it.
+            if !this.pages.window_hidden {
+                this.screen_in_view(cx);
+            }
             if this.pages.window_hidden
                 && let Some((_, since)) = &mut this.pages.asked
             {
@@ -12296,6 +12301,201 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(screen_of(&view, cx), model::SCREEN_ON_THE_YARD);
         assert_eq!(yard.asked("SessionScreen").len(), asked + 1);
+    }
+
+    /// An open screen is read again two seconds after each answer, for as
+    /// long as it is open and the window can be seen. A read it makes by
+    /// itself keeps the lines and the reader's place, and one that fails
+    /// says so in the head: a passing failure is tried again, and a refusal
+    /// ends it until Refresh.
+    #[gpui::test]
+    fn an_open_screen_is_read_again_by_itself(cx: &mut TestAppContext) {
+        let pace = screen::READ_AGAIN;
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // A pane taller and wider than its card, from line `first` on.
+        let pane = |first: usize| {
+            let lines: Vec<_> = (first..first + 120)
+                .map(|n| format!("{n:03} {}", "x".repeat(400)))
+                .collect();
+            json!({"result": {"screen": lines.join("\n")}}).to_string()
+        };
+        let asked = || yard.asked("SessionScreen").len();
+        yard.answer("SessionScreen", &pane(1));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        let top_line = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                match v.screen_open.as_ref().map(|open| &open.shown) {
+                    Some(screen::Shown::Here(screen)) => screen.lines[0][0].text[..3].to_string(),
+                    _ => String::new(),
+                }
+            })
+        };
+        let why = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.screen_open.as_ref().and_then(|o| o.not_updating.clone())
+            })
+        };
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| top_line(cx) == "001");
+        assert_eq!(asked(), 1);
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(0.), -max.y));
+
+        // The next read is the pace after the answer and not before it, and
+        // a reader at the bottom stays there.
+        yard.answer("SessionScreen", &pane(2));
+        cx.executor().advance_clock(pace - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(asked(), 1);
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (2, "002"));
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(0.), -max.y));
+
+        // The same text again changes nothing: the window is not drawn for it.
+        let drew = std::rc::Rc::new(std::cell::Cell::new(0));
+        let watch = cx.update(|_, cx| {
+            let drew = drew.clone();
+            cx.observe(&view, move |_, _| drew.set(drew.get() + 1))
+        });
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), drew.get()), (3, 0));
+        drop(watch);
+
+        // One who scrolled up, and sideways, keeps their place over a read.
+        scroll_on(cx, "screen body yardmaster", gpui::point(px(-200.), px(0.)));
+        scroll_on(cx, "screen body yardmaster", gpui::point(px(0.), px(300.)));
+        let (place, max) = screen_stand(&view, cx);
+        assert_eq!(place, gpui::point(px(-200.), px(300.) - max.y));
+        yard.answer("SessionScreen", &pane(3));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (4, "003"));
+        assert_eq!(screen_stand(&view, cx).0, place);
+
+        // While a read it makes by itself is out the lines stand, and no
+        // second one goes out beside it.
+        view.update(cx, |v, cx| {
+            v.screen_in_view(cx);
+            v.screen_in_view(cx);
+        });
+        assert_eq!(screen_of(&view, cx), "120 lines");
+        cx.run_until_parked();
+        assert_eq!(asked(), 5);
+
+        // A window out of sight asks nothing, and asks at once when it is
+        // seen again.
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(asked(), 5);
+        yard.answer("SessionScreen", &pane(4));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!((asked(), top_line(cx).as_str()), (6, "004"));
+
+        // A failure that passes keeps the lines and says so, and is tried
+        // again at the same pace: the words go with the next answer, though
+        // it is the same as the last.
+        assert_eq!(why(cx), None);
+        assert!(!drawn(cx, "screen not updating"));
+        yard.answer_nothing("SessionScreen");
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        let failed = asked();
+        assert!(failed > 6, "the failing read was not made");
+        assert_eq!(top_line(cx), "004");
+        assert!(why(cx).is_some_and(|why| why.starts_with("the yard does not answer")));
+        assert!(drawn(cx, "screen not updating"));
+        yard.answer("SessionScreen", &pane(4));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!((asked(), why(cx)), (failed + 1, None));
+        frames(cx);
+        assert!(!drawn(cx, "screen not updating"));
+        assert_eq!(screen_stand(&view, cx).0, place);
+
+        // The yard's refusal keeps them too, and ends the reading: neither
+        // the time nor the window seen again asks more.
+        yard.answer(
+            "SessionScreen",
+            r#"{"error": {"code": "error", "message": "crew member yardmaster has no pane"}}"#,
+        );
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        let stopped = asked();
+        assert_eq!(stopped, failed + 2);
+        assert_eq!(top_line(cx), "004");
+        assert_eq!(
+            why(cx).as_deref(),
+            Some("crew member yardmaster has no pane")
+        );
+        assert!(drawn(cx, "screen not updating"));
+        cx.executor().advance_clock(pace * 3);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped);
+
+        // Refresh starts it again, at the bottom.
+        yard.answer("SessionScreen", &pane(5));
+        click_on(cx, "screen refresh");
+        wait(cx, "the screen refreshed", |cx| top_line(cx) == "005");
+        assert_eq!((asked(), why(cx)), (stopped + 1, None));
+        let (at, max) = screen_stand(&view, cx);
+        assert_eq!(at, gpui::point(px(-200.), -max.y));
+        cx.executor().advance_clock(pace);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped + 2);
+
+        // A shut screen is asked for no more.
+        cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(overlay_screen(&view, cx), None);
+        assert_eq!(asked(), stopped + 2);
+
+        // A first read that fails says why in the card, and is not repeated.
+        yard.answer(
+            "SessionScreen",
+            r#"{"error": {"code": "away", "message": "the yard is away"}}"#,
+        );
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the refusal", |cx| {
+            screen_of(&view, cx) == "the screen could not be read: the yard is away"
+        });
+        cx.executor().advance_clock(pace * 3);
+        cx.run_until_parked();
+        assert_eq!(asked(), stopped + 3);
+    }
+
+    /// Another yard may have a session of the same name (every yard has a
+    /// yardmaster), and an open screen is read again by itself: it shuts
+    /// with the yard it was opened in, and the next one is not asked.
+    #[gpui::test]
+    fn an_open_screen_shuts_with_its_yard(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        near.answer("SessionScreen", r#"{"result": {"screen": "hi"}}"#);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        let told = Told::new();
+        let (view, cx) = opened_on_two_yards(dir.path(), (&near, &second), &told, false, cx);
+        click_on(cx, "talk screen yardmaster");
+        wait(cx, "the screen", |cx| screen_of(&view, cx) == "1 lines");
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's conversation", |cx| {
+            texts(&view, cx) == ["From the second home."]
+        });
+        assert_eq!(overlay_screen(&view, cx), None);
+        cx.executor().advance_clock(screen::READ_AGAIN * 2);
+        cx.run_until_parked();
+        assert_eq!(near.asked("SessionScreen").len(), 1);
+        assert!(second.asked("SessionScreen").is_empty());
     }
 
     #[gpui::test]

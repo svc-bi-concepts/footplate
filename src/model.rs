@@ -29334,6 +29334,14 @@ mod tests {
                 worker: "herdr yd-zulu-new".into(),
                 ..FlowBead::default()
             },
+            // A script has no runner word to drop: the yard is asked for it
+            // whole.
+            FlowBead {
+                bead: "yd-exec".into(),
+                working: true,
+                worker: "exec pid 1234".into(),
+                ..FlowBead::default()
+            },
             FlowBead {
                 bead: "yd-idle".into(),
                 ..FlowBead::default()
@@ -29357,6 +29365,10 @@ mod tests {
         assert_eq!(
             m.screen_for_bead("yd-zulu"),
             Some("yd-zulu-new".to_string())
+        );
+        assert_eq!(
+            m.screen_for_bead("yd-exec"),
+            Some("exec pid 1234".to_string())
         );
         assert_eq!(m.screen_for_bead("yd-idle"), None);
         assert_eq!(m.screen_for_bead("yd-else"), None);

@@ -663,13 +663,19 @@ The window, its state and the yard:
     tested with no screen; the shot poses are `shot_route_edit`.
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
-    `SessionScreen` answer, which `src/ansi.rs` parses. Each answer, the open
-    and every refresh, stands the lines at the pane's bottom, where the
+    `SessionScreen` answer, which `src/ansi.rs` parses. The open and every
+    Refresh (`read_screen`) stand the lines at the pane's bottom, where the
     agent's input line is (`screen_scroll`); the open stands them at the left
-    edge too. A pane wider than the card scrolls sideways: the lines are a
-    `flex_none` item of a flex scroll, so gpui measures their width, which
-    the card's estimate (`CHAR_ADVANCE`) is not good enough for. That
-    estimate is at the root's text size, `select::ROOT_TEXT_REM`:
+    edge too. After an answer the window reads again by itself
+    (`ask_screen`, `screen_answered`): `READ_AGAIN` later, by the wait
+    `ScreenOpen` holds, so that shutting the screen ends it, and not while
+    `pages.window_hidden` (`screen_in_view` reads at once when the window
+    shows again). Such a read keeps the lines and the reader's place, and one
+    that fails says "Not updating" in the head and stops where `passes` says
+    the next would fail too. A pane wider than the card scrolls sideways: the
+    lines are a `flex_none` item of a flex scroll, so gpui measures their
+    width, which the card's estimate (`CHAR_ADVANCE`) is not good enough for.
+    That estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
   - `src/window/shellcards.rs`: the Shell cards switch under the Yard

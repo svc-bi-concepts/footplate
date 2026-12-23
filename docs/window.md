@@ -238,8 +238,15 @@ works carries Screen where the window says so (its row of the arrivals, its
 details). Either opens what that session's pane shows over the window
 (`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to
 leave it. A pane taller than the card opens at its bottom, where the agent's
-input line and its latest output are, and Refresh reads it again and returns
-there. A pane wider than the card (the card is the window's width at most)
+input line and its latest output are. While it is open and the window can be
+seen, in front or not, it is read again two seconds after each answer: a
+reader at the bottom stays there, and one who scrolled up stays where they
+are. Where such a read fails the last lines stay and the head says
+`Not updating`, with the reason under the pointer. It is tried again after
+other errors, but stops on a refusal or when the device is let in no longer.
+Refresh reads the screen at once, returns to the bottom
+and starts the reading again. Leaving the yard for another shuts the screen.
+A pane wider than the card (the card is the window's width at most)
 opens at its left edge and scrolls sideways, with the wheel or a swipe, to
 the end of its longest line; Refresh leaves you where you are sideways. A
 screen can show what an agent printed, a secret among it, so the

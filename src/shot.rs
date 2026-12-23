@@ -122,8 +122,10 @@ use crate::yard::Env;
 /// hosted yard from before the yard served the screen down the link from
 /// its edge, which refuses the read as such, saying the screen is read on
 /// the yard's machine, with no Screen offered, that card on a yard that
-/// refuses the read in many words, which wrap inside it, and that card on a
-/// pane wider than the window, scrolled to the end of its lines.
+/// refuses the read in many words, which wrap inside it, that card on a
+/// session that ended after the first read, its last lines under "Not
+/// updating", and that card on a pane wider than the window, scrolled to the
+/// end of its lines.
 /// a mapping card ("Who is this?") that holds the mail of a sender no user maps,
 /// shown on the card above its options as an outside message the operator
 /// reads before a pick, the same card dealt with by "Let in, once" with the
@@ -409,6 +411,7 @@ pub const STATES: &[&str] = &[
     "screen",
     "screen-hosted",
     "screen-refused",
+    "screen-stopped",
     "screen-wide",
 ];
 
@@ -1508,6 +1511,11 @@ fn frame_routes_shot() -> String {
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
 /// of many words that stays red and has to wrap inside the card.
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
+
+/// What the yard says to a screen asked again once its session has ended:
+/// the `screen-stopped` state's answer to every read but the first, which
+/// keeps the lines and has the head say "Not updating".
+const SCREEN_ENDED: &str = "crew member yardmaster has no pane";
 
 /// The mail the `held-message`, `delivered-message` and `hook-message`
 /// states show, as the Cloudflare worker posts it and the yard stores it:
@@ -2966,6 +2974,7 @@ fn populate(yard: &Yard, state: &str) {
         | "screen"
         | "screen-hosted"
         | "screen-refused"
+        | "screen-stopped"
         | "screen-wide" => {
             // The conversation reads over two days, with a mail in each
             // sender's group: the yardmaster shot shows the column, the
@@ -3017,6 +3026,19 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer(
                     "SessionScreen",
                     &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+                );
+            }
+            // That pane read once, and its session ended by the next read,
+            // which the window makes by itself.
+            if state == "screen-stopped" {
+                yard.answer_once_status(
+                    "SessionScreen",
+                    200,
+                    &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
+                );
+                yard.answer(
+                    "SessionScreen",
+                    &json!({"error": {"code": "error", "message": SCREEN_ENDED}}).to_string(),
                 );
             }
             // The wide pane the screen-wide shot opens with.
@@ -9247,6 +9269,18 @@ mod tests {
                         "{state}: {err:?}"
                     );
                     assert!(crate::model::screen_over_the_link(&err), "{state}");
+                }
+                "screen-stopped" => {
+                    // The first read is the captured pane, and the next is
+                    // refused for good, so the card keeps the lines under
+                    // "Not updating".
+                    let screen = yard.client().session_screen(SCREEN_OPEN).unwrap();
+                    assert_eq!(screen.screen, SCREEN_SHOT, "{state}");
+                    let Err(err) = yard.client().session_screen(SCREEN_OPEN) else {
+                        panic!("{state}: the screen was read again");
+                    };
+                    assert_eq!(err.to_string(), SCREEN_ENDED, "{state}");
+                    assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "screen-wide" => {
                     // The pane the overlay opens with is 200 columns wide,
