@@ -11,7 +11,8 @@
 //! stage file editor (`src/window/stagefile.rs`, unchanged) in a sheet over
 //! the pane below the line's name, and the save is that editor's: a review,
 //! the weighty gate, then a write to the yard. A group's prompt has the same
-//! Edit, sheet and save over the prompt (`PutPrompt`). The read is the
+//! Edit, sheet and save over the prompt (`PutPrompt`), and a script's command
+//! an Edit in the panel that saves at once (`build/command.rs`). The read is the
 //! drawer's `Line` read (`Model::read_build_line`); the rules of
 //! what folds and what is drawn are the model's (`build_runs`,
 //! `build_routes`, `build_works`).
@@ -32,7 +33,6 @@ use gpui_kit::component::{
 
 use super::chrome::{fault_line, read_failed};
 use super::keys;
-use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
     BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
@@ -42,7 +42,7 @@ use super::metrics::{
     build_tiles_wide, build_track, build_widths,
 };
 use super::motion;
-use super::stagefile::{EditAt, RESTORE, StageAt, change_box};
+use super::stagefile::{EditAt, RESTORE, StageAt};
 use super::ui::{
     self, Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, person_glyph, plus_glyph,
     select as kit_select, terminal_glyph_at, text_measured,
@@ -50,10 +50,7 @@ use super::ui::{
 use super::words::begun;
 use super::{Footplate, expanded_text_key};
 use crate::api::{Client, LineFlow, LineGroup, LinePrompt, LineStage, LineStageFile, ReadyStage};
-use crate::model::{
-    self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowView, Model, PromptOwner,
-    Selected, TextHeld,
-};
+use crate::model::{self, BuildStop, FlowView, Model, PromptOwner, Selected, TextHeld};
 use crate::select;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE, veiled,
@@ -73,17 +70,13 @@ pub(crate) struct BuildPick {
 /// first stage.
 pub(crate) type BuildOpen = (String, String, String);
 
-/// Build's command editor: the group whose `cmd` a change is proposed to,
-/// in its depot, and the field the command is typed in.
-pub(crate) struct BuildCmd {
-    pub(crate) depot: String,
-    pub(crate) group: String,
-    pub(crate) field: Entity<InputState>,
-}
-
 mod add;
+mod command;
+mod newline;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
+pub(crate) use command::BuildCmd;
+pub(crate) use newline::{BuildNewLine, NEW_LINE, NEW_LINE_KEY};
 mod rename;
 pub(crate) use rename::BuildRename;
 pub(crate) use worker::WorkerEdit;
@@ -130,6 +123,8 @@ impl Footplate {
         let depot = match undo {
             model::Undo::Flow(flow) => &flow.depot,
             model::Undo::Worker(worker) => &worker.depot,
+            model::Undo::Command(command) => &command.depot,
+            model::Undo::Line(line) => &line.depot,
             _ => return None,
         };
         let model = self.model.as_ref()?;
@@ -241,10 +236,7 @@ impl Footplate {
         let gone = |name: &str, kind: &str, stage: Option<&str>| {
             !(line.flows.iter())
                 .filter(|flow| flow.name == name && flow.flow_type == kind)
-                .any(|flow| {
-                    let shown = model.build_flow(depot, flow);
-                    stage.is_none_or(|stage| shown.stages.iter().any(|s| s.stage == stage))
-                })
+                .any(|flow| stage.is_none_or(|stage| flow.stages.iter().any(|s| s.stage == stage)))
         };
         let left = |pick: &BuildPick| {
             pick.depot == depot && gone(&pick.flow, &pick.flow_type, Some(&pick.stage))
@@ -294,7 +286,9 @@ impl Footplate {
     pub(crate) fn can_act(&self, act: &model::NoticeAct) -> bool {
         use model::{NoticeAct, Undo};
         match act {
-            NoticeAct::Undo(Undo::Flow(_) | Undo::Worker(_)) => self.build_writes(),
+            NoticeAct::Undo(Undo::Flow(_) | Undo::Worker(_) | Undo::Command(_) | Undo::Line(_)) => {
+                self.build_writes()
+            }
             _ => true,
         }
     }
@@ -310,8 +304,8 @@ impl Footplate {
             self.build_plus = None;
             self.build_rename = None;
             self.build_worker = None;
+            self.build_new_line = None;
             self.build_delete = None;
-            self.build_cards = None;
         }
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
@@ -338,33 +332,35 @@ impl Footplate {
         cx.notify();
     }
 
-    /// At the start of each frame where Build stands: the depot picker's
-    /// kit Select made where missing, given the depots with flows and the
-    /// shown depot, and opened where the `build-depots` shot asked it open.
+    /// At the start of each frame where Build or the form of a new line
+    /// stands: the depot picker's kit Select made where missing, given its
+    /// depots and the shown one (or the one a new line is made for), and
+    /// opened where the `build-depots` shot asked it open.
     pub(crate) fn sync_build_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet_open() {
             return;
         }
         self.sync_worker(window, cx);
         self.sync_add(window, cx);
-        let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
-            model.building().then(|| {
-                let depot = match model.selected() {
-                    Some(Selected::Flow(depot, _, _)) => depot.clone(),
+        #[cfg(debug_assertions)]
+        if self.build_new_line_pending && self.makes_lines() {
+            self.shot_new_line("build-new-line", window, cx);
+        }
+        self.sync_new_line(window, cx);
+        let making = self.new_line_form().map(|form| form.depot.clone());
+        let makes = self.makes_lines();
+        let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
+            (model.building() || making.is_some()).then(|| {
+                let depot = match (making, model.selected()) {
+                    (Some(depot), _) => depot,
+                    (None, Some(Selected::Flow(depot, _, _))) => depot.clone(),
                     _ => String::new(),
                 };
-                (Self::build_depot_choices(model), depot)
+                (Self::build_depot_choices(model, makes), depot)
             })
         }) else {
             return;
         };
-        let items: Vec<Choice> = depots
-            .into_iter()
-            .map(|name| {
-                let selector = format!("build depot {name}");
-                Choice::new(name.clone(), name, selector)
-            })
-            .collect();
         let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
             Picker::new(
                 searchable,
@@ -389,10 +385,11 @@ impl Footplate {
         self.build_depot_picker = Some(picker);
     }
 
-    /// Whether Build's depot picker list stands open and in view.
+    /// Whether Build's depot picker list stands open and in view, in its
+    /// head or in the form of a new line.
     pub(crate) fn build_depot_open(&self, cx: &App) -> bool {
         !self.sheet_open()
-            && self.model.as_ref().is_some_and(Model::building)
+            && (self.model.as_ref().is_some_and(Model::building) || self.new_line_form().is_some())
             && (self.build_depot_picker.as_ref()).is_some_and(|picker| picker.is_open(cx))
     }
 
@@ -413,6 +410,7 @@ impl Footplate {
             .build_cmd
             .as_ref()
             .is_some_and(|edit| focused(&edit.field))
+            || self.new_line_focused(window, cx)
             || add.is_some_and(|edit| {
                 focused(&edit.field)
                     || focused(&edit.fields.group)
@@ -423,132 +421,6 @@ impl Footplate {
                 .build_rename
                 .as_ref()
                 .is_some_and(|edit| focused(&edit.field))
-    }
-
-    /// The command the line was read with for `group` and the one the line
-    /// holds now, where a change stands on it: what the editor holds
-    /// Propose against. `None` where the line reads no such group.
-    fn build_cmd_texts(&self, depot: &str, group: &str) -> Option<(String, String)> {
-        let model = self.model.as_ref()?;
-        let read = model::line_group_cmd(model.line_read_for(depot)?, group)?.to_string();
-        let held = model
-            .change_of(depot, &ChangeKey::Cmd(group.to_string()))
-            .filter(|change| change.marked())
-            .map_or_else(|| read.clone(), |change| change.proposed.clone());
-        Some((read, held))
-    }
-
-    /// Edit on a command stage's read: opens the field over `text`, the
-    /// command the line holds for `group`, with the focus in it. One stands
-    /// at a time: Edit again on the open one only takes the focus back.
-    pub(crate) fn build_edit_cmd(
-        &mut self,
-        depot: &str,
-        group: &str,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(open) = self
-            .build_cmd
-            .as_ref()
-            .filter(|open| open.depot == depot && open.group == group)
-        {
-            window.focus(&open.field.focus_handle(cx), cx);
-            return;
-        }
-        let initial = text.to_string();
-        let field = cx.new(|cx| {
-            let input = InputState::new(window, cx);
-            match initial.is_empty() {
-                true => input,
-                false => input.default_value(initial),
-            }
-        });
-        // Propose is held or not by what is typed: drawn again with it;
-        // Enter proposes, where Propose is not held.
-        cx.subscribe_in(
-            &field,
-            window,
-            |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter {
-                    secondary: false,
-                    shift: false,
-                } => this.build_propose_cmd(cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            },
-        )
-        .detach();
-        window.focus(&field.focus_handle(cx), cx);
-        self.build_cmd = Some(BuildCmd {
-            depot: depot.to_string(),
-            group: group.to_string(),
-            field,
-        });
-        self.build_foot_to = true;
-        cx.notify();
-    }
-
-    /// Propose: puts the command typed on the line as a change, marked
-    /// proposed, and shuts the editor. Held while the text is blank, is what
-    /// stands, or has more than one word, and then nothing changes.
-    pub(crate) fn build_propose_cmd(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.build_cmd.as_ref() else {
-            return;
-        };
-        let typed = edit.field.read(cx).value().to_string();
-        let (depot, group) = (edit.depot.clone(), edit.group.clone());
-        let Some((read, held)) = self.build_cmd_texts(&depot, &group) else {
-            return;
-        };
-        if model::build_cmd_held(&typed, &[&read, &held]).is_some() {
-            return;
-        }
-        self.build_cmd = None;
-        // The field held the focus and is not drawn any more: esc is the
-        // window's.
-        let (focus, handle) = (self.focus.clone(), self.handle);
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-        });
-        self.change(cx, |m| {
-            m.propose(&depot, ChangeKey::Cmd(group), &read, &typed);
-            Vec::new()
-        });
-    }
-
-    /// Cancel: shuts the editor, and what was typed in it goes with it.
-    fn build_cancel_cmd(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.build_cmd.take().is_some() {
-            window.focus(&self.focus.clone(), cx);
-        }
-        cx.notify();
-    }
-
-    /// Undo in the head: takes back the newest proposed change of the depot.
-    /// The view of its cards is of what stood, so it goes.
-    fn build_take_change(&mut self, depot: &str, cx: &mut Context<Self>) {
-        self.build_cards = None;
-        let depot = depot.to_string();
-        self.change(cx, move |m| {
-            m.undo(&depot);
-            Vec::new()
-        });
-    }
-
-    /// Review…: lays out the cards the proposed changes of the depot will
-    /// ask the yardmaster for, in a view over the pane, and mails nothing:
-    /// the mail goes from there (`build_mail`).
-    fn build_review(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let any = self
-            .model
-            .as_ref()
-            .is_some_and(|m| !m.build_to_file(depot).is_empty());
-        if any {
-            self.build_cards = Some(depot.to_string());
-            cx.notify();
-        }
     }
 
     /// What Build shows, as the line its mails say they were written from,
@@ -715,45 +587,6 @@ impl Footplate {
         .detach();
     }
 
-    /// Send to Yardmaster, from the view of the cards: mails once with
-    /// every change of the depot that is not mailed yet, and asks for no
-    /// more than that: each becomes its own card in Decide (or, for a
-    /// repository flow, a bead in the depot), which this window approves none
-    /// of. The mail goes through `file_line_mail`, with its words and its
-    /// guards, and the view closes once it has gone.
-    fn build_mail(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let changes: Vec<Change> = self
-            .model
-            .as_ref()
-            .map_or(Vec::new(), |m| m.build_to_file(depot));
-        let Some(line) = self.model.as_ref().and_then(|m| m.line_now(depot)) else {
-            return;
-        };
-        if changes.is_empty() {
-            return;
-        }
-        let mail = model::build_save_mail(depot, &changes, line);
-        let words = model::build_filed_words(depot, &changes);
-        let on = self.build_on();
-        self.file_line_mail(
-            depot.to_string(),
-            String::new(),
-            mail,
-            words,
-            None,
-            changes,
-            on,
-            cx,
-        );
-    }
-
-    /// Close, on the view of the cards: nothing was mailed, and the changes
-    /// stand on the line as they did.
-    fn build_close_cards(&mut self, cx: &mut Context<Self>) {
-        self.build_cards = None;
-        cx.notify();
-    }
-
     /// Cancel, on the naming of a stage: shuts the question, and what was
     /// typed goes with it.
     pub(super) fn build_cancel_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -763,131 +596,10 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Read again: reads the depot's line again, which says what became of
-    /// what was mailed, or what a read that failed could not.
+    /// Try Again: reads the depot's line again, after a read that failed.
     pub(crate) fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
         let depot = depot.to_string();
         self.change(cx, move |m| m.reread_line(&depot));
-    }
-
-    /// Clear: lets go of what was mailed or moved, all of it or the change to
-    /// `key`, with the words of the filing where it is all of it. A change on
-    /// the line, not mailed, stays.
-    fn build_forget(&mut self, depot: &str, key: Option<ChangeKey>, cx: &mut Context<Self>) {
-        if key.is_none() && self.line_filed.as_ref().is_some_and(|f| f.depot == depot) {
-            self.line_filed = None;
-        }
-        let depot = depot.to_string();
-        self.change(cx, move |m| {
-            m.forget(&depot, key.as_ref());
-            Vec::new()
-        });
-    }
-
-    /// Build's changes in its head: how many are proposed (else how many were
-    /// mailed and wait in Decide), and where any are proposed, Undo, which
-    /// takes back the newest, and Review…, which lays out the cards the
-    /// yardmaster will be asked for before one mail files them. With no
-    /// change it draws nothing.
-    pub(crate) fn build_changes(
-        &self,
-        model: &Model,
-        depot: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (proposed, filed) = model.changes_count(depot);
-        let words = model::build_changes_words(proposed, filed);
-        let (undo_at, review_at) = (depot.to_string(), depot.to_string());
-        div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .when(!words.is_empty(), |el| {
-                el.child(
-                    div()
-                        .debug_selector(|| "build changes".to_string())
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .whitespace_nowrap()
-                        .child(words),
-                )
-            })
-            .when(proposed > 0, |el| {
-                el.child(ui::button_plain("build undo", "Undo").on_click(
-                    cx.listener(move |this, _, _, cx| this.build_take_change(&undo_at, cx)),
-                ))
-                .child(
-                    ui::button_bezel("build save", REVIEW).on_click(
-                        cx.listener(move |this, _, _, cx| this.build_review(&review_at, cx)),
-                    ),
-                )
-            })
-    }
-
-    /// What stands under the line's name while mailed changes wait for their
-    /// cards: the words of the filing (`filed_said`), the yardmaster's
-    /// answer where one has come, Read again and Clear.
-    fn build_filed(
-        &self,
-        model: &Model,
-        depot: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let filed: Vec<Change> = model
-            .changes(depot)
-            .filter(|change| change.now == ChangeNow::Filed)
-            .cloned()
-            .collect();
-        if filed.is_empty() {
-            return None;
-        }
-        let answer = self
-            .line_filed
-            .as_ref()
-            .filter(|f| f.depot == depot)
-            .and_then(|f| f.answer.as_deref());
-        let (read_at, clear_at) = (depot.to_string(), depot.to_string());
-        let reading = model.line_stale() && model.line_notice().is_none();
-        Some(
-            filed_said(
-                "build filed",
-                &model::build_filed_words(depot, &filed),
-                answer,
-                palette,
-            )
-            .px(px(PANE_SIDE))
-            .pt_3()
-            .child(
-                // Set back by their own padding, so that the words and not
-                // the buttons' edges stand under the line over them.
-                div()
-                    .ml(px(-12.))
-                    .flex()
-                    .gap_1()
-                    .child(
-                        // The line stays in view while it is read again, so
-                        // the button says that it is.
-                        ui::button_plain(
-                            "build filed read",
-                            match reading {
-                                true => "Reading…",
-                                false => "Read Again",
-                            },
-                        )
-                        .disabled(reading)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.build_read_again(&read_at, cx)),
-                        ),
-                    )
-                    .child(ui::button_plain("build filed clear", "Clear").on_click(
-                        cx.listener(move |this, _, _, cx| this.build_forget(&clear_at, None, cx)),
-                    )),
-            ),
-        )
     }
 
     /// The depot's line could not be read: what was said of it, and Try
@@ -912,14 +624,20 @@ impl Footplate {
         ))
     }
 
-    /// A pick in the depot picker opens that depot's own flow in Build,
-    /// where it has one: the flow with no type, else its first.
+    /// A pick in the depot picker opens that depot's own flow in Build (the
+    /// flow with no type, else its first), or the form of its first line
+    /// where it has none.
     pub(crate) fn build_pick_depot(
         &mut self,
         depot: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let flowless = |model: &Model| model.depot(depot).is_some_and(|d| d.flows.is_empty());
+        if self.model.as_ref().is_some_and(flowless) {
+            return self.build_open_new_line(depot, window, cx);
+        }
+        self.build_new_line = None;
         let Some(to) = self.model.as_ref().and_then(|model| {
             let flows = &model.depot(depot)?.flows;
             let flow = flows
@@ -935,34 +653,47 @@ impl Footplate {
             return cx.notify();
         };
         self.select(to, window, cx);
+        // The form over the Overview may stand while a depot gets a flow.
+        self.change(cx, |m| m.set_flow_view(FlowView::Build));
     }
 
-    /// The depots Build's depot picker offers, in its list's order: those
-    /// with a flow to draw.
-    pub(crate) fn build_depot_choices(model: &Model) -> Vec<String> {
+    /// The depots Build's depot picker offers, in the served order: those
+    /// with a flow to draw and, where the window `makes` lines, those with
+    /// none, which say so. A depot whose flows could not be read is not one
+    /// with none.
+    pub(crate) fn build_depot_choices(model: &Model, makes: bool) -> Vec<Choice> {
         (model.depots().iter())
-            .filter(|depot| !depot.flows.is_empty())
-            .map(|depot| depot.name.clone())
+            .filter_map(|depot| {
+                let name = depot.name.clone();
+                let selector = format!("build depot {name}");
+                let choice = Choice::new(name.clone(), name, selector);
+                match depot.flows.is_empty() {
+                    false => Some(choice),
+                    true => (makes && depot.error.is_empty()).then(|| choice.note("no flow")),
+                }
+            })
             .collect()
     }
 
-    /// The depot picker in Build's head, in the crumbs' place: the kit's
-    /// Select over the depots that have a flow to draw. In a window with no
-    /// room for all of it beside the views it is narrower, its name cut and
-    /// not its mark.
-    pub(crate) fn build_depot_picker(&self, depot: &str) -> impl IntoElement + use<> {
+    /// The depot picker of Build's head and of the Overview's new line: the
+    /// kit's Select over `build_depot_choices`, as wide as it is given room.
+    /// Where that is too little its name is cut and not its mark.
+    pub(crate) fn build_depot_picker(&self, depot: &str) -> Div {
         div()
-            .w(rems(7.5))
             .min_w_0()
             .debug_selector(|| "build depot".to_string())
             .when_some(self.build_depot_picker.as_ref(), |el, picker| {
-                el.child(kit_select(picker).placeholder(depot.to_string()))
+                el.child(
+                    kit_select(picker)
+                        .menu_width(rems(13.))
+                        .placeholder(depot.to_string()),
+                )
             })
     }
 
-    /// The flow's pane in Build: the line's name and its track. It says where the line is not read:
-    /// on its way, refused, from a yard too old for it, or for a window that
-    /// is not the operator's.
+    /// The flow's pane in Build: its track, or the form of a new line in its
+    /// place. It says where the line is not read: on its way, refused, from a
+    /// yard too old for it, or for a window that is not the operator's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_build(
         &self,
@@ -1002,6 +733,15 @@ impl Footplate {
         let unread = self
             .line_failed_row(model, depot, palette, cx)
             .map(|row| row.px(px(PANE_SIDE)).pt_4());
+        // The form of a new line stands in the track's place, which may be
+        // another depot's.
+        if let Some(form) = self.new_line_form() {
+            return body
+                .overflow_y_scroll()
+                .track_scroll(&self.decision)
+                .child(self.build_new_line_block(model, form, pane, palette, cx))
+                .into_any_element();
+        }
         let Some(line) = model.line_read_for(depot) else {
             let body = body.overflow_y_scroll().track_scroll(&self.decision);
             return match unread {
@@ -1024,21 +764,6 @@ impl Footplate {
         };
 
         let floor = build_floor(pane, rem);
-        // The flow as the line shows it: as the yard read it, with the
-        // stages added to it that are on the line or mailed and waiting for
-        // their card, each where it was put.
-        let read = flow;
-        let shown = model.build_flow(depot, read);
-        let flow: &LineFlow = &shown;
-        let added: Vec<String> = model
-            .flow_change(depot, read)
-            .map(|change| {
-                model::build_flow_new(change)
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
         let adds = flow.source == "store" && model.is_operator() && self.switch_yardr().is_some();
         let key = model::line_flow_key(flow);
         let open: HashSet<String> = self
@@ -1048,8 +773,6 @@ impl Footplate {
             .map(|(_, _, stage)| stage.clone())
             .collect();
         let stops = model::build_stops(&flow.stages, build_room(pane, rem), &open);
-        let filed = self.build_filed(model, depot, palette, cx);
-        let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
         // One with no place of its own left is drawn over any flow.
         let unplaced = self.editor_unplaced(depot);
@@ -1073,9 +796,9 @@ impl Footplate {
                     .position(|stage| stage.stage == pick.stage)
             });
         // The layer over the pane, where one stands: the stage file's
-        // editor, a group's prompt's (of a group a stage of this flow names),
-        // or the cards Review… laid out. One stands at a time, since each is
-        // a layer that takes the presses.
+        // editor, or a group's prompt's (of a group a stage of this flow
+        // names). One stands at a time, since each is a layer that takes the
+        // presses.
         let prompting = (self.stage_edit.as_ref())
             .and_then(|edit| edit.at.prompt_of())
             .filter(|(at, owner)| match owner {
@@ -1094,8 +817,6 @@ impl Footplate {
                 false => model::line_flow_heading(flow),
             };
             Some(self.build_prompt_sheet(at, owner, of, floor, pane, palette, cx))
-        } else if self.build_cards.as_deref() == Some(depot) {
-            self.build_cards_sheet(model, depot, line, floor, pane, palette, cx)
         } else {
             None
         };
@@ -1127,7 +848,7 @@ impl Footplate {
                     .child(self.build_row(
                         depot,
                         flow,
-                        (&key, adds, &added),
+                        (&key, adds),
                         &stops,
                         floor,
                         pane,
@@ -1158,12 +879,7 @@ impl Footplate {
                 ));
             }
             content = content.child(sheet);
-            return body
-                .children(unread)
-                .children(filed)
-                .children(moved)
-                .child(content)
-                .into_any_element();
+            return body.children(unread).child(content).into_any_element();
         }
 
         let body = body.overflow_y_scroll().track_scroll(&self.decision);
@@ -1175,11 +891,11 @@ impl Footplate {
                 .child(self.build_page(depot, flow, place, pane, rem, palette, cx))
                 .into_any_element();
         }
-        let mut body = body.children(unread).children(filed).children(moved);
+        let mut body = body.children(unread);
         body = body.child(self.build_row(
             depot,
             flow,
-            (&key, adds, &added),
+            (&key, adds),
             &stops,
             floor,
             pane,
@@ -1225,7 +941,7 @@ impl Footplate {
         &self,
         depot: &str,
         flow: &LineFlow,
-        (key, adds, added): (&str, bool, &[String]),
+        (key, adds): (&str, bool),
         stops: &[BuildStop],
         floor: bool,
         pane: f32,
@@ -1326,7 +1042,7 @@ impl Footplate {
                     flow,
                     &flow.stages[*place],
                     (xs[at], ty, room),
-                    (mono.clone(), added.contains(&flow.stages[*place].stage)),
+                    mono.clone(),
                     palette,
                     cx,
                 ),
@@ -1434,7 +1150,6 @@ impl Footplate {
     fn build_delete_button(
         &self,
         pick: BuildPick,
-        added: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<(Button, Option<gpui::Div>)> {
@@ -1444,9 +1159,7 @@ impl Footplate {
             .flows
             .iter()
             .find(|flow| flow.name == pick.flow && flow.flow_type == pick.flow_type)?;
-        if !added
-            && (read.source != "store" || !model.is_operator() || self.switch_yardr().is_none())
-        {
+        if read.source != "store" || !model.is_operator() || self.switch_yardr().is_none() {
             return None;
         }
         let reason = model.build_delete_held(&pick.depot, read, &pick.stage);
@@ -1465,7 +1178,7 @@ impl Footplate {
                 cx,
                 Self::cancel_build_delete,
             ))
-        } else if !added {
+        } else {
             let question =
                 model::build_delete_question(model.depots(), &pick.depot, read, &pick.stage)?;
             let edit = model::FlowRestore {
@@ -1495,8 +1208,6 @@ impl Footplate {
                     this.build_set_flow(edit.clone(), false, cx);
                 },
             ))
-        } else {
-            None
         };
         let tip = ui::tip_of(format!("Delete {}", pick.stage), None);
         let tip = match reason.clone() {
@@ -1506,19 +1217,12 @@ impl Footplate {
         let button = ui::button_symbol(selector, IconName::Close, tip)
             .rounded_full()
             .size(px(BUILD_PLUS))
-            .disabled(!added && (self.line_held() || self.reconnecting()))
+            .disabled(self.line_held() || self.reconnecting())
             .when(reason.is_some(), |el| el.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.build_plus = None;
-                if added && reason.is_none() {
-                    this.change(cx, |model| {
-                        model.build_remove_stage(&pick.depot, &pick.flow, &pick.stage);
-                        Vec::new()
-                    });
-                } else {
-                    this.build_delete = Some(pick.clone());
-                    cx.notify();
-                }
+                this.build_delete = Some(pick.clone());
+                cx.notify();
             }));
         Some((button, panel))
     }
@@ -1532,7 +1236,7 @@ impl Footplate {
         flow: &LineFlow,
         stage: &LineStage,
         at: (f32, f32, f32),
-        (mono, added): (Option<SharedString>, bool),
+        mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1544,27 +1248,13 @@ impl Footplate {
             stage: stage.stage.clone(),
         };
         let picked = self.build_delete.as_ref().or(self.build_pick.as_ref()) == Some(&pick);
-        // A change on the line, or mailed and waiting, marks every stage the
-        // group serves, and where it is a command the words under the disc
-        // are the command it proposes, in the code face as a command is. A
-        // stage added to the flow is marked the same way: it is on the line
-        // and not in the yard's flow yet.
-        let marked = self
-            .model
-            .as_ref()
-            .and_then(|model| model.marked_change(depot, stage));
-        let (mut who, mut code) = model::build_who(stage);
-        if let Some(change) = marked.filter(|change| matches!(change.key, ChangeKey::Cmd(_))) {
-            who = change.proposed.clone();
-            code = true;
-        }
-        let proposed = marked.is_some() || added;
+        let (who, code) = model::build_who(stage);
         let hover = SharedString::from(format!("build hover {}", stage.stage));
         let (delete, panel) = self
-            .build_delete_button(pick.clone(), added, palette, cx)
+            .build_delete_button(pick.clone(), palette, cx)
             .map_or((None, None), |(button, panel)| (Some(button), panel));
         let name = stage.stage.clone();
-        let tint = match picked || proposed {
+        let tint = match picked {
             true => palette.text_accent,
             false => palette.faint,
         };
@@ -1593,6 +1283,10 @@ impl Footplate {
         if let (true, Some(mono)) = (code, mono) {
             who_words = who_words.font_family(mono);
         }
+        let ground = match picked {
+            true => palette.picked(),
+            false => palette.raised,
+        };
         let disc = div()
             .id(SharedString::from(format!("build stage {name}")))
             .debug_selector({
@@ -1605,39 +1299,13 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            .when(!picked && !proposed, |el| {
-                el.border_1()
-                    .border_color(palette.strong)
-                    .bg(palette.raised)
-            })
-            .when(picked && !proposed, |el| {
-                el.border_2()
-                    .border_color(palette.accent)
-                    .bg(palette.picked())
-            })
-            // Proposed, picked or not: the dashed ring, on the window's own
-            // ground, is the one mark of what is not approved yet.
-            .when(proposed, |el| {
-                el.border_2()
-                    .border_dashed()
-                    .border_color(palette.accent)
-                    .bg(palette.ground)
-            })
+            .bg(ground)
+            .when(!picked, |el| el.border_1().border_color(palette.strong))
+            .when(picked, |el| el.border_2().border_color(palette.accent))
             .children(glyph)
-            // A stage that is only proposed has nothing to read yet: no
-            // panel opens for it, and it takes no press.
-            .when(!added, |el| {
-                let ground = match (proposed, picked) {
-                    (true, _) => palette.ground,
-                    (_, true) => palette.picked(),
-                    _ => palette.raised,
-                };
-                el.hover(|style| style.bg(veiled(palette.hover, ground)))
-                    .active(|style| style.bg(veiled(palette.pressed, ground)))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
-                    )
-            });
+            .hover(|style| style.bg(veiled(palette.hover, ground)))
+            .active(|style| style.bg(veiled(palette.pressed, ground)))
+            .on_click(cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)));
         let name_selector = format!("build name {name}");
         // Keep the hover target continuous up to the × and clear of
         // the neighbouring + even at the smallest step.
@@ -1651,7 +1319,7 @@ impl Footplate {
                     .absolute()
                     .left(px(room / 2. + 4.))
                     .top_0()
-                    .when(!picked && !added, |el| {
+                    .when(!picked, |el| {
                         el.invisible().group_hover(hover, |style| style.visible())
                     })
                     .child(button)
@@ -1675,10 +1343,7 @@ impl Footplate {
                     })
                     .child(text_measured(&name_selector, name.clone())),
             )
-            .child(who_words)
-            .children(
-                proposed.then(|| proposed_word(format!("build stage proposed {name}"), palette)),
-            );
+            .child(who_words);
         // Anchor below the whole station so the question leaves both
         // the station and its destination visible.
         super::agents::kit_hang_aligned(
@@ -1767,30 +1432,8 @@ impl Footplate {
     }
 }
 
-/// What the title over a command says under the pointer: the yard holds the
-/// command and not the files it names, so a script file is changed where it
-/// lives.
-const COMMAND_NOTE: &str = "The yard has the command and not the file it names, so a script file is changed where it lives, in the depot's repository.";
-
-/// What the command editor says under its field: what Propose does, and,
-/// where several words are typed, why it is held, in the kit's words. Each
-/// names the two buttons that file it as they are drawn: the head's and the
-/// one of the cards' view.
-pub(crate) const CMD_SAYS: &str = "Propose keeps this command on the line, marked proposed. Nothing is filed until you press Review… and Send to Yardmaster.";
-pub(crate) const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you press Review… and Send to Yardmaster.";
-const CMD_LINES: &str = "A command is one line, so Propose is held.";
-
-/// The two acts that file a proposed change, which the sentences over them
-/// name: the head's, and the cards' view's.
-pub(crate) const REVIEW: &str = "Review…";
-pub(crate) const SEND: &str = "Send to Yardmaster";
-
-/// What the view of the cards says under its head: that these are what the
-/// yardmaster is asked for, and that nothing stands in Decide yet.
-pub(crate) const CARDS_WORDS: &str = "These are the cards the yardmaster will be asked to file. Nothing is filed until you press Send to Yardmaster, each card then stands in Decide, and this window approves nothing.";
-
-/// What the title over a person's stage's members says under the pointer, and
-/// what stands where it names none.
+/// What the panel says of a person's stage's members, and of one that names
+/// none.
 const MEMBERS_NOTE: &str = "Who may move a bead out of this stage. A card carries no member list, so it is changed in a terminal.";
 const MEMBERS_NONE: &str = "Anyone may move a bead on.";
 
@@ -1811,8 +1454,8 @@ impl Footplate {
     /// eight lines. What a stage reads depends on who works it: an agents'
     /// stage its stage file and its group's prompt, a script's stage its
     /// command whole, a person's stage its members and the stage file that
-    /// holds its `## Ask`. Nothing here files a card: the stage file's Edit
-    /// opens its sheet, and the rest is read.
+    /// holds its `## Ask`. Nothing here files a card: each Edit writes to
+    /// the yard.
     #[allow(clippy::too_many_arguments)]
     fn build_panel(
         &self,
@@ -1911,7 +1554,7 @@ impl Footplate {
                         el.border_color(palette.line).bg(palette.raised)
                     })
                     // The kind the picker lists stands dashed in the accent, as
-                    // a proposed stage does, until Save writes it.
+                    // a change not written yet does, until Save writes it.
                     .when(chosen, |el| {
                         el.border_dashed()
                             .border_color(palette.accent)
@@ -2237,7 +1880,6 @@ impl Footplate {
             file.map(|file| file.text.as_str()),
             "No stage file.".to_string(),
             control,
-            None,
             palette,
             cx,
         );
@@ -2359,7 +2001,6 @@ impl Footplate {
             (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
             prompt_empty(prompt),
             control,
-            None,
             palette,
             cx,
         );
@@ -2374,10 +2015,7 @@ impl Footplate {
     /// cannot carry the text), then its first eight lines as the window's
     /// Markdown, and where more stand Show All, which says how many under the
     /// pointer and opens this text whole until Build is left. `empty` says what
-    /// stands where there is no text. A text a change can stand on is framed
-    /// (`mark` is `Some`): the frame is there at rest with no colour, so
-    /// that the mark moves nothing, and is dashed in the accent with
-    /// "proposed" after the title where the text is one proposed.
+    /// stands where there is no text.
     #[allow(clippy::too_many_arguments)]
     fn build_read(
         &self,
@@ -2389,7 +2027,6 @@ impl Footplate {
         text: Option<&str>,
         empty: String,
         control: Option<AnyElement>,
-        mark: Option<bool>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2415,10 +2052,6 @@ impl Footplate {
             .gap_2()
             .min_h(px(32.))
             .child(read_title(title))
-            .children(
-                (mark == Some(true))
-                    .then(|| proposed_word(format!("build read {which} proposed"), palette)),
-            )
             .child(path_words.children(path))
             .children(control);
         let body = match text.filter(|text| !text.trim().is_empty()) {
@@ -2477,199 +2110,13 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(empty),
         };
-        let edge: gpui::Hsla = match mark {
-            Some(true) => palette.accent.into(),
-            _ => gpui::transparent_black(),
-        };
         div()
             .debug_selector(move || selector.clone())
             .flex()
             .flex_col()
             .gap(px(6.))
-            .when(mark.is_some(), |el| {
-                el.p(px(8.))
-                    .m(px(-8.))
-                    .rounded(px(RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(edge)
-                    .when(mark == Some(true), |el| el.border_dashed())
-            })
             .child(head)
             .child(body)
-    }
-
-    /// A script's command, whole and in the code face, with an Edit that
-    /// opens its editor in the panel; its title says under the pointer that a
-    /// script file it names is changed where it lives. A change on the line, or mailed
-    /// and waiting, is what stands here instead of the yard's command, in a
-    /// dashed frame with "proposed" after the title; one that moved says so
-    /// under it, with Clear. Nothing of the file stands here: the yard has
-    /// the command and not the file.
-    fn build_command(
-        &self,
-        depot: &str,
-        group: Option<&LineGroup>,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let read = group.map(|group| group.cmd.as_str()).unwrap_or("");
-        let change = group.and_then(|group| {
-            self.model
-                .as_ref()?
-                .change_of(depot, &ChangeKey::Cmd(group.name.clone()))
-        });
-        let marked = change.filter(|change| change.marked());
-        let shown = marked.map_or(read, |change| change.proposed.as_str());
-        let editing = group.and_then(|group| {
-            self.build_cmd
-                .as_ref()
-                .filter(|edit| edit.depot == depot && edit.group == group.name)
-        });
-        let title = div()
-            .min_h(px(32.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(noted_title("Command", "build cmd note", COMMAND_NOTE));
-        let mut parts = div().flex().flex_col().gap(px(6.));
-        match (editing, group) {
-            (Some(edit), _) => {
-                // The window's field, in the code face, over the command the
-                // line holds; what Propose does is said under it, and why it
-                // is held where several words are typed.
-                let typed = edit.field.read(cx).value().to_string();
-                let held = model::build_cmd_held(&typed, &[read, shown]);
-                let (says, at) = match (held, model::build_cmd_general(&typed)) {
-                    (Some(TextHeld::Lines), _) => (CMD_LINES, "build cmd editor lines"),
-                    (_, true) => (CMD_GENERAL, "build cmd editor general"),
-                    _ => (CMD_SAYS, "build cmd editor words"),
-                };
-                let mut input = div()
-                    .debug_selector(|| "build cmd editor".to_string())
-                    .text_size(rems(TYPE_CODE))
-                    .child(kit_input(&edit.field));
-                if let Some(mono) = mono {
-                    input = input.font_family(mono);
-                }
-                let propose = held
-                    .is_none()
-                    .then(|| cx.listener(|this, _, _, cx| this.build_propose_cmd(cx)));
-                parts = parts.child(title).child(input).child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .children(self.build_foot_in_view())
-                        .child(
-                            div()
-                                .debug_selector(move || at.to_string())
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(rems(TYPE_BODY))
-                                .text_color(palette.faint)
-                                .child(says),
-                        )
-                        .child(
-                            ui::button_bezel("build cmd editor cancel", "Cancel").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.build_cancel_cmd(window, cx)
-                                }),
-                            ),
-                        )
-                        .child(
-                            ui::button_filled("build cmd editor propose", "Propose")
-                                .disabled(propose.is_none())
-                                .when_some(propose, |el, click| el.on_click(click)),
-                        ),
-                );
-            }
-            (None, group) => {
-                // Named by the command it holds, so that what stands is what
-                // the line holds, whole.
-                let code = match shown.is_empty() {
-                    true => div()
-                        .debug_selector(|| "build cmd ".to_string())
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.faint)
-                        .child("No command is set."),
-                    false => ui::code_block(
-                        &format!("build cmd {shown}"),
-                        shown.to_string(),
-                        true,
-                        palette,
-                    ),
-                };
-                let edit = group.map(|group| {
-                    let (depot, name, text) =
-                        (depot.to_string(), group.name.clone(), shown.to_string());
-                    ui::button_bezel("build cmd edit", "Edit…").on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.build_edit_cmd(&depot, &name, &text, window, cx)
-                        },
-                    ))
-                });
-                // The frame is there at rest too, with no colour, so that
-                // the mark moves nothing: the padding is the margin taken
-                // back, as the kit has it.
-                let edge: gpui::Hsla = match marked {
-                    Some(_) => palette.accent.into(),
-                    None => gpui::transparent_black(),
-                };
-                parts =
-                    parts.child(
-                        div()
-                            .debug_selector(|| "build cmd read".to_string())
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .p(px(8.))
-                            .m(px(-8.))
-                            // Its frame, where it is drawn, stands clear of
-                            // the tiles over it.
-                            .when(marked.is_some(), |el| el.mt_0())
-                            .rounded(px(RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(edge)
-                            .when(marked.is_some(), |el| el.border_dashed())
-                            .child(
-                                title
-                                    .children(marked.map(|_| {
-                                        proposed_word("build cmd proposed".into(), palette)
-                                    }))
-                                    .child(div().flex_1())
-                                    .children(edit),
-                            )
-                            .child(code),
-                    );
-                if let (Some(change), Some(words)) =
-                    (change, change.and_then(model::build_moved_words))
-                {
-                    let key = change.key.clone();
-                    parts = parts
-                        .child(
-                            div()
-                                .debug_selector(|| "build cmd moved".to_string())
-                                .text_size(rems(TYPE_BODY))
-                                .text_color(palette.faint)
-                                .child(words),
-                        )
-                        // Set back by its own padding, as `build filed`'s are.
-                        .child(div().ml(px(-12.)).flex().child({
-                            let depot = depot.to_string();
-                            ui::button_plain("build cmd moved clear", "Clear").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.build_forget(&depot, Some(key.clone()), cx)
-                                }),
-                            )
-                        }));
-                }
-            }
-        }
-        parts
     }
 
     /// A person's stage's members, one to a line, with what the list is:
@@ -2761,23 +2208,19 @@ impl Footplate {
             self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette, cx)
+        self.build_layer("build sheet", parts, floor, pane, palette, cx)
     }
 
     /// A layer over Build's pane under the line's name, named `name` in the
     /// selectors a test finds it by: a card of `parts`, 756 wide at the most,
     /// in from the pane's sides, with the pane under it taking no press; at
-    /// the floor it covers the pane. An editor's sheet `fills` it, 584 high at
-    /// the most, and its field takes what its words and buttons leave; the
-    /// view of the cards Review… lays out is as high as its cards are, up to
-    /// the pane's own height as the kit's card is, and scrolls them between
-    /// its words and its buttons.
+    /// the floor it covers the pane. It is 584 high at the most, and its field
+    /// takes what its words and buttons leave.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_layer(
         &self,
         name: &'static str,
         parts: Vec<AnyElement>,
-        fills: bool,
         floor: bool,
         pane: f32,
         palette: Palette,
@@ -2786,20 +2229,15 @@ impl Footplate {
         let card = div()
             .id(name)
             .debug_selector(move || name.to_string())
-            // An editor's sheet is its usual height in a pane with the room,
-            // and never less than its parts at their least: what a save
-            // reaches, weighs and was refused for is not cut to that height.
+            // It is its usual height in a pane with the room, and never less
+            // than its parts at their least: what a save reaches, weighs and
+            // was refused for is not cut to that height.
             .when(floor, |el| el.flex_1())
-            .when(!floor && fills, |el| {
+            .when(!floor, |el| {
                 el.flex_grow(0.)
                     .flex_shrink(1.)
                     .flex_basis(px(BUILD_SHEET_HIGH))
             })
-            .when(!fills && !floor, |el| el.flex_none())
-            // The cards' view is no higher than its pane, however many cards
-            // there are: they scroll inside it. An editor's sheet is as high
-            // as its field, words and buttons need, and its layer scrolls.
-            .when(!fills, |el| el.min_h_0())
             .flex()
             .flex_col()
             // Closer at the floor, where the pane is no higher than the
@@ -2827,9 +2265,8 @@ impl Footplate {
             true => overlay.child(card.w_full()).into_any_element(),
             false => {
                 let margin = build_margin(pane);
-                let card = ui::floating(card, ui::Level::Sheet, palette)
-                    .w(px(build_sheet_wide(pane)))
-                    .when(!fills, |el| el.max_h_full());
+                let card =
+                    ui::floating(card, ui::Level::Sheet, palette).w(px(build_sheet_wide(pane)));
                 let layer = overlay
                     .px(px(margin))
                     .pt_4()
@@ -2883,198 +2320,7 @@ impl Footplate {
         let editor = self.prompt_sheet(depot, owner, "build prompt", palette, cx);
         let mut parts = vec![head.into_any_element(), from.into_any_element()];
         parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, true, floor, pane, palette, cx)
-    }
-
-    /// The view of the cards Review… lays out, in the sheet's place: one card
-    /// for each change that will be mailed, as the card the yardmaster is
-    /// asked to file will read it (`model::build_card`), then Close and
-    /// Send to Yardmaster. Nothing is filed until the mail goes, so the
-    /// words under the head say these are what is asked for, and that this
-    /// window approves nothing. `None` where no change is left to mail.
-    #[allow(clippy::too_many_arguments)]
-    fn build_cards_sheet(
-        &self,
-        model: &Model,
-        depot: &str,
-        line: &crate::api::Line,
-        floor: bool,
-        pane: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let changes = model.build_to_file(depot);
-        let cards = model::build_cards(depot, &changes, line);
-        if cards.is_empty() {
-            return None;
-        }
-        let mono = select::mono(cx);
-        let head = sheet_head(
-            "",
-            "Cards to File",
-            model::count_phrase(cards.len(), "card", "cards"),
-            palette,
-        );
-        // The cards scroll between the words over them and the buttons under
-        // them, which stand at the sheet's foot however many cards there are.
-        let mut list = div()
-            .id("build cards list")
-            .debug_selector(|| "build cards list".to_string())
-            .flex_auto()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_3();
-        for (n, card) in cards.iter().enumerate() {
-            list = list.child(self.build_card(n, card, mono.clone(), palette));
-        }
-        let (depot_at, mailing) = (depot.to_string(), self.line_filing);
-        let mail = (!self.line_held())
-            .then(|| cx.listener(move |this, _, _, cx| this.build_mail(&depot_at, cx)));
-        let foot = div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .gap_2()
-            .child(
-                ui::button_bezel("build cards close", "Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.build_close_cards(cx))),
-            )
-            .child(
-                ui::button_filled(
-                    "build cards mail",
-                    match mailing {
-                        true => "Sending…",
-                        false => SEND,
-                    },
-                )
-                .disabled(mail.is_none())
-                .when_some(mail, |el, click| el.on_click(click)),
-            );
-        let parts = vec![
-            head.into_any_element(),
-            div()
-                .flex_none()
-                .debug_selector(|| "build cards words".to_string())
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.faint)
-                .child(CARDS_WORDS)
-                .into_any_element(),
-            list.into_any_element(),
-            foot.into_any_element(),
-        ];
-        Some(self.build_layer("build cards", parts, false, floor, pane, palette, cx))
-    }
-
-    /// One card of the view: its weight line first, its
-    /// question, what it is, a flow's stages as a route strip, and its
-    /// command block: what approving runs, whole, in the code face, what the
-    /// change box says of itself and the box, and the yard's sentences for
-    /// what approving does. `n` numbers it among the cards for the
-    /// selectors a test finds it by.
-    fn build_card(
-        &self,
-        n: usize,
-        card: &BuildCard,
-        mono: Option<SharedString>,
-        palette: Palette,
-    ) -> Div {
-        let user = self.model.as_ref().map(|m| m.me()).unwrap_or_default();
-        let lead = match card.weight {
-            Some(_) => super::ask::run_runs(&self.yard, user),
-            None => "The yardmaster files:".to_string(),
-        };
-        let mut command = div()
-            .debug_selector(move || format!("build card command {n}"))
-            .text_size(rems(TYPE_CODE))
-            .child(card.command.clone());
-        if let Some(mono) = &mono {
-            command = command.font_family(mono.clone());
-        }
-        let mut block = div()
-            .debug_selector(move || format!("build card block {n}"))
-            .p_3()
-            .rounded(px(RADIUS_CONTROL))
-            .bg(palette.code)
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .child(lead),
-            )
-            .child(command)
-            .child(
-                div()
-                    .debug_selector(move || format!("build card words {n}"))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .child(card.words.clone()),
-            )
-            .child(change_box(
-                &card.rows,
-                &format!("build card {n} change"),
-                mono,
-                palette,
-            ));
-        for (at, does) in card.does.iter().enumerate() {
-            block = block.child(
-                div()
-                    .debug_selector(move || format!("build card does {n} {at}"))
-                    .text_size(rems(TYPE_BODY))
-                    .child(does.clone()),
-            );
-        }
-        let mut frame = div()
-            .debug_selector(move || format!("build card {n}"))
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .p_4()
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised);
-        if let Some(weight) = &card.weight {
-            frame = frame.child(
-                div()
-                    .debug_selector(move || format!("build card weight {n}"))
-                    .text_size(rems(TYPE_BODY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(weight.clone()),
-            );
-        }
-        frame = frame.child(
-            div()
-                .debug_selector(move || format!("build card question {n}"))
-                .text_size(rems(TYPE_TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(card.question.clone()),
-        );
-        for (at, line) in card.context.iter().enumerate() {
-            frame = frame.child(
-                div()
-                    .debug_selector(move || format!("build card context {n} {at}"))
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .child(line.clone()),
-            );
-        }
-        if let Some((names, added)) = &card.strip {
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            frame = frame.child(Self::stage_strip(
-                &names,
-                added.first().copied(),
-                &format!("{n}"),
-                palette,
-                "build card",
-            ));
-        }
-        frame.child(block)
+        self.build_layer("build sheet", parts, floor, pane, palette, cx)
     }
 
     /// A "+" of the track, `at` counting from the first, at `x` over the
@@ -3319,46 +2565,6 @@ impl Footplate {
         }
         Some(list)
     }
-
-    /// What stands under the line's name where a change to the stages of
-    /// `read` moved since it was proposed: its words, with Clear. `None`
-    /// where none did.
-    fn build_flow_moved(
-        &self,
-        model: &Model,
-        depot: &str,
-        read: &LineFlow,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let change = model
-            .changes(depot)
-            .find(|change| change.key.is_flow(read) && build_moved(change).is_some())?;
-        let words = model::build_moved_words(change)?;
-        let key = change.key.clone();
-        let depot = depot.to_string();
-        Some(
-            div()
-                .px(px(PANE_SIDE))
-                .pt_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .debug_selector(|| "build flow moved".to_string())
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(palette.faint)
-                        .child(words),
-                )
-                // Set back by its own padding, as `build filed`'s are.
-                .child(div().ml(px(-12.)).flex().child(
-                    ui::button_plain("build flow moved clear", "Clear").on_click(cx.listener(
-                        move |this, _, _, cx| this.build_forget(&depot, Some(key.clone()), cx),
-                    )),
-                )),
-        )
-    }
 }
 
 /// A ready row's visible words, with its line and flow so equal stage
@@ -3394,6 +2600,13 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
                     })
                 })
         }
+        model::Undo::Command(edit) if line.depot == edit.depot => {
+            model::line_group_cmd(line, &edit.group).is_some_and(|now| now == edit.is)
+        }
+        // The depot follows the line it was given.
+        model::Undo::Line(made) if line.depot == made.depot => {
+            (line.flows.iter()).any(|flow| flow.flow_type.is_empty() && flow.name == made.flow)
+        }
         _ => true,
     }
 }
@@ -3422,11 +2635,6 @@ fn undo_of(notice: &model::Notice) -> Option<model::Undo> {
         Some(model::NoticeAct::Undo(undo)) => Some(undo.clone()),
         _ => None,
     }
-}
-
-/// Whether `change` moved since it was proposed.
-fn build_moved(change: &Change) -> Option<()> {
-    matches!(change.now, ChangeNow::Moved(_)).then_some(())
 }
 
 /// The head of a sheet over Build's pane: its name in the title role, then
@@ -3506,18 +2714,6 @@ pub(crate) fn sheet_from(
 /// stage and which of the stage's texts it is.
 fn text_key(depot: &str, flow: &LineFlow, stage: &str, which: &str) -> String {
     format!("{depot}\0{}\0{stage}\0{which}", model::line_flow_key(flow))
-}
-
-/// The proposed mark's word, quiet beside the dashed edge that is the mark.
-/// `at` names it, and a test finds it by that name.
-fn proposed_word(at: String, palette: Palette) -> gpui::Div {
-    div()
-        .debug_selector(move || at.clone())
-        .flex_none()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .whitespace_nowrap()
-        .child("proposed")
 }
 
 /// [`read_title`] with a sentence under the pointer, named `at`.

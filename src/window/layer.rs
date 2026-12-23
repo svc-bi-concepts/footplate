@@ -47,6 +47,8 @@ pub(crate) enum Layer {
     GoTo,
     /// The usage panel at the rail's foot.
     Usage,
+    /// The form of a new line, in Build or over Lines' Overview.
+    NewLine,
     /// The form of Build's "+".
     BuildPlus,
     /// The question before a stage of Build's is deleted.
@@ -74,8 +76,6 @@ pub(crate) enum Layer {
     /// The editor of a stage file or a prompt over Build's track, its review
     /// too.
     BuildEditor,
-    /// What a Save of Build's laid out to be mailed.
-    BuildCards,
     FirstRun,
     /// The screen of a yard that is away.
     Away,
@@ -92,10 +92,10 @@ impl Layer {
     pub(super) fn beside_talk(self) -> bool {
         matches!(
             self,
-            Layer::BuildPlus
+            Layer::NewLine
+                | Layer::BuildPlus
                 | Layer::BuildRename
                 | Layer::BuildEditor
-                | Layer::BuildCards
                 | Layer::GroupPrompt
         )
     }
@@ -108,8 +108,8 @@ impl Footplate {
         let yard = self.agents_shown() && !self.settings_open;
         let on = |entry| yard && self.yard_entry() == entry;
         let away = self.down.is_some() && !self.reconnecting();
-        let building = !(self.sheet_open() || self.first_run.is_some() || away)
-            && self.model.as_ref().is_some_and(Model::building);
+        let in_view = !(self.sheet_open() || self.first_run.is_some() || away);
+        let building = in_view && self.model.as_ref().is_some_and(Model::building);
         [
             (Layer::AppMenu, self.app_menu.is_open()),
             (Layer::Keys, self.show_keys),
@@ -134,6 +134,7 @@ impl Footplate {
             (Layer::Switcher, self.switching.is_some()),
             (Layer::GoTo, self.going.is_some()),
             (Layer::Usage, self.usage_shown()),
+            (Layer::NewLine, in_view && self.new_line_form().is_some()),
             (
                 Layer::BuildPlus,
                 building && self.station_form_shown(StationForm::Add),
@@ -163,7 +164,6 @@ impl Footplate {
             (Layer::Yard, self.agents_shown()),
             (Layer::Pages, self.pages_shown()),
             (Layer::BuildEditor, building && self.build_editor_stands()),
-            (Layer::BuildCards, building && self.build_cards.is_some()),
             (Layer::FirstRun, self.first_run.is_some()),
             (Layer::Away, away),
             (Layer::ContextPage, self.context_paged()),
@@ -246,7 +246,8 @@ impl Footplate {
             | Layer::Settings
             | Layer::FirstRun
             | Layer::Away => Some(CONTEXT),
-            Layer::BuildPlus
+            Layer::NewLine
+            | Layer::BuildPlus
             | Layer::BuildDelete
             | Layer::BuildRename
             | Layer::GroupEdit
@@ -255,7 +256,6 @@ impl Footplate {
             | Layer::Yard
             | Layer::Pages
             | Layer::BuildEditor
-            | Layer::BuildCards
             | Layer::ContextPage
             | Layer::History => None,
         }

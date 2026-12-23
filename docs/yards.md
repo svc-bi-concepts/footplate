@@ -65,7 +65,7 @@ never otherwise: the microphone is open only while a session stands.
 
 | It writes | When |
 |---|---|
-| `Mail` | Enter or the Send button, in a conversation with a crew member or a user of this yard, your own too; and the mails to the yardmaster that the context drawer's **Served By…** picker and Build file their changes by. Each carries `on`, the line of what the window showed as it was written (below), except a spoken request |
+| `Mail` | Enter or the Send button, in a conversation with a crew member or a user of this yard, your own too; and the mails to the yardmaster that the context drawer's **Served By…** picker files its changes by. Each carries `on`, the line of what the window showed as it was written (below), except a spoken request |
 | `PutBlob` for each file, then `Mail` with their hashes and names; for a file over 384 KiB, `PutBlobPart` in place of its `PutBlob` | Enter or the Send button, when files are attached to the draft. A file over 384 KiB goes in parts of 384 KiB, in order, so that each call fits the 1 MiB a call through the edge is bounded to (a file is a third larger in base64). Each part names the file by the SHA-256 of the whole of it and says where it starts, and each starts where the last answer said the yard holds the file to; the last answer carries the file as `PutBlob` answers it. A part the yard refuses for starting past what it holds is sent again once, from where it says it holds the file to. A yard from before the call refuses the first part as `no such method PutBlobPart`, in those words and no others, and is sent the file whole as before, which the edge may refuse for its size (see the marked reasons below) |
 | `MailPeer` | Enter or the Send button, in a conversation with one of a linked yard, or in a user's row when a name trusted as them wrote last; after `PutBlob` for each file, with their hashes and names |
 | `React` | a tap on the thumb up or down in the row under another's hovered mail: 👍 or 👎, or nothing on the user's own current one, which takes it away |
@@ -150,11 +150,10 @@ says what the window showed as the mail was written, and the yard shows it
 beside your name, after `via`. It is the view's name, then the depot, flow,
 stage and bead it stood on, as the yard knows them, joined by ` · `, with
 what it had none of left out. A conversation in Crew says `Crew`. The
-yardmaster's column beside Build, and Build's own **Send to Yardmaster**, say
-`Build · yardr · default`, with the stage picked in Build added. The one beside
-a group's prompt says `Agent Groups · yardr`. The context drawer's **Served
-by…** picker says `Context · yardr · default · review`: its depot, flow and
-stage.
+yardmaster's column beside Build says `Build · yardr · default`, with the
+stage picked in Build added. The one beside a group's prompt says `Agent
+Groups · yardr`. The context drawer's **Served By…** picker says `Context ·
+yardr · default · review`: its depot, flow and stage.
 The yard records the line and decides nothing by it. A request spoken to the
 voice carries none, nor do `MailPeer` and notes. A yard from before `on`
 refuses it, in its words (`argument "on": Mail has none of that name`), and is

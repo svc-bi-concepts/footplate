@@ -423,27 +423,18 @@ fn the_board_counts_what_waits_with_nothing_under_way(cx: &mut TestAppContext) {
     wait(cx, "Decide", |cx| rail_mode(&view, cx) == Mode::Decisions);
 }
 
-/// A change that waits in the depot does not take away where a repository's
-/// flow comes from, nor its copy with the words of its confirmation.
+/// The head says nothing more of a plain flow of the yard's own, and of a
+/// repository's where it comes from, with its copy and the words of its
+/// confirmation.
 #[gpui::test]
-fn a_waiting_change_leaves_a_flow_s_source_and_its_copy_in_view(cx: &mut TestAppContext) {
+fn build_s_head_says_where_a_repository_s_flow_comes_from(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
     let line = panel_line(&numbered("the check", 12));
     yard.answer_for("Line", "depot", "yardr", &line.to_string());
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-    click_on(cx, "build stage merged");
-    wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
-    click_on(cx, "build cmd edit");
-    wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
-    click_on(cx, "build cmd editor");
-    cx.simulate_keystrokes("secondary-a");
-    cx.simulate_input("scripts/land");
-    click_on(cx, "build cmd editor propose");
-    wait(cx, "the change", |cx| drawn(cx, "build undo"));
-    // The yard's own plain flow has nothing more to say.
-    assert!(!drawn(cx, "build source words"));
+    assert!(drawn(cx, "build meta") && !drawn(cx, "build source words"));
     view.update_in(cx, |v, window, cx| {
         let repo = Selected::Flow("yardr".into(), "repo".into(), "".into());
         v.select(repo, window, cx)
@@ -451,16 +442,10 @@ fn a_waiting_change_leaves_a_flow_s_source_and_its_copy_in_view(cx: &mut TestApp
     wait(cx, "the repository's flow", |cx| {
         drawn(cx, "build source words") && drawn(cx, "build source copy")
     });
-    assert!(drawn(cx, "build undo") && drawn(cx, "build save"));
     click_on(cx, "build source copy");
     wait(cx, "the confirmation", |cx| {
         drawn(cx, "build source copy weight") && drawn(cx, "build source copy confirm")
     });
-    let (save, confirm) = (
-        bounds_of(cx, "build save"),
-        bounds_of(cx, "build source copy confirm"),
-    );
-    assert!(save.bottom() <= confirm.top(), "{save:?} {confirm:?}");
 }
 
 /// A flow with a bead that a question holds at an agents' stage whose agents

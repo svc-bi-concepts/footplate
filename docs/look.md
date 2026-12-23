@@ -516,7 +516,9 @@ A depot's row opens the depot's page, which is its section of the Overview
 alone, under its own head: its moving flows as tracks, its quiet ones a line
 each, and its beads in no stage of them under Elsewhere. A flow's card or
 quiet row in the pane opens the flow's List, and its stages as columns are
-its Board.
+its Board. Where no depot has a flow yet the Overview is the empty state, with
+New Line… as its button in a window that may make one; where beads travel all
+the same, one quiet line with that button stands over them.
 
 The Overview's head has one row under it: a segmented control of what the
 page shows (All, Moving, Waiting for You, Held, Late), each but All drawn only
@@ -584,31 +586,29 @@ Build, the pane's third view, is the kit's drawing of the line, in pixels
 and the flow as two pickers. At a large text the row grows with them, and
 where the views leave the depot's too little room it is narrower, its name cut
 and its chevrons kept. A second row says what the flow has (`5 stages · 5
-groups`) or what waits to be sent (`1 proposed change`). A stage is a disc 44
-across, on `raised` with a 1px `strong` edge, its glyph 18 in the faint text,
-and under it the stage's name in the title role, semibold, and
-who works it in the body role (a script's command in the code role), each
-truncated by gpui's `truncate()` to the step's width. A "+" is a disc of
-28 (`BUILD_PLUS`) with a 1px `line` edge on the window's ground, its plus
-stroked at 14 in the faint text (2.25 on the 24 grid), halfway between two
-stops, with a 6px halo of the ground that cuts the line
+groups`). A stage is a disc 44 across, on `raised` with a 1px `strong` edge,
+its glyph 18 in the faint text, and under it the stage's name in the title
+role, semibold, and who works it in the body role (a script's command in the
+code role), each truncated by gpui's `truncate()` to the step's width. A "+"
+is a disc of 28 (`BUILD_PLUS`) with a 1px `line` edge on the window's ground,
+its plus stroked at 14 in the faint text (2.25 on the 24 grid), halfway
+between two stops, with a 6px halo of the ground that cuts the line
 (`BUILD_PLUS_HALO`); under the pointer it takes the filled button's fill and
 edge and its text colour at once, and pressed its pressed step, and nothing
-moves. The one picked has a 2px
-`accent` ring on `Palette::picked`, the accent at 12% over the ground, and
-its glyph and name in `text_accent`. A fold stop is 56 by 44, a pill, with
-its count in the title role and a › in the meta role, and its names under it
-in the body role, two lines at most. The line is 2px `strong` from the first
-stop's centre to the last's, under the discs. A way back or on is a dashed
-1.5px curve, five on and four off, of the faint text at 55%
-(`Palette::curve`), its corners 20 across, its arrowhead at the stop it
-reaches, its words in the meta role under it; curves that would cross
+moves. The one picked has a 2px `accent` ring on `Palette::picked`, the accent
+at 12% over the ground, and its glyph and name in `text_accent`. A fold stop
+is 56 by 44, a pill, with its count in the title role and a › in the meta
+role, and its names under it in the body role, two lines at most. The line is
+2px `strong` from the first stop's centre to the last's, under the discs. A
+way back or on is a dashed 1.5px curve, five on and four off, of the faint
+text at 55% (`Palette::curve`), its corners 20 across, its arrowhead at the
+stop it reaches, its words in the meta role under it; curves that would cross
 stack in levels of 40. The word over a stage's exit is the meta role in
-semibold. Margins are 84 at the left of the first stop's centre and 32
-at the right, and the step is held between 96 and 148.4; at the
-floor they are 56, 16 and a fixed 100; the floor is the pane the window's
-minimum leaves with no list or column beside it, 560 (`BUILD_PANE`). Nothing
-stands under the track but the picked stage's panel.
+semibold. Margins are 84 at the left of the first stop's centre and 32 at the
+right, and the step is held between 96 and 148.4; at the floor they are 56, 16
+and a fixed 100; the floor is the pane the window's minimum leaves with no
+list or column beside it, 560 (`BUILD_PANE`). Nothing stands under the track
+but the picked stage's panel.
 
 The list's place while Build is open is the yardmaster's column, 300 wide
 (`BUILD_COLUMN`, grown with the text as the list is) with the list's own
@@ -661,19 +661,10 @@ group's prompt opened from Agent Groups has the same sheet over that pane
 (`group_prompt_sheet`), with Discuss at its head's right where the
 yardmaster's conversation has room beside it.
 
-What is proposed stands dashed in the accent until the yard has it, with the
-word `proposed` under it in the meta role, quiet. A stage's disc takes a 2px
-dashed `accent` ring on the window's ground (the gpui shader lays the dashes
-as a browser does, two widths on and one off, round the corner), and the
-proposed command stands in the code role under the name. A text read in place
-takes a 1px dashed `accent` frame, 8 outside its box (the padding is the
-margin taken back, so the mark moves nothing), with the word after its title.
-While any change waits, Build's head holds Undo and Review… after their count.
 A script's command editor stands in the read's place: the title, the window's
-field in the code role, and under it a row with what Propose does in the body
-role, quiet, Cancel and Propose, the filled button, off where it is held.
-While mailed changes wait, the words of the mail stand under the head, the
-yardmaster's answer, and Read Again and Clear as plain buttons.
+field in the code role, and under it a row with what Save reaches in the body
+role, quiet, or in `warn` why it is held, Cancel and Save, the filled button,
+off where it is held. A refusal stands between the field and that row.
 
 What a "+" asks stands under the track as a card like the panel's: `New stage
 between <stage> and <stage>`, a Name, Who works it (the groups there are, and
@@ -683,6 +674,10 @@ which group it works like. What the yard refuses stands in the form, over its
 buttons, with what was typed. Under them stand the stages of the yard's lines,
 a press on one of which fills in its name and its group. Add writes the stage
 at once.
+
+A new line's form is a card like it, in the track's place or the Overview's:
+`New line for <depot>`, a Name, Starts as, Cancel and Make Line. While it
+stands Build's flow picker shows New Line….
 
 On a store flow on this machine, the operator sees × at the corner of an
 existing disc on hover or selection. Where the stage cannot go the × is faint,
@@ -701,22 +696,6 @@ uses it more than once. Cancel, Esc or a press outside closes it.
 Delete applies the change immediately. The station disappears and the
 toast says that it is deleted, with Undo, or that it is not and the yard’s
 reason.
-
-The cards' view stands in the sheet's place (`build_cards_sheet`): `Cards to
-File` with their number, what sending them does in the body role, quiet, and
-the cards, each on `raised` with a hairline, a radius of 10, 16 of padding and
-its parts 10 apart: the weight line in the body role, semibold, in the text's
-colour (the yard's line as `yardr bead ask` prints it), the question in the
-title role, what the card is in the faint text, a flow's stages as a route
-strip with the new stage the one it stands at, and the command block, in which
-stand the yard's lead line, the command whole in the code role on the code
-ground, the change box with its words over it, and the yard's sentences. The
-change box is the review's (`change_box`): the code role, `-` in `warn` and
-`+` in `ok`, the lines round a change in the faint text, one line of them
-either side where the review shows three, and a run of more counted. The cards
-scroll between the words over them and the foot, which stands pinned: Close
-and Send to Yardmaster, the filled one, at the right. The sheet is 756 wide at
-the most and as high as its cards are, up to the pane's own height.
 
 A bead opened from Lines, or by its id in a text where no drawer fits, is a
 page (`talk_bead`) under the pane's head: a chevron back, whose tooltip names

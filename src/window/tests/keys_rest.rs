@@ -73,11 +73,11 @@ fn under(layer: Layer) -> Under {
         | Layer::FirstRun
         | Layer::Away
         | Layer::History => Under::TheCard,
-        Layer::BuildPlus
+        Layer::NewLine
+        | Layer::BuildPlus
         | Layer::BuildDelete
         | Layer::BuildRename
-        | Layer::BuildEditor
-        | Layer::BuildCards => Under::Build,
+        | Layer::BuildEditor => Under::Build,
         Layer::ContextPage => Under::Talk,
     }
 }
@@ -111,6 +111,7 @@ fn own(layer: Layer) -> &'static [&'static str] {
         | Layer::Screen
         | Layer::Image
         | Layer::StopQuestion
+        | Layer::NewLine
         | Layer::BuildPlus
         | Layer::BuildDelete
         | Layer::BuildRename
@@ -120,7 +121,6 @@ fn own(layer: Layer) -> &'static [&'static str] {
         | Layer::ShellCards
         | Layer::SignInRemoval
         | Layer::BuildEditor
-        | Layer::BuildCards
         | Layer::FirstRun
         | Layer::Away
         | Layer::ContextPage => &[],
@@ -263,6 +263,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         stop_question,
         switcher,
         go_to,
+        new_line,
         build_plus,
         build_delete,
         build_rename,
@@ -283,7 +284,6 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         yard,
         pages,
         first_run,
-        build_cards,
         context,
         history,
         // Where the panel or the editor above is, and what is typed in it.
@@ -330,6 +330,7 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::Switcher, switcher),
         (Layer::GoTo, go_to),
         (Layer::Usage, usage),
+        (Layer::NewLine, new_line),
         (Layer::BuildPlus, build_plus),
         (Layer::BuildDelete, build_delete),
         (Layer::BuildRename, build_rename),
@@ -343,7 +344,6 @@ fn said_by_esc(state: LeaveState) -> Vec<(Layer, bool)> {
         (Layer::Settings, settings),
         (Layer::Yard, yard),
         (Layer::Pages, pages),
-        (Layer::BuildCards, build_cards),
         (Layer::FirstRun, first_run),
         (Layer::ContextPage, context),
         (Layer::History, history),
@@ -565,6 +565,10 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         }),
         Layer::Switcher => cx.dispatch_action(SwitchYards),
         Layer::GoTo => cx.dispatch_action(GoTo),
+        Layer::NewLine => {
+            click_on(cx, "build flow pick");
+            click_on(cx, "build new line");
+        }
         Layer::BuildPlus => click_on(cx, "build plus 1"),
         Layer::BuildDelete => {
             pick_stage("review", view, cx);
@@ -577,16 +581,6 @@ fn stand(layer: Layer, with: &Stands, view: &Entity<Footplate>, cx: &mut VisualT
         Layer::BuildEditor => {
             pick_stage("review", view, cx);
             click_on(cx, "build read stagefile edit");
-        }
-        Layer::BuildCards => {
-            if !drawn(cx, "build save") {
-                pick_stage("merged", view, cx);
-                click_on(cx, "build cmd edit");
-                click_on(cx, "build cmd editor");
-                cx.simulate_input(" --all");
-                click_on(cx, "build cmd editor propose");
-            }
-            click_on(cx, "build save");
         }
         Layer::Usage => view.update(cx, |v, cx| {
             v.usage_open = true;
@@ -1061,7 +1055,10 @@ fn no_key_writes_under_what_build_or_a_drawer_stands(cx: &mut TestAppContext) {
             cx,
         ));
     }
-    assert_eq!(standin::calls(&program), Vec::<String>::new());
+    // The form of a new line reads the flows it may copy.
+    let mut wrote = standin::calls(&program);
+    wrote.retain(|call| call != "[flow] [list] [--json]");
+    assert_eq!(wrote, Vec::<String>::new());
 
     for layer in layers_from(Under::Talk, &view, cx) {
         view.update_in(cx, |v, window, cx| {

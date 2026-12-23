@@ -1607,7 +1607,7 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
         && state.shot_line.is_some()
         && matches!(
             method,
-            "ShotGroupAdd" | "ShotRouteAdd" | "ShotRouteRm" | "ShotRouteSet"
+            "ShotGroupAdd" | "ShotGroupSet" | "ShotRouteAdd" | "ShotRouteRm" | "ShotRouteSet"
         )
     {
         let answer = shot_worker(&mut state, method, body);
@@ -1728,6 +1728,35 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
         .ok()?
         .split_terminator('\0')
         .collect::<Vec<_>>();
+    if method == "ShotGroupSet" {
+        // Up to --, the window's own flags; then the group and `cmd=<it>`,
+        // the one setting the window sets.
+        let [.., name, setting] = args.as_slice() else {
+            return None;
+        };
+        let given = setting.strip_prefix("cmd=")?;
+        let cmd = serde_json::from_str(given).unwrap_or_else(|_| given.to_string());
+        let mut groups: Value = serde_json::from_str(&state.answers.get("Groups")?.body).ok()?;
+        let rows = groups["result"].as_array_mut()?;
+        rows.iter_mut().find(|g| g["name"] == *name)?["config"]["cmd"] = cmd.clone().into();
+        state.answers.get_mut("Groups")?.body = groups.to_string();
+        let reply = state
+            .answers_for
+            .get_mut(&("Line".into(), "depot".into(), "yardr".into()))?;
+        let mut line: Value = serde_json::from_str(&reply.body).ok()?;
+        let flows = line["result"]["flows"].as_array_mut()?;
+        for stage in
+            (flows.iter_mut()).flat_map(|f| f["stages"].as_array_mut().into_iter().flatten())
+        {
+            for group in stage["route"]["chain"].as_array_mut().into_iter().flatten() {
+                if group["name"] == *name {
+                    group["cmd"] = cmd.clone().into();
+                }
+            }
+        }
+        reply.body = line.to_string();
+        return Some(serde_json::json!({}));
+    }
     if method != "ShotGroupAdd" {
         let reply = state.answers.get_mut("Routes")?;
         let mut routes: Value = serde_json::from_str(&reply.body).ok()?;

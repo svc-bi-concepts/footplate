@@ -437,7 +437,7 @@ impl Footplate {
                     .into_any_element(),
             ),
         }
-        let layer = self.build_layer("agents prompt sheet", parts, true, false, pane, palette, cx);
+        let layer = self.build_layer("agents prompt sheet", parts, false, pane, palette, cx);
         Some(
             div()
                 .absolute()

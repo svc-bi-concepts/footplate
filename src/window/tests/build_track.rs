@@ -3,9 +3,7 @@
 
 use super::*;
 
-use crate::window::build::{
-    BuildPick, CARDS_WORDS, CMD_GENERAL, CMD_SAYS, REVIEW, SEND, undo_holds,
-};
+use crate::window::build::{BuildPick, undo_holds};
 
 /// yardr's panel line with review gone from the default flow.
 fn without_review(line: &Value) -> Value {
@@ -152,53 +150,28 @@ fn an_undo_holds_while_the_line_reads_as_the_write_left_it() {
     ] {
         assert_eq!(undo_holds(&worker, &line), holds, "{what}");
     }
-}
 
-/// A sentence that says when something is filed names the buttons that file
-/// it, and those are drawn: Review… in the head once a change waits, and Send
-/// to Yardmaster in the view it opens. The sentences are body text.
-#[gpui::test]
-fn what_build_says_of_filing_names_the_buttons_that_file(cx: &mut TestAppContext) {
-    for said in [CMD_SAYS, CMD_GENERAL] {
-        assert!(said.contains(REVIEW) && said.contains(SEND), "{said}");
-    }
-    assert!(CARDS_WORDS.contains(SEND));
-
-    let yard = Yard::start();
-    a_yard_of_jo(&yard);
-    yard.answer("Flows", &panel_flows());
-    yard.answer_for("Line", "depot", "yardr", &panel_line("Check.").to_string());
-    let (view, cx) = opened_in_build(&yard, "default", 1280., 860., cx);
-    assert!(!drawn(cx, "build changes") && !drawn(cx, "build save"));
-    view.update(cx, |v, cx| {
-        v.build_pick = Some(BuildPick {
+    let command = |is: &str| {
+        model::Undo::Command(Box::new(model::CommandRestore {
             depot: "yardr".into(),
-            flow: "default".into(),
-            flow_type: String::new(),
-            stage: "merged".into(),
-        });
-        cx.notify();
-    });
-    cx.run_until_parked();
-    click_on(cx, "build cmd edit");
-    wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
-    reads_as_body(cx, "build cmd editor general");
-    click_on(cx, "build cmd editor");
-    cx.simulate_keystrokes("secondary-a");
-    cx.simulate_input("scripts/land");
-    reads_as_body(cx, "build cmd editor words");
-    click_on(cx, "build cmd editor propose");
-    wait(cx, "the change", |cx| drawn(cx, "build save"));
-    click_on(cx, "build save");
-    wait(cx, "the cards", |cx| drawn(cx, "build cards mail"));
-    for words in [
-        "build cards words",
-        "build card weight 0",
-        "build card does 0 0",
-    ] {
-        reads_as_body(cx, words);
-    }
-    assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+            group: "assembly".into(),
+            was: "scripts/old".into(),
+            is: is.into(),
+        }))
+    };
+    assert!(undo_holds(&command("scripts/assemble --squash"), &before));
+    assert!(!undo_holds(&command("scripts/land"), &before));
+
+    let made = |flow: &str| {
+        model::Undo::Line(Box::new(model::LineRestore {
+            depot: "yardr".into(),
+            flow: flow.into(),
+            previous: None,
+            back: Selected::Arrivals,
+        }))
+    };
+    assert!(undo_holds(&made("default"), &before));
+    assert!(!undo_holds(&made("short"), &before), "pointed elsewhere");
 }
 
 /// The panel folds a long text behind Show All, says how much is hidden and
@@ -321,7 +294,7 @@ fn a_form_s_buttons_come_in_view_as_it_opens_and_grows(cx: &mut TestAppContext) 
         v.build_edit_cmd("yardr", "assembly", "make install", window, cx)
     });
     within(cx, "build cmd editor cancel");
-    within(cx, "build cmd editor propose");
+    within(cx, "build cmd editor save");
 
     // A pick of who works a station brings its Save, under a track too.
     cx.simulate_resize(gpui::size(px(1000.), px(WINDOW_MIN_H)));

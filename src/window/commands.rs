@@ -57,7 +57,7 @@ macro_rules! ids {
 
 ids! {
     OpenAbout, OpenSettings, HideApp, HideOthers, ShowAll, Quit,
-    NewYard, AttachFiles, ToggleVoice, SavePicture, PageOpenHost, RevealSettings, CloseWindow,
+    NewYard, MakeLine, AttachFiles, ToggleVoice, SavePicture, PageOpenHost, RevealSettings, CloseWindow,
     Find,
     ShowFlowList, ShowFlowBoard, ShowFlowBuild, ToggleSidebar, ToggleContext, ShowScreen, ToggleKeyHints,
     LookAuto, LookLight, LookDark, NextLook, Larger, Smaller, UsualSize,
@@ -330,6 +330,7 @@ pub(crate) const TABLE: &[Command] = {
         row(OpenAppMenu, "Menu").on(App, 3).key("f10").others(),
 
         row(NewYard, "Add Yard…").on(File, 0).key("secondary-n"),
+        row(MakeLine, "New Line…").on(File, 0),
         row(AttachFiles, "Attach Files…").on(File, 1).key("secondary-shift-a"),
         row(ToggleVoice, "Start Voice").on(File, 1),
         row(SavePicture, "Save Image").on(File, 2).key("secondary-s"),

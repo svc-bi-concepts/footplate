@@ -1,0 +1,698 @@
+//! A new line for a depot, from Build: a store flow under a name of its own,
+//! started as the smallest line or as a copy of a store flow, with the depot
+//! pointed at it. It writes at once, as Add and Delete do, through the
+//! switch's yardr as the local operator, and Build then opens it, where +
+//! and × finish it. The ways in are New Line… at the end of Build's flow
+//! picker, a depot with no flow in its depot picker, and the File menu's.
+//! Where no depot has a flow, no line can be opened in Build, so Lines'
+//! Overview has the way in and the form stands there. The form stays as it
+//! was typed, its fields off, until the yard answers, and a refusal is said
+//! in it. Undo (the toast's, and ⌘Z) points the depot back at the flow it
+//! followed and removes the new one; stage files a copy brought stay on disk,
+//! since yardr has no command that removes one.
+use std::fs;
+
+use super::*;
+use crate::api::Flow;
+use crate::setup::{ListedFlow, Yardr};
+
+/// What the Starts as list says for the smallest line.
+const SMALLEST: &str = "backlog → new → merged";
+
+/// The last row of Build's flow picker, which the head shows while the form
+/// stands, and its value there, which is no flow's key.
+pub(crate) const NEW_LINE: &str = "New Line…";
+pub(crate) const NEW_LINE_KEY: &str = "\0\0new";
+
+/// The form of a new line, while it stands in the pane in place of the
+/// track, or of the Overview's panel where the yard has no line.
+pub(crate) struct BuildNewLine {
+    pub(crate) depot: String,
+    /// The flow that was open when the form opened, or the Overview: the
+    /// form stands only while it is, and Undo opens it again.
+    over: Selected,
+    pub(crate) field: Entity<InputState>,
+    /// The store flow to copy, empty for the smallest line.
+    pub(crate) copy: String,
+    starts: Picker,
+    /// The yard's flows by `yardr flow list`: none until it has answered.
+    flows: Option<Result<Vec<ListedFlow>, String>>,
+    /// The line is being made: the fields and the button are off until the
+    /// yard has answered.
+    pub(crate) sending: bool,
+    /// Why it was not made, until something in the form changes.
+    pub(crate) said: Option<String>,
+}
+
+fn starts_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
+    Picker::new(
+        search,
+        |this, value, _, cx| {
+            if let Some(form) = &mut this.build_new_line {
+                form.copy = value;
+                form.said = None;
+                cx.notify();
+            }
+        },
+        w,
+        cx,
+    )
+}
+
+/// Why a new line can't be called `name`: words of nothing for a blank one.
+/// Any flow the yard lists holds its name, one of a repository too: `flow
+/// set` would replace a store flow, and a store flow stands in front of a
+/// repository's of its name wherever a depot or a bead names it.
+fn name_held(name: &str, flows: &[ListedFlow]) -> Result<(), String> {
+    add::check_name(name)?;
+    match flows.iter().any(|flow| flow.name == name) {
+        true => Err(format!("There is already a flow called {name}.")),
+        false => Ok(()),
+    }
+}
+
+/// The depot the Overview's New Line… is for: the first whose flows were
+/// read, where no depot has any. A yard with a flow has Build's own.
+fn first_line_depot(model: &Model) -> Option<&str> {
+    let depots = model.depots();
+    if depots.iter().any(|depot| !depot.flows.is_empty()) {
+        return None;
+    }
+    let read = depots.iter().find(|depot| depot.error.is_empty())?;
+    Some(&read.name)
+}
+
+/// Makes the flow `name` and points `depot` at it. The depot is pointed
+/// last, so that no bead meets half a line, and a refusal on the way takes
+/// the new flow back out.
+fn make_line(
+    yardr: &Yardr,
+    depot: &str,
+    name: &str,
+    copy: &str,
+    back: Selected,
+) -> Result<model::LineRestore, String> {
+    // Read again: the name may have been taken since the form opened.
+    name_held(name, &yardr.flows()?)?;
+    let (text, files) = match copy {
+        "" => (model::smallest_flow_json(), Vec::new()),
+        copy => {
+            let (text, paths) = yardr.store_flow(copy)?;
+            let files = paths
+                .into_iter()
+                .map(|(stage, path)| match fs::read_to_string(&path) {
+                    Ok(text) => Ok((stage, text)),
+                    Err(err) => Err(format!("{}: {err}", path.display())),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (text, files)
+        }
+    };
+    let previous = yardr.depot_pointer(depot)?;
+    yardr.set_flow(name, &text)?;
+    files
+        .iter()
+        .try_for_each(|(stage, text)| yardr.set_stage(name, stage, text))
+        .and_then(|()| yardr.point_depot(depot, Some(name)))
+        .map_err(|why| match yardr.remove_flow(name) {
+            Ok(()) => why,
+            Err(_) => format!("{}. The flow {name} stays", why.trim_end_matches('.')),
+        })?;
+    Ok(model::LineRestore {
+        depot: depot.to_string(),
+        flow: name.to_string(),
+        previous,
+        back,
+    })
+}
+
+/// Undo: points the depot back, then removes the flow. Nothing where the
+/// depot was pointed elsewhere since.
+fn unmake_line(yardr: &Yardr, made: &model::LineRestore) -> Result<(), String> {
+    let (depot, flow) = (&made.depot, &made.flow);
+    if yardr.depot_pointer(depot)?.as_ref() != Some(flow) {
+        return Err(format!("{depot} doesn’t follow {flow} any more"));
+    }
+    yardr.point_depot(depot, made.previous.as_deref())?;
+    yardr.remove_flow(flow).map_err(|why| {
+        format!(
+            "{depot} is back, but the flow {flow} stays: {}",
+            why.trim_end_matches('.')
+        )
+    })
+}
+
+impl Footplate {
+    /// Whether this window may give a depot a line: the operator's, on the
+    /// yard's machine.
+    pub(crate) fn makes_lines(&self) -> bool {
+        self.model.as_ref().is_some_and(Model::is_operator) && self.switch_yardr().is_some()
+    }
+
+    /// The form, while the flow it was opened over is open in Build, or the
+    /// Overview it was opened over stands.
+    pub(crate) fn new_line_form(&self) -> Option<&BuildNewLine> {
+        let model = self.model.as_ref()?;
+        self.build_new_line.as_ref().filter(|form| {
+            model.selected() == Some(&form.over)
+                && match form.over {
+                    Selected::Arrivals => !model.departures(),
+                    _ => model.building(),
+                }
+        })
+    }
+
+    /// The depot a new line can be made for from what is in view: the one of
+    /// the flow Build shows, or the Overview's first where the yard has no
+    /// flow at all. None under anything that stands over them, the form too.
+    pub(crate) fn new_line_depot(&self) -> Option<String> {
+        let model = self.model.as_ref()?;
+        if self.layer_over().is_some()
+            || self.new_line_form().is_some()
+            || self.line_filing
+            || self.reconnecting()
+            || !self.makes_lines()
+        {
+            return None;
+        }
+        match model.selected()? {
+            Selected::Flow(depot, _, _) if model.building() => Some(depot.clone()),
+            Selected::Arrivals if !model.departures() => {
+                first_line_depot(model).map(str::to_string)
+            }
+            _ => None,
+        }
+    }
+
+    /// New Line…, and a pick of a depot with no flow: opens the form for
+    /// `depot` with the focus in its name, and asks the yard's yardr for
+    /// the flows there are. A form that stands turns to `depot` and keeps
+    /// what was typed.
+    pub(crate) fn build_open_new_line(
+        &mut self,
+        depot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.makes_lines() {
+            return;
+        }
+        if self.new_line_form().is_some()
+            && let Some(form) = &mut self.build_new_line
+        {
+            if !form.sending {
+                form.depot = depot.to_string();
+                form.said = None;
+                window.focus(&form.field.focus_handle(cx), cx);
+            }
+            return cx.notify();
+        }
+        let Some(over) = self.model.as_ref().and_then(|m| m.selected().cloned()) else {
+            return;
+        };
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. intake"));
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.build_make_line(cx),
+                InputEvent::Change => {
+                    if let Some(form) = &mut this.build_new_line {
+                        form.said = None;
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        window.focus(&field.focus_handle(cx), cx);
+        self.build_plus = None;
+        self.build_rename = None;
+        self.build_delete = None;
+        // Its foot comes in view with it, in a low window too.
+        self.build_foot_to = true;
+        self.build_new_line = Some(BuildNewLine {
+            depot: depot.to_string(),
+            over,
+            field,
+            copy: String::new(),
+            starts: starts_picker(false, window, cx),
+            flows: None,
+            sending: false,
+            said: None,
+        });
+        self.ask_new_line_flows(cx);
+    }
+
+    /// Asks the yard's yardr for the flows there are, which the form's list
+    /// offers to copy and its name is held to.
+    fn ask_new_line_flows(&mut self, cx: &mut Context<Self>) {
+        let (Some(form), Some(yardr)) = (&self.build_new_line, self.switch_yardr()) else {
+            return;
+        };
+        let field = form.field.clone();
+        self.ask_in(
+            self.session,
+            cx,
+            move |_, _| yardr.flows(),
+            move |this, flows, cx| {
+                // Another form may have been opened meanwhile.
+                if let Some(form) = this.build_new_line.as_mut().filter(|f| f.field == field) {
+                    form.flows = Some(flows);
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// Esc or Cancel: the track stands again, or the Overview.
+    pub(crate) fn build_cancel_new_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.build_new_line = None;
+        window.focus(&self.focus.clone(), cx);
+        cx.notify();
+    }
+
+    /// Gives the Starts as list its choices at the start of a frame.
+    pub(super) fn sync_new_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &mut self.build_new_line else {
+            return;
+        };
+        let mut choices = vec![Choice::new("", SMALLEST, "new line smallest")];
+        let flows = form.flows.iter().flatten().flatten();
+        choices.extend(flows.filter(|flow| flow.source == "store").map(|flow| {
+            Choice::new(
+                flow.name.clone(),
+                format!("Copy of {}", flow.name),
+                format!("new line copy {}", flow.name),
+            )
+        }));
+        let chosen = form.copy.clone();
+        form.starts
+            .sync(choices, &chosen, starts_picker, window, cx);
+    }
+
+    /// Whether the focus is in the form's name, or its list is open. A form
+    /// that waits out of view has no key.
+    pub(super) fn new_line_focused(&self, window: &Window, cx: &App) -> bool {
+        self.new_line_form().is_some_and(|form| {
+            form.field.focus_handle(cx).is_focused(window) || form.starts.is_open(cx)
+        })
+    }
+
+    /// Why Make Line is off, if it is: words of nothing where nothing needs
+    /// saying. The line that is made is read anew before the write, so it
+    /// waits for no read of the depot's line.
+    fn new_line_held(&self, form: &BuildNewLine, cx: &App) -> Result<(), String> {
+        let flows = match &form.flows {
+            None => return Err(String::new()),
+            Some(Err(why)) => return Err(why.clone()),
+            Some(Ok(flows)) => flows,
+        };
+        name_held(&form.field.read(cx).value(), flows)?;
+        match self.line_filing || self.reconnecting() || !self.makes_lines() {
+            true => Err(String::new()),
+            false => Ok(()),
+        }
+    }
+
+    /// Enter or Make Line. The form stands until the yard has taken it, so
+    /// that a refusal leaves what was typed.
+    pub(crate) fn build_make_line(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.new_line_form() else {
+            return;
+        };
+        if self.new_line_held(form, cx).is_err() {
+            return;
+        }
+        let (depot, copy, over) = (form.depot.clone(), form.copy.clone(), form.over.clone());
+        let name = form.field.read(cx).value().to_string();
+        let open = Selected::Flow(depot.clone(), name.clone(), String::new());
+        self.write_line(
+            ("Not made", Some(form.field.clone())),
+            move |yardr| Ok(make_line(yardr, &depot, &name, &copy, over)?.applied()),
+            open,
+            cx,
+        );
+    }
+
+    /// Undo of a new line, which opens again what was open before it was made.
+    pub(crate) fn undo_new_line(&mut self, made: model::LineRestore, cx: &mut Context<Self>) {
+        let back = made.back.clone();
+        self.write_line(
+            ("Couldn’t undo", None),
+            move |yardr| {
+                unmake_line(yardr, &made)?;
+                Ok(made.undone())
+            },
+            back,
+            cx,
+        );
+    }
+
+    /// Runs `write` by the switch's yardr as the operator, off the window's
+    /// thread. `form` is what a refusal's words begin with, and the field of
+    /// the form it was made from, which stands with its fields off until the
+    /// answer: a refusal is said in it where it is in view, and in the toast
+    /// where it is not or there is none. Where the write went `open` is opened
+    /// in Build once the yard's flows are read again, but for a person who has
+    /// gone elsewhere meanwhile.
+    fn write_line(
+        &mut self,
+        (failure, field): (&'static str, Option<Entity<InputState>>),
+        write: impl FnOnce(&Yardr) -> Result<model::Notice, String> + Send + 'static,
+        open: Selected,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(yardr) = self.station_cli() else {
+            return;
+        };
+        let from = self.model.as_ref().and_then(|m| m.selected().cloned());
+        self.line_filing = true;
+        self.build_undo = None;
+        if field.is_some() {
+            if let Some(form) = &mut self.build_new_line {
+                form.sending = true;
+                form.said = None;
+            }
+            // A field that is off has no keys: the window has them.
+            let (focus, handle) = (self.focus.clone(), self.handle);
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, w, cx| w.focus(&focus, cx));
+            });
+        }
+        let session = self.session;
+        self.ask_in(
+            session,
+            cx,
+            move |_, _| write(&yardr),
+            move |this, result, cx| {
+                let result =
+                    result.map_err(|why| format!("{failure}: {}.", why.trim_end_matches('.')));
+                let mut told = false;
+                if this.session == session {
+                    this.line_filing = false;
+                    this.build_undo = result.as_ref().ok().and_then(undo_of);
+                    if let Some(field) = &field {
+                        told = this.new_line_answered(field, result.as_ref().err(), cx);
+                    }
+                } else if let Some(h) = this.held.values_mut().find(|h| h.session == session) {
+                    h.line_filing = false;
+                }
+                let went = result.is_ok();
+                this.change_in(session, cx, |m| {
+                    match result {
+                        Ok(done) => m.notice = done,
+                        Err(said) if !told => m.notice = model::Notice::fault(said),
+                        Err(_) => {}
+                    }
+                    Vec::new()
+                });
+                if went {
+                    this.open_line_in(session, open, from, cx);
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// The answer of a line made from the form with `field`: where it went the
+    /// form has done its work and shuts, and where it was refused it stands
+    /// as it was typed, with `said` in it. One shut meanwhile, or opened since,
+    /// is left. Whether the form says it, in view.
+    fn new_line_answered(
+        &mut self,
+        field: &Entity<InputState>,
+        said: Option<&String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shown = self.new_line_form().is_some() && !self.sheet_open();
+        let Some(form) = (self.build_new_line.as_mut()).filter(|form| form.field == *field) else {
+            return false;
+        };
+        form.sending = false;
+        form.said = said.cloned();
+        if said.is_none() {
+            self.build_new_line = None;
+            return false;
+        }
+        if shown {
+            self.build_foot_to = true;
+            self.focus_back(field.focus_handle(cx), cx);
+        }
+        shown
+    }
+
+    /// Reads the yard's flows, then opens `open` in Build where `from` is
+    /// still what is open: a flow just made is in no read before this one.
+    fn open_line_in(
+        &mut self,
+        session: u64,
+        open: Selected,
+        from: Option<Selected>,
+        cx: &mut Context<Self>,
+    ) {
+        let stamp = self.stamp_in(session);
+        self.ask_in(
+            session,
+            cx,
+            |client, _| client.flows(),
+            move |this, flows, cx| match flows {
+                Ok(board) => {
+                    // Where the open flow is gone from this read, the model
+                    // opens another by itself: what stood is asked first.
+                    let model = match this.session == session {
+                        true => this.model.as_ref(),
+                        false => None,
+                    };
+                    let stays = model.is_some_and(|m| m.selected() == from.as_ref());
+                    this.fresh_in(session, model::Read::Flows, stamp, cx, |m| m.flows(board));
+                    if stays {
+                        this.build_pick = None;
+                        this.build_cmd = None;
+                        this.change_in(session, cx, |m| m.open_line(open));
+                    }
+                }
+                Err(_) => {
+                    this.read_failed_in(session, model::Read::Flows, stamp, true, cx);
+                }
+            },
+        );
+    }
+
+    /// The Overview's way to the yard's first line, where no depot has a
+    /// flow and this window may make one.
+    pub(crate) fn first_line_button(
+        &self,
+        model: &Model,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let depot = first_line_depot(model)?.to_string();
+        self.makes_lines().then(|| {
+            ui::button_filled("build new line", NEW_LINE)
+                .disabled(self.line_filing || self.reconnecting())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.build_open_new_line(&depot, window, cx)
+                }))
+        })
+    }
+
+    /// The form, in the track's place or the Overview's. Over the Overview,
+    /// which has no depot picker in its head, a yard of several depots picks
+    /// one here.
+    pub(crate) fn build_new_line_block(
+        &self,
+        model: &Model,
+        form: &BuildNewLine,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        // Side by side where each has room to be read, else one under another.
+        let column = |title: &'static str| {
+            div()
+                .flex_1()
+                .min_w(rems(9.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(title),
+                )
+        };
+        let picks = form.over == Selected::Arrivals
+            && Self::build_depot_choices(model, self.makes_lines()).len() > 1;
+        let own = model
+            .depot(&form.depot)
+            .and_then(|depot| depot.flows.iter().find(|flow| flow.flow_type.is_empty()));
+        let held = self.new_line_held(form, cx);
+        let unread = matches!(form.flows, Some(Err(_)));
+        // What holds it is of what is typed, not of what is on its way.
+        let why = held
+            .as_ref()
+            .err()
+            .filter(|why| !why.is_empty() && !unread && !form.sending)
+            .cloned();
+        let failed = match &form.flows {
+            Some(Err(why)) => Some(read_failed(
+                "new line unread",
+                "The yard’s flows could not be read.",
+                why,
+                ui::button_bezel("new line again", "Try Again").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(form) = &mut this.build_new_line {
+                            form.flows = None;
+                        }
+                        this.ask_new_line_flows(cx);
+                    },
+                )),
+                palette,
+            )),
+            _ => None,
+        };
+        let make = held
+            .is_ok()
+            .then(|| cx.listener(|this, _, _, cx| this.build_make_line(cx)));
+        div()
+            .debug_selector(|| "new line".to_string())
+            .key_context(keys::FORM_CONTEXT)
+            .mx(px(build_margin(pane)))
+            .mt_4()
+            .mb_4()
+            .p_4()
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(match picks {
+                        true => "New line".to_string(),
+                        false => format!("New line for {}", form.depot),
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .when(picks, |el| {
+                        el.child(column("Depot").child(self.build_depot_picker(&form.depot)))
+                    })
+                    .child(
+                        column("Name")
+                            .debug_selector(|| "new line name".to_string())
+                            .child(kit_input(&form.field).disabled(form.sending)),
+                    )
+                    .child(
+                        column("Starts as")
+                            .debug_selector(|| "new line starts".to_string())
+                            .child(
+                                kit_select(&form.starts)
+                                    .placeholder(SMALLEST)
+                                    .disabled(form.sending),
+                            ),
+                    ),
+            )
+            .children(failed)
+            .children((form.said.clone()).map(|why| fault_line("new line refused", why, palette)))
+            .children(why.map(|why| {
+                div()
+                    .debug_selector(|| "new line held".to_string())
+                    .text_size(rems(TYPE_BODY))
+                    .text_color(palette.warn)
+                    .child(why)
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .children(self.build_foot_in_view())
+                    .child(
+                        div()
+                            .debug_selector(|| "new line says".to_string())
+                            .flex_1()
+                            .min_w(rems(9.))
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.faint)
+                            .child(follows_now(&form.depot, own)),
+                    )
+                    .child(ui::button_bezel("new line cancel", "Cancel").on_click(
+                        cx.listener(|this, _, window, cx| this.build_cancel_new_line(window, cx)),
+                    ))
+                    .child(
+                        ui::button_filled(
+                            "new line make",
+                            match form.sending {
+                                true => "Making…",
+                                false => "Make Line",
+                            },
+                        )
+                        .disabled(make.is_none())
+                        .when_some(make, |el, click| el.on_click(click)),
+                    ),
+            )
+    }
+}
+
+/// What the new line takes over from.
+fn follows_now(depot: &str, own: Option<&Flow>) -> String {
+    match own {
+        Some(flow) => format!("Takes over from {}, which {depot} follows now.", flow.name),
+        None => format!("{depot} follows no flow now."),
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Footplate {
+    /// The form for the drafts depot, which has no flow, and what making it
+    /// leaves: the depot's line in Build, with Undo in the toast. On a yard
+    /// with no flow the form stands over the Overview.
+    pub(crate) fn shot_new_line(&mut self, shot: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if shot == "build-new-line" {
+            // The line and the switch are read independently. Retry on the
+            // first frame with a local yardr, just as the depot picker does.
+            self.build_new_line_pending = !self.makes_lines();
+            if self.build_new_line_pending {
+                return;
+            }
+            self.build_open_new_line("drafts", w, cx);
+            if let Some(form) = &mut self.build_new_line {
+                form.copy = "default".into();
+                form.field
+                    .update(cx, |f, cx| f.set_value("drafts-line", w, cx));
+            }
+            return;
+        }
+        let made = model::LineRestore {
+            depot: "drafts".into(),
+            flow: "drafts-line".into(),
+            previous: None,
+            back: Selected::Flow("yardr".into(), "default".into(), String::new()),
+        };
+        self.say_in(self.session, made.applied(), cx);
+        self.change(cx, |m| {
+            m.open_line(Selected::Flow(
+                "drafts".into(),
+                "drafts-line".into(),
+                String::new(),
+            ))
+        });
+    }
+}

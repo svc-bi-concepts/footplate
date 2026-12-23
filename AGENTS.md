@@ -341,26 +341,23 @@ The window, its state and the yard:
     stands, so `flow_now` reads the flow right before each write and its Undo,
     and one that changed since is not written over.
 
-    A change goes one of two ways. What the local operator does to the stages
-    of a store flow is written at once: `build_set_flow` runs the switch's
-    yardr (`setup::Yardr::set_flow`), reads the line again and keeps the one
-    undo (`Footplate::build_undo`), which the toast and ⌘Z offer until the
-    line no longer stands as that write left it (`drop_stale_build_undo`,
-    `undo_holds`); the Undo of a rename takes the panel back to the old name
-    (`build_pick_back`). × (`build_delete_button`) sends incoming moves
-    through done or the first exit (`without_stage`) and leaves the file, the
-    route and the group; where a stage cannot go it says why
-    (`build_delete_held`). A script's command is only proposed: Propose keeps
-    a `model::Change`, `build_changes` counts them in the head, Review…
-    (`build_review`) lays them out as cards, and Send to Yardmaster
-    (`build_mail`) mails once with all of them (`file_line_mail`).
+    What the local operator changes here is written at once, by the switch's
+    yardr, with no mail and no card (`build_writes`, `station_cli`):
+    `build_set_flow` puts a flow (`setup::Yardr::set_flow`), reads the line
+    again and keeps the one undo (`Footplate::build_undo`), which the toast
+    and ⌘Z offer until the line no longer stands as that write left it
+    (`drop_stale_build_undo`, `undo_holds`); the Undo of a rename takes the
+    panel back to the old name (`build_pick_back`). × (`build_delete_button`)
+    sends incoming moves through done or the first exit (`without_stage`) and
+    leaves the file, the route and the group; where a stage cannot go it says
+    why (`build_delete_held`).
 
-    The three forms are files of their own. Each stays as it was typed, its
+    The five forms are files of their own. Each stays as it was typed, its
     fields off, until the yard answers, and a refusal is said in it, or in the
     toast where it shows no longer or half of the change was made
     (`write_station`, `station_answered` in `add.rs`). Out of view, in another
     flow or another place, each waits and has no key (`station_form_shown`,
-    `build_rename_shown`).
+    `build_rename_shown`, `build_cmd_shown`, `new_line_form`).
     - `src/window/build/add.rs`: the "+" between two stages: the inline form
       (`BuildPlus`), the ready-made stages (`ReadyStages`) and what an Add
       writes (`Addition::apply`): the group, one route for each depot that has
@@ -371,6 +368,28 @@ The window, its state and the yard:
       the group stays. A group made like another is refused before any write
       where that one has arguments (`ai_group_options`): they may hold tokens
       and must never reach `group add` on the command line.
+    - `src/window/build/command.rs`: a script stage's command changed from
+      its panel (`BuildCmd`, held by `model::build_cmd_held`). Save writes
+      the group's `cmd` (`setup::Yardr::set_command`, since
+      `PutGroupSettings` takes none) once the depot's `Line`, read again,
+      still names the command the editor stands over (`write`), and its undo
+      (`model::CommandRestore`, `build_undo_cmd`) writes the old one back
+      under the same check.
+    - `src/window/build/newline.rs`: a new line for a depot (`BuildNewLine`),
+      in the track's place or, where no depot has a flow, the Overview's
+      (`talk_arrivals`, over `first_line_button`), held to the row it was
+      opened over. The ways in are New Line…, the last row of Build's flow
+      picker (`sync_flow_picker`) and a command of the File menu
+      (`new_line_depot`), and a depot with no flow in the depot picker
+      (`build_depot_choices`). `make_line` reads `Yardr::flows` again (`flow
+      set` replaces a flow of the name), writes `model::smallest_flow_json`
+      or `Yardr::store_flow`'s copy with its stage files, and points the
+      depot last (`Yardr::point_depot`); a refusal takes the flow back out.
+      Its undo (`model::LineRestore`, whose `previous` is
+      `Yardr::depot_pointer`; `unmake_line`) points the depot back and
+      removes the flow, and `Model::open_line` opens either flow, or the
+      Overview, once the flows are read again (`open_line_in`), unless the
+      person went elsewhere meanwhile.
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all
@@ -601,19 +620,17 @@ The window, its state and the yard:
     comes back, so that what is typed meanwhile is no card's key; and
     `layers`, what stands over the place, the later over the earlier. The
     dialogs stand in a layer of the kit's.
-  - `src/window/line.rs`: what the drawer and Build file by mail. The
+  - `src/window/line.rs`: what the drawer files by mail. The
     Served-by picker (`line_served`) names the stage's rule, its scope and
     filters first, and each group with what works it (`serve_label`); a pick
     only marks (`Footplate::line_served_marks`), and Send mails the route card
     of a depot's own rule, the set-aside of a yard-wide one, or a route card
     for a stage no rule serves (`file_served_pick`, with
     `model::line_route_mail` and its neighbours composing each).
-    `file_line_mail` is the door for any filing, Build's too; the hand-off and
-    the yardmaster's answer stand as `LineFiled` (`line_filed_row`,
-    `filed_said`, `line_hears`). No approval is drawn here: every approval is
-    Decide's. Each filing carries the `on` line of the view it was made in:
-    `context_on` in `context.rs` for the picker, `build_on` in `build.rs` for
-    Build's. The debug build's shot posing of Build and of the drawer's stage
+    `file_line_mail` sends it; the hand-off and the yardmaster's answer stand
+    as `LineFiled` (`line_filed_row`, `filed_said`, `line_hears`). No approval
+    is drawn here: every approval is Decide's. Each filing carries the `on`
+    line of the drawer (`context_on` in `context.rs`). The debug build's shot posing of Build and of the drawer's stage
     file review is here too (`shot_line_window`, `shot_line_edit`,
     `shot_build_changes`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
@@ -817,7 +834,7 @@ The window, its state and the yard:
     left, its flow, group, crew member or depot being gone (`editor_unplaced`,
     `depot_gone`), is held as moved, and Build draws it. The editor has two
     steps (`StageStep`): the text, then Review…, with the change line by line
-    (`model::line_diff`, drawn by `change_box`, as on Build's cards), what the
+    (`model::line_diff`, drawn by `change_box`), what the
     save weighs, and the button that saves.
 
     A save (`confirm_stage_edit`) passes the weighty gate: the system's unlock
@@ -1041,10 +1058,7 @@ The window, its state and the yard:
   the bead a role file's change is filed as (`role_file_title`,
   `role_file_body`). Build's track folds stages into one stop only once the
   pane has no room for them (`build_runs`, `build_stops`), and draws the
-  outcomes by `build_routes`. Its proposed commands (`Change`) are held per
-  depot: `build_cards` lays them out, `build_save_mail` words the mail and
-  `line_read` checks what landed. A direct write of a stage bypasses that
-  list.
+  outcomes by `build_routes`.
 
   A stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or delivery

@@ -82,6 +82,25 @@ impl Ran {
 
 pub const BUILD_ROUTE_NOTE: &str = "added in Build";
 
+/// One flow of `yardr flow list`: a store flow (`source` is `store`) or one
+/// of a depot's repository.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ListedFlow {
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// The `cmd=` setting that `group add` and `group set` take for `cmd`. A
+/// command that reads as JSON (`true`, `3`) is written as a JSON string,
+/// since a setting keeps a JSON value's type and a command is a string.
+pub fn command_setting(cmd: &str) -> String {
+    match serde_json::from_str::<Value>(cmd) {
+        Ok(_) => format!("cmd={}", Value::from(cmd)),
+        Err(_) => format!("cmd={cmd}"),
+    }
+}
+
 impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
@@ -108,6 +127,32 @@ impl Yardr {
     /// Runs one command to its end, with nothing to read, and reads the
     /// JSON it printed.
     pub fn run(&self, words: &[&str], names: &[&str]) -> Result<Ran, String> {
+        let what = words.first().copied().unwrap_or_default();
+        let (status, text) = self.printed(words, names)?;
+        let json = serde_json::from_slice(&text).map_err(|_| {
+            format!("yardr {what} answered what footplate cannot read (status {status}).")
+        })?;
+        Ok(Ran { status, json })
+    }
+
+    /// Runs one command whose success is its status: `depot flow` prints a
+    /// sentence and `flow rm` nothing, `--json` or not. A refusal is JSON as
+    /// any other's.
+    fn told(&self, words: &[&str], names: &[&str], what: &str) -> Result<(), String> {
+        match self.printed(words, names)? {
+            (0, _) => Ok(()),
+            (status, text) => Ran {
+                status,
+                json: serde_json::from_slice(&text).unwrap_or_default(),
+            }
+            .done(what)
+            .map(|_| ()),
+        }
+    }
+
+    /// Runs one command to its end, with nothing to read: its exit status
+    /// and what it printed.
+    fn printed(&self, words: &[&str], names: &[&str]) -> Result<(i32, Vec<u8>), String> {
         let what = words.first().copied().unwrap_or_default();
         let mut child = started(
             self.command(words, names)?
@@ -141,22 +186,20 @@ impl Yardr {
             }
         };
         let text = reading.join().unwrap_or_default();
-        let json = serde_json::from_slice(&text).map_err(|_| {
-            format!(
-                "yardr {what} answered what footplate cannot read (status {}).",
-                status.code().unwrap_or(-1)
-            )
-        })?;
-        Ok(Ran {
-            status: status.code().unwrap_or(-1),
-            json,
-        })
+        Ok((status.code().unwrap_or(-1), text))
     }
 
     pub fn add_group(&self, name: &str, options: &[String]) -> Result<(), String> {
         let mut words = vec!["group", "add"];
         words.extend(options.iter().map(String::as_str));
         self.run(&words, &[name])?.done("group add").map(|_| ())
+    }
+
+    /// Sets the command an exec group runs and keeps the rest of the group.
+    pub fn set_command(&self, group: &str, cmd: &str) -> Result<(), String> {
+        self.run(&["group", "set"], &[group, &command_setting(cmd)])?
+            .done("group set")
+            .map(|_| ())
     }
 
     pub fn add_route(&self, stage: &str, depot: &str, group: &str) -> Result<String, String> {
@@ -221,6 +264,71 @@ impl Yardr {
         self.run(&["flow", "set", "-f", path], &[name])?
             .done("flow set")?;
         Ok(())
+    }
+
+    /// Every flow of the yard: the store's and those of the depots'
+    /// repositories.
+    pub fn flows(&self) -> Result<Vec<ListedFlow>, String> {
+        let listed = self.run(&["flow", "list"], &[])?.done("flow list")?;
+        serde_json::from_value(listed)
+            .map_err(|err| format!("yardr flow list answered what footplate cannot read ({err})."))
+    }
+
+    /// The store flow `name` as `set_flow` takes it, and where the stage
+    /// file of each stage that has one is.
+    pub fn store_flow(&self, name: &str) -> Result<(String, Vec<(String, PathBuf)>), String> {
+        let shown = self.run(&["flow", "show"], &[name])?.done("flow show")?;
+        let file = |path: &Value| path.as_str().map(PathBuf::from);
+        // A depot of the flow's name is shown in its place, with the flows
+        // that govern it: the flow may be one of them.
+        let read = match shown.as_array() {
+            None => shown.get("flow").map(|flow| {
+                let files = shown["stage_files"].as_object().into_iter().flatten();
+                let files = files.filter_map(|(stage, path)| Some((stage.clone(), file(path)?)));
+                (flow.to_string(), files.collect())
+            }),
+            Some(flows) => flows
+                .iter()
+                .find(|at| at["flow"]["name"] == name && at["source"]["kind"] == "store")
+                .map(|at| {
+                    let stages = at["stages"].as_array().into_iter().flatten();
+                    let files = stages.filter_map(|stage| {
+                        Some((stage["stage"].as_str()?.into(), file(&stage["stage_file"])?))
+                    });
+                    (at["flow"].to_string(), files.collect())
+                }),
+        };
+        read.ok_or_else(|| format!("yardr doesn't show the flow {name}."))
+    }
+
+    /// The flow `depot` is pointed at for its own beads: none where it
+    /// follows its repository's default, or no flow. yardr says `store` of
+    /// any flow a depot is pointed at, a repository's named one too.
+    pub fn depot_pointer(&self, depot: &str) -> Result<Option<String>, String> {
+        let shown = self.run(&["flow", "show"], &[depot])?.done("flow show")?;
+        let flows = shown
+            .as_array()
+            .ok_or("yardr flow show answered what footplate cannot read.")?;
+        Ok(flows
+            .iter()
+            .find(|at| at["type"].as_str().unwrap_or_default().is_empty())
+            .filter(|at| at["source"]["kind"] == "store")
+            .and_then(|at| at["flow"]["name"].as_str())
+            .map(str::to_owned))
+    }
+
+    /// Points `depot` at `flow` for its own beads, or at none.
+    pub fn point_depot(&self, depot: &str, flow: Option<&str>) -> Result<(), String> {
+        match flow {
+            Some(flow) => self.told(&["depot", "flow"], &[depot, flow], "depot flow"),
+            None => self.told(&["depot", "flow", "--clear"], &[depot], "depot flow"),
+        }
+    }
+
+    /// Removes a store flow, which yardr refuses while anything uses it.
+    /// Its stage files stay on disk.
+    pub fn remove_flow(&self, name: &str) -> Result<(), String> {
+        self.told(&["flow", "rm"], &[name], "flow rm")
     }
 
     /// Write `text` as the stage file of `stage` of the store flow `flow`,
@@ -2592,6 +2700,31 @@ mod tests {
                 .unwrap();
             assert!(!Path::new(file).exists());
             assert_eq!(fs::read_to_string(dir.path().join("flow")).unwrap(), text);
+        }
+
+        // A flow is read by its name, or among those of a depot of the same
+        // name, and a depot's pointer is its own beads' flow alone.
+        let flow = json!({"name": "essays", "stages": ["new"]});
+        let named = json!({"flow": flow, "stage_files": {"new": "/y/new.md"}});
+        let governs = json!([
+            {"flow": {"name": "decide"}, "type": "decision", "source": {"kind": "store"}},
+            {"flow": flow, "source": {"kind": "store"},
+             "stages": [{"stage": "new", "stage_file": "/y/new.md"}, {"stage": "done"}]},
+        ]);
+        let mut default = governs.clone();
+        default[1]["source"]["kind"] = json!("repo");
+        for (shown, copy) in [(named, true), (governs, true), (default.clone(), false)] {
+            standin::answers(&program, "flow-show", 0, &shown);
+            let read = yardr.store_flow("essays");
+            assert_eq!(read.is_ok(), copy, "{shown}");
+            if let Ok((text, files)) = read {
+                assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), flow);
+                assert_eq!(files, [("new".to_string(), PathBuf::from("/y/new.md"))]);
+            }
+            if shown.is_array() {
+                let pointer = yardr.depot_pointer("essays").unwrap();
+                assert_eq!(pointer.as_deref(), copy.then_some("essays"));
+            }
         }
     }
 

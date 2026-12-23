@@ -8,10 +8,12 @@ use gpui::{
     AnyElement, App, Context, Div, FontWeight, MouseButton, ScrollHandle, SharedString, Stateful,
     Window, div, prelude::*, px, relative, rems, rgba,
 };
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{Icon, IconName};
 
 use super::Footplate;
 use super::ask::{fold_head, section_head};
+use super::build::{NEW_LINE, NEW_LINE_KEY};
 use super::chrome::row_shell;
 use super::metrics::{
     BACKLOG_TITLES, BoardColumns, CONTROL_H, FLOW_ID, GROUP_GAP, LINE_COLUMN, LINE_HEAD, PANE_SIDE,
@@ -111,6 +113,21 @@ fn nothing_under_way(palette: Palette) -> Div {
         "Nothing Under Way",
         "Each depot has flows, and each flow has stages. A bead, one piece of work, shows here while it goes from stage to stage.",
         None,
+        palette,
+    )
+}
+
+const NO_FLOW: &str = "No depot has a flow yet.";
+
+/// The Overview of a yard whose depots have no flow, in a window that may
+/// make the first.
+fn no_flow_yet(button: Button, palette: Palette) -> Div {
+    empty_state(
+        "first line",
+        track_glyph_at(40., palette.faint).into_any_element(),
+        "No Lines Yet",
+        "No depot has a flow yet. A flow is the line a depot’s beads take, from stage to stage.",
+        Some(button),
         palette,
     )
 }
@@ -1096,7 +1113,8 @@ impl Footplate {
 
     /// The arrivals pane: the panel of tracks, or the arrivals board where
     /// that row of the list is the open one. The head carries the panel's
-    /// filters where the panel stands.
+    /// filters where the panel stands. The form of the yard's first line stands
+    /// in the panel's place.
     pub(crate) fn talk_arrivals(
         &self,
         model: &Model,
@@ -1107,11 +1125,14 @@ impl Footplate {
     ) -> impl IntoElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
         let head = self.arrivals_head(model, pane_width, rem, palette, cx);
-        let body = match model.departures() {
-            true => self
+        let body = match (self.new_line_form(), model.departures()) {
+            (Some(form), _) => page_scroll("first line form", &self.decision)
+                .child(self.build_new_line_block(model, form, pane_width, palette, cx))
+                .into_any_element(),
+            (None, true) => self
                 .departures_board(model, pane_width, rem, palette, cx)
                 .into_any_element(),
-            false => self
+            (None, false) => self
                 .panel(model, pane_width, rem, palette, cx)
                 .into_any_element(),
         };
@@ -1414,6 +1435,30 @@ impl Footplate {
         let mono = select::mono(cx);
         let page = page_scroll("panel", &self.decision).debug_selector(|| "panel".to_string());
         let mut body = page_rows().gap(px(GROUP_GAP));
+        // Beads may travel in a yard with no flow yet: the way to its first
+        // line stands over them, and alone where there are none.
+        let mut first_line = self.first_line_button(model, cx);
+        if first_line.is_some()
+            && !(model.unassigned().is_empty()
+                && (model.depots().iter()).all(|d| d.travelling == 0 && d.error.is_empty()))
+        {
+            body = body.child(
+                div()
+                    .debug_selector(|| "first line".to_string())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(rems(TYPE_BODY))
+                            .text_color(palette.faint)
+                            .child(NO_FLOW),
+                    )
+                    .children(first_line.take()),
+            );
+        }
         // A filter keeps the depots with a matching flow or Elsewhere bead,
         // and any depot whose flows could not be read, so that an unreadable
         // depot is never hidden by it.
@@ -1468,9 +1513,10 @@ impl Footplate {
                 );
             }
             _ if empty => {
-                return page.child(match model.flows_too_old() {
-                    true => lines_too_old(palette),
-                    false => nothing_under_way(palette),
+                return page.child(match (model.flows_too_old(), first_line) {
+                    (true, _) => lines_too_old(palette),
+                    (false, Some(button)) => no_flow_yet(button, palette),
+                    (false, None) => nothing_under_way(palette),
                 });
             }
             _ => {}
@@ -2362,7 +2408,9 @@ impl Footplate {
     /// crumbs' place, and a second row says what changes wait, or what the
     /// flow is and where its stage files come from.
     /// Where one row does not hold them all (`flow_head_fits`) the flow's own
-    /// crumb has the second one.
+    /// crumb has the second one. While the form of a new line stands in the
+    /// track's place they are its depot and New Line…, and nothing is said of
+    /// the flow that was open.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_list_head(
         &self,
@@ -2376,10 +2424,13 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let view = model.flow_view();
         let building = view == FlowView::Build;
+        let making = self.new_line_form().filter(|_| building);
+        let depot = making.map_or(depot, |form| form.depot.as_str());
+        let picked = making.map_or(flow.name.as_str(), |_| NEW_LINE);
         let at = format!("{depot} {}", flow.name);
         let mut head = pane_head("flow", "", palette);
         let mut crumbs = match building {
-            true => (BUILD_PICKER + build_flow_wide(flow.name.chars().count()) + 1.) * rem,
+            true => (BUILD_PICKER + build_flow_wide(picked.chars().count()) + 1.) * rem,
             false => {
                 let chars = depot.chars().count() + flow.name.chars().count() + 3;
                 words_wide(chars, rem) + 1.5 * rem
@@ -2393,7 +2444,7 @@ impl Footplate {
         // on the second row, whole.
         let crumbs_fit = flow_head_fits(pane_width, rem, crumbs);
         let here = match building {
-            true => self.build_flow_picker(&flow.name).into_any_element(),
+            true => self.build_flow_picker(picked).into_any_element(),
             false => tipped_row(
                 crumb_here(format!("flow head {at}"), flow.name.clone()),
                 &format!("flow head {at}"),
@@ -2428,7 +2479,7 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(self.build_depot_picker(depot))
+                    .child(self.build_depot_picker(depot).w(rems(7.5)))
                     .children(here),
             ),
             false => {
@@ -2487,7 +2538,7 @@ impl Footplate {
             }),
         );
         let head = head.trail(views);
-        let mut line = building
+        let mut line = (building && making.is_none())
             .then(|| self.build_line(model, depot, flow, pane_width, rem, palette, cx))
             .flatten();
         let beside = tail.is_some().then(|| line.take()).flatten();
@@ -2519,12 +2570,10 @@ impl Footplate {
         }
     }
 
-    /// What the head's second row says of the flow Build draws: the changes
-    /// that wait, with Undo and their review, else what the flow is made of;
-    /// and beside either, where the flow is not a plain one of the yard's,
-    /// where its stage files come from with Copy Flows into Yard…, whose
-    /// confirmation no waiting change hides. What the flow is needs the
-    /// depot's line read.
+    /// What the head's second row says of the flow Build draws: what the flow
+    /// is made of, and beside it, where the flow is not a plain one of the
+    /// yard's, where its stage files come from with Copy Flows into Yard….
+    /// None until the depot's line is read.
     #[allow(clippy::too_many_arguments)]
     fn build_line(
         &self,
@@ -2536,22 +2585,13 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (proposed, filed) = model.changes_count(depot);
-        let changes = (proposed + filed > 0).then(|| {
-            self.build_changes(model, depot, palette, cx)
-                .into_any_element()
-        });
         let shown = (model.is_operator() && !model.line_unserved())
             .then(|| model.line_read_for(depot))
             .flatten()
             .and_then(|read| {
                 (read.flows.iter())
                     .find(|read| read.name == flow.name && read.flow_type == flow.flow_type)
-            })
-            .map(|read| model.build_flow(depot, read));
-        let Some(shown) = shown else {
-            return changes;
-        };
+            })?;
         let copied = self.flows_copied.iter().any(|held| {
             held.depot == depot && held.flow == shown.name && held.flow_type == shown.flow_type
         });
@@ -2561,14 +2601,10 @@ impl Footplate {
             && !copied;
         // A plain flow of the yard's own is said by what it is made of.
         let source = (!plain)
-            .then(|| self.flow_source_line(depot, &shown, "build source", palette, cx))
+            .then(|| self.flow_source_line(depot, shown, "build source", palette, cx))
             .flatten()
             .map(|source| source.min_w_0());
-        let line = div().flex().flex_wrap().items_center().gap_x_3().gap_y_1();
-        if let Some(changes) = changes {
-            return Some(line.child(changes).children(source).into_any_element());
-        }
-        let key = model::line_flow_key(&shown);
+        let key = model::line_flow_key(shown);
         let open: HashSet<String> = (self.build_open.iter())
             .filter(|(at, which, _)| at == depot && *which == key)
             .map(|(_, _, stage)| stage.clone())
@@ -2578,34 +2614,43 @@ impl Footplate {
             .filter(|stop| matches!(stop, model::BuildStop::Fold(_)))
             .count();
         Some(
-            line.child(
-                div()
-                    .debug_selector(|| "build meta".to_string())
-                    .flex_none()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(model::build_meta(&shown, folded)),
-            )
-            .children(source)
-            .into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .child(
+                    div()
+                        .debug_selector(|| "build meta".to_string())
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(model::build_meta(shown, folded)),
+                )
+                .children(source)
+                .into_any_element(),
         )
     }
 
     /// At the start of each frame where Build stands: the picker of the
     /// depot's flows beside the depot's own, made where missing and told the
-    /// flows and the one shown.
+    /// flows and the one shown. Its last row is New Line…, where this window
+    /// may give the depot one, and stands chosen while its form does.
     pub(crate) fn sync_flow_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet_open() {
             return;
         }
+        let making = self.new_line_form().map(|form| form.depot.as_str());
+        let makes = self.makes_lines();
         let Some((items, chosen)) = self.model.as_ref().and_then(|model| {
             let Some(Selected::Flow(depot, name, flow_type)) =
                 model.selected().filter(|_| model.building())
             else {
                 return None;
             };
-            let depot = model.depot(depot)?;
-            let items: Vec<Choice> = depot
+            let depot = model.depot(making.unwrap_or(depot))?;
+            let mut items: Vec<Choice> = depot
                 .flows
                 .iter()
                 .map(|flow| {
@@ -2614,7 +2659,14 @@ impl Footplate {
                     Choice::new(flow_key(&flow.name, &flow.flow_type), label, selector)
                 })
                 .collect();
-            Some((items, flow_key(name, flow_type)))
+            if makes {
+                items.push(Choice::new(NEW_LINE_KEY, NEW_LINE, "build new line"));
+            }
+            let chosen = match making {
+                Some(_) => NEW_LINE_KEY.to_string(),
+                None => flow_key(name, flow_type),
+            };
+            Some((items, chosen))
         }) else {
             return;
         };
@@ -2645,18 +2697,27 @@ impl Footplate {
     }
 
     /// A pick in the flow picker opens that flow of the same depot, which
-    /// stands in Build as the one before it did.
+    /// stands in Build as the one before it did, in place of the form of a
+    /// new line where that stood; its last row opens that form.
     pub(crate) fn build_pick_flow(
         &mut self,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let making = self.new_line_form().map(|form| form.depot.clone());
+        let Some(depot) = making.or_else(|| match self.model.as_ref()?.selected()? {
+            Selected::Flow(depot, _, _) => Some(depot.clone()),
+            _ => None,
+        }) else {
+            return cx.notify();
+        };
+        if key == NEW_LINE_KEY {
+            return self.build_open_new_line(&depot, window, cx);
+        }
+        self.build_new_line = None;
         let Some(to) = self.model.as_ref().and_then(|model| {
-            let Some(Selected::Flow(depot, _, _)) = model.selected() else {
-                return None;
-            };
-            let flow = (model.depot(depot)?.flows.iter())
+            let flow = (model.depot(&depot)?.flows.iter())
                 .find(|flow| flow_key(&flow.name, &flow.flow_type) == key)?;
             Some(Selected::Flow(
                 depot.clone(),

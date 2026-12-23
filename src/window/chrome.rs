@@ -720,6 +720,12 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("build-depots") {
             this.build_depots_asked = true;
         }
+        // The form of a yard's first line opens over the Overview once the
+        // switch has found the yardr that makes it.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-no-flow-form") {
+            this.build_new_line_pending = true;
+        }
         // The voice shot stands a session in the yardmaster's conversation
         // once the yard is read (below), against a stand-in for OpenAI's
         // socket and devices that open nothing: it reaches no OpenAI, and
@@ -1634,10 +1640,10 @@ impl Footplate {
         self.build_pick_to = None;
         self.build_rename = None;
         self.build_worker = None;
+        self.build_new_line = None;
         self.build_undo = None;
         self.usage_open = false;
         self.build_delete = None;
-        self.build_cards = None;
         self.agents_prompt = None;
         self.stage_copy = None;
         self.stage_saved = None;
@@ -4565,6 +4571,8 @@ impl Footplate {
             NoticeAct::Undo(undo) => match undo {
                 model::Undo::Flow(restore) => self.build_set_flow(*restore, true, cx),
                 model::Undo::Worker(restore) => self.undo_worker(*restore, cx),
+                model::Undo::Command(restore) => self.build_undo_cmd(*restore, cx),
+                model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
                 model::Undo::Group => self.undo_group_save(cx),
                 model::Undo::Route => self.undo_route_save(cx),
                 model::Undo::Words { bead, ask, text } => {
@@ -6106,6 +6114,8 @@ pub(crate) struct LeaveState {
     pub switcher: bool,
     /// Go to….
     pub go_to: bool,
+    /// The form of a new line, in Build or over the Overview.
+    pub new_line: bool,
     /// The form of Build's "+".
     pub build_plus: bool,
     /// The question before a stage of Build's is deleted.
@@ -6162,8 +6172,6 @@ pub(crate) struct LeaveState {
     pub in_editor: bool,
     /// One of Build's fields.
     pub in_build_field: bool,
-    /// Build's view of the cards a Save laid out.
-    pub build_cards: bool,
     /// The bead drawer.
     pub drawer: bool,
     /// The context drawer.
@@ -6210,6 +6218,7 @@ pub(crate) enum LeaveStep {
     Switcher,
     GoTo,
     Usage,
+    NewLine,
     BuildPlus,
     BuildDelete,
     BuildRename,
@@ -6240,7 +6249,6 @@ pub(crate) enum LeaveStep {
     Filter,
     /// The field of an editor, or one of Build's.
     Field,
-    BuildCards,
     Drawer,
     Context,
     InlineCard,
@@ -6288,6 +6296,7 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         _ if state.go_to => LeaveStep::GoTo,
         // The usage panel floats over the form that stood when it opened.
         _ if state.usage => LeaveStep::Usage,
+        _ if state.new_line && !sheet => LeaveStep::NewLine,
         _ if state.build_plus && !sheet => LeaveStep::BuildPlus,
         _ if state.build_delete => LeaveStep::BuildDelete,
         _ if state.build_rename && !sheet => LeaveStep::BuildRename,
@@ -6345,9 +6354,6 @@ pub(crate) fn leave_step(state: &LeaveState) -> LeaveStep {
         // what is typed stays: Cancel is what drops it. So it does in the
         // name its review takes back and in Build's command field.
         _ if state.in_editor || state.in_build_field => LeaveStep::Field,
-        // Esc shuts Build's view of the cards a Save laid out: it holds no
-        // text, and nothing in it was mailed.
-        _ if state.build_cards => LeaveStep::BuildCards,
         // Esc shuts the bead drawer: the focus is in it or the reading
         // pane from here on, past the overlays, the away fields, the
         // decline and the filter above, and ahead of the card's own
@@ -6438,6 +6444,7 @@ impl Footplate {
             stop_question: self.switch_question.is_some(),
             switcher: self.switching.is_some(),
             go_to: self.going.is_some(),
+            new_line: !self.sheet_open() && self.new_line_form().is_some(),
             build_plus: building && self.station_form_shown(StationForm::Add),
             build_delete: building && self.build_delete.is_some(),
             build_rename: building && self.build_rename_shown(),
@@ -6481,7 +6488,6 @@ impl Footplate {
             in_review: self.stage_review_at_hand(window, cx),
             in_editor: self.stage_field_focused(window, cx),
             in_build_field: self.build_field_focused(window, cx),
-            build_cards: building && self.build_cards.is_some(),
             drawer: self.drawer.is_some(),
             context: self.context.is_some(),
             in_inline_card: self.inline_focused(window, cx).is_some(),
@@ -6537,6 +6543,7 @@ impl Footplate {
             LeaveStep::StopQuestion => self.stop_left(cx),
             LeaveStep::Switcher => self.toggle_switcher(window, cx),
             LeaveStep::GoTo => self.shut_go_to(window, cx),
+            LeaveStep::NewLine => self.build_cancel_new_line(window, cx),
             LeaveStep::BuildPlus => self.build_cancel_plus(window, cx),
             LeaveStep::BuildDelete => self.cancel_build_delete(cx),
             LeaveStep::BuildRename => self.build_cancel_rename(window, cx),
@@ -6583,10 +6590,6 @@ impl Footplate {
             // What is typed stays, and the window has the keys.
             LeaveStep::Filter | LeaveStep::Field | LeaveStep::Number | LeaveStep::Line => {
                 window.focus(&self.focus.clone(), cx)
-            }
-            LeaveStep::BuildCards => {
-                self.build_cards = None;
-                cx.notify();
             }
             LeaveStep::Drawer => {
                 self.drawer = None;
@@ -10051,6 +10054,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("lines-departures")
         | Ok("lines-arrivals")
         | Ok("lines-context")
+        | Ok("lines-no-flow" | "lines-no-flow-form")
         | Ok("lines-served") => return Some(Selected::Arrivals),
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
@@ -10067,7 +10071,7 @@ fn shot_selected() -> Option<Selected> {
         }
         // The typed Build shots stand on the design flow, a flow of a bead
         // type, as the others stand on yardr's default.
-        Ok("build-typed") | Ok("build-typed-added") => {
+        Ok("build-typed") => {
             return Some(Selected::Flow(
                 "yardr".into(),
                 "design.design".into(),

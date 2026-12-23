@@ -59,6 +59,7 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::Switcher, |s| s.switcher = true),
         arm(LeaveStep::GoTo, |s| s.go_to = true),
         arm(LeaveStep::Usage, |s| s.usage = true),
+        arm(LeaveStep::NewLine, |s| s.new_line = true),
         arm(LeaveStep::BuildPlus, |s| s.build_plus = true),
         arm(LeaveStep::BuildDelete, |s| s.build_delete = true),
         arm(LeaveStep::BuildRename, |s| s.build_rename = true),
@@ -114,7 +115,6 @@ fn arms() -> Vec<Arm> {
         arm(LeaveStep::Filter, |s| s.in_filter = true),
         arm(LeaveStep::Field, |s| s.in_editor = true),
         arm(LeaveStep::Field, |s| s.in_build_field = true),
-        arm(LeaveStep::BuildCards, |s| s.build_cards = true),
         arm(LeaveStep::Drawer, |s| s.drawer = true),
         arm(LeaveStep::Context, |s| s.context = true),
         arm(LeaveStep::InlineCard, |s| s.in_inline_card = true),
@@ -178,29 +178,29 @@ fn place(step: &LeaveStep) -> usize {
         LeaveStep::Switcher => 10,
         LeaveStep::GoTo => 11,
         LeaveStep::Usage => 12,
-        LeaveStep::BuildPlus => 13,
-        LeaveStep::BuildDelete => 14,
-        LeaveStep::BuildRename => 15,
-        LeaveStep::BuildWorker => 16,
-        LeaveStep::Invite => 17,
-        LeaveStep::Review => 18,
-        LeaveStep::GroupPrompt => 19,
-        LeaveStep::GroupEdit => 20,
-        LeaveStep::RouteEdit => 21,
-        LeaveStep::RouteDelete => 22,
-        LeaveStep::ShellCards => 23,
-        LeaveStep::BandPopover => 24,
-        LeaveStep::Menu => 25,
-        LeaveStep::Toast { .. } => 26,
-        LeaveStep::YardRename => 27,
-        LeaveStep::Settings => 28,
-        LeaveStep::Yard => 29,
-        LeaveStep::Pages => 30,
-        LeaveStep::FirstRun => 31,
-        LeaveStep::Declining => 32,
-        LeaveStep::Filter => 33,
-        LeaveStep::Field => 34,
-        LeaveStep::BuildCards => 35,
+        LeaveStep::NewLine => 13,
+        LeaveStep::BuildPlus => 14,
+        LeaveStep::BuildDelete => 15,
+        LeaveStep::BuildRename => 16,
+        LeaveStep::BuildWorker => 17,
+        LeaveStep::Invite => 18,
+        LeaveStep::Review => 19,
+        LeaveStep::GroupPrompt => 20,
+        LeaveStep::GroupEdit => 21,
+        LeaveStep::RouteEdit => 22,
+        LeaveStep::RouteDelete => 23,
+        LeaveStep::ShellCards => 24,
+        LeaveStep::BandPopover => 25,
+        LeaveStep::Menu => 26,
+        LeaveStep::Toast { .. } => 27,
+        LeaveStep::YardRename => 28,
+        LeaveStep::Settings => 29,
+        LeaveStep::Yard => 30,
+        LeaveStep::Pages => 31,
+        LeaveStep::FirstRun => 32,
+        LeaveStep::Declining => 33,
+        LeaveStep::Filter => 34,
+        LeaveStep::Field => 35,
         LeaveStep::Drawer => 36,
         LeaveStep::Context => 37,
         LeaveStep::InlineCard => 38,
@@ -236,7 +236,10 @@ fn leave_takes_the_first_step_that_applies() {
             let goes = match &first.step {
                 // A sheet stands where Build does, and its forms wait under
                 // it: the sheet's goes.
-                LeaveStep::BuildPlus | LeaveStep::BuildRename | LeaveStep::BuildWorker
+                LeaveStep::NewLine
+                | LeaveStep::BuildPlus
+                | LeaveStep::BuildRename
+                | LeaveStep::BuildWorker
                     if both.settings || both.yard || both.pages =>
                 {
                     later.step.clone()
@@ -295,6 +298,7 @@ fn esc_passes_over_what_is_open_out_of_view() {
     ];
     for Arm { step, stand } in sheets {
         let mut state = LeaveState {
+            new_line: true,
             build_plus: true,
             build_rename: true,
             build_worker: true,
@@ -899,9 +903,12 @@ fn esc_leaves_the_history_s_filter_and_then_the_card_s_pick(cx: &mut TestAppCont
 }
 
 /// Esc in the field of a script's command, in Build's panel, leaves the
-/// field: the editor stands with what is typed, for Propose or Cancel.
+/// field: the editor stands with what is typed, for Save or Cancel.
+// The stand-in yardr is a shell script.
+#[cfg(unix)]
 #[gpui::test]
 fn esc_leaves_the_field_of_a_script_s_command(cx: &mut TestAppContext) {
+    use crate::setup::standin;
     let yard = Yard::start();
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
@@ -912,6 +919,13 @@ fn esc_leaves_the_field_of_a_script_s_command(cx: &mut TestAppContext) {
         &panel_line(&numbered("the check", 12)).to_string(),
     );
     let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = standin::make(dir.path());
+    view.update(cx, |v, cx| {
+        v.switch_program = Some(program.clone());
+        v.switch_path = Some("/usr/bin:/bin".into());
+        cx.notify();
+    });
     click_on(cx, "build stage merged");
     wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
     click_on(cx, "build cmd edit");

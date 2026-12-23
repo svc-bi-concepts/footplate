@@ -536,11 +536,10 @@ impl Footplate {
     }
 
     /// Whether another worker is chosen for the picked stage and not saved:
-    /// its Cancel stands, and Esc presses it. Not under an editor's sheet or
-    /// the cards, which are over the panel.
+    /// its Cancel stands, and Esc presses it. Not under an editor's sheet,
+    /// which is over the panel.
     pub(crate) fn worker_chosen(&self) -> bool {
         self.stage_edit.is_none()
-            && self.build_cards.is_none()
             && self.build_worker.as_ref().is_some_and(|edit| {
                 !edit.fields.worker.is_empty() && edit.fields.worker != edit.current
             })
@@ -555,10 +554,10 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The switch's yardr as the person, where a write of who works a stage
-    /// may go: a save waits for the line to be read again besides, and an
+    /// The switch's yardr as the person, where a write of who works a stage,
+    /// or of what it runs, may go: a save waits for the line to be read again besides, and an
     /// undo, which goes by what was changed, does not.
-    pub(crate) fn worker_cli(&self) -> Option<Yardr> {
+    pub(crate) fn station_cli(&self) -> Option<Yardr> {
         let m = self.model.as_ref()?;
         if self.line_filing || self.reconnecting() || !m.is_operator() || self.client.is_none() {
             return None;
@@ -573,7 +572,7 @@ impl Footplate {
             return;
         }
         let (Some(cli), Some(edit), Some(m), Some((pick, current))) = (
-            self.worker_cli(),
+            self.station_cli(),
             &self.build_worker,
             &self.model,
             self.worker_stage(),
@@ -622,7 +621,9 @@ impl Footplate {
     }
 
     pub(crate) fn undo_worker(&mut self, undo: WorkerRestore, cx: &mut Context<Self>) {
-        let Some(cli) = self.worker_cli() else { return };
+        let Some(cli) = self.station_cli() else {
+            return;
+        };
         self.write_station(
             undo.depot.clone(),
             "Couldn’t undo",

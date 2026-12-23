@@ -1233,7 +1233,10 @@ flow is gone. A read that fails says `The line could not be read.`, the yard's
 words and **Try Again**, over the track where one stands. A yard from before
 the call says its yardr is older than reading a depot's line, in no red. In
 Build the head's names give way to two pickers, the depots that have a flow
-and the open depot's flows, and a pick opens that flow in Build.
+and the open depot's flows, and a pick opens that flow in Build. If you're the
+operator on the yard's machine the first lists the depots without a flow too,
+marked `no flow`, and the second ends with **New Line…** ([A new
+line](#a-new-line)).
 
 Under the head one quiet line says what the flow is made of (`5 stages · 5
 groups`), and, where the flow is not a plain one of the yard's own store,
@@ -1241,8 +1244,7 @@ where its stage files come from ([Where the flow's stage files come
 from](#where-the-flows-stage-files-come-from)): a repository's flow is `shared
 from the repository (abcdef0)` with **Copy Flows into Yard…** beside it, whose
 confirmation stands under the line; a flow this window copied says the depot's
-flows are the yard's, with the command back that the yard named. While changes
-wait to be filed, how many there are stands there instead.
+flows are the yard's, with the command back that the yard named.
 
 Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
 where a herdr group serves the stage, a person where a manual group does, a
@@ -1334,15 +1336,14 @@ reads a depot's line of its own, which Build is drawing. Its composer asks
 is everywhere. A card in it keeps its keys while a form or a sheet of Build's
 is open, but not under the question before a stage is deleted, which is
 answered or left first. What is typed there is the yardmaster's draft, which
-goes with the column and comes back with it, and which Crew has too. **Send to
-Yardmaster** in Build mails the yardmaster, so that mail and what comes back
-stand in the column; nothing else is sent to it, and the line's state goes
-nowhere by itself. The column is drawn where the pane keeps more than its
-floor beside it: from 925 pixels wide at the usual text size, and wider with
-larger text. Where the window is narrower, none is drawn and nothing takes the
-list's place, so the pane has all the room the rail leaves; the rail's Crew
-opens the same conversation, with the draft and the unread mail the column did
-not show. List gives the list of lines back.
+goes with the column and comes back with it, and which Crew has too. Nothing
+you do in Build is mailed to it, and the line's state goes nowhere by itself.
+The column is drawn where the pane keeps more than its floor beside it: from
+925 pixels wide at the usual text size, and wider with larger text. Where the
+window is narrower, none is drawn and nothing takes the list's place, so the
+pane has all the room the rail leaves; the rail's Crew opens the same
+conversation, with the draft and the unread mail the column did not show. List
+gives the list of lines back.
 
 The panel of the picked stage stands under the track, in from the pane's
 sides, with a notch at the stage's disc. It names the stage and shows the
@@ -1378,8 +1379,9 @@ whole until another view is chosen (the context drawer folds at 30):
   it says a card cannot, its reason stands where an Edit would, and a group
   with no prompt says why;
 - a script's stage reads its command, whole and in the code face, with an Edit
-  (below); under the pointer its title says that the yard holds the command
-  and not the file it names, so a script file is changed where it lives;
+  (below, for the operator on the yard's machine); under the pointer its title
+  says that the yard holds the command and not the file it names, so a script
+  file is changed where it lives;
 - a person's stage reads its members, one to a line, with what the list is
   under the pointer on its title (who may move a bead out of the stage, which
   no card carries), and its stage file, which holds its `## Ask`.
@@ -1407,34 +1409,32 @@ place of the track, with a way back to the line; the sheet covers that page
 and fills the pane, which scrolls to the buttons where it is a few lines too
 low for them.
 
-A script's command is changed from its panel, in two steps: it is proposed
-here, and filed by mail. Edit opens the window's field in the code face in the
-read's place, over the command the line holds, with what Propose does under it
-and Cancel and Propose beside that. Propose keeps the command on the line as a
-change, and is held while the line is blank, is what stands (the yard's
-command, or the one already on the line) or breaks across lines. A command of
-several words is taken: no group set card carries one, so the field says the
-yardmaster files a general card for it, which shows the command whole and
-unchecked. Esc leaves the field with the text kept, Cancel drops it, Enter
-proposes where Propose is not held, and picking another stage drops it. A
-change on the line is marked, and nothing is filed: every stage its group
-serves stands with a dashed accent ring, the word `proposed` and the command
-it proposes under its name, and the command's read stands in a dashed frame
-with the same word. The line under the head says how many changes wait (`1
-proposed change`) and offers **Undo**, which takes back the newest, and
-**Review…**. The changes are the open depot's, one list for the window's life:
-another depot's wait for its return, a yard lost and found takes none away,
-and none is kept for the next start. A second change to the same group's
-command replaces the first.
+If you're the operator on the yard's machine, a script's command is changed
+from its panel. **Edit…** opens a field in the code face in the read's place,
+over the command that stands. **Save**, or Enter, writes it at once with
+`yardr group set`, as you. Several words are one command (`scripts/land
+--squash`). Save is held while the line is blank, breaks across lines or is
+what stands. Esc leaves the field with the text kept, Cancel drops it, and
+picking another stage drops it.
+
+The command is the group's, so every stage the group works runs the new one,
+in every depot, from its next session. The panel and the track show it once the
+line is read again, and **Undo** in the toast, or `cmd+z`, writes the old
+command back. Where yardr refuses, the field keeps what you typed with its
+words underneath, and where you have gone to another place meanwhile the toast
+says them. The command is read again before Save and Undo write: one that
+changed since you opened it is left alone, and the words say what it is now.
+Save again to write over that one.
+
+For a yard at an address, change the command on its machine with `yardr group
+set`.
 
 A group's prompt is changed from its panel in the same sheet, whose head names
 the group and the flow, over the prompt's file. Its words and its gate are [a
 prompt's](#editing-a-prompt), and the line that says it was saved stands under
-the prompt's read. The prompt is no change on the line: nothing of it is
-marked proposed, counted under the head or laid out among the cards to file,
-and nothing is mailed. The editor is the window's one: a prompt's editor
-opened in the drawer stands in Build too, as the sheet, over a flow that has a
-stage the group serves.
+the prompt's read. Nothing is mailed. The editor is the window's one: a
+prompt's editor opened in the drawer stands in Build too, as the sheet, over a
+flow that has a stage the group serves.
 
 If you're the operator on the yard's machine, press × beside a stage on a
 store flow. The question at the stage says where beads will go (its `done`
@@ -1485,17 +1485,43 @@ depot and flow, the stage file's path and who works it, and quotes the lines
 you selected in the file. The focus goes to the line, and what you send
 carries the Build line of the stage picked.
 
-For proposed command changes, **Review…** opens **Cards to File**: each card,
-with the command, its weight and what changes. Close or Esc returns to Build.
-**Send to Yardmaster** sends the requests together. A one-word command uses a
-group set card. A longer command uses a general card. Approve the cards in
-Decide. The proposals stay marked until the line is read again and the new
-commands appear. **Read Again** checks the line and **Clear** forgets what was
-sent.
-
 Where the panel has no **Who works it** to pick from, a stage's group is
 changed by **Served By…** on the drawer's Group tab. Default routes are edited
 under [Yard](#yard) in Routing.
+
+### A new line
+
+If you're the operator on the yard's machine, **New Line…** gives the depot a
+line of its own. It is the last row of Build's flow picker, and stands in the
+**File** menu too. A pick of a depot with `no flow` in the depot picker gives
+that depot its first. The form stands in the track's place, with a name
+(letters, digits and dashes) and what the line starts as: `backlog → new →
+merged`, or a copy of any flow in the yard's store, with its stage files. It
+says which flow the depot follows now, and why a name can't be used: a flow of
+the yard or of a depot's repository has it already. Esc or Cancel brings the
+track back, and so does a pick of a flow. A form you have begun waits while you
+look at another place.
+
+Where no depot has a flow yet, there is no line to open in Build. Lines'
+Overview then says "No depot has a flow yet." with **New Line…** beside it, for
+the same operator, and the form stands in the Overview. With more than one
+depot the form has a **Depot** picker, and a pick keeps the name you typed.
+
+**Make Line**, or Enter in the name, writes at once, as you: `yardr flow
+set`, a `flow set-stage` for each stage file of a copy, then `yardr depot
+flow`, which points the depot at the new flow. Build then opens it, where +
+and × finish it. The depot's flows for a bead type of their own stay as
+they are, and so do the routes: a stage with no route in the depot is
+served by the yard's default for its name, where there is one. If yardr
+refuses, for example because an open bead is in a stage the new line
+lacks, the form gives its reason and keeps what you typed, and the new flow is
+taken out again. Where the form is out of view the toast says it.
+
+**Undo** in the toast, or `cmd+z`, points the depot back at the flow it
+followed, or at none, removes the new flow and opens the one that was open
+before, or the Overview after the yard's first line. The stage files of a copy
+stay in the yard's folder, where a later flow of the same name would find
+them. Nothing is undone where the depot was pointed at another flow meanwhile.
 
 ## Pages
 

@@ -768,7 +768,10 @@ fold, `1 · people · 1 of 4 to fold`), `lines-arrivals` (the Overview over the
 rich yard: the depots in the list, the head's filters, each moving flow a
 track of stations with its beads' chips, the quiet flows as one line each),
 `lines-lamps` (the same yard with footplate open in the tree, two beads worked
-in default and another person's turn in contributors.pr), `lines-flow`
+in default and another person's turn in contributors.pr), `lines-no-flow` (the
+Overview of a yard with three depots and no flow, with New Line… for its
+first), `lines-no-flow-form` (the form of that line in the Overview, with its
+Depot picker), `lines-flow`
 (yardr's default flow open from that tree: its list grouped by stage, the
 empty stages folded), `lines-folded` (that list with the backlog's group
 folded to its head: its count and words stay, its chevron turns right, and the
@@ -810,32 +813,28 @@ words with Try Again) and `build-worker` (that panel with the list of who can
 work the stage open, New Group… at its foot), `build-command` (the same line
 with merged picked, which a script works: its command whole),
 `build-command-edit` (that script's Edit… pressed, with the kit's
-`scripts/land` typed in the field in the panel) and `build-command-proposed`
-(that command proposed: the disc and the read marked `proposed`, the head with
-`1 proposed change`, Undo and Review…), `build-person` (approved picked, which
+`scripts/land` typed in the field in the panel) and `build-command-saved`
+(that command saved: the panel and the track show it, with Undo in the toast),
+`build-person` (approved picked, which
 a person works: its members and its stage file with its `## Ask`),
 `build-hover` (the five-stage line with the "+" after review held in the fill
-the pointer gives it, since a shot has no pointer), `build-added` (a stage,
-`security`, added there: dashed and proposed, with no moves, the head with `1
-proposed change`), `build-prompt-edit` (review picked, the reviewers' prompt
+the pointer gives it, since a shot has no pointer), `build-prompt-edit` (review picked, the reviewers' prompt
 in its sheet with the kit's line typed in it, and over the field whose it is
 and where it is used), `build-prompt-review` (that sheet with Review… pressed:
 the change line by line, where the prompt is used with the one depot that was
 not read, its weight, the group's name to type back, and Save),
-`build-command-card` (the script's command proposed as `scripts/assemble
---squash` and Review… pressed), `build-flow-card` (the stage added and Review…
-pressed: the flow card with the stage's change box and the flow as a route
-strip), `build-delete-confirm` (the question under approved, with beads going
+`build-delete-confirm` (the question under approved, with beads going
 from review to merged), `build-delete-confirm-shared` (the same question
 naming the footplate depot too), `build-delete-held` (three beads in review,
 with Close), `build-deleted-toast` (approved gone and Undo in the toast),
 `build-add-box` (the form between review and merged with an existing worker),
 `build-add-new-group` (a new people group with jo selected),
 `build-add-refused` (that form with the yard's refusal over its buttons),
-`build-added-toast` (approve in place with Undo), `build-typed` (the design
-flow, a flow of a bead type, open in Build: the "+" between connected stages)
-and `build-typed-added` (a stage, `brand`, added there after `critique`:
-dashed and proposed, the head with `1 proposed change`), `crew-context` (the
+`build-added-toast` (approve in place with Undo), `build-new-line` (the form
+of a new line for the drafts depot, which has none, as a copy of yardr's
+default flow), `build-new-line-made` (the drafts depot's new line of three
+stages, with Undo in the toast), `build-typed` (the design flow, a flow of a
+bead type, open in Build: the "+" between connected stages), `crew-context` (the
 yardmaster's conversation with the member's context drawer open on its Role
 tab), `crew-prime` (that drawer on its Prime tab: the yard's Prime answer as
 four numbered items, the memories three of seven titles, and one of two depots

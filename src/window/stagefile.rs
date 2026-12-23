@@ -343,9 +343,18 @@ impl Reviewed {
         }
     }
 
-    /// What the change is, counted: the lines taken out and put in.
+    /// What the change is, counted: the lines taken out and put in, each only
+    /// where there are any.
     fn words(&self) -> String {
-        model::build_change_words(self.taken_out, self.put_in)
+        let lines = |n: usize| match n {
+            1 => "1 line".to_string(),
+            n => format!("{n} lines"),
+        };
+        match (self.taken_out, self.put_in) {
+            (taken, 0) => format!("{} taken out", lines(taken)),
+            (0, put) => format!("{} put in", lines(put)),
+            (taken, put) => format!("{} taken out, {} put in", lines(taken), lines(put)),
+        }
     }
 }
 
@@ -3027,8 +3036,7 @@ impl Footplate {
     }
 }
 
-/// The change line by line, as the review of a stage file draws it and the
-/// cards of Build's Save do: lines taken out in warn behind a `-`, lines put
+/// The change line by line, as an editor's review draws it: lines taken out in warn behind a `-`, lines put
 /// in in ok behind a `+`, the lines around them as they stand, and a run of
 /// lines left out counted. A last line with no break says so, since it
 /// differs from one with it. A test finds the box by `selector diff` and its

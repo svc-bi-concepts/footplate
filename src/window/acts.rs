@@ -205,6 +205,7 @@ impl Footplate {
             // Not under a form, which is drawn over it (`toggle_keys`).
             Id::Shortcuts => !self.form_over(),
             id if EVERYWHERE.contains(&id) => true,
+            Id::MakeLine => self.new_line_depot().is_some(),
             Id::AttachFiles => self.attaches(),
             Id::ToggleVoice => {
                 self.voice.is_some()
@@ -324,6 +325,11 @@ impl Footplate {
             Id::HideOthers => self.system(SystemAct::HideOthers, window, cx),
             Id::ShowAll => self.system(SystemAct::ShowAll, window, cx),
             Id::NewYard => self.open_add_yard(window, cx),
+            Id::MakeLine => {
+                if let Some(depot) = self.new_line_depot() {
+                    self.build_open_new_line(&depot, window, cx);
+                }
+            }
             Id::AttachFiles => self.choose_attachments(cx),
             Id::ToggleVoice => self.toggle_voice(cx),
             Id::SavePicture => {

@@ -237,6 +237,8 @@ pub const STATES: &[&str] = &[
     "lines-board",
     "lines-context",
     "lines-served",
+    "lines-no-flow",
+    "lines-no-flow-form",
     "build-rest",
     "build-depots",
     "build-twelve",
@@ -248,14 +250,11 @@ pub const STATES: &[&str] = &[
     "build-worker",
     "build-command",
     "build-command-edit",
-    "build-command-proposed",
+    "build-command-saved",
     "build-person",
     "build-hover",
-    "build-added",
     "build-prompt-edit",
     "build-prompt-review",
-    "build-command-card",
-    "build-flow-card",
     "build-delete-held",
     "build-delete-confirm",
     "build-delete-confirm-shared",
@@ -264,8 +263,9 @@ pub const STATES: &[&str] = &[
     "build-add-new-group",
     "build-add-refused",
     "build-added-toast",
+    "build-new-line",
+    "build-new-line-made",
     "build-typed",
-    "build-typed-added",
     "crew-context",
     "crew-prime",
     "keys",
@@ -2892,6 +2892,21 @@ fn populate(yard: &Yard, state: &str) {
                 line.clone()
             });
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
+            if state == "build-new-line-made" {
+                let stage = |name: &str, next: &[&str]| {
+                    json!({"stage": name, "next": next, "terminal": next.is_empty(),
+                        "other_routes": [], "open": 0})
+                };
+                let mut line = json!({"result": {"depot": "drafts", "kind": "dir", "crew": [],
+                "flows": [{"name": "drafts-line", "type": "", "source": "store", "stages": [
+                    stage("backlog", &["new"]), stage("new", &["merged"]), stage("merged", &[]),
+                ]}]}});
+                line["result"]["flows"][0]["stages"][1]["route"] = json!({"id": "r-new",
+                    "scope": "yard-wide", "limit": 1,
+                    "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
+                        "model": "opus"}]});
+                yard.answer_for("Line", "depot", "drafts", &line.to_string());
+            }
             yard.answer("ReadyStages", &ready_stages().to_string());
             let mut groups = json!({"result":[
                 {"name":"builders","runner":"herdr","config":{"kind":"claude","model":"opus"}},
@@ -2900,6 +2915,9 @@ fn populate(yard: &Yard, state: &str) {
                 {"name":"assembly","runner":"exec","config":{"cmd":"scripts/assemble"}},
                 {"name":"decisions","runner":"manual","members":["jo"]}
             ]});
+            if state == "build-command-saved" {
+                groups["result"][3]["config"]["cmd"] = json!("scripts/land");
+            }
             if matches!(state, "build-add-box" | "build-added-toast") {
                 groups["result"]
                     .as_array_mut()
@@ -3074,6 +3092,8 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-board"
         | "lines-context"
         | "lines-served"
+        | "lines-no-flow"
+        | "lines-no-flow-form"
         | "build-rest"
         | "build-depots"
         | "build-twelve"
@@ -3083,14 +3103,11 @@ fn populate(yard: &Yard, state: &str) {
         | "build-worker"
         | "build-command"
         | "build-command-edit"
-        | "build-command-proposed"
+        | "build-command-saved"
         | "build-person"
         | "build-hover"
-        | "build-added"
         | "build-prompt-edit"
         | "build-prompt-review"
-        | "build-command-card"
-        | "build-flow-card"
         | "build-delete-held"
         | "build-delete-confirm"
         | "build-delete-confirm-shared"
@@ -3098,8 +3115,9 @@ fn populate(yard: &Yard, state: &str) {
         | "build-add-box"
         | "build-add-new-group"
         | "build-added-toast"
+        | "build-new-line"
+        | "build-new-line-made"
         | "build-typed"
-        | "build-typed-added"
         | "crew-context"
         | "crew-prime"
         | "line-stage-edit"
@@ -5915,9 +5933,34 @@ fn populate(yard: &Yard, state: &str) {
                 &(served.to_string()).replace(r#""stage":"approved""#, r#""stage":"agreed-on""#),
             )
             .unwrap(),
+            // The drafts depot after its first line was made.
+            "build-new-line-made" => {
+                let mut served = served;
+                let stage = |name: &str| {
+                    json!({"stage": name, "group": "", "human": false, "lamp": "none",
+                        "terminal": name == "merged", "beads": []})
+                };
+                let depots = served["result"]["depots"].as_array_mut().unwrap();
+                let drafts = depots.iter_mut().find(|d| d["name"] == "drafts").unwrap();
+                drafts["flows"] = json!([{"name": "drafts-line", "type": "", "source": "store",
+                    "stages": [stage("backlog"), stage("new"), stage("merged")]}]);
+                served
+            }
             _ => served,
         };
         yard.answer("Flows", &served.to_string());
+    }
+    if matches!(state, "lines-no-flow" | "lines-no-flow-form") {
+        // A yard set up and not yet given a line: its depots, no flow.
+        let depot = |name: &str, kind: &str| json!({"name": name, "kind": kind, "travelling": 0, "flows": [], "elsewhere": []});
+        yard.answer("Arrivals", r#"{"result": {"rows": []}}"#);
+        yard.answer(
+            "Flows",
+            &json!({"result": {"travelling": 0, "unassigned": [], "depots": [
+                depot("yardr", "git"), depot("footplate", "git"), depot("drafts", "dir"),
+            ]}})
+            .to_string(),
+        );
     }
     if state == "lines-board" {
         // The board this state shoots: footplate's pull-request flow
@@ -6076,10 +6119,9 @@ fn panel_shot(state: &str) -> bool {
 /// stand on its default flow in Build: the line at rest or of twelve stages,
 /// and a picked stage's panel (an agents', a script's and a person's) with
 /// the stage file's editor open over the first, or a script's command open
-/// in its editor in the panel, with a command typed, or proposed; and the
-/// changes Build proposes: a "+" under the pointer, a stage added at one, a
-/// group's prompt in its sheet and the cards a Save lays out for it, for a
-/// command and for the stage added.
+/// in its editor in the panel, with a command typed, or saved with Undo in
+/// the toast; a "+" under the pointer, a group's prompt in its sheet, and
+/// what Add, Delete and New line ask and say.
 pub(crate) fn builds(state: &str) -> bool {
     matches!(
         state,
@@ -6094,14 +6136,11 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-worker"
             | "build-command"
             | "build-command-edit"
-            | "build-command-proposed"
+            | "build-command-saved"
             | "build-person"
             | "build-hover"
-            | "build-added"
             | "build-prompt-edit"
             | "build-prompt-review"
-            | "build-command-card"
-            | "build-flow-card"
             | "build-delete-held"
             | "build-delete-confirm"
             | "build-delete-confirm-shared"
@@ -6110,8 +6149,9 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-add-new-group"
             | "build-add-refused"
             | "build-added-toast"
+            | "build-new-line"
+            | "build-new-line-made"
             | "build-typed"
-            | "build-typed-added"
     )
 }
 
@@ -6329,6 +6369,9 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
         ],
     );
     let mut default = default;
+    if state == "build-command-saved" {
+        default["stages"][4]["route"]["chain"][0]["cmd"] = json!("scripts/land");
+    }
     if state == "build-added-toast" {
         default["stages"][3]["stage"] = json!("approve");
         default["stages"][3]["outcomes"] = json!([{"name":"done","to":"merged"}]);
@@ -6351,11 +6394,10 @@ pub(crate) fn build_line(state: &str) -> serde_json::Value {
             | "build-worker"
             | "build-command"
             | "build-command-edit"
-            | "build-command-proposed"
+            | "build-command-saved"
             | "build-person"
             | "build-prompt-edit"
             | "build-prompt-review"
-            | "build-command-card"
     ) {
         build_texts(&mut default);
     }
@@ -8196,6 +8238,14 @@ mod tests {
                         "{state}"
                     );
                 }
+                "lines-no-flow" | "lines-no-flow-form" => {
+                    assert!(loaded.arrivals.rows.is_empty(), "{state}");
+                    assert_eq!(loaded.flows.depots.len(), 3, "{state}");
+                    assert!(
+                        loaded.flows.depots.iter().all(|d| d.flows.is_empty()),
+                        "{state}"
+                    );
+                }
                 "lines-arrivals"
                 | "lines-lamps"
                 | "lines-flow"
@@ -8266,14 +8316,11 @@ mod tests {
                 | "build-worker"
                 | "build-command"
                 | "build-command-edit"
-                | "build-command-proposed"
+                | "build-command-saved"
                 | "build-person"
                 | "build-hover"
-                | "build-added"
                 | "build-prompt-edit"
                 | "build-prompt-review"
-                | "build-command-card"
-                | "build-flow-card"
                 | "build-delete-held"
                 | "build-delete-confirm"
                 | "build-delete-confirm-shared"
@@ -8282,8 +8329,9 @@ mod tests {
                 | "build-add-new-group"
                 | "build-add-refused"
                 | "build-added-toast"
-                | "build-typed"
-                | "build-typed-added" => {
+                | "build-new-line"
+                | "build-new-line-made"
+                | "build-typed" => {
                     if matches!(
                         *state,
                         "build-delete-confirm"
@@ -8323,7 +8371,7 @@ mod tests {
                     // The typed shots stand on the design flow: a flow of a
                     // bead type, kept in the store, which Build draws a "+"
                     // for as it does for the default's.
-                    if matches!(*state, "build-typed" | "build-typed-added") {
+                    if matches!(*state, "build-typed") {
                         let typed = &line.flows[1];
                         assert_eq!(
                             (typed.name.as_str(), typed.flow_type.as_str()),
@@ -8331,11 +8379,7 @@ mod tests {
                             "{state}"
                         );
                         assert_eq!(typed.stages.len(), 4, "{state}");
-                        assert_eq!(
-                            crate::model::line_flow_door(typed),
-                            crate::model::FlowDoor::Card,
-                            "{state}"
-                        );
+                        assert_eq!(typed.source, "store", "{state}");
                     }
                     if matches!(
                         *state,
@@ -8537,8 +8581,6 @@ mod tests {
                                 "build-rest"
                                     | "build-depots"
                                     | "build-hover"
-                                    | "build-added"
-                                    | "build-flow-card"
                                     | "build-delete-held"
                                     | "build-delete-confirm"
                                     | "build-delete-confirm-shared"
@@ -8546,8 +8588,9 @@ mod tests {
                                     | "build-add-box"
                                     | "build-add-new-group"
                                     | "build-added-toast"
+                                    | "build-new-line"
+                                    | "build-new-line-made"
                                     | "build-typed"
-                                    | "build-typed-added"
                             );
                             let review = &stages[2];
                             let file = review.stage_file.as_ref();
@@ -8578,7 +8621,11 @@ mod tests {
                                 );
                                 assert_eq!(
                                     stages[4].route.as_ref().unwrap().chain[0].cmd,
-                                    "scripts/assemble",
+                                    if *state == "build-command-saved" {
+                                        "scripts/land"
+                                    } else {
+                                        "scripts/assemble"
+                                    },
                                     "{state}"
                                 );
                                 // What the editor's shot types over the file.
