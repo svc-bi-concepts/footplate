@@ -394,8 +394,13 @@ All depots is the first row under the Depots heading,
 with the total number of beads in transit. Selecting it folds the tree
 and opens Lines. Selecting a depot opens its page and reveals its lines.
 Only the active depot expands, including when viewing one of its lines.
-A vertical guide groups the lines under their depot. Only the selected
-row gets a highlight. The depot dot shows status. The count always shows
+The open depot and its lines stand on one recessed ground (side, 6 px
+corners), inset as a row is, which ends 4 px under the last line. A
+depot that is shut or has no lines has none. A vertical guide groups the
+lines under their depot and ends inside the recess. Only the selected
+row gets a highlight (open), over the recess too. A hovered row takes
+the hover fill, and on the recess, where hover would not show in light,
+the ground fill. The depot dot shows status. The count always shows
 beads in transit. Depots without transit fold under Quiet depots.
 Quiet depots and Quiet lines use a leading chevron.
 

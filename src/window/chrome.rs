@@ -8687,6 +8687,14 @@ fn shot_selected() -> Option<Selected> {
         Ok("lines-flow" | "lines-folded" | "lines-view-refused" | "settings-view-refused") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
+        // The tree shot stands on the flow mckean had open (footplate-8khq).
+        Ok("lines-tree") => {
+            return Some(Selected::Flow(
+                "yardr".into(),
+                "contributors.pr".into(),
+                "pr".into(),
+            ));
+        }
         // The typed Build shots stand on the design flow, a flow of a bead
         // type, as the others stand on yardr's default.
         Ok("build-typed") | Ok("build-typed-added") => {

@@ -138,6 +138,15 @@ fn lines_row(
     ]
 }
 
+/// The fill of a tree row under the pointer. In light `hover` is the
+/// recess's own colour, so a row on the recess takes the column's ground.
+pub(super) fn row_hover(palette: Palette, recessed: bool) -> gpui::Rgba {
+    match recessed {
+        true => palette.ground,
+        false => palette.hover,
+    }
+}
+
 impl Footplate {
     pub(crate) fn toggle_quiet(&mut self, cx: &mut Context<Self>) {
         self.change(cx, |m| {
@@ -224,8 +233,7 @@ impl Footplate {
             )
             .child(self.arrivals_tree_row(model, palette, cx));
         for depot in active {
-            body = body.child(self.depot_tree_row(model, depot, palette, cx));
-            body = body.children(self.open_depot_flows(model, depot, palette, cx));
+            body = body.child(self.depot_group(model, depot, false, palette, cx));
         }
         if !model.unassigned().is_empty() {
             body = body.child(self.no_flow_tree_row(model, palette, cx));
@@ -253,21 +261,57 @@ impl Footplate {
                     let Some(depot) = model.depot(&row.name) else {
                         continue;
                     };
-                    body = body.child(self.quiet_tree_row(model, depot, palette, cx));
-                    body = body.children(self.open_depot_flows(model, depot, palette, cx));
+                    body = body.child(self.depot_group(model, depot, true, palette, cx));
                 }
             }
         }
         self.column(body, palette, top, window, cx)
     }
 
+    /// A depot's row, and where the depot is open its flows under it, the
+    /// two on one recessed ground, whose end is where the flows end. The
+    /// recess is inset as a row is and starts at the row's top, so that
+    /// the row stands where it stood shut.
+    pub(super) fn depot_group(
+        &self,
+        model: &Model,
+        depot: &FlowDepot,
+        quiet: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let recessed = model.depot_expanded(&depot.name) && !depot.flows.is_empty();
+        let row = match quiet {
+            true => self.quiet_tree_row(model, depot, recessed, palette, cx),
+            false => self.depot_tree_row(model, depot, recessed, palette, cx),
+        };
+        if !recessed {
+            return row;
+        }
+        let id = format!("recess {}", depot.name);
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .mx_1()
+            .my_0p5()
+            // With the last row's own margin, 4 px of ground under it.
+            .pb_0p5()
+            .rounded_md()
+            .bg(palette.side)
+            .flex()
+            .flex_col()
+            .child(row.mx_0().mt_0())
+            .child(self.open_depot_flows(model, depot, palette, cx))
+    }
+
     /// One tree row's shell: the list row's shape — the open row filled,
-    /// a row under the pointer told by its hairline — opening `to`.
+    /// a row under the pointer told by a fill of its own — opening `to`.
     fn tree_row(
         &self,
         id: String,
         to: Selected,
         open: bool,
+        recessed: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -285,7 +329,9 @@ impl Footplate {
             .border_1()
             .border_color(rgba(0x00000000))
             .when(open, |el| el.bg(palette.open))
-            .when(!open, |el| el.hover(|style| style.bg(palette.hover)))
+            .when(!open, |el| {
+                el.hover(|style| style.bg(row_hover(palette, recessed)))
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
     }
 
@@ -337,6 +383,7 @@ impl Footplate {
             "row arrivals".to_string(),
             Selected::Arrivals,
             model.arrivals_row().selected && !model.departures(),
+            false,
             palette,
             cx,
         )
@@ -349,13 +396,14 @@ impl Footplate {
     }
 
     /// The count always means in transit. The dot and tooltip convey status.
-    pub(crate) fn depot_tree_row(
+    fn depot_tree_row(
         &self,
         model: &Model,
         depot: &FlowDepot,
+        recessed: bool,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let on_you = model.depot_on_you(&depot.name);
         let total = depot.travelling;
         let on_you_beads = model.on_you_beads();
@@ -374,6 +422,7 @@ impl Footplate {
             format!("row {}", depot.name),
             Selected::Line(depot.name.clone()),
             Self::depot_selected(model, &depot.name),
+            recessed,
             palette,
             cx,
         )
@@ -397,6 +446,7 @@ impl Footplate {
             format!("row {}", model::NO_FLOW),
             Selected::NoLine,
             model.no_line_row().is_some_and(|row| row.selected),
+            false,
             palette,
             cx,
         )
@@ -407,17 +457,15 @@ impl Footplate {
         ))
     }
 
-    /// The selected depot lists its active lines first and quiet lines last.
-    pub(super) fn open_depot_flows(
+    /// The selected depot lists its active lines first and quiet lines last,
+    /// beside the guide, which ends with them.
+    fn open_depot_flows(
         &self,
         model: &Model,
         depot: &FlowDepot,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if !model.depot_expanded(&depot.name) {
-            return Vec::new();
-        }
+    ) -> impl IntoElement + use<> {
         let children = Model::moving_flows(depot)
             .into_iter()
             .map(|flow| (flow, false))
@@ -430,17 +478,16 @@ impl Footplate {
                 self.flow_tree_row(model, depot, flow, quiet, palette, cx)
                     .into_any_element()
             });
-        vec![
-            div()
-                .ml_4()
-                .border_l_1()
-                .border_color(palette.strong)
-                .flex_none()
-                .flex()
-                .flex_col()
-                .children(children)
-                .into_any_element(),
-        ]
+        let id = format!("guide {}", depot.name);
+        div()
+            .debug_selector(move || id.clone())
+            .ml_3()
+            .border_l_1()
+            .border_color(palette.strong)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .children(children)
     }
 
     /// Child counts use the same units as their depot. Idle lines show
@@ -471,7 +518,8 @@ impl Footplate {
         let open = model.selected() == Some(&back)
             || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back;
         let selector = format!("flow row {} {label}", depot.name);
-        self.tree_row(selector, back, open, palette, cx)
+        self.tree_row(selector, back, open, true, palette, cx)
+            .mr_0()
             .pl(px(SUB_ROW_INDENT))
             .when(quiet && !open, |el| el.text_color(palette.faint))
             .child(
@@ -494,13 +542,14 @@ impl Footplate {
 
     /// A quiet depot's row shows a backlog count only when nonzero.
     /// It opens the depot's board.
-    pub(crate) fn quiet_tree_row(
+    fn quiet_tree_row(
         &self,
         model: &Model,
         depot: &FlowDepot,
+        recessed: bool,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let (_, tip) = depot_summary(depot);
         let sub = match Model::depot_backlog(depot) {
             0 => String::new(),
@@ -510,6 +559,7 @@ impl Footplate {
             format!("row {}", depot.name),
             Selected::Line(depot.name.clone()),
             Self::depot_selected(model, &depot.name),
+            recessed,
             palette,
             cx,
         )

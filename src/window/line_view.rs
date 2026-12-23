@@ -452,9 +452,7 @@ impl Footplate {
             palette,
         ));
         for depot in model.depots() {
-            list = list
-                .child(self.depot_tree_row(model, depot, palette, cx))
-                .children(self.open_depot_flows(model, depot, palette, cx));
+            list = list.child(self.depot_group(model, depot, false, palette, cx));
         }
         self.column(list, palette, top, window, cx)
     }

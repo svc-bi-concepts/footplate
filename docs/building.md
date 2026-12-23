@@ -743,6 +743,10 @@ contributors.pr),
 stage, the empty stages folded), `lines-folded` (that list with the backlog's
 group folded to its head: its count and words stay, its chevron turns right,
 and the stages after it stand where its rows were),
+`lines-tree` (the tree as mckean's yard stood on 20 Dec 2026, for
+footplate-8khq: yardr open on contributors.pr, design.design with 17 in
+its backlog, three flows with nothing in them, yardr.dev next with one
+bead on jo, No flow and Quiet depots; shot at `SHOT_SIZE=624x800`),
 `lines-view-refused` (Stops on yardr's default flow with the Linux user
 namespace refusal), `settings-view-refused` (the same refusal under Stops in
 Settings → Plugins). Both shots use the embedded Stops fixture and simulate

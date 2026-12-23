@@ -9477,25 +9477,38 @@ impl Model {
 
     /// Opens the row `by` after the open one in the mode's list, around
     /// the ends. From a travelling bead, from the row it was opened from.
+    /// From a row the folded Quiet depots hides, from its place among them
+    /// unfolded; they stay unfolded where the step ends on one of them, so
+    /// that its row shows.
     pub fn step_in(&mut self, mode: Mode, by: isize) -> Vec<Effect> {
+        let from = self.selected.as_ref().map(|s| match s {
+            Selected::Bead(_) => self.bead_back(),
+            _ => s.clone(),
+        });
+        let hidden = mode == Mode::Timetable
+            && !self.quiet_expanded
+            && from.as_ref().is_some_and(|row| self.in_quiet_depot(row));
+        self.quiet_expanded |= hidden;
         let order = self.order_in(mode);
         if order.is_empty() {
             return Vec::new();
         }
         let n = order.len() as isize;
-        let at = self
-            .selected
-            .as_ref()
-            .and_then(|s| {
-                let from = match s {
-                    Selected::Bead(_) => self.bead_back(),
-                    _ => s.clone(),
-                };
-                order.iter().position(|o| *o == from)
-            })
+        let at = from
+            .and_then(|from| order.iter().position(|o| *o == from))
             .unwrap_or(0) as isize;
-        let next = (at + by).rem_euclid(n) as usize;
-        self.select(order[next].clone())
+        let to = order[(at + by).rem_euclid(n) as usize].clone();
+        if hidden && !self.in_quiet_depot(&to) {
+            self.quiet_expanded = false;
+        }
+        self.select(to)
+    }
+
+    /// Whether `row` is a depot with nothing in transit, or a flow of one:
+    /// a row of Quiet depots.
+    fn in_quiet_depot(&self, row: &Selected) -> bool {
+        matches!(row, Selected::Line(name) | Selected::Flow(name, ..)
+            if self.depot(name).is_some_and(|depot| depot.travelling == 0))
     }
 
     /// The unread mail the open row shows that was not seen yet, by seq:

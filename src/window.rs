@@ -30398,6 +30398,8 @@ yardr.dev
             );
         });
         assert_eq!(selected(&view, cx), 1);
+        // A depot with no flows has none to stand on a recess with.
+        assert!(!drawn(cx, "recess drafts"));
         // Folded again the row is gone.
         click_on(cx, "quiet");
         wait(cx, "the quiet line gone", |cx| !drawn(cx, "row drafts"));
@@ -30405,6 +30407,96 @@ yardr.dev
             assert!(!v.model.as_ref().unwrap().quiet_expanded());
         });
         assert_eq!(selected(&view, cx), 1);
+    }
+
+    /// Tab and shift+tab from a depot the folded Quiet depots hides, a
+    /// flow of one or a bead opened from there go to its neighbours in
+    /// the unfolded list, and Quiet depots stands unfolded where the step
+    /// ends under it.
+    #[gpui::test]
+    fn the_keys_step_from_a_quiet_depot_that_is_folded_away(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_quiet()).unwrap();
+        flows["result"]["depots"].as_array_mut().unwrap().insert(
+            1,
+            json!({"name": "signalbox", "kind": "git", "travelling": 0, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    {"stage": "backlog", "group": "mckean", "human": true,
+                     "lamp": "none", "beads": []}]},
+            ], "elsewhere": []}),
+        );
+        yard.answer("Flows", &flows.to_string());
+        yard.answer("Bead", &bead_zulu());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        cx.run_until_parked();
+        let depot = |name: &str| Selected::Line(name.into());
+        let flow = Selected::Flow("signalbox".into(), "default".into(), "".into());
+        let folded = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| !v.model.as_ref().unwrap().quiet_expanded())
+        };
+        let bead = Selected::Bead("yd-zulu".into());
+        // From where, the key, where to, and whether it stays folded.
+        for (from, opens, key, to, stays) in [
+            (depot("signalbox"), None, "tab", flow.clone(), false),
+            (depot("signalbox"), None, "shift-tab", depot("yardr"), true),
+            (flow.clone(), None, "tab", depot("drafts"), false),
+            (flow.clone(), None, "shift-tab", depot("signalbox"), false),
+            (flow.clone(), Some(&bead), "tab", depot("drafts"), false),
+            (depot("drafts"), None, "tab", Selected::Arrivals, true),
+            // They are no stops for a row elsewhere while they are folded.
+            (depot("yardr"), None, "shift-tab", Selected::Arrivals, true),
+            (Selected::Arrivals, None, "shift-tab", depot("yardr"), true),
+        ] {
+            if folded(&view, cx) {
+                click_on(cx, "quiet");
+            }
+            let row = match &from {
+                Selected::Line(name) => format!("row {name}"),
+                Selected::Flow(..) => {
+                    click_on(cx, "row signalbox");
+                    // An open quiet depot stands on a recess as any does.
+                    let recess = bounds_of(cx, "recess signalbox");
+                    let row = bounds_of(cx, "flow row signalbox default");
+                    assert!(row.bottom() < recess.bottom(), "{row:?} {recess:?}");
+                    assert!(recess.bottom() < bounds_of(cx, "row drafts").top());
+                    "flow row signalbox default".to_string()
+                }
+                _ => "row arrivals".to_string(),
+            };
+            click_on(cx, &row);
+            if let Some(bead) = opens {
+                view.update(cx, |v, cx| v.change(cx, |m| m.select(bead.clone())));
+            }
+            click_on(cx, "quiet");
+            assert!(folded(&view, cx));
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| {
+                assert_eq!(
+                    v.model.as_ref().unwrap().selected(),
+                    Some(&to),
+                    "{key} from {from:?}"
+                );
+            });
+            assert_eq!(folded(&view, cx), stays, "{key} from {from:?}");
+            assert_eq!(drawn(cx, "row signalbox"), !stays, "{key} from {from:?}");
+        }
+    }
+
+    /// A hovered row on the recess is told from the recess and from the
+    /// selected row in both looks; in light `hover` is the recess's colour.
+    #[test]
+    fn a_hovered_row_on_the_recess_differs_from_it_and_from_the_open_row() {
+        for look in [Look::Light, Look::Dark] {
+            let palette = Palette::of(look, WindowAppearance::Light);
+            let hover = arrivals::row_hover(palette, true);
+            assert_ne!(hover, palette.side);
+            assert_ne!(hover, palette.open);
+            assert_eq!(arrivals::row_hover(palette, false), palette.hover);
+        }
     }
 
     /// A board row's click opens the bead's details: the title, id,
@@ -30860,12 +30952,38 @@ yardr.dev
         );
         assert!(depot.bottom() <= flow.top(), "{depot:?} {flow:?}");
         assert!(flow.top() < bounds_of(cx, "row footplate").top());
+        // The open depot's row stands where it stood shut, and it and its
+        // flows on one recess, which ends before the next depot, with the
+        // guide ending inside it.
+        assert_eq!(depot, first);
+        let recess = bounds_of(cx, "recess yardr");
+        let last = bounds_of(cx, "flow row yardr default · type task");
+        for row in [depot, flow, last] {
+            assert!(
+                recess.left() <= row.left()
+                    && row.right() <= recess.right()
+                    && recess.top() <= row.top()
+                    && row.bottom() < recess.bottom(),
+                "{recess:?} {row:?}"
+            );
+        }
+        assert_eq!(recess.bottom() - last.bottom(), px(4.));
+        assert!(recess.bottom() < bounds_of(cx, "row footplate").top());
+        let guide = bounds_of(cx, "guide yardr");
+        assert!(
+            depot.bottom() <= guide.top()
+                && last.bottom() <= guide.bottom()
+                && guide.bottom() < recess.bottom(),
+            "{guide:?} {recess:?}"
+        );
         // Selecting a different depot replaces the one group of child rows.
         click_on(cx, "row footplate");
         assert!(!drawn(cx, "flow row yardr default · depot flow"));
         assert!(drawn(cx, "flow row footplate default"));
+        assert!(!drawn(cx, "recess yardr") && drawn(cx, "recess footplate"));
         click_on(cx, "row yardr");
         assert!(!drawn(cx, "flow row footplate default"));
+        assert!(drawn(cx, "recess yardr") && !drawn(cx, "recess footplate"));
         assert!(drawn(cx, "flow row yardr default · depot flow"));
         click_on(cx, "flow row yardr default · type task");
         wait(cx, "the typed flow from its row", |cx| {
@@ -30881,6 +30999,7 @@ yardr.dev
         assert!(drawn(cx, "flow row yardr default · depot flow"));
         click_on(cx, "row arrivals");
         assert!(!drawn(cx, "flow row yardr default · depot flow"));
+        assert!(!drawn(cx, "recess yardr") && !drawn(cx, "recess footplate"));
         click_on(cx, "panel head yardr default · depot flow name");
         wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
         assert!(drawn(cx, "flow row yardr default · depot flow"));

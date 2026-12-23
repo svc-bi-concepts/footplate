@@ -345,6 +345,7 @@ pub const STATES: &[&str] = &[
     "lines-lamps",
     "lines-flow",
     "lines-folded",
+    "lines-tree",
     "lines-view-refused",
     "settings-view-refused",
     "settings-catalog-missing",
@@ -2933,6 +2934,7 @@ fn populate(yard: &Yard, state: &str) {
         | "flow"
         | "lines-arrivals"
         | "lines-flow"
+        | "lines-tree"
         | "lines-board"
         | "lines-context"
         | "lines-served"
@@ -5816,6 +5818,38 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+    if state == "lines-tree" {
+        // The tree mckean asked about (footplate-8khq), open on
+        // contributors.pr: one ask on jo, on yardr.dev's bead at decide,
+        // and no bead parked for jo's move.
+        yard.answer("Flows", &tree_flows().to_string());
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "yardr.dev-d1", "bead_title": "A bead on the stage",
+                 "ask": 1, "question": "Publish the new front page?",
+                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"},
+            ], "decided": []}})
+            .to_string(),
+        );
+        yard.answer("Waiting", r#"{"result": []}"#);
+        // The bead of that ask, which the window reads for its card.
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "yardr.dev-d1",
+            &json!({"result": {
+                "id": "yardr.dev-d1", "title": "A bead on the stage", "body": "",
+                "stage": "decide", "depot": "yardr.dev", "labels": [], "notes": [],
+                "asks": [
+                    {"ask": 1, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-10T10:00:00Z",
+                     "question": "Publish the new front page?", "state": "open"},
+                ],
+            }})
+            .to_string(),
+        );
+    }
     if state == "lines-arrivals"
         || state == "lines-flow"
         || state == "lines-context"
@@ -6344,6 +6378,103 @@ fn with_quiet_flows(mut flows: serde_json::Value) -> serde_json::Value {
             ]}
         ));
     flows
+}
+
+/// The flows of the `lines-tree` shot, as mckean's yard stood on 20 Dec
+/// 2026 (footplate-8khq): yardr with work moving on its default flow, two
+/// pull requests waiting at the outside contributor's stage of
+/// contributors.pr, issues in triage, 17 designs in design.design's backlog
+/// and three flows with nothing in them; then yardr.dev, with one bead on
+/// jo, and footplate; two beads with no flow; and two quiet depots. Nothing
+/// on yardr is jo's and none of its stages is at fault, so by
+/// footplate-3dx6's order its dot is green.
+fn tree_flows() -> serde_json::Value {
+    let bead = |bead: String, remark: &str, working: bool| {
+        json!({"bead": bead, "title": "A bead on the stage", "expected": "1h–2h",
+               "remark": remark, "tone": "none", "working": working})
+    };
+    let beads = |prefix: &str, n: usize, remark: &str, working: usize| -> Vec<serde_json::Value> {
+        (1..=n)
+            .map(|i| bead(format!("{prefix}{i}"), remark, i <= working))
+            .collect()
+    };
+    let stage =
+        |stage: &str, group: &str, human: bool, lamp: &str, beads: Vec<serde_json::Value>| {
+            json!({"stage": stage, "group": group, "human": human, "lamp": lamp,
+               "terminal": false, "limit": 2, "taken": 0, "beads": beads})
+        };
+    let end = |stage: &str| {
+        json!({"stage": stage, "group": "", "human": false, "lamp": "none",
+               "terminal": true, "beads": []})
+    };
+    let empty = |name: &str, flow_type: &str| {
+        json!({"name": name, "type": flow_type, "source": "store", "stages": [
+            stage("backlog", "mckean", true, "none", vec![]),
+            stage("work", "opus-builders", false, "none", vec![]),
+            end("done"),
+        ]})
+    };
+    json!({"result": {
+        "travelling": 15,
+        "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 10, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("yd-b", 4, "", 0)),
+                    stage("new", "opus-builders", false, "none", beads("yd-n", 2, "", 2)),
+                    stage("review", "reviewers", false, "none", beads("yd-r", 1, "", 0)),
+                    end("merged"),
+                ]},
+                {"name": "contributors.issue", "type": "issue", "source": "store", "stages": [
+                    stage("triage", "yardmaster", true, "turn",
+                          beads("yd-i", 5, "waits for yardmaster", 0)),
+                    end("closed"),
+                ]},
+                {"name": "contributors.pr", "type": "pr", "source": "store", "stages": [
+                    stage("triage", "yardmaster", true, "none", vec![]),
+                    stage("contributor", "outside", true, "turn",
+                          beads("yd-pr", 2, "waits for the contributor", 0)),
+                    end("merged"),
+                    end("closed"),
+                ]},
+                {"name": "design.design", "type": "design", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("yd-dz", 17, "", 0)),
+                    stage("draft", "opus-builders", false, "none", vec![]),
+                    stage("decide", "decisions", true, "none", vec![]),
+                    end("merged"),
+                ]},
+                empty("by-hand", ""),
+                empty("type/hand", "hand"),
+                empty("type/release", "release"),
+            ], "elsewhere": []},
+            {"name": "yardr.dev", "kind": "git", "travelling": 3, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("new", "opus-builders", false, "none", beads("yardr.dev-n", 2, "", 1)),
+                    stage("decide", "decisions", true, "none", beads("yardr.dev-d", 1, "", 0)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "footplate", "kind": "git", "travelling": 2, "flows": [
+                {"name": "default", "type": "task", "source": "store", "stages": [
+                    stage("new", "opus-builders", false, "none", beads("footplate-n", 2, "", 1)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "signalbox", "kind": "git", "travelling": 0, "flows": [
+                {"name": "default", "type": "", "source": "store", "stages": [
+                    stage("backlog", "mckean", true, "none", beads("signalbox-b", 4, "", 0)),
+                    end("merged"),
+                ]},
+            ], "elsewhere": []},
+            {"name": "drafts", "kind": "dir", "travelling": 0,
+             "flows": [], "elsewhere": []},
+        ],
+        "unassigned": [
+            {"bead": "yd-s1", "title": "Travels light", "expected": "2h–3h",
+             "remark": "", "tone": "none", "working": false},
+            {"bead": "yd-s2", "title": "Waits with no flow", "expected": "—",
+             "remark": "", "tone": "none", "working": false},
+        ],
+    }})
 }
 
 /// The command of the run ask: longer than the window is wide.
@@ -8071,6 +8202,60 @@ mod tests {
                             .find(|s| s.stage == "backlog")
                             .map(|s| s.beads.len()),
                         Some(3),
+                        "{state}"
+                    );
+                }
+                "lines-tree" => {
+                    // mckean's tree: yardr's seven flows, three with
+                    // nothing in them and design.design's 17 in backlog,
+                    // yardr.dev next with the one ask on jo, two beads
+                    // with no flow and two quiet depots.
+                    assert_eq!(
+                        loaded
+                            .asks
+                            .open
+                            .iter()
+                            .map(|ask| ask.bead.as_str())
+                            .collect::<Vec<_>>(),
+                        ["yardr.dev-d1"],
+                        "{state}"
+                    );
+                    assert!(loaded.parked.is_empty(), "{state}");
+                    let depots = &loaded.flows.depots;
+                    assert_eq!(
+                        depots.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+                        ["yardr", "yardr.dev", "footplate", "signalbox", "drafts"],
+                        "{state}"
+                    );
+                    let yardr = &depots[0];
+                    assert_eq!(
+                        yardr
+                            .flows
+                            .iter()
+                            .map(|f| f.name.as_str())
+                            .collect::<Vec<_>>(),
+                        [
+                            "default",
+                            "contributors.issue",
+                            "contributors.pr",
+                            "design.design",
+                            "by-hand",
+                            "type/hand",
+                            "type/release"
+                        ],
+                        "{state}"
+                    );
+                    let held = |flow: &crate::api::Flow| -> Vec<usize> {
+                        flow.stages.iter().map(|s| s.beads.len()).collect()
+                    };
+                    assert_eq!(held(&yardr.flows[3]), [17, 0, 0, 0], "{state}");
+                    for empty in &yardr.flows[4..] {
+                        assert_eq!(held(empty), [0, 0, 0], "{state}");
+                    }
+                    assert_eq!(loaded.flows.unassigned.len(), 2, "{state}");
+                    assert_eq!(
+                        depots.iter().map(|d| d.travelling).collect::<Vec<_>>(),
+                        [10, 3, 2, 0, 0],
                         "{state}"
                     );
                 }
