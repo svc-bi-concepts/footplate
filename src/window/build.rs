@@ -1091,7 +1091,12 @@ impl Footplate {
             .flex_col()
             .p_4()
             .bg(palette.float)
-            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+            .on_mouse_down_out(cx.listener(|this, press: &gpui::MouseDownEvent, _, cx| {
+                // The words it was opened from shut it by their own press.
+                let own = this.panel_spots.spot(super::stagefile::SOURCE_SPOT);
+                if own.is_some_and(|own| own.contains(&press.position)) {
+                    return;
+                }
                 this.source_details = None;
                 cx.notify();
             }))

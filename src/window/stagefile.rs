@@ -103,6 +103,9 @@ pub(crate) const EDIT_FLOW: &str = "Edit Flow File…";
 /// last save, which the line of a save names.
 pub(crate) const RESTORE: &str = "Restore Prior Text…";
 
+/// The words of a flow's source, and where they stand in `panel_spots`.
+pub(crate) const SOURCE_SPOT: &str = "build source";
+
 /// How many rows of where a prompt is used the editor draws before the rest
 /// wait behind "and K more".
 const REACH_ROWS: usize = 4;
@@ -1016,7 +1019,7 @@ impl Footplate {
                             }
                             // It went, and more was typed since: that is over
                             // what it wrote.
-                            (repo.found, repo.sent) = (true, None);
+                            (repo.found, repo.sent, repo.refused) = (true, None, false);
                             edit.over_digest = String::new();
                             edit.over_text = file.text;
                             edit.said = None;
@@ -1860,7 +1863,9 @@ impl Footplate {
     /// with the text, `weighed`, over the commit the file was read at. A save
     /// the yard refuses keeps the editor with the text and the yard's words,
     /// and offers a bead. One that got no answer may have gone, so the file is
-    /// read again, which says (`read_repo_again`).
+    /// read again, which says (`read_repo_again`). So it is after a refusal
+    /// where an earlier save got no answer: that one may have landed since, and
+    /// be what the yard refuses this one for.
     fn save_repo_file_in(
         &mut self,
         session: u64,
@@ -1893,26 +1898,28 @@ impl Footplate {
                 // read of the line there does.
                 let followed = this.session == session
                     || (this.held.values()).any(|held| held.session == session);
+                let mut unsure = lost;
                 let said = match lost {
                     true => format!("This may have been saved, no answer came: {err}"),
                     false => failed_words("saved", &err),
                 };
                 if let Some(edit) = this.edit_of(editor) {
                     edit.said = Some(said.clone());
-                    // With no answer it is out still, until the file says.
-                    edit.sending = lost && followed;
                     if let Some(repo) = edit.repo.as_mut() {
                         repo.refused = !lost;
-                        // A refusal may be of what an earlier save wrote that
-                        // got no answer: that one is not settled by it.
-                        if lost || !repo.unsettled {
-                            repo.sent = lost.then_some(sent);
+                        // A refusal leaves what an earlier save sent that got
+                        // no answer.
+                        if lost {
+                            repo.sent = Some(sent);
                         }
-                        repo.unsettled |= lost && !followed;
+                        unsure = repo.sent.is_some();
+                        repo.unsettled |= unsure && !followed;
                     }
+                    // Such a save is out still, until the file says.
+                    edit.sending = unsure && followed;
                 }
                 cx.notify();
-                if lost && followed {
+                if unsure && followed {
                     return this.read_repo_again(session, editor, None, cx);
                 }
                 if lost {
@@ -2586,7 +2593,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = div()
-            .id("build source")
+            .id(SOURCE_SPOT)
             .flex()
             .items_center()
             .gap_1()
@@ -2610,16 +2617,15 @@ impl Footplate {
             true => IconName::ChevronUp,
             false => IconName::ChevronDown,
         };
-        ui::tipped_row(row, "build source", ui::tip_of(title, Some(key)))
+        let row = ui::tipped_row(row, SOURCE_SPOT, ui::tip_of(title, Some(key)))
             .debug_selector(|| "build source details".into())
             .hover(|style| style.text_color(palette.text))
             .child(Icon::new(mark).size(rems(TYPE_META)))
-            // The press outside the open float has shut it by now, and it is
-            // not to open again.
-            .on_click(cx.listener(move |this, _, _, cx| match open {
-                true => this.shut_line_source(cx),
-                false => this.toggle_line_source(cx),
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_line_source(cx)));
+        // Where it stands is noted for the open float, which leaves a press
+        // here to it. The float itself is Build's to place.
+        let spots = &self.panel_spots;
+        super::agents::kit_hang(div().child(row), SOURCE_SPOT.into(), spots, None)
             .into_any_element()
     }
 

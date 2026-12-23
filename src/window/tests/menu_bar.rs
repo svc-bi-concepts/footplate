@@ -471,6 +471,25 @@ fn the_system_is_asked_through_one_door(cx: &mut TestAppContext) {
     );
 }
 
+/// Close Window keeps the window where closing keeps it, and only there: it
+/// closes where the scratchpad did not take it, as by its close button.
+#[test]
+fn close_window_keeps_what_closing_keeps() {
+    use settings::Closing;
+    let act = |closing, taken| {
+        let mut stowed = false;
+        let act = super::acts::close_act(closing, || {
+            stowed = true;
+            taken
+        });
+        (act, stowed)
+    };
+    assert_eq!(act(Closing::Keep, true), (None, true));
+    assert_eq!(act(Closing::Keep, false), (Some(SystemAct::Close), true));
+    assert_eq!(act(Closing::Hide, true), (Some(SystemAct::Hide), false));
+    assert_eq!(act(Closing::Quit, true), (Some(SystemAct::Close), false));
+}
+
 /// The Yard menu opens each page and form from any place, and the row of a
 /// group's or a route's saved change is Edit's Undo.
 #[gpui::test]

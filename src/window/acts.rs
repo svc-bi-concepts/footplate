@@ -58,6 +58,16 @@ const EVERYWHERE: &[Id] = {
     ]
 };
 
+/// What the system is asked for where closing does `closing`: nothing where
+/// `stow` kept the window, and one that it could not keep closes.
+pub(super) fn close_act(closing: Closing, stow: impl FnOnce() -> bool) -> Option<SystemAct> {
+    match closing {
+        Closing::Hide => Some(SystemAct::Hide),
+        Closing::Keep if stow() => None,
+        Closing::Keep | Closing::Quit => Some(SystemAct::Close),
+    }
+}
+
 /// The page of the Yard view a command opens.
 fn entry(id: Id) -> Option<YardEntry> {
     Some(match id {
@@ -483,15 +493,19 @@ impl Footplate {
     }
 
     /// Close Window: what the window's own close button does. Where closing
-    /// hides, the application goes out of view and all of it goes on.
+    /// hides or keeps, the window goes out of view and all of it goes on.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_frame_of(window, cx);
         self.prepare_to_close(cx);
-        let act = match self.closing() {
-            Closing::Hide => SystemAct::Hide,
-            _ => SystemAct::Close,
-        };
-        self.system(act, window, cx);
+        let closing = self.closing();
+        #[cfg(target_os = "linux")]
+        let stow = || self.stow(window);
+        // Closing keeps the window on Linux alone.
+        #[cfg(not(target_os = "linux"))]
+        let stow = || false;
+        if let Some(act) = close_act(closing, stow) {
+            self.system(act, window, cx);
+        }
     }
 
     /// Whether something stands over the panes that asks for an answer or has

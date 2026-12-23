@@ -1406,8 +1406,8 @@ Platform surface:
   under sway, by its X11 window under i3), the commands and their answers as
   plain functions, and `stow` and `show` over the socket `SWAYSOCK` or
   `I3SOCK` names, tested against a stand-in. The window's close handler
-  (`src/window.rs`) stows it and keeps what `stow` answered in
-  `Footplate::stowed`; `chrome.rs`'s `forward` shows it again.
+  and Close Window stow it by `Footplate::stow` (`src/window.rs`), which keeps
+  what `stow` answered in `Footplate::stowed`; `chrome.rs`'s `forward` shows it again.
 - `src/unlock.rs`: the system's unlock in front of a weighty approval (the
   Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's approval or

@@ -1829,17 +1829,9 @@ impl Footplate {
                     false
                 }
                 #[cfg(target_os = "linux")]
-                Ok(settings::Closing::Keep) => {
-                    let stowed = crate::sway::socket().and_then(|socket| {
-                        let (pid, x11) = Self::sway_window(window);
-                        crate::sway::stow(&socket, pid, x11)
-                            .map_err(|err| eprintln!("footplate: closing quits: {err}"))
-                            .ok()
-                    });
-                    let kept = stowed.is_some();
-                    let _ = this.update(cx, |this, _| this.stowed = stowed);
-                    !kept
-                }
+                Ok(settings::Closing::Keep) => !this
+                    .update(cx, |this, _| this.stow(window))
+                    .unwrap_or(false),
                 _ => true,
             }
         });
@@ -2198,6 +2190,19 @@ impl Footplate {
             .ok()
             .and_then(|handle| crate::taskbar::xcb_window(handle.as_raw()));
         (std::process::id(), x11)
+    }
+
+    /// Moves the window to sway's scratchpad, where closing keeps it: whether
+    /// sway took it. One it would not take closes.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stow(&mut self, window: &Window) -> bool {
+        self.stowed = crate::sway::socket().and_then(|socket| {
+            let (pid, x11) = Self::sway_window(window);
+            crate::sway::stow(&socket, pid, x11)
+                .map_err(|err| eprintln!("footplate: closing quits: {err}"))
+                .ok()
+        });
+        self.stowed.is_some()
     }
 
     /// Stop work that must not outlive the window. Windows calls this before
@@ -32831,7 +32836,13 @@ yardr.dev
         let back = bounds_of(cx, "build back");
         click_on(cx, "build source details");
         assert!(bounds_of(cx, "build source panel").top() >= back.bottom());
+        // A second press on the words shuts it, as Close does.
+        click_on(cx, "build source details");
+        assert!(!drawn(cx, "build source panel"));
+        click_on(cx, "build source details");
+        assert!(drawn(cx, "build source panel"));
         click_on(cx, "build compare close");
+        assert!(!drawn(cx, "build source panel"));
         click_on(cx, "build chat");
         assert!(typed(&view, cx).contains("yardr · repo · new"));
         assert!(yard.asked("Mail").is_empty());
@@ -32935,6 +32946,14 @@ yardr.dev
         wait(cx, "incoming diff", |cx| {
             drawn(cx, "build incoming review review diff")
         });
+        // A second press on the words shuts it, and so does one elsewhere.
+        click_on(cx, "build source details");
+        assert!(!drawn(cx, "build comparison"));
+        click_on(cx, "build source details");
+        assert!(drawn(cx, "build comparison"));
+        click_on(cx, "build name");
+        assert!(!drawn(cx, "build comparison"));
+        click_on(cx, "build source details");
         click_on(cx, "build adopt review");
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
@@ -35033,6 +35052,77 @@ yardr.dev
                 "{words}"
             );
         });
+    }
+
+    /// A save with no answer lands only after the read that was to settle it,
+    /// so the next save is refused as the file changed since: it changed to
+    /// what the window sent, and nobody else is said to have changed it. Where
+    /// that is the text typed it is saved; what was typed since stands over
+    /// it. A refusal over a file that is another's keeps its words.
+    #[gpui::test]
+    fn a_repository_save_that_lands_late_is_found_as_the_next_is_refused(cx: &mut TestAppContext) {
+        let (sent, more, theirs) = (
+            "Build it, then test it.\n",
+            "Build it, then test it twice.\n",
+            "Build nothing.\n",
+        );
+        for (typed, lands) in [(sent, sent), (more, sent), (sent, theirs)] {
+            let yard = Yard::start();
+            let first = "abcdef01".repeat(5);
+            let (view, cx) = repo_stage_in_build(&yard, Some(&first), cx);
+            stage_type(&view, cx, sent);
+            click_on(cx, "build stagefile new editor save");
+            let none =
+                json!({"error": {"code": "no_answer", "message": "the yard did not answer"}});
+            yard.answer_once_status("DepotFile", 200, &none.to_string());
+            click_on(cx, "build stagefile new editor confirm");
+            wait(cx, "the file as it was", |cx| {
+                yard.asked("DepotFile").len() == 3
+                    && view.read_with(cx, |v, _| !v.stage_edit.as_ref().unwrap().sending)
+            });
+            if typed != sent {
+                click_on(cx, "build stagefile new editor back");
+                stage_type(&view, cx, typed);
+                click_on(cx, "build stagefile new editor save");
+            }
+            let late = "abcdef02".repeat(5);
+            yard.repository("yardr", &late, &[(REPO_NEW, lands)]);
+            click_on(cx, "build stagefile new editor confirm");
+            wait(cx, "the file read after the refusal", |cx| {
+                yard.asked("DepotFile").len() == 5
+                    && view.read_with(cx, |v, _| {
+                        v.stage_edit.as_ref().is_none_or(|edit| !edit.sending)
+                    })
+            });
+            if lands == theirs {
+                assert!(stage_said(&view, cx).contains("changed since it was read"));
+                assert!(drawn(cx, "build stagefile new editor moved"));
+                assert!(drawn(cx, "build stagefile new editor bead"));
+            } else if typed == sent {
+                view.read_with(cx, |v, _| {
+                    assert!(v.stage_edit.is_none());
+                    let words = &v.stage_saved.as_ref().unwrap().words;
+                    assert!(
+                        words.contains("reads as you wrote it, at commit abcdef0"),
+                        "{words}"
+                    );
+                });
+            } else {
+                assert_eq!(stage_said(&view, cx), "");
+                assert_eq!(stage_typed(&view, cx).as_deref(), Some(more));
+                assert!(!drawn(cx, "build stagefile new editor moved"));
+                assert!(!drawn(cx, "build stagefile new editor bead"));
+                click_on(cx, "build stagefile new editor confirm");
+                wait(cx, "the save", |cx| {
+                    view.read_with(cx, |v, _| v.stage_edit.is_none())
+                });
+                let put = yard.asked("DepotFile").pop().unwrap();
+                assert_eq!(
+                    (&put["read_at"], &put["text"]),
+                    (&json!(late), &json!(more))
+                );
+            }
+        }
     }
 
     /// Where the read that was to settle a save fails too, the next read of
