@@ -293,6 +293,7 @@ pub const STATES: &[&str] = &[
     "agents-groups-edit-model",
     "agents-prompt",
     "agents-routing",
+    "agents-routing-lines",
     "agents-routing-new",
     "agents-routing-edit",
     "agents-routing-edit-pick",
@@ -1315,6 +1316,19 @@ fn routes_shot() -> String {
     .to_string()
 }
 
+/// What the yard answers `Routes` in `agents-routing-lines`: 71 routes, each
+/// one of six depots' own, and no yard default.
+fn line_routes_shot() -> String {
+    let depots = ["yardr", "footplate", "web", "signalbox", "docs", "design"];
+    let routes: Vec<serde_json::Value> = (0..71)
+        .map(|n| {
+            json!({"id": format!("r-{n}"), "stage": "new", "depot": depots[n % depots.len()],
+                "group": "builders"})
+        })
+        .collect();
+    json!({"result": routes}).to_string()
+}
+
 /// The machine's conditions of the frame's routes, as the yard keeps them.
 const MACHINE: &str = "machine.load<80,machine.mem<90,machine.swap<80";
 
@@ -1568,6 +1582,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-edit-model"
             | "agents-prompt"
             | "agents-routing"
+            | "agents-routing-lines"
             | "agents-routing-new"
             | "agents-routing-edit"
             | "agents-routing-edit-pick"
@@ -3466,6 +3481,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-edit-model"
         | "agents-prompt"
         | "agents-routing"
+        | "agents-routing-lines"
         | "agents-routing-new"
         | "agents-routing-edit"
         | "agents-routing-edit-pick"
@@ -3645,6 +3661,10 @@ fn populate(yard: &Yard, state: &str) {
                     for depot in ["yardr", "footplate"] {
                         yard.answer_for("Line", "depot", depot, &group_prompts_line(depot));
                     }
+                }
+                "agents-routing-lines" => {
+                    yard.answer("Groups", &groups_shot());
+                    yard.answer("Routes", &line_routes_shot());
                 }
                 "agents-routing-new"
                 | "agents-routing-edit"
@@ -8278,6 +8298,7 @@ mod tests {
                 | "agents-groups-edit-model"
                 | "agents-prompt"
                 | "agents-routing"
+                | "agents-routing-lines"
                 | "agents-routing-new"
                 | "agents-routing-edit"
                 | "agents-routing-edit-pick"

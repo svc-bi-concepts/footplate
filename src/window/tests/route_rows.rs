@@ -398,7 +398,8 @@ fn a_question_about_a_route_stands_at_its_row(cx: &mut TestAppContext) {
 }
 
 /// A yard with no default route says so in the middle of the page, under the
-/// page's own title.
+/// page's own title: with no route at all that alone, and with its lines' own
+/// how many those are, its "Lines" leaving the view for them.
 #[gpui::test]
 fn a_yard_with_no_route_says_so(cx: &mut TestAppContext) {
     let yard = a_yard_of_bands();
@@ -406,6 +407,39 @@ fn a_yard_with_no_route_says_so(cx: &mut TestAppContext) {
     let (_, cx) = on_the_page(&yard, "routing", "agents routes none", cx);
     assert!(!drawn(cx, "agents routes") && !drawn(cx, "agents quiet"));
     assert!(!drawn(cx, "agents head stage") && drawn(cx, "agents title"));
+    assert!(!drawn(cx, "agents routes in lines"));
+
+    let yard = a_yard_of_bands();
+    yard.answer(
+        "Routes",
+        r#"{"result": [{"id": "r-own", "stage": "new", "depot": "web", "group": "builders"}]}"#,
+    );
+    let (view, cx) = on_the_page(&yard, "routing", "agents routes in lines", cx);
+    assert!(drawn(cx, "agents routes none") && !drawn(cx, "agents route r-own"));
+    // At the window's floor the sentence wraps in the pane, over three lines
+    // or more, and is not cut at its edge.
+    cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+    cx.run_until_parked();
+    let (page, words, link) = (
+        bounds_of(cx, "agents content"),
+        bounds_of(cx, "agents routes in lines"),
+        bounds_of(cx, "agents routes lines open"),
+    );
+    assert!(words.size.height > link.size.height * 2.5, "{words:?}");
+    assert!(
+        page.left() <= words.left() && words.right() <= page.right(),
+        "{words:?} leaves {page:?}"
+    );
+    assert!(
+        words.left() <= link.left() && link.right() <= words.right(),
+        "{link:?} leaves {words:?}"
+    );
+    click_on(cx, "agents routes lines open");
+    assert!(!drawn(cx, "agents content"));
+    view.read_with(cx, |v, _| {
+        assert!(!v.agents_shown());
+        assert_eq!(v.mode(), Mode::Timetable);
+    });
 }
 
 /// A link taken out of the chain takes its own mark with it, and the keys

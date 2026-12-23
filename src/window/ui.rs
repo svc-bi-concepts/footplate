@@ -1042,6 +1042,20 @@ pub(crate) fn empty_state(
     button: Option<Button>,
     palette: Palette,
 ) -> Div {
+    let sentence = sentence.to_string().into_any_element();
+    empty_state_with(id, glyph, title, sentence, button, palette)
+}
+
+/// [`empty_state`] with a sentence that is more than words: one with a link
+/// in it.
+pub(crate) fn empty_state_with(
+    id: &str,
+    glyph: AnyElement,
+    title: &str,
+    sentence: AnyElement,
+    button: Option<Button>,
+    palette: Palette,
+) -> Div {
     let selector = id.to_string();
     div()
         .size_full()
@@ -1073,7 +1087,7 @@ pub(crate) fn empty_state(
                         .w_full()
                         .text_size(rems(TYPE_BODY))
                         .text_color(palette.faint)
-                        .child(sentence.to_string()),
+                        .child(sentence),
                 )
                 .children(button.map(|button| div().pt_2().child(button))),
         )
