@@ -464,6 +464,7 @@ impl Footplate {
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
+                | "build-line-menu"
         ) || self.stage_edit.is_some()
             || self.stage_copy.is_some()
             || !self.flows_copied.is_empty()
@@ -498,7 +499,8 @@ impl Footplate {
             | "build-add-refused"
             | "build-added-toast"
             | "build-new-line"
-            | "build-new-line-made" => {
+            | "build-new-line-made"
+            | "build-line-menu" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
             }
@@ -654,6 +656,9 @@ impl Footplate {
         match shot {
             "build-hover" => self.build_hot = Some(2),
             "build-new-line" | "build-new-line-made" => self.shot_new_line(shot, window, cx),
+            // The switch may be read later: the first frame that has a local
+            // yardr opens it then (`sync_build_fields`).
+            "build-line-menu" => self.build_line_menu_pending = true,
             "build-add-box" | "build-add-new-group" | "build-add-refused" => {
                 self.shot_build_plus(shot, window, cx)
             }

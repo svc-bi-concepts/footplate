@@ -4833,6 +4833,11 @@ impl Footplate {
                 | YardEntry::StartAtLogin => {}
             }
         }
+        // A line's hangs from the ⋯ of its flow's head or of its card on the
+        // depot's page.
+        if let Some(entries) = self.line_menu(key).filter(|_| !self.sheet_open()) {
+            return Some((key.to_string(), entries));
+        }
         // A yard card's ⋯ menu, while the settings stand on their yards.
         if self.settings_open
             && self.settings.section == Section::Yards

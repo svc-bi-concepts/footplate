@@ -207,6 +207,7 @@ impl Footplate {
             Id::Shortcuts => !self.form_over(),
             id if EVERYWHERE.contains(&id) => true,
             Id::MakeLine => self.new_line_depot().is_some(),
+            Id::DeleteLine => self.line_to_delete().is_some(),
             Id::AttachFiles => self.attaches(),
             Id::ToggleVoice => {
                 self.voice.is_some()
@@ -333,6 +334,11 @@ impl Footplate {
             Id::MakeLine => {
                 if let Some(depot) = self.new_line_depot() {
                     self.build_open_new_line(&depot, window, cx);
+                }
+            }
+            Id::DeleteLine => {
+                if let Some(line) = self.line_to_delete() {
+                    self.build_delete_line(&line, cx);
                 }
             }
             Id::AttachFiles => self.choose_attachments(cx),

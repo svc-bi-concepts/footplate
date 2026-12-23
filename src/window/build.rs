@@ -73,6 +73,7 @@ pub(crate) type BuildOpen = (String, String, String);
 
 mod add;
 mod command;
+mod delete;
 mod newline;
 mod worker;
 pub(crate) use add::{BuildPlus, StationForm};
@@ -148,6 +149,13 @@ impl Footplate {
             model::Undo::Worker(worker) => &worker.depot,
             model::Undo::Command(command) => &command.depot,
             model::Undo::Line(line) => &line.depot,
+            // It left the depot's page, or the one it was asked on.
+            model::Undo::LineGone(line) => {
+                let on = self.model.as_ref()?.selected()?;
+                let here = matches!(on, Selected::Line(at) | Selected::Flow(at, _, _)
+                    if *at == line.depot);
+                return here.then_some(undo);
+            }
             _ => return None,
         };
         let model = self.model.as_ref()?;
@@ -309,9 +317,13 @@ impl Footplate {
     pub(crate) fn can_act(&self, act: &model::NoticeAct) -> bool {
         use model::{NoticeAct, Undo};
         match act {
-            NoticeAct::Undo(Undo::Flow(_) | Undo::Worker(_) | Undo::Command(_) | Undo::Line(_)) => {
-                self.build_writes()
-            }
+            NoticeAct::Undo(
+                Undo::Flow(_)
+                | Undo::Worker(_)
+                | Undo::Command(_)
+                | Undo::Line(_)
+                | Undo::LineGone(_),
+            ) => self.build_writes(),
             _ => true,
         }
     }
@@ -368,6 +380,12 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if self.build_new_line_pending && self.makes_lines() {
             self.shot_new_line("build-new-line", window, cx);
+        }
+        #[cfg(debug_assertions)]
+        if self.build_line_menu_pending && self.makes_lines() {
+            self.build_line_menu_pending = false;
+            self.providers_menu = Some("line yardr default ".into());
+            cx.notify();
         }
         self.sync_new_line(window, cx);
         let making = self.new_line_form().map(|form| form.depot.clone());
@@ -2662,6 +2680,9 @@ pub(crate) fn undo_holds(undo: &model::Undo, line: &crate::api::Line) -> bool {
                 && flow.name == made.flow
                 && model::line_flow_json(&flow.stages) == made.text
         }),
+        // Nothing of the yard's took the place of the line that went.
+        model::Undo::LineGone(gone) if line.depot == gone.depot => !(line.flows.iter())
+            .any(|flow| flow.flow_type == gone.flow_type && flow.source == "store"),
         _ => true,
     }
 }

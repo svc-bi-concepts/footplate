@@ -17,8 +17,8 @@ use super::build::{NEW_LINE, NEW_LINE_KEY, first_line_depot, flowless};
 use super::chrome::row_shell;
 use super::metrics::{
     BACKLOG_TITLES, BoardColumns, CONTROL_H, CONTROL_ROW_H, FLOW_ID, GROUP_GAP, HEAD_INSET,
-    LINE_COLUMN, LINE_HEAD, PANE_SIDE, QUIET_NAME, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
-    ROW_MARK, ROW_ONE, ROW_TWO, SUB_ROW_INDENT, TABLE_MAX, TRACK_MARK, TRACK_STATION,
+    LINE_COLUMN, LINE_DOTS, LINE_HEAD, PANE_SIDE, QUIET_NAME, RADIUS_CONTROL, ROW_LAMP,
+    ROW_LAMP_GAP, ROW_MARK, ROW_ONE, ROW_TWO, SUB_ROW_INDENT, TABLE_MAX, TRACK_MARK, TRACK_STATION,
     board_columns, build_room, flow_head_fits, flow_strip_overflows, grown,
     panel_head_backlog_fits, panel_head_chip_fits, segments_overflow, track_overflows, words_wide,
 };
@@ -1695,6 +1695,9 @@ impl Footplate {
             .filter(|stage| stage.stage != "backlog")
             .collect();
         let last = stages.len().saturating_sub(1);
+        // On the depot's own page: the Overview is for reading.
+        let own = matches!(model.selected(), Some(Selected::Line(_)));
+        let dots = (own.then(|| self.line_dots(&depot.name, flow, cx))).flatten();
         for (at, stage) in stages.iter().enumerate() {
             stations = stations.child(self.panel_station(
                 model,
@@ -1714,7 +1717,29 @@ impl Footplate {
                 let selector = selector.clone();
                 move || format!("panel track {selector}")
             })
-            .child(self.panel_track_head(depot, flow, on_you, pane_width, rem, palette, cx))
+            .map(|card| self.line_pressed(card, &depot.name, flow, cx))
+            .child(match dots {
+                // The ⋯ has its room beside the head, whose words give way.
+                Some(dots) => div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.panel_track_head(
+                        depot,
+                        flow,
+                        on_you,
+                        pane_width - LINE_DOTS * rem / 16.,
+                        rem,
+                        palette,
+                        cx,
+                    )))
+                    .child(dots)
+                    .into_any_element(),
+                None => self
+                    .panel_track_head(depot, flow, on_you, pane_width, rem, palette, cx)
+                    .into_any_element(),
+            })
             .child(
                 div()
                     .w_full()
@@ -2167,6 +2192,10 @@ impl Footplate {
                             .child(backlog_words(backlog)),
                     )
                 });
+            let row = self.line_pressed(row, &depot.name, flow, cx);
+            let own = (self.model.as_ref())
+                .is_some_and(|model| matches!(model.selected(), Some(Selected::Line(_))));
+            let row = row.children((own.then(|| self.line_dots(&depot.name, flow, cx))).flatten());
             rows = rows.child(tipped_row(row, &id, flow_tip(flow)));
         }
         rows
@@ -2500,6 +2529,9 @@ impl Footplate {
         }
         // Where the views leave the crumbs too little, the flow's own stands
         // on the second row, whole.
+        if making.is_none() && self.makes_lines() {
+            crumbs += LINE_DOTS * rem / 16.;
+        }
         let crumbs_fit = flow_head_fits(pane_width, rem, crumbs);
         let here = match building {
             true => self.build_flow_picker(picked).into_any_element(),
@@ -2596,6 +2628,15 @@ impl Footplate {
             }),
         );
         let head = head.trail(views);
+        // Beside the views, but not while the form of a new line stands in the
+        // flow's place.
+        let dots = (making.is_none())
+            .then(|| self.line_dots(depot, flow, cx))
+            .flatten();
+        let head = match dots {
+            Some(dots) => head.trail(dots),
+            None => head,
+        };
         let mut line = (building && making.is_none())
             .then(|| self.build_line(model, depot, flow, pane_width, rem, palette, cx))
             .flatten();

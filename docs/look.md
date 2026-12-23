@@ -528,6 +528,13 @@ depot that has none; where beads travel all the same, one quiet line with that
 button stands over them. The page of a depot that has lines has New Line… as a
 bezel in its head, and none while the form stands.
 
+Each line has its ⋯ there at the end of its card's head or its quiet row, and at
+the end of its own head after List, Board and Build, for a window that may
+change it; the Overview, which is for reading, has none. A right press on the
+card opens the same menu in both. Delete Line is the last of it, in red, and
+asks nothing: Undo brings the line back. Where it can't go the entry stands all
+the same, and the toast says what holds it.
+
 The Depots head has the one + of the list, at the row's end over the counts,
 as a symbol with its words in the tooltip. It adds a depot and stands wherever
 the window may add or ask for one, over a list with no depot too.

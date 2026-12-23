@@ -637,6 +637,10 @@ pub(crate) const LINE_HEAD: f32 = 4.5;
 /// in pixels at the usual text size, and the head's two gaps beside it.
 const FLOW_VIEWS: f32 = 176.;
 
+/// The room the ⋯ of a line takes beside its head, in pixels at the usual text
+/// size, with the gap before it.
+pub(crate) const LINE_DOTS: f32 = 36.;
+
 /// Whether one row of a flow's head holds its crumbs, which ask for `crumbs`
 /// pixels, and the choice of views, in a pane `pane` pixels wide. Where it
 /// does not the flow's own crumb has a second row.

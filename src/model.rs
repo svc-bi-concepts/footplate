@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
-    CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows,
-    Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow, LineOutcome,
-    LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs,
-    ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant,
-    Teammate, TelemetryPreview, Uninvited, User,
+    CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, FlowStage,
+    Flows, Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow,
+    LineOutcome, LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer,
+    PrimeInputs, ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret,
+    SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -1516,6 +1516,8 @@ pub enum Undo {
     Command(Box<CommandRestore>),
     /// Build: the new line a depot was given.
     Line(Box<LineRestore>),
+    /// A depot's line that was taken away.
+    LineGone(Box<LineGone>),
     /// The Yard view: the last save of a group's settings.
     Group,
     /// The Yard view: the last change of a route.
@@ -1556,6 +1558,7 @@ impl NoticeAct {
             NoticeAct::Undo(Undo::Worker(_)) => "toast undo worker",
             NoticeAct::Undo(Undo::Command(_)) => "toast undo command",
             NoticeAct::Undo(Undo::Line(_)) => "toast undo line",
+            NoticeAct::Undo(Undo::LineGone(_)) => "toast undo delete line",
             NoticeAct::Undo(Undo::Group) => "toast undo group",
             NoticeAct::Undo(Undo::Route) => "toast undo route",
             NoticeAct::Undo(Undo::Depot) => "toast undo depot",
@@ -1576,6 +1579,7 @@ impl Undo {
             Undo::Worker(_) => "Worker Change",
             Undo::Command(_) => "Command Change",
             Undo::Line(_) => "New Line",
+            Undo::LineGone(_) => "Delete Line",
             Undo::Group => "Group Change",
             Undo::Route => "Route Change",
             Undo::Depot => "Depot Change",
@@ -1616,6 +1620,117 @@ impl LineRestore {
     pub fn undone(&self) -> Notice {
         Notice::done(format!("{} removed from {}", self.flow, self.depot))
     }
+}
+
+/// A depot's line that was taken away, as its Undo needs it: the type of bead
+/// it was for (empty for the depot's own), the flow and its text as yardr shows
+/// it, whether the flow stands on and why (nothing where others follow it),
+/// how many beads were on it and the line they follow now, and what was open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineGone {
+    pub depot: String,
+    pub flow_type: String,
+    pub flow: String,
+    pub text: String,
+    pub stays: Option<String>,
+    pub onto: Option<(usize, String)>,
+    pub back: Selected,
+}
+
+impl LineGone {
+    pub fn applied(self) -> Notice {
+        let (depot, kind, flow) = (&self.depot, &self.flow_type, &self.flow);
+        let went = match self.stays.as_deref() {
+            None => format!("{flow} deleted"),
+            Some("") => line_follows(depot, kind, false, flow) + " any more",
+            Some(why) => format!(
+                "{} any more, but the flow stays: {}",
+                line_follows(depot, kind, false, flow),
+                why.trim_end_matches('.')
+            ),
+        };
+        let text = match &self.onto {
+            None => went,
+            Some((1, own)) => format!("{went}. Its bead follows {own} now"),
+            Some((beads, own)) => format!("{went}. Its {beads} beads follow {own} now"),
+        };
+        Notice::done(text).with(NoticeAct::Undo(Undo::LineGone(Box::new(self))))
+    }
+
+    pub fn undone(&self) -> Notice {
+        let follows = line_follows(&self.depot, &self.flow_type, true, &self.flow);
+        Notice::done(format!("{follows} again"))
+    }
+}
+
+/// That a depot, or its beads of the type `kind`, follows `flow` or does not.
+pub fn line_follows(depot: &str, kind: &str, follows: bool, flow: &str) -> String {
+    match (kind.is_empty(), follows) {
+        (true, true) => format!("{depot} follows {flow}"),
+        (true, false) => format!("{depot} doesn’t follow {flow}"),
+        (false, true) => format!("{depot}’s {kind} beads follow {flow}"),
+        (false, false) => format!("{depot}’s {kind} beads don’t follow {flow}"),
+    }
+}
+
+/// How many beads are on `flow`, its backlog's with them.
+pub fn line_beads(flow: &Flow) -> usize {
+    flow.stages.iter().map(|stage| stage.beads.len()).sum()
+}
+
+/// Whether anything but the beads that `flow` is for in `depot` follows it:
+/// another depot, or the depot's beads of another type.
+pub fn line_shared(depots: &[FlowDepot], depot: &str, flow: &Flow) -> bool {
+    depots.iter().any(|at| {
+        at.flows.iter().any(|of| {
+            of.source == "store"
+                && of.name == flow.name
+                && (at.name != depot || of.flow_type != flow.flow_type)
+        })
+    })
+}
+
+/// Why the line `flow` of `depot` can't be taken away; `None` where it can.
+/// The beads of a type follow the depot's own line once theirs is gone, where
+/// it has every stage they stand in. Beads of the depot's own line would be
+/// left with none, which yardr lets happen.
+pub fn line_delete_held(depot: &FlowDepot, flow: &Flow) -> Option<String> {
+    if flow.source != "store" {
+        return Some(format!(
+            "{} is kept in {}’s repository, not in the yard",
+            flow.name, depot.name
+        ));
+    }
+    let beads = line_beads(flow);
+    if beads == 0 {
+        return None;
+    }
+    let count = |n: usize| match n {
+        1 => "1 bead is".to_string(),
+        n => format!("{n} beads are"),
+    };
+    let own = (depot.flows.iter())
+        .find(|own| own.flow_type.is_empty())
+        .filter(|_| !flow.flow_type.is_empty());
+    let Some(own) = own else {
+        return Some(format!(
+            "{} still on {}. Finish or close {} first",
+            count(beads),
+            flow.name,
+            if beads == 1 { "it" } else { "them" }
+        ));
+    };
+    let lacks = |stage: &&FlowStage| {
+        !stage.beads.is_empty() && !own.stages.iter().any(|of| of.stage == stage.stage)
+    };
+    let stage = flow.stages.iter().find(lacks)?;
+    Some(format!(
+        "{} still in {}, a stage that {}’s own line doesn’t have. Move {} on first",
+        count(stage.beads.len()),
+        stage.stage,
+        depot.name,
+        if stage.beads.len() == 1 { "it" } else { "them" }
+    ))
 }
 
 /// A command saved in Build, as its Undo needs it: the group that runs it,
@@ -25031,6 +25146,67 @@ mod tests {
         let plain = stages_of(&["a -> b on done", "b -> c | gone on done", "c"]);
         let (exits, ways) = build_routes(&plain, &build_stops(&plain, 3, &HashSet::new()));
         assert_eq!((exits, ways), (Vec::new(), Vec::new()));
+    }
+
+    /// A line of the store's goes where no bead is left without one: the beads
+    /// of a type go on under the depot's own line where it has their stages,
+    /// and those of the depot's own have none to go to.
+    #[test]
+    fn a_line_goes_where_its_beads_have_another() {
+        let flow = |name: &str, kind: &str, stages: &[(&str, usize)]| Flow {
+            name: name.into(),
+            flow_type: kind.into(),
+            source: "store".into(),
+            stages: (stages.iter())
+                .map(|(stage, beads)| FlowStage {
+                    stage: stage.to_string(),
+                    beads: vec![FlowBead::default(); *beads],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let depot = |name: &str, flows: Vec<Flow>| FlowDepot {
+            name: name.into(),
+            flows,
+            ..Default::default()
+        };
+        let own = flow("default", "", &[("backlog", 1), ("new", 1)]);
+        let chores = flow("chores", "chore", &[("backlog", 2), ("sort", 0)]);
+        let sorting = flow("chores", "chore", &[("backlog", 2), ("sort", 1)]);
+        let web = depot("web", vec![own.clone(), chores.clone()]);
+        let held = |at: &FlowDepot, flow: &Flow| line_delete_held(at, flow);
+        assert_eq!(line_beads(&chores), 2);
+        assert_eq!(held(&web, &chores), None);
+        assert!(
+            held(&web, &sorting)
+                .unwrap()
+                .starts_with("1 bead is still in sort")
+        );
+        assert_eq!(
+            held(&web, &own).as_deref(),
+            Some("2 beads are still on default. Finish or close them first")
+        );
+        assert_eq!(held(&web, &flow("bare", "", &[("new", 0)])), None);
+        // With no line of the depot's own the chores have none either.
+        let alone = depot("web", vec![chores.clone()]);
+        assert!(
+            held(&alone, &chores)
+                .unwrap()
+                .starts_with("2 beads are still on chores")
+        );
+        let repo = Flow {
+            source: "repo@abc".into(),
+            ..chores.clone()
+        };
+        assert!(held(&web, &repo).unwrap().contains("web’s repository"));
+
+        // The flow stays where another depot, or another type, follows it.
+        assert!(!line_shared(std::slice::from_ref(&web), "web", &chores));
+        let api = depot("api", vec![chores.clone()]);
+        assert!(line_shared(&[web.clone(), api], "web", &chores));
+        let two = depot("web", vec![chores.clone(), flow("chores", "pr", &[])]);
+        assert!(line_shared(&[two], "web", &chores));
     }
 
     /// Under a disc stand the stage's name and who works it, as the flow's

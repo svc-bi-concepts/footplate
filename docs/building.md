@@ -841,7 +841,9 @@ with Close), `build-deleted-toast` (approved gone and Undo in the toast),
 `build-added-toast` (approve in place with Undo), `build-new-line` (the form
 of a new line for the drafts depot, which has none, as a copy of yardr's
 default flow), `build-new-line-made` (the drafts depot's new line of three
-stages, with Undo in the toast), `build-typed` (the design flow, a flow of a
+stages, with Undo in the toast), `build-line-menu` (the ⋯ of yardr's default
+flow open, which reads Remove from This Depot since footplate has that flow
+too), `build-typed` (the design flow, a flow of a
 bead type, open in Build: the "+" between connected stages), `crew-context` (the
 yardmaster's conversation with the member's context drawer open on its Role
 tab), `crew-prime` (that drawer on its Prime tab: the yard's Prime answer as

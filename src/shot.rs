@@ -272,6 +272,7 @@ pub const STATES: &[&str] = &[
     "build-added-toast",
     "build-new-line",
     "build-new-line-made",
+    "build-line-menu",
     "build-typed",
     "crew-context",
     "crew-prime",
@@ -2804,8 +2805,57 @@ fn populate_demo(yard: &Yard) {
     serve_pages(yard, "pages");
     yard.answer("Providers", &providers_ledger_shot());
     yard.answer("ProviderStatus", &usage_status_shot(true));
+    let flows = yard
+        .scripted_result("Flows", None)
+        .expect("the demo's flows");
+    let flows = with_a_line_to_spare(json!({ "result": flows }));
+    yard.answer("Flows", &flows.to_string());
+    let bead = json!({"result": {"id": "yd-d7", "title": "Say how a line is deleted",
+        "body": "The manual says what becomes of its beads.", "stage": "backlog",
+        "labels": [], "notes": [], "asks": []}});
+    yard.answer_for("Bead", "bead", "yd-d7", &bead.to_string());
+    // Build reads the line beside the ones it draws for yardr.
+    let mut line = (yard.scripted_result("Line", Some(("depot", "yardr")))).expect("yardr's line");
+    let spare = (flows["result"]["depots"].as_array().into_iter().flatten())
+        .find(|depot| depot["name"] == "yardr")
+        .map(demo_line)
+        .and_then(|told| told["result"]["flows"].as_array()?.last().cloned())
+        .expect("the line to spare");
+    let told = line["flows"].as_array_mut().expect("its flows");
+    told.push(spare);
+    told.sort_by_key(|flow| flow["type"].as_str().unwrap_or_default().to_string());
+    yard.answer_for(
+        "Line",
+        "depot",
+        "yardr",
+        &json!({ "result": line }).to_string(),
+    );
     serve_depots(yard);
     yard.live();
+}
+
+/// `flows` with a small line more in yardr, for its beads of the type `docs`:
+/// from the first stage of the depot's own line to its last, with a bead on
+/// the first, so that it can be deleted and brought back.
+fn with_a_line_to_spare(mut flows: serde_json::Value) -> serde_json::Value {
+    let depots = flows["result"]["depots"].as_array_mut().expect("depots");
+    let depot = (depots.iter_mut())
+        .find(|depot| depot["name"] == "yardr")
+        .expect("yardr");
+    let own = depot["flows"][0]["stages"].as_array().expect("its line");
+    let mut stages = [own[0].clone(), own[own.len() - 1].clone()];
+    for stage in &mut stages {
+        stage["beads"] = json!([]);
+        stage["lamp"] = json!("none");
+    }
+    stages[0]["beads"] = json!([{"bead": "yd-d7", "title": "Say how a line is deleted",
+        "expected": "1h–2h", "remark": "", "tone": "none", "working": false}]);
+    depot["travelling"] = json!(depot["travelling"].as_u64().unwrap_or_default() + 1);
+    let line = json!({"name": "docs", "type": "docs", "source": "store", "stages": stages});
+    depot["flows"].as_array_mut().expect("its flows").push(line);
+    let all = flows["result"]["travelling"].as_u64().unwrap_or_default() + 1;
+    flows["result"]["travelling"] = json!(all);
+    flows
 }
 
 /// The yard's depots as its local yardr lists them, each in a folder of the
@@ -2827,6 +2877,11 @@ fn serve_depots(yard: &Yard) {
             "base": if git { "main" } else { "" }, "test": if git { "make check" } else { "" }})
     };
     yard.shot_depots(told.iter().map(record).collect());
+    // Build opens each flow that Lines shows, not yardr's alone.
+    for depot in told.iter().filter(|depot| depot["name"] != "yardr") {
+        let name = depot["name"].as_str().unwrap_or_default();
+        yard.answer_for("Line", "depot", name, &demo_line(depot).to_string());
+    }
     yard.answer("Flows", &json!({ "result": flows }).to_string());
 }
 
@@ -3384,6 +3439,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-added-toast"
         | "build-new-line"
         | "build-new-line-made"
+        | "build-line-menu"
         | "build-typed"
         | "crew-context"
         | "crew-prime"
@@ -6426,6 +6482,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-added-toast"
             | "build-new-line"
             | "build-new-line-made"
+            | "build-line-menu"
             | "build-typed"
     )
 }
@@ -6732,6 +6789,43 @@ fn build_texts(flow: &mut serde_json::Value) {
             _ => {}
         }
     }
+}
+
+/// The line of a depot of the demo, from its row of `Flows`: its flows, each
+/// stage on to the next and the last one to the ends, worked by the group the
+/// board names.
+fn demo_line(depot: &serde_json::Value) -> serde_json::Value {
+    let list = |of: &serde_json::Value| of.as_array().cloned().unwrap_or_default();
+    let flows = list(&depot["flows"]).into_iter().map(|flow| {
+        let stages = list(&flow["stages"]);
+        let (ends, way): (Vec<_>, Vec<_>) =
+            stages.iter().partition(|stage| stage["terminal"] == true);
+        let line = stages.iter().map(|stage| {
+            let at = way.iter().position(|of| of["stage"] == stage["stage"]);
+            let next: Vec<_> = match at.map(|at| way.get(at + 1)) {
+                Some(Some(next)) => vec![&next["stage"]],
+                Some(None) => ends.iter().map(|end| &end["stage"]).collect(),
+                None => Vec::new(),
+            };
+            let mut told = json!({"stage": stage["stage"], "next": next,
+                "terminal": stage["terminal"] == true, "other_routes": [],
+                "open": list(&stage["beads"]).len()});
+            let group = stage["group"].as_str().unwrap_or_default();
+            if !group.is_empty() {
+                let works = match stage["human"] == true {
+                    true => json!({"name": group, "runner": "manual", "members": [group]}),
+                    false => json!({"name": group, "runner": "herdr", "kind": "claude"}),
+                };
+                told["route"] = json!({"id": format!("r-{group}"), "scope": "yard-wide",
+                    "limit": 1, "chain": [works]});
+            }
+            told
+        });
+        json!({"name": flow["name"], "type": flow["type"], "source": flow["source"],
+            "stages": line.collect::<Vec<_>>()})
+    });
+    json!({"result": {"depot": depot["name"], "kind": depot["kind"], "crew": [],
+        "flows": flows.collect::<Vec<_>>()}})
 }
 
 /// The rich flows with three beads more on footplate's `new` stage, two of
@@ -8226,28 +8320,7 @@ mod tests {
                     // own commands say to yardr.
                     if *state == "yard-depots" {
                         let tmp = tempfile::tempdir().unwrap();
-                        let home = tmp
-                            .path()
-                            .join(format!("footplate-shot-{}-0", std::process::id()));
-                        fs::create_dir(&home).unwrap();
-                        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
-                        let program = tmp.path().join("yardr");
-                        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/shot-yardr.sh");
-                        let tmp_dir = tmp.path().display();
-                        fs::write(
-                            &program,
-                            format!(
-                                "#!/bin/sh\nHOME='{tmp_dir}' TMPDIR='{tmp_dir}' exec /bin/sh '{script}' \"$@\"\n"
-                            ),
-                        )
-                        .unwrap();
-                        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-                        let yardr = crate::setup::Yardr {
-                            program,
-                            home: None,
-                            path: "/usr/bin:/bin".into(),
-                            actor: Some("jo".into()),
-                        };
+                        let yardr = shot_s_yardr(&yard, tmp.path());
                         let names = || -> Vec<String> {
                             let depots = yardr.depots().unwrap();
                             depots.into_iter().map(|depot| depot.name).collect()
@@ -8715,6 +8788,7 @@ mod tests {
                 | "build-added-toast"
                 | "build-new-line"
                 | "build-new-line-made"
+                | "build-line-menu"
                 | "build-typed" => {
                     if matches!(
                         *state,
@@ -8970,6 +9044,7 @@ mod tests {
                                     | "build-added-toast"
                                     | "build-new-line"
                                     | "build-new-line-made"
+                                    | "build-line-menu"
                                     | "build-typed"
                             );
                             let review = &stages[2];
@@ -10238,6 +10313,22 @@ mod tests {
                     assert!(!loaded.flows.depots.is_empty(), "{state}");
                     assert!(yard.client().pages("jo").is_ok_and(|rows| !rows.is_empty()));
                     assert!(yard.client().provider_status().is_ok(), "{state}");
+                    // Build opens every flow that Lines shows, with as many
+                    // stages, and says who works them.
+                    for depot in &loaded.flows.depots {
+                        let line = yard.client().line(&depot.name).unwrap();
+                        for flow in &depot.flows {
+                            let built = line
+                                .flows
+                                .iter()
+                                .find(|of| of.name == flow.name && of.flow_type == flow.flow_type);
+                            let built =
+                                built.unwrap_or_else(|| panic!("{}: {}", depot.name, flow.name));
+                            if depot.name != "yardr" {
+                                assert_eq!(built.stages.len(), flow.stages.len(), "{}", flow.name);
+                            }
+                        }
+                    }
                 }
                 _ => unreachable!("a state with no coverage: {state}"),
             }
@@ -10320,6 +10411,71 @@ mod tests {
             let why = pointer_from(over, press).unwrap_err();
             assert!(why.starts_with("FOOTPLATE_SHOT_PRESS="), "{why}");
         }
+    }
+
+    /// The local yardr of a shot of `yard`, whose program and home are in
+    /// `tmp`: `scripts/shot-yardr.sh`, which asks that yard alone.
+    fn shot_s_yardr(yard: &Yard, tmp: &std::path::Path) -> crate::setup::Yardr {
+        let home = tmp.join(format!("footplate-shot-{}-0", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
+        let program = tmp.join("yardr");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/shot-yardr.sh");
+        let tmp = tmp.display();
+        let text =
+            format!("#!/bin/sh\nHOME='{tmp}' TMPDIR='{tmp}' exec /bin/sh '{script}' \"$@\"\n");
+        fs::write(&program, text).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::setup::Yardr {
+            program,
+            home: None,
+            path: "/usr/bin:/bin".into(),
+            actor: Some("jo".into()),
+        }
+    }
+
+    /// Each line of the demo that has a type goes as Delete Line has it go,
+    /// its beads onto the depot's own, and stands again as it was with the
+    /// Undo.
+    #[test]
+    fn a_line_of_the_demo_goes_and_comes_back() {
+        let yard = Yard::start();
+        populate(&yard, "demo");
+        let tmp = tempfile::tempdir().unwrap();
+        let yardr = shot_s_yardr(&yard, tmp.path());
+        let read = || yard.client().flows().unwrap().depots;
+        let before = read();
+        let mut tried = 0;
+        for depot in &before {
+            for flow in (depot.flows.iter()).filter(|flow| !flow.flow_type.is_empty()) {
+                let (name, kind, of) = (&depot.name, &flow.flow_type, &flow.name);
+                if crate::model::line_delete_held(depot, flow).is_some() {
+                    continue;
+                }
+                tried += 1;
+                let line = yard.client().line(name).unwrap();
+                let text = yardr.store_flow(of).unwrap().0;
+                yardr.point_depot(name, kind, None).unwrap();
+                let shared = crate::model::line_shared(&before, name, flow);
+                assert_eq!(yardr.remove_flow(of).is_err(), shared, "{name} {of}");
+                let now = read();
+                let now = now.iter().find(|at| at.name == *name).unwrap();
+                assert!(!now.flows.iter().any(|at| at.flow_type == *kind), "{of}");
+                let beads = |at: &crate::api::FlowDepot| -> usize {
+                    at.flows.iter().map(crate::model::line_beads).sum()
+                };
+                assert_eq!(beads(now), beads(depot), "{of}: no bead is lost");
+                if !shared {
+                    let flows = yardr.flows().unwrap();
+                    assert!(!flows.iter().any(|at| at.name == *of), "{of} is gone");
+                    yardr.set_flow(of, &text).unwrap();
+                }
+                yardr.point_depot(name, kind, Some(of)).unwrap();
+                assert_eq!(yard.client().line(name).unwrap(), line, "{name} {of}");
+                assert_eq!(read(), before, "{name} {of}");
+            }
+        }
+        assert!(tried > 0, "the demo has a line that can go");
     }
 
     #[test]

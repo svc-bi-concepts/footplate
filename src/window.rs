@@ -194,6 +194,7 @@ actions!(
         Shortcuts,
         NewYard,
         MakeLine,
+        DeleteLine,
         AttachFiles,
         ToggleVoice,
         SavePicture,
@@ -716,6 +717,9 @@ pub struct Footplate {
     /// The line arrived before the shot's local yardr was ready.
     #[cfg(debug_assertions)]
     build_new_line_pending: bool,
+    /// The `build-line-menu` shot opens a line's ⋯ once there is a yardr.
+    #[cfg(debug_assertions)]
+    build_line_menu_pending: bool,
     #[cfg(debug_assertions)]
     build_delete_posed: bool,
     /// Build's command editor, while one is open: the group whose `cmd` it
@@ -1866,6 +1870,8 @@ impl Footplate {
             #[cfg(debug_assertions)]
             build_new_line_pending: false,
             #[cfg(debug_assertions)]
+            build_line_menu_pending: false,
+            #[cfg(debug_assertions)]
             build_delete_posed: false,
             build_cmd: None,
             build_plus: None,
@@ -2553,6 +2559,7 @@ mod tests {
     mod decide_cards;
     mod decide_list;
     mod declines;
+    mod delete_line;
     mod depots;
     mod doors;
     mod editors;

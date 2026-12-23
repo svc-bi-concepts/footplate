@@ -1557,6 +1557,36 @@ not read as it was made has no Undo.
 If you go elsewhere while a line is being made or taken back, you stay there,
 and the toast says what came of it.
 
+### Deleting a line
+
+**Delete Line** takes a line away. It's in the ⋯ of the line's card on its
+depot's page and of its own head, beside **List**, **Board** and **Build**, on a
+right press on the card, and in the **File** menu for the line that is open.
+**Open in Build** stands over it in the ⋯. Like New Line…, it's there for the
+operator on the yard's machine.
+
+It goes at once, with **Undo** in the toast, and with `cmd+z` while one of the
+depot's pages is open. Undo makes the flow again as it was, stage files
+included, and points the depot back at it, unless the depot, or its beads of
+that type, follow another line by then.
+
+What becomes of its beads:
+
+- With none on the line, nothing.
+- The beads of a line for one **bead type** go on under the depot's own line,
+  in the stage they are in. The toast says how many. Where the depot's own line
+  lacks a stage that one of them is in, the line stays, and the toast names the
+  stage: move those beads on first.
+- Those of the depot's own line would be left with no line at all, so it can go
+  only when it is empty.
+
+Where another depot, or another type, follows the same flow, the entry reads
+**Remove from This Depot**: this one follows it no more, and the flow stays for
+the others. The **File** menu's Delete Line does the same there. A flow that a bead is pinned to stays in the yard too, as yardr
+tells, and the depot follows it no more. A line that is kept in the depot's
+repository is changed there, not here. To take a whole depot off the yard, see
+[Depots](#depots).
+
 ## Pages
 
 A page is what an agent published for you with `yardr page publish`: a page of

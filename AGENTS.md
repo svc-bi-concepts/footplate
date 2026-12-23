@@ -409,6 +409,17 @@ The window, its state and the yard:
       elsewhere meanwhile (`stands_still`, over a `Stood`: the yard's own
       event may have moved the row, which is no going elsewhere, and
       `Footplate::overview_opened` tells it from the person's own).
+    - `src/window/build/delete.rs`: a depot's line taken away and brought back
+      (`build_delete_line`, `undo_delete_line`), by the ⋯ of its card and its
+      head (`line_dots`, over `line_menu`, whose key `line_menu_key` makes), a
+      right press on the card (`line_pressed`) and the File menu
+      (`line_to_delete`). What holds it is `model::line_delete_held`, asked as
+      it is pressed and again of the flows read right before the write
+      (`delete_line`), since yardr takes a depot's own line from under its
+      beads. A flow that others follow (`model::line_shared`) is not removed.
+      Its undo (`model::LineGone`, `bring_line_back`) sets the flow from the
+      text it had and points the depot back; yardr leaves the stage files on
+      disk.
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all

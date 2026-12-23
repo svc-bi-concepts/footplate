@@ -497,7 +497,7 @@ impl Footplate {
     /// where it is not or there is none. Where the write went `open` is opened
     /// in Build once the yard's flows are read again, but for a person who has
     /// gone elsewhere meanwhile.
-    fn write_line(
+    pub(super) fn write_line(
         &mut self,
         (failure, field): (&'static str, Option<Entity<InputState>>),
         write: impl FnOnce(&Client, &Yardr) -> Result<model::Notice, String> + Send + 'static,

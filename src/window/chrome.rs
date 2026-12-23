@@ -4593,6 +4593,7 @@ impl Footplate {
                 model::Undo::Worker(restore) => self.undo_worker(*restore, cx),
                 model::Undo::Command(restore) => self.build_undo_cmd(*restore, cx),
                 model::Undo::Line(restore) => self.undo_new_line(*restore, cx),
+                model::Undo::LineGone(gone) => self.undo_delete_line(*gone, cx),
                 model::Undo::Group => self.undo_group_save(cx),
                 model::Undo::Route => self.undo_route_save(cx),
                 model::Undo::Depot => self.undo_depot_save(cx),
