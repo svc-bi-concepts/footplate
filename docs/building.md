@@ -523,9 +523,8 @@ question forges the yard's lines, and which carries two files), `run-texts`
 with its moves row and its bead's thread and image under it, its head
 naming the stage alone), `decide` (that card with the bead's flow
 served), `decide-triage` (36 parked triage issues, no asks, the first issue
-open),
-`decide-menu` (that pane with yardr-kmvb's ⋯ menu open), `decide-ask`
-(33 parked issues and three asks, the core question open), `decide-unfolded`
+open), `decide-ask` (33 parked issues and three asks, the core question
+open), `decide-unfolded`
 (that queue with its parked beads unfolded), `decide-none` (no asks or parked
 beads), `decide-clear` (the parked issues of `decide-triage`, no asks and two
 answered today, no card open: "Nothing waits for you."), `decide-run` (the security review's run open, its real one-line

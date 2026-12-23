@@ -3910,23 +3910,6 @@ impl Footplate {
                 super::yards::yard_card_entries(listed),
             ));
         }
-        if let Some(card) = self.decide_menu_card() {
-            // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
-            // the open band has no ⋯ button (`.` uses Footplate's own keys).
-            let is_open = self.model.as_ref().is_some_and(|m| {
-                let cards = m.decide_cards();
-                m.open_card(&cards)
-                    .and_then(|at| cards.get(at))
-                    .is_some_and(|open| {
-                        super::decide::card_key(open) == super::decide::card_key(&card)
-                    })
-            });
-            if !is_open {
-                let spot = format!("decide band {} menu", super::decide::card_key(&card));
-                let entries = super::decide::decide_menu_entries(&card);
-                return Some((spot, entries));
-            }
-        }
         None
     }
 

@@ -147,7 +147,6 @@ actions!(
         AwayDetails,
         ShowKeys,
         Pull,
-        OpenMenu,
         TakeBack,
         ShowGroups,
         ShowMenu,
@@ -291,8 +290,7 @@ pub fn bind_keys(cx: &mut App) {
         // the line's text, and the "? all keys" hints open it with a
         // click instead.
         KeyBinding::new("?", ShowKeys, Some(NO_LINE_CONTEXT)),
-        // Decide's open card's ⋯ menu, and the last answer opened again.
-        KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
+        // Decide's last answer opened again.
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
         // The Teammates pane's Invite form.
         KeyBinding::new("n", InviteTeammate, Some(NO_LINE_CONTEXT)),
@@ -1989,7 +1987,6 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick7, _, cx| this.pick(7, cx)))
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
-            .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
             .on_action(cx.listener(|this, _: &TakeBack, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
                     (true, true) => this.undo_route_save(cx),
@@ -2008,13 +2005,7 @@ impl Render for Footplate {
                     None if this.card().is_none() && this.waits_focus.is_focused(window) => {
                         this.set_mode(Mode::Decisions, window, cx)
                     }
-                    // With a card's ⋯ menu open, Enter is its Show the bead.
-                    // A match in the arm and no `if let` guard on it, which a
-                    // stable Rust older than the gate's may refuse (E0658).
-                    None => match this.decide_menu_card() {
-                        Some(card) => this.decide_menu_act(&card, "show", cx),
-                        None => this.decide(window, cx),
-                    },
+                    None => this.decide(window, cx),
                 }),
             )
             .on_action(
@@ -51667,7 +51658,6 @@ yardr.dev
             "d",
             "\u{2191}\u{2193}",
             "pgup pgdn",
-            ".",
             "e",
         ];
         let whole = |cx: &mut VisualTestContext| {
@@ -51758,30 +51748,13 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(offset(cx), at + page);
 
-        // The menu by `.`, and its Copy copies the id.
-        cx.simulate_keystrokes(".");
-        cx.run_until_parked();
-        assert_eq!(
-            view.read_with(cx, |v, _| v.providers_menu.clone())
-                .as_deref(),
-            Some("decide yd-p1js 31590")
-        );
-        cx.simulate_keystrokes("secondary-c");
-        assert_eq!(clipboard(cx).as_deref(), Some("yd-p1js"));
-        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
-
         // A number picks, and Enter answers with the pick: the next card
-        // opens at the pane's top. With the card's menu open Enter is its
-        // Show the bead instead: the menu shuts, the pick stands, and the
-        // card is not answered.
+        // opens at the pane's top. `.` is no key of Decide's: pressed between
+        // the two, it takes nothing from Enter.
         cx.simulate_keystrokes("3");
         assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);
         cx.simulate_keystrokes(".");
         cx.run_until_parked();
-        assert!(view.read_with(cx, |v, _| v.providers_menu.is_some()));
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         assert!(yard.asked("AnswerAsk").is_empty());
         assert_eq!(current_ask_of(&view, cx), 31590);
         assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);

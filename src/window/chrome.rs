@@ -1894,11 +1894,6 @@ impl Footplate {
                                 false,
                             ));
                         }
-                        // Decide's menu frame: yardr-kmvb's ⋯ open, as a
-                        // press would leave it.
-                        Ok("decide-menu") => {
-                            self.providers_menu = Some("decide yardr-kmvb".to_string());
-                        }
                         // The unfolded queue shot stands with all parked
                         // beads shown, as pressing "N more" leaves it.
                         Ok("decide-unfolded") => self.decide_parked_all = true,
@@ -4964,10 +4959,6 @@ impl Footplate {
         if self.copy_walked(cx) {
             return;
         }
-        // With a Decide card's ⋯ menu open, Copy is its Copy its id.
-        if let Some(card) = self.decide_menu_card() {
-            return self.decide_menu_act(&card, "copy", cx);
-        }
         if let Some(text) = self.selection.read(cx).text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         }
@@ -5070,10 +5061,6 @@ impl Footplate {
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
     pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
-        // With a Decide card's ⋯ menu open, x is its Put aside.
-        if let Some(card) = self.decide_menu_card() {
-            return self.decide_menu_act(&card, "aside", cx);
-        }
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
@@ -5163,9 +5150,7 @@ impl Footplate {
         // A Providers row's menu counts while the view stands, and a yard
         // card's while the settings do: a mode that shut the view leaves
         // its state behind, and an esc is not its.
-        if (self.providers_menu.is_some() && (self.agents_shown() || self.settings_open))
-            || self.decide_menu_card().is_some()
-        {
+        if self.providers_menu.is_some() && (self.agents_shown() || self.settings_open) {
             self.shut_menu();
             cx.notify();
             return;
@@ -6130,8 +6115,8 @@ impl Footplate {
         cx.notify();
     }
 
-    /// No menu stands open: no ⋯ menu of a yard's card, of the Agents
-    /// view or of Decide.
+    /// No menu stands open: no ⋯ menu of a yard's card or of the Agents
+    /// view.
     pub(crate) fn shut_menu(&mut self) {
         self.providers_menu = None;
         self.menu_select_first = false;
@@ -8632,9 +8617,6 @@ fn shot_selected() -> Option<Selected> {
         }
         Ok("decide-triage") => {
             return Some(Selected::Waiting("yardr-26fw".into()));
-        }
-        Ok("decide-menu") => {
-            return Some(Selected::Waiting("footplate-s5b9".into()));
         }
         Ok("decide-ask" | "toast-done" | "toast-fault")
         | Ok("decide-unfolded")

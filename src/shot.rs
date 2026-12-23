@@ -201,7 +201,6 @@ pub const STATES: &[&str] = &[
     "frame",
     "decide",
     "decide-triage",
-    "decide-menu",
     "decide-ask",
     "toast-done",
     "toast-fault",
@@ -5295,9 +5294,8 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
-        "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
-        | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none"
-        | "decide-clear" => {
+        "decide-triage" | "decide-ask" | "toast-done" | "toast-fault" | "decide-unfolded"
+        | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" | "decide-clear" => {
             // Decide's rows and one-card pane on the yard's own cards of 3
             // Dec 2026: 36 issues in triage, or 33 of them with three asks,
             // including the core question, the security review's run with
@@ -5306,10 +5304,7 @@ fn populate(yard: &Yard, state: &str) {
             // pass the fold.
             // The clear state has the 36 parked and no question, and two
             // answered today.
-            let asks = !matches!(
-                state,
-                "decide-triage" | "decide-menu" | "decide-none" | "decide-clear"
-            );
+            let asks = !matches!(state, "decide-triage" | "decide-none" | "decide-clear");
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -8415,16 +8410,13 @@ mod tests {
                         );
                     }
                 }
-                "decide-triage" | "decide-menu" | "decide-ask" | "toast-done" | "toast-fault"
+                "decide-triage" | "decide-ask" | "toast-done" | "toast-fault"
                 | "decide-unfolded" | "decide-run" | "decide-many" | "decide-ask-long"
                 | "decide-none" | "decide-clear" => {
                     // The yard's 36 cards of 3 Dec 2026: the issues in triage
                     // alone, 19, 12 and 5 by depot, or 33 of them with the
                     // three asks, the run's command one line.
-                    let asks = !matches!(
-                        *state,
-                        "decide-triage" | "decide-menu" | "decide-none" | "decide-clear"
-                    );
+                    let asks = !matches!(*state, "decide-triage" | "decide-none" | "decide-clear");
                     let parked = if *state == "decide-none" {
                         0
                     } else if asks {

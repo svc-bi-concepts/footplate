@@ -8,15 +8,15 @@
 //! card's line over it.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window, div,
-    prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, SharedString, Window, div, prelude::*, px,
+    rems,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 
 use super::Expanded;
 use super::Footplate;
-use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
+use super::agents::{Tone, band_shell, key_bar_fitted};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::metrics::{PAGE_GUTTER, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, WIDE_WIDTH};
@@ -62,53 +62,6 @@ pub(crate) fn card_key(card: &DecideCard) -> String {
         Some(ask) => format!("{} {ask}", card.bead),
         None => card.bead.clone(),
     }
-}
-
-/// The key a card's ⋯ menu is kept open by in `providers_menu`.
-pub(crate) fn menu_key(card: &DecideCard) -> String {
-    format!("decide {}", card_key(card))
-}
-
-/// The entries of a Decide card's ⋯ menu (for the kit's `PopupMenu`):
-/// Show the bead, Copy its id, and, under a separator on an ask, Put aside.
-pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
-    let prefix = format!("decide band {} menu", card_key(card));
-    let mut entries = vec![
-        MenuEntry {
-            selector: format!("{prefix} show"),
-            label: "Show the bead".to_string(),
-            separated: false,
-            danger: false,
-            disabled: false,
-            act: {
-                let card = card.clone();
-                Box::new(move |this, _, cx| this.decide_menu_act(&card, "show", cx))
-            },
-        },
-        MenuEntry {
-            selector: format!("{prefix} copy"),
-            label: "Copy its id".to_string(),
-            separated: false,
-            danger: false,
-            disabled: false,
-            act: {
-                let card = card.clone();
-                Box::new(move |this, _, cx| this.decide_menu_act(&card, "copy", cx))
-            },
-        },
-    ];
-    if card.ask.is_some() {
-        let card = card.clone();
-        entries.push(MenuEntry {
-            selector: format!("{prefix} aside"),
-            label: "Put aside".to_string(),
-            separated: true,
-            danger: false,
-            disabled: false,
-            act: Box::new(move |this, _, cx| this.decide_menu_act(&card, "aside", cx)),
-        });
-    }
-    entries
 }
 
 /// The key that is ⌘ on macOS and Ctrl elsewhere, as a chip spells it.
@@ -377,7 +330,6 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
     }
     keys.push(("\u{2191}\u{2193}".into(), "card".into()));
     keys.push(("pgup pgdn".into(), "scroll".into()));
-    keys.push((".".into(), "menu".into()));
     keys.push(("e".into(), "whole bead".into()));
     keys.push((format!("{}Z", secondary()), "take the answer back".into()));
     keys
@@ -1108,71 +1060,6 @@ impl Footplate {
         .into_any_element()
     }
 
-    /// Does what a card's menu item says, and shuts the menu.
-    pub(crate) fn decide_menu_act(
-        &mut self,
-        card: &DecideCard,
-        word: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.providers_menu = None;
-        match word {
-            "copy" => {
-                cx.write_to_clipboard(ClipboardItem::new_string(card.bead.clone()));
-                cx.notify();
-            }
-            "aside" => {
-                if let Some(ask) = card.ask
-                    && self.write_sending(&card.bead, ask).is_none()
-                {
-                    self.send_later(card.bead.clone(), ask, cx);
-                }
-            }
-            _ => {
-                self.open_decide(card.clone(), cx);
-                if let Some(ask) = card.ask {
-                    let expanded = self.model.as_ref().is_some_and(|m| {
-                        m.decision_detail(&card.bead, &chrono::Utc::now())
-                            .is_some_and(|d| d.asks.iter().any(|a| a.ask == ask && a.expanded))
-                    });
-                    if !expanded {
-                        self.expand_for(card.bead.clone(), ask, cx);
-                    }
-                }
-            }
-        }
-    }
-
-    /// The open card's menu, by `.`, where Decide shows the waiting cards.
-    pub(crate) fn open_decide_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.decide_steps() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let cards = model.decide_cards();
-        if let Some(at) = model.open_card(&cards) {
-            self.providers_menu = Some(menu_key(&cards[at]));
-            self.menu_select_first = true;
-            cx.notify();
-        }
-    }
-
-    /// The card whose menu stands open in Decide, if one does: the keys
-    /// its items name act on it.
-    pub(crate) fn decide_menu_card(&self) -> Option<DecideCard> {
-        let open = self.providers_menu.as_deref()?;
-        if !self.decide_steps() {
-            return None;
-        }
-        self.model
-            .as_ref()?
-            .decide_cards()
-            .into_iter()
-            .find(|card| menu_key(card) == open)
-    }
-
     /// The open band: the card whole as Decide draws it, its answer row at
     /// its foot, under a head line on a parked bead (an ask's card names its
     /// bead and asker itself). `noting` draws a parked bead's note line.
@@ -1699,7 +1586,6 @@ mod tests {
         assert_eq!(head_right("14d"), "waiting 14d");
         assert_eq!(head_right(""), "");
         assert_eq!(card_key(&card), "yd-p1js 31590");
-        assert_eq!(menu_key(&card), "decide yd-p1js 31590");
         let words = |keys: Vec<(String, String)>| -> Vec<String> {
             keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
         };
@@ -1708,6 +1594,8 @@ mod tests {
         assert_eq!(ask[1], "\u{23ce} answer");
         assert!(ask.contains(&"pgup pgdn scroll".to_string()));
         assert!(ask.contains(&"x put aside".to_string()));
+        let question = bar_keys(CardKind::Question, 4, true);
+        assert!(question.iter().all(|(key, _)| key != "."));
         // The answer row's button says what the bar and the column say.
         assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
         let run = words(bar_keys(CardKind::Run, 0, true));

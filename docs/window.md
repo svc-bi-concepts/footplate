@@ -85,13 +85,12 @@ latest three and then "Show all"). While the card's foot is below the pane's,
 the answer row is drawn again pinned at the pane's foot, with the next card's
 id and question over it (a press opens it). The arrows step the cards in the
 column's order; after an answer or a move the next older card of the same
-group opens, or with none after it the first card. `.` floats the open
-card's menu: Show the bead (Enter), Copy its id (cmd+c), and Put aside (`x`)
-on a question. The key hint bar under the pane names the open card's keys,
-the picks in one cap (`1 2`, `1–4`); a bar with more keys than the pane holds
-drops whole keys from its end. `cmd+z` opens the last ask this window
-answered under Done, where it can be picked again: the yard reopens no
-answered ask. They are yours to move when you
+group opens, or with none after it the first card. The key hint bar under the
+pane names the open card's keys, the picks in one cap (`1 2`, `1–4`); a bar
+with more keys than the pane holds drops whole keys from its end. `cmd+z` opens
+the last ask this window answered under Done, where it can be picked again: the
+yard reopens no answered ask.
+They are yours to move when you
 open Decide, and the parked beads call you with no number. The Decide tile's
 badge counts the open questions that wait (none the yard will take the
 default of), and the dock's number counts those and the
@@ -700,7 +699,6 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `/`, in decisions | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
 | `1`–`9`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move |
 | `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
-| `.`, in Decide | floats the open card's ⋯ menu; with it open, Enter shows the bead, cmd+c (ctrl+c) copies its id and `x` puts it aside |
 | `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |
 | `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret or words; otherwise types words or the secret in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
 | `cmd+enter` (`ctrl+enter` on Linux), on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
