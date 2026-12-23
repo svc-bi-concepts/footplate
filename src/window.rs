@@ -909,6 +909,15 @@ pub struct Footplate {
     /// give's values come back to the card they were typed on only if it
     /// was not left meanwhile, since leaving the card forgets them.
     secret_left: u64,
+    /// Whether that ask was open as it was looked at last, or else was put aside
+    /// or given to and took a value still. None while a write of this window's is
+    /// on its way: what becomes of the ask then is the person's own doing.
+    secret_open: Option<bool>,
+    /// Whether the last key went to that field, and whether the value it was
+    /// typing was cut off since: the rest of it goes nowhere
+    /// (`Footplate::typing_on`).
+    typing_secret: bool,
+    secret_cut: bool,
     /// The field draws the secret as typed, for a look: its toggle's
     /// state, for the ask the field is for, and kept for no other.
     secret_shown: bool,
@@ -1671,10 +1680,14 @@ impl Footplate {
         let this = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
             let key = event.keystroke.clone();
-            let _ = this.update(cx, |this, cx| {
-                this.typing_on(&key, window, cx);
+            let rests = this.update(cx, |this, cx| {
+                let rests = this.typing_on(&key, window, cx);
                 this.key_down = Some(key);
+                rests
             });
+            if rests.unwrap_or_default() {
+                cx.stop_propagation();
+            }
             crate::select::tips_rest(window, cx);
         })
         .detach();
@@ -1884,6 +1897,9 @@ impl Footplate {
             secret_for: None,
             secret_wants: None,
             secret_left: 0,
+            secret_open: None,
+            typing_secret: false,
+            secret_cut: false,
             secret_shown: false,
             typeback,
             typeback_for: None,

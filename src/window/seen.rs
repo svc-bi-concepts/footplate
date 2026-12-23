@@ -157,8 +157,12 @@ pub(crate) struct Weighed {
     row: Option<u64>,
     /// What runs after it. Of an ask put aside its bead says so.
     follows: Option<u64>,
-    /// What its bead says it asks, with the options a pick is one of.
+    /// What its bead says it asks, with the options a pick is one of and the
+    /// one that is recommended, which is sent where none is picked.
     asks: Option<u64>,
+    /// What the card says comes of it: the lines of its weight, what a value
+    /// reaches, and what each command after it does and weighs.
+    comes: Option<u64>,
 }
 
 impl Weighed {
@@ -185,12 +189,26 @@ impl Weighed {
             let options: Vec<_> = (full.options.iter())
                 .map(|option| (option.label.as_str(), option.consequence.as_str()))
                 .collect();
-            select::key((full.question.as_str(), options))
+            let picks = (full.several, full.recommend, full.recommended.as_slice());
+            select::key((full.question.as_str(), options, picks))
+        });
+        let comes = known.then(|| {
+            let lines = |weight: &[crate::api::AskWeight]| -> Vec<String> {
+                let line =
+                    |of: &crate::api::AskWeight| crate::model::weight_line(&of.class, &of.line);
+                weight.iter().map(line).collect()
+            };
+            let then: Vec<_> = (model.follows(bead, ask).iter())
+                .map(|follow| (follow.does.as_slice(), lines(&follow.weight)))
+                .collect();
+            let reach = (model.secret(bead, ask)).map(|of| (of.line.as_str(), of.reach.as_slice()));
+            select::key((lines(model.weight(bead, ask)), reach, then))
         });
         Weighed {
             row: run.or(maps).or(wants),
             follows,
             asks,
+            comes,
         }
     }
 
@@ -205,7 +223,10 @@ impl Weighed {
         let differs = |then: Option<u64>, now: Option<u64>| {
             then.zip(now).is_some_and(|(then, now)| then != now)
         };
-        self.for_another(now) || differs(self.follows, now.follows) || differs(self.asks, now.asks)
+        self.for_another(now)
+            || differs(self.follows, now.follows)
+            || differs(self.asks, now.asks)
+            || differs(self.comes, now.comes)
     }
 }
 
@@ -582,12 +603,23 @@ mod tests {
 
     #[test]
     fn other_words_are_another_thing_to_unlock() {
-        let of = |row, follows, asks| Weighed { row, follows, asks };
+        let of = |row, follows, asks| Weighed {
+            row,
+            follows,
+            asks,
+            comes: Some(4),
+        };
         let then = of(Some(1), Some(2), Some(3));
         assert!(!then.changed(&then));
         assert!(then.changed(&of(Some(9), Some(2), Some(3))));
         assert!(then.changed(&of(Some(1), Some(9), Some(3))));
         assert!(then.changed(&of(Some(1), Some(2), Some(9))));
+        // What comes of it is no other ask, but not what was read either.
+        let comes = Weighed {
+            comes: Some(9),
+            ..then.clone()
+        };
+        assert!(then.changed(&comes) && !then.for_another(&comes));
         // Not known for a moment, as while a bead is read, or gone from the
         // queue, it did not change.
         assert!(!then.changed(&of(Some(1), None, None)));

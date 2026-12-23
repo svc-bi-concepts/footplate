@@ -134,7 +134,8 @@ aside opens answerable while the bead still has it put aside, with `Put aside
 until <time>` under it; answering, approving or declining it early moves it to
 the answers at once. Where it came back or was answered elsewhere the card
 says so and is read-only: no key answers it, and what you typed to decline it
-stands under `Not sent`.
+stands under `Not sent`. One that came back stays the open card, and takes your
+answer again as soon as the list has it.
 
 The history under Decided is grouped by the day each was asked, with the
 outcome's mark first on every row, and look-alikes folded into one row with
@@ -442,21 +443,26 @@ is pasted goes in, and copy and cut take nothing out. The filled button gives,
 as Enter does, and names what it gives (`Give BOOKS_TOKEN`, or `Give
 BOOKS_TOKEN After Unlocking`). An ask for several names takes them one after
 the other and sends them together. `esc` empties the field and leaves it, and
-nothing is sent; `d` or **Decline** declines at once, with no words. The value
-is held nowhere else in the window: not in a draft, a setting, a notice or the
-clipboard, and it is gone when the card is left.
+nothing is sent, nor once an unlock that was asked for it is passed; `d` or
+**Decline** declines at once, with no words. The value is held nowhere else in
+the window: not in a draft, a setting, a notice or the clipboard, and it is
+gone when the card is left. Where its ask is put aside or dealt with elsewhere
+as you type, the toast says that it is dropped, and what you type on goes
+nowhere until you pause: not into the next card.
 
 Every secret ask is weighty, so giving passes the system unlock first: on a
 Mac, Touch ID, a paired watch or the login password; on Linux, polkit as
 described under run asks. Its cancel sends nothing and keeps what was typed for
 another try, and so does putting the ask aside meanwhile where the yard does
-not take that, or its question being worded anew. A value typed anew under the
-prompt ends it and stays in the field, where Enter asks for the unlock of that
-one; of several values it is the last, and the others are kept. A value for a
-name or a source the ask no longer wants is dropped, with a prompt up or none,
-and the card says to type it anew. Where no system unlock is offered, the card
-asks for its number in a separate field before the value: `i` types the number
-first, then the value, and the value goes only when the number matches.
+not take that, or its question being worded anew. Where the settings or another
+sheet stands over the card by then, nothing is kept, and the card says to type
+the value anew. A value typed anew under the prompt ends it and stays in the
+field, where Enter asks for the unlock of that one; of several values it is the
+last, and the others are kept. A value for a name or a source the ask no longer
+wants is dropped, with a prompt up or none, and the card says to type it anew.
+Where no system unlock is offered, the card asks for its number in a separate
+field before the value: `i` types the number first, then the value, and the
+value goes only when the number matches.
 
 The value goes to the yard in `GiveSecret`, and any answer empties the field.
 Afterwards the card says the yard's words, which hold the names and the file
@@ -532,12 +538,14 @@ system's unlock is asked for ends that unlock, and so does putting the card
 aside: its prompt goes away, and passed at that very moment it runs nothing,
 even once you left the decline. **Approve** then asks anew. An unlock is also
 only for what the card said as you pressed: where the command, what runs after
-it or an option changes while the prompt stands, the prompt goes away, nothing is
-sent and the card says why. So it does where you pick another option, take your
-pick back, type on or attach a file under the prompt: Enter then asks for the
-unlock of what stands on the card, if it can go. The prompt of an ask that was
-put aside or dealt with elsewhere goes by itself as well, and the toast says
-that nothing was sent.
+it, an option, the recommended one or what the card says comes of it changes
+while the prompt stands, the prompt goes away, nothing is sent and the card says
+why, or the toast where the card is not in view. The prompt goes as well where
+you pick another option, take your pick back, type on or attach a file under it:
+Enter then asks for the unlock of what stands on the card, if it can go. That of
+an ask that was put aside or dealt with elsewhere goes by itself, and so does
+that of a yard you sign in to or pair again: the toast says that nothing was
+sent.
 Approving calls
 `ApproveAsk`, which names the ask and nothing of the command: the yard runs
 what it stored. The notice says `Approved, command ran`, with the command and

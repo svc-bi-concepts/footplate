@@ -181,6 +181,7 @@ impl InlineCard {
 pub(crate) struct Unlocking {
     id: u64,
     session: u64,
+    yard: String,
     of: Option<(String, u64)>,
     pressed: Option<Pressed>,
     prompt: unlock::Prompt,
@@ -207,12 +208,11 @@ struct Pressed {
 pub(super) const UNLOCK_CHANGED: &str =
     "Not sent: this changed while the unlock was asked for. Read it again first.";
 
-/// What is said as the prompt of an ask goes that was put aside meanwhile, or
-/// dealt with, from elsewhere.
-pub(super) const UNLOCK_ASIDE: &str =
-    "Not sent: this was put aside while the unlock was asked for.";
-pub(super) const UNLOCK_DEALT: &str =
-    "Not sent: this was dealt with elsewhere while the unlock was asked for.";
+/// What is said over the window as an ask waits no more that something was to be
+/// sent for: its prompt goes, and so does the value typed for a secret. Which of
+/// the two became of it is in the history, which the window need not have read.
+pub(super) const ASK_GONE: &str = "Not sent: this was put aside or dealt with elsewhere meanwhile.";
+pub(super) const VALUE_GONE: &str = "Not sent: this was put aside or dealt with elsewhere meanwhile. The value you typed is dropped.";
 
 /// What a secret's card says where another value is typed under its prompt.
 pub(super) const UNLOCK_TYPED: &str =
@@ -220,6 +220,26 @@ pub(super) const UNLOCK_TYPED: &str =
 
 /// What a secret's card says that wants another value than the one typed.
 pub(super) const VALUE_CHANGED: &str = "This wants another value by now, and the one you typed is dropped. Read it again, then type the value anew.";
+
+/// What a secret's card says whose prompt was cancelled while a sheet stood over
+/// it: the value is put in no field that nobody sees.
+pub(super) const VALUE_UNSEEN: &str =
+    "Not given: the unlock was cancelled while this card was out of view. Type the value anew.";
+
+/// Whether `why` is what a card says that waits for a write still: none stands
+/// on one that was dealt with.
+fn is_of_waiting(why: &str) -> bool {
+    let warnings = [UNLOCK_CHANGED, UNLOCK_TYPED, VALUE_CHANGED, VALUE_UNSEEN];
+    model::is_not_taken(why) || warnings.iter().any(|warning| why.starts_with(warning))
+}
+
+/// What is said as the prompt of a yard goes that is followed no more, or was
+/// opened anew.
+fn unlock_cut_off(yard: &str) -> String {
+    format!(
+        "Not sent: the connection to {yard} ended while the unlock was asked for. Answer again."
+    )
+}
 
 /// What is done for the following session of a yard once a prompt was answered.
 type Sent = Box<dyn FnOnce(&mut Footplate, u64, &mut Context<Footplate>)>;
@@ -561,6 +581,26 @@ impl Footplate {
             model.secret(bead, *ask)?;
             Some(Weighed::of(model, bead, *ask))
         });
+        // One that takes no value any more, and not because of what this window
+        // sent, has what was typed for it dropped.
+        let gone =
+            (self.secret_for.as_ref().zip(self.model.as_ref())).is_some_and(|((bead, ask), m)| {
+                let closed = || m.secret(bead, *ask).is_some() && m.giving(bead, *ask).is_none();
+                !m.unsettled(bead, *ask)
+                    && match self.secret_open {
+                        Some(true) => !m.asks_still(bead, *ask),
+                        Some(false) => closed(),
+                        None => false,
+                    }
+            });
+        if gone && self.secret_begun(cx) {
+            self.cut_secret(cx);
+            self.notice(VALUE_GONE.to_string(), cx);
+        }
+        self.secret_open = (ask.as_ref().zip(self.model.as_ref())).and_then(|((bead, ask), m)| {
+            let takes = !m.unsettled(bead, *ask) && m.giving(bead, *ask).is_some();
+            takes.then(|| m.asks_still(bead, *ask))
+        });
         if ask == self.secret_for {
             // What was typed for one name or source goes under no other that
             // the same ask wants instead.
@@ -568,7 +608,7 @@ impl Footplate {
                 .is_some_and(|(typed_for, now)| typed_for.for_another(now));
             if another {
                 let typed = self.secret_begun(cx);
-                self.forget_secret(cx);
+                self.cut_secret(cx);
                 self.set_secret_shown(shown, cx);
                 if let Some(at) = ask.clone().filter(|_| typed) {
                     self.refused_in(self.session, at, VALUE_CHANGED.to_string(), cx);
@@ -742,6 +782,15 @@ impl Footplate {
         self.secret_typed.clear();
         set_input_value(self.handle, &self.secret, String::new(), cx);
         cx.notify();
+    }
+
+    /// The secret's field is for something else under the person's hands: what
+    /// was typed is forgotten, the rest of it goes nowhere until it pauses
+    /// ([`Footplate::typing_on`]), and the card takes no answer before.
+    fn cut_secret(&mut self, cx: &mut Context<Self>) {
+        self.card_shows(cx);
+        self.secret_cut |= self.typing_secret && self.secret_begun(cx);
+        self.forget_secret(cx);
     }
 
     /// Whether anything is typed for the ask the secret field is for.
@@ -1000,6 +1049,13 @@ impl Footplate {
         }
     }
 
+    /// Whether a card of the ask is in view: in Decide's pane, or in a letter or
+    /// on a page.
+    fn shows_card(&self, at: &(String, u64)) -> bool {
+        self.card().as_ref() == Some(at)
+            || (self.inline_cards.contains_key(at) && !self.talk_covered())
+    }
+
     /// The card the answer keys act on now: an ask's, or a parked bead's
     /// under ask 0.
     pub(crate) fn answering(&self) -> Option<(String, u64)> {
@@ -1021,6 +1077,9 @@ impl Footplate {
     /// twice, does not approve it.
     pub(crate) fn card_shows(&mut self, cx: &mut Context<Self>) {
         if !self.means.card_hold.is_zero() {
+            // A value that was cut off is typed on under this card as well,
+            // unless it paused before.
+            self.secret_cut &= self.card_held();
             self.card_turned = Some((self.means.now)());
             self.hold_key(cx);
         }
@@ -1031,6 +1090,7 @@ impl Footplate {
     /// the cards. Not Return, which would answer the card it opened.
     pub(crate) fn card_opened(&mut self) {
         self.card_turned = None;
+        self.secret_cut = false;
         self.key_held.take_if(|(held, _)| held.key != "enter");
     }
 
@@ -1052,18 +1112,35 @@ impl Footplate {
     /// typed for the card before goes on over the one that opened by itself:
     /// the hold lasts as long as the typing does, or its Return would answer
     /// this card, and a letter of it put this one aside where the card has no
-    /// line for it. A digit alone is no sentence: it picks.
-    pub(crate) fn typing_on(&mut self, key: &gpui::Keystroke, window: &Window, cx: &gpui::App) {
-        let letter = !key.modifiers.platform
-            && !key.modifiers.control
-            && (key.key == "space" || key.key.chars().count() == 1)
-            && !key.key.starts_with(|c: char| c.is_ascii_digit());
+    /// line for it. A digit alone is no sentence: it picks. The rest of a
+    /// secret's value whose ask went, or wants another by now, goes nowhere at
+    /// all until it pauses, wherever the keys are by then: half of it would be
+    /// given for the next one, or stand in a mail. Says whether `key` is that.
+    pub(crate) fn typing_on(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        let chord = key.modifiers.platform || key.modifiers.control;
+        let types = !chord && (key.key == "space" || key.key.chars().count() == 1);
+        let pastes = chord && key.key == "v";
+        if self.secret_cut && (types || pastes || matches!(key.key.as_str(), "enter" | "backspace"))
+        {
+            self.secret_cut = self.card_held();
+            if self.secret_cut {
+                return true;
+            }
+        }
+        self.typing_secret = self.secret.focus_handle(cx).is_focused(window);
+        let letter = types && !key.key.starts_with(|c: char| c.is_ascii_digit());
         if self.card_turned.is_some()
             && self.answering().is_some()
-            && (letter || self.line.focus_handle(cx).is_focused(window))
+            && (letter || self.typing_secret || self.line.focus_handle(cx).is_focused(window))
         {
             self.card_held();
         }
+        false
     }
 
     /// Gives the keys to the window where the line has them: what was typed
@@ -1273,6 +1350,7 @@ impl Footplate {
         self.unlocks.push(Unlocking {
             id,
             session,
+            yard: self.yard_in(session).unwrap_or_default(),
             of,
             pressed,
             prompt,
@@ -1350,7 +1428,8 @@ impl Footplate {
     /// it is what stands on the card now that counts, and takes a press of its
     /// own. One of an ask that was open and is no more would send nothing, and
     /// keeps every other command from being approved. A yard that is followed no
-    /// more, or was opened anew, asks again as well.
+    /// more, or was opened anew, asks again as well. No prompt goes by itself
+    /// without a word: on its card where that is in view, else over the window.
     pub(crate) fn drop_changed_unlocks(&mut self, cx: &mut Context<Self>) {
         let followed = |this: &Self, session: u64| {
             session == this.session || this.held.values().any(|held| held.session == session)
@@ -1359,8 +1438,9 @@ impl Footplate {
         let (gone, stand) = (standing.into_iter())
             .partition(|stands| stands.of.is_some() && !followed(self, stands.session));
         self.unlocks = stand;
-        for Unlocking { prompt, .. } in gone {
+        for Unlocking { prompt, yard, .. } in gone {
             prompt.close();
+            self.notice(unlock_cut_off(&yard), cx);
         }
         let asked: Vec<_> = (self.unlocks.iter())
             .filter_map(|stands| {
@@ -1389,22 +1469,28 @@ impl Footplate {
                     ) if !words.trim().is_empty()
                 );
                 if !worded {
-                    let why = match listed {
-                        true => UNLOCK_ASIDE,
-                        false => UNLOCK_DEALT,
+                    let why = match secret {
+                        true => VALUE_GONE,
+                        false => ASK_GONE,
                     };
                     self.notice_in(session, why.to_string(), cx);
                 }
             } else if pressed.about.changed(&now) {
                 // A value that was typed for this very name is back in its
                 // field, and one for another goes nowhere.
-                let kept = !pressed.about.for_another(&now);
+                let kept = !pressed.about.for_another(&now)
+                    && (!secret || self.takes_value_back(session, &at, pressed.left));
                 self.let_unlock_go(session, of, kept, cx);
                 let again = match secret && !kept {
                     true => " Then type the value anew.",
                     false => "",
                 };
-                self.refused_in(session, at, format!("{UNLOCK_CHANGED}{again}"), cx);
+                let why = format!("{UNLOCK_CHANGED}{again}");
+                if session != self.session || !self.shows_card(&at) {
+                    let says = format!("ask {} on {}: {why}", at.1, at.0);
+                    self.notice_in(session, says, cx);
+                }
+                self.refused_in(session, at, why, cx);
             } else if session == self.session
                 && self.secret_for.as_ref() == Some(&at)
                 && secret
@@ -1436,7 +1522,7 @@ impl Footplate {
     /// field then, as after a cancelled prompt, since the yard may not take the
     /// putting aside. One that is declined goes nowhere, and is not kept, nor
     /// is one the ask wants for another name by now.
-    fn let_unlock_go(
+    pub(crate) fn let_unlock_go(
         &mut self,
         session: u64,
         (bead, ask): (&str, u64),
@@ -1484,6 +1570,9 @@ impl Footplate {
         let Some((bead, ask)) = self.card() else {
             return;
         };
+        if self.card_held() {
+            return;
+        }
         self.give_for(bead, ask, window, cx);
     }
 
@@ -1703,7 +1792,8 @@ impl Footplate {
     /// field typed in since has the person's own words, which are not
     /// overwritten: the values are dropped instead. Typed under the `prompt`
     /// of these values, it stands for the last of them, and the others are kept
-    /// ([`Footplate::secret_at`]).
+    /// ([`Footplate::secret_at`]). Under a sheet the field is not in view, and
+    /// nothing of a secret waits there: after a `prompt` its card says so.
     fn give_kept(
         &mut self,
         session: u64,
@@ -1713,13 +1803,14 @@ impl Footplate {
         prompt: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes_value_back(session, at, left) {
+            if prompt && self.sheet_open() {
+                self.refused_in(session, at.clone(), VALUE_UNSEEN.to_string(), cx);
+            }
+            return;
+        }
         let typed = !self.secret.read(cx).value().is_empty();
-        if session != self.session
-            || self.secret_left != left
-            || self.secret_for.as_ref() != Some(at)
-            || !self.secret_typed.is_empty()
-            || (typed && !prompt)
-        {
+        if !self.secret_typed.is_empty() || (typed && !prompt) {
             return;
         }
         let mut back: Vec<String> = values.into_iter().map(|(_, value)| value).collect();
@@ -1729,6 +1820,15 @@ impl Footplate {
         }
         self.secret_typed = back;
         self.shown(cx);
+    }
+
+    /// Whether the card a value was typed on is the open one still, not `left`
+    /// since and with no sheet over it: its field is where the value goes back.
+    fn takes_value_back(&self, session: u64, at: &(String, u64), left: u64) -> bool {
+        session == self.session
+            && self.secret_left == left
+            && self.secret_for.as_ref() == Some(at)
+            && !self.sheet_open()
     }
 
     /// `block`, a part of what a run card's approval runs, measured for the
@@ -2246,13 +2346,12 @@ impl Footplate {
         }
         // A later queue read may close an ask another way after this card
         // said it was still open. That warning describes only the queue
-        // read that made it: do not leave it under a decided card. Nor does one
-        // want a value.
-        let of_open = |why: &str| model::is_not_taken(why) || why == VALUE_CHANGED;
+        // read that made it: do not leave it under a decided card. Nor is one
+        // to be answered again, or given a value.
         let warnings: Vec<(String, u64)> = if session == self.session {
             self.refused
                 .iter()
-                .filter(|(_, why)| of_open(why))
+                .filter(|(_, why)| is_of_waiting(why))
                 .map(|(at, _)| at.clone())
                 .collect()
         } else {
@@ -2262,7 +2361,7 @@ impl Footplate {
                 .map(|held| {
                     held.refused
                         .iter()
-                        .filter(|(_, why)| of_open(why))
+                        .filter(|(_, why)| is_of_waiting(why))
                         .map(|(at, _)| at.clone())
                         .collect()
                 })

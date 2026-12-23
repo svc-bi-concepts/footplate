@@ -2666,11 +2666,11 @@ struct PickedMove {
 }
 
 /// What the person has chosen on a yard's cards and not sent, apart from the
-/// model it was chosen in: the picks, the asks they are declining, and which
-/// of a bead's asks is the open one. A yard that was lost and found has it in
-/// its next model, and so has one that is opened anew with another token or
-/// session ([`Model::take_over`]). It has nothing the yard said but the rows
-/// and the moves a pick is held to: no sign-in code, and nothing a call is made
+/// model it was chosen in: the picks, the asks they are declining, which of a
+/// bead's asks they turned to, and the open one. A yard that was lost and found
+/// has it in its next model, and so has one that is opened anew with another
+/// token or session ([`Model::take_over`]). It has nothing the yard said but the
+/// rows and the moves a pick is held to: no sign-in code, and nothing a call is made
 /// from. With it are the writes that got no answer, which the yard may have
 /// taken: what was chosen is not to be sent a second time before it says so.
 #[derive(Debug, Clone, Default)]
@@ -2680,6 +2680,7 @@ pub struct Picks {
     changing: HashSet<(String, u64)>,
     declines: HashSet<(String, u64)>,
     current: HashMap<String, u64>,
+    open_ask: Option<(String, u64)>,
     moves_picked: HashMap<String, PickedMove>,
     moves_stood: HashMap<String, Option<(String, api::Move)>>,
     moves_expanded: HashSet<String>,
@@ -3175,8 +3176,12 @@ pub struct Model {
     /// The run asks whose carried texts stand shown, by bead and ask: the
     /// tap behind the yard's sentences.
     texts: HashSet<(String, u64)>,
-    /// Which ask of a bead with several the keys act on, by bead.
+    /// Which ask of a bead with several the person turned to, by bead.
     current: HashMap<String, u64>,
+    /// The ask of the open card, as the queue was read last. It stays the open
+    /// one, also where an older ask of its bead comes back, since what is typed
+    /// is typed for it: until a row is opened, this one anew or another.
+    open_ask: Option<(String, u64)>,
     /// The picks a model before this one had on asks that are gone from the
     /// open rows: the history says whether they were put aside or answered,
     /// and is not read yet ([`Model::seat_picks`]).
@@ -3709,7 +3714,7 @@ impl Model {
         }
         picks.declines = self.declines.clone();
         picks.current = self.current.clone();
-        picks.current.extend(self.current_ask());
+        picks.open_ask = self.current_ask();
         picks.moves_picked = self.moves_picked.clone();
         picks.moves_stood = self.moves_stood.clone();
         if let Some(bead) = self.moves_open()
@@ -3735,6 +3740,7 @@ impl Model {
         self.drop_dealt_declines();
         let expanded = std::mem::take(&mut picks.moves_expanded);
         let current = std::mem::take(&mut picks.current);
+        self.open_ask = picks.open_ask.take();
         self.seat_picks(picks);
         // A long list of moves shows its pick, and makes it, only while it
         // stands unfolded.
@@ -7555,14 +7561,16 @@ impl Model {
             .and_then(|b| b.asks.iter().find(|a| a.ask == ask))
     }
 
-    /// Which ask of the bead the keys act on: the one chosen with a click,
-    /// else the oldest open one.
+    /// Which ask of the bead the keys act on: that of the card that is open
+    /// already, else the one chosen with a click, else the oldest open one.
     fn current_of(&self, bead: &str, asks: &[&OpenAsk]) -> u64 {
         let first = asks.first().map(|a| a.ask).unwrap_or(0);
-        self.current
-            .get(bead)
-            .copied()
-            .filter(|seq| asks.iter().any(|a| a.ask == *seq))
+        let stands = |ask: &u64| asks.iter().any(|a| a.ask == *ask);
+        let open = (self.open_ask.as_ref()).filter(|(of, _)| {
+            of == bead && matches!(&self.selected, Some(Selected::Decision(open)) if open == bead)
+        });
+        (open.map(|(_, ask)| *ask).filter(stands))
+            .or_else(|| self.current.get(bead).copied().filter(stands))
             .unwrap_or(first)
     }
 
@@ -7902,6 +7910,7 @@ impl Model {
     pub fn select_ask(&mut self, bead: &str, ask: u64) {
         if self.open.iter().any(|a| a.bead == bead && a.ask == ask) {
             self.current.insert(bead.to_string(), ask);
+            self.open_ask = None;
         }
     }
 
@@ -10553,6 +10562,7 @@ impl Model {
     /// conversation is the one to come back to, and a timetable row is
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
+        self.open_ask = None;
         self.see();
         self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
@@ -12733,11 +12743,7 @@ impl Model {
         open: Option<Vec<OpenAsk>>,
         decided: Option<Vec<DecidedAsk>>,
     ) -> Vec<Effect> {
-        // The open card stands, also where an older ask of its bead comes back:
-        // what is typed on it is typed for that one.
-        if let Some((bead, ask)) = self.current_ask() {
-            self.current.insert(bead, ask);
-        }
+        self.open_ask = self.current_ask();
         let open_before = open.map(|rows| std::mem::replace(&mut self.open, rows));
         let open_bead_moves_changed = match (&open_before, self.selected.as_ref()) {
             (Some(before), Some(Selected::Bead(bead))) => {
@@ -12961,6 +12967,18 @@ impl Model {
         // No row is open of a yard the window does not show.
         if self.aside {
             return Vec::new();
+        }
+        // The card of an ask that was put aside and is open again is the open
+        // card still, now among the ones that wait.
+        if let Some(Selected::Decided(bead, ask)) = &self.selected
+            && self.asks_still(bead, *ask)
+        {
+            let back = (bead.clone(), *ask);
+            self.selected = Some(Selected::Decision(back.0.clone()));
+            self.opened();
+            self.open_ask = Some(back);
+            self.note_decide_place();
+            return self.open();
         }
         // A bead's page has no row in any list and stands wherever it was
         // opened from, a mail's words among them: answering on it leaves the
@@ -24618,6 +24636,45 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
         let _ = m.open_asks(vec![b.clone()]);
         assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+    }
+
+    /// The open card stands as an older question of its bead comes back, but
+    /// only while it is open: the notification of that question opens it, and
+    /// so does the answer to the card before it in the list.
+    #[test]
+    fn a_question_that_came_back_opens_once_the_card_of_its_bead_was_left() {
+        let ask = |bead: &str, seq: u64, at: &str| {
+            open_ask(bead, "Work", "", seq, "Go on?", "yardmaster", at)
+        };
+        let older = ask("yardr-a1", 3, "2026-11-01T09:00:00Z");
+        let open = ask("yardr-a1", 4, "2026-11-02T09:00:00Z");
+        let other = ask("yardr-z1", 7, "2026-11-03T09:00:00Z");
+        let mut state = yard(&[]);
+        state.asks.open = vec![open.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let _ = m.open_asks(vec![open.clone()]);
+        let mut notified = m.clone();
+        let both = vec![older.clone(), open.clone()];
+        let _ = m.open_asks(both.clone());
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 4)));
+        // Its row pressed anew opens what stands first there.
+        let mut pressed = m.clone();
+        let _ = pressed.select(Selected::Decision("yardr-a1".into()));
+        assert_eq!(pressed.current_ask(), Some(("yardr-a1".into(), 3)));
+
+        // Left before it came back, whose notification is pressed then.
+        let _ = notified.select(Selected::Conversation("yardmaster".into()));
+        let _ = notified.open_asks(both.clone());
+        let news = notified.take_news();
+        assert_eq!(news.len(), 1);
+        let _ = notified.select(news[0].target.clone());
+        assert_eq!(notified.current_ask(), Some(("yardr-a1".into(), 3)));
+
+        // Left for the card before it, which is answered.
+        let _ = m.open_asks([&both[..], &[other]].concat());
+        let _ = m.select(Selected::Decision("yardr-z1".into()));
+        let _ = m.open_asks(both);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 3)));
     }
 
     /// An ask stands before every parked bead however new it is, and

@@ -2994,6 +2994,17 @@ impl Footplate {
                 self.context = None;
                 model.shut_context();
             }
+            // An ask that was put aside and is open again stands where it
+            // stood, among the cards that wait.
+            let came_back = match (&before_sel, &after_sel) {
+                (Some(Selected::Decided(bead, ask)), Some(Selected::Decision(_))) => {
+                    model.current_ask() == Some((bead.clone(), *ask))
+                }
+                _ => false,
+            };
+            if came_back {
+                self.decide_section = super::decide::DecideSection::Waiting;
+            }
             // The pointer's mark on a letter goes with the row. A letter
             // that is not drawn is told of no leave, so a pointer that
             // goes while the row is away would leave the mark standing,
@@ -3001,6 +3012,7 @@ impl Footplate {
             // again. Its emoji's mark goes with it, for the same reason.
             self.react_hover = None;
             match &after_sel {
+                _ if came_back => {}
                 Some(Selected::Decision(_))
                 | Some(Selected::Decided(_, _))
                 | Some(Selected::Grants)
@@ -6538,6 +6550,10 @@ impl Footplate {
             LeaveStep::History => self.show_decide(super::decide::DecideSection::Waiting, cx),
             LeaveStep::Parked { bead } => self.leave_waiting(bead, window, cx),
             LeaveStep::Secret => {
+                // Nor is the value given that its unlock is asked for.
+                if let Some((bead, ask)) = self.open_ask() {
+                    self.let_unlock_go(self.session, (&bead, ask), false, cx);
+                }
                 self.secret_typed.clear();
                 self.secret
                     .update(cx, |field, cx| field.set_value("", window, cx));
