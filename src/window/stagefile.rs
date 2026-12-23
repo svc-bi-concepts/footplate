@@ -103,6 +103,10 @@ pub(crate) const EDIT_FLOW: &str = "Edit Flow File…";
 /// last save, which the line of a save names.
 pub(crate) const RESTORE: &str = "Restore Prior Text…";
 
+/// Why a save was refused that an earlier one, with no answer, stood in the
+/// way of: that one had gone.
+const WENT_BEFORE: &str = "not saved: an earlier save had gone by then, with no answer. What you typed since is kept, and Save puts it over that one.";
+
 /// The words of a flow's source, and where they stand in `panel_spots`.
 pub(crate) const SOURCE_SPOT: &str = "build source";
 
@@ -1022,7 +1026,7 @@ impl Footplate {
                             (repo.found, repo.sent, repo.refused) = (true, None, false);
                             edit.over_digest = String::new();
                             edit.over_text = file.text;
-                            edit.said = None;
+                            edit.said = settles.then(|| WENT_BEFORE.to_string());
                             if edit.step == StageStep::Review {
                                 edit.review = Reviewed::of(&edit.over_text, &typed);
                             }

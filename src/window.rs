@@ -35058,7 +35058,8 @@ yardr.dev
     /// so the next save is refused as the file changed since: it changed to
     /// what the window sent, and nobody else is said to have changed it. Where
     /// that is the text typed it is saved; what was typed since stands over
-    /// it. A refusal over a file that is another's keeps its words.
+    /// it, and the editor says so, or the toast where the person went
+    /// elsewhere. A refusal over a file that is another's keeps its words.
     #[gpui::test]
     fn a_repository_save_that_lands_late_is_found_as_the_next_is_refused(cx: &mut TestAppContext) {
         let (sent, more, theirs) = (
@@ -35066,7 +35067,12 @@ yardr.dev
             "Build it, then test it twice.\n",
             "Build nothing.\n",
         );
-        for (typed, lands) in [(sent, sent), (more, sent), (sent, theirs)] {
+        for (typed, lands, away) in [
+            (sent, sent, false),
+            (more, sent, false),
+            (more, sent, true),
+            (sent, theirs, false),
+        ] {
             let yard = Yard::start();
             let first = "abcdef01".repeat(5);
             let (view, cx) = repo_stage_in_build(&yard, Some(&first), cx);
@@ -35087,7 +35093,12 @@ yardr.dev
             }
             let late = "abcdef02".repeat(5);
             yard.repository("yardr", &late, &[(REPO_NEW, lands)]);
-            click_on(cx, "build stagefile new editor confirm");
+            view.update_in(cx, |v, window, cx| {
+                v.confirm_stage_edit(cx);
+                if away {
+                    v.toggle_agents(window, cx);
+                }
+            });
             wait(cx, "the file read after the refusal", |cx| {
                 yard.asked("DepotFile").len() == 5
                     && view.read_with(cx, |v, _| {
@@ -35108,7 +35119,18 @@ yardr.dev
                     );
                 });
             } else {
-                assert_eq!(stage_said(&view, cx), "");
+                let said = stage_said(&view, cx);
+                assert!(said.starts_with("not saved: an earlier save"), "{said}");
+                let told = view.read_with(cx, |v, _| v.model.as_ref().unwrap().notice.text.clone());
+                assert_eq!(
+                    told.contains(" was not saved: an earlier save"),
+                    away,
+                    "{told}"
+                );
+                if away {
+                    view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+                    cx.run_until_parked();
+                }
                 assert_eq!(stage_typed(&view, cx).as_deref(), Some(more));
                 assert!(!drawn(cx, "build stagefile new editor moved"));
                 assert!(!drawn(cx, "build stagefile new editor bead"));

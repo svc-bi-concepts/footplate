@@ -1407,7 +1407,8 @@ Platform surface:
   plain functions, and `stow` and `show` over the socket `SWAYSOCK` or
   `I3SOCK` names, tested against a stand-in. The window's close handler
   and Close Window stow it by `Footplate::stow` (`src/window.rs`), which keeps
-  what `stow` answered in `Footplate::stowed`; `chrome.rs`'s `forward` shows it again.
+  what `stow` answered in `Footplate::stowed`; `chrome.rs`'s `forward` shows
+  it again.
 - `src/unlock.rs`: the system's unlock in front of a weighty approval (the
   Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's approval or
