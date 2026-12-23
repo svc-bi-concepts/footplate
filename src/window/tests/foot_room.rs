@@ -219,9 +219,7 @@ fn a_return_kept_down_approves_nothing(cx: &mut TestAppContext) {
     yard.answer("ApproveAsk", "{}");
     let (view, cx) = in_decide(&yard, &file, (960., 640.), cx);
     let clock = hold_cards(&view, cx);
-    let sent = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| v.write_sending("bead-s", 7).is_some())
-    };
+    let sent = |_: &mut VisualTestContext| !yard.asked("ApproveAsk").is_empty();
     later(&clock, 5_000);
     let mut presses = 0;
     while !approves(cx) {
@@ -236,6 +234,7 @@ fn a_return_kept_down_approves_nothing(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-enter");
     assert!(!sent(cx));
     let_go(cx, "enter");
+    later(&clock, 2_000);
     cx.simulate_keystrokes("secondary-enter");
     assert!(sent(cx));
 }

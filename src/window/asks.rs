@@ -194,15 +194,29 @@ struct Pressed {
     about: Weighed,
     /// What the card would have answered. None of a command or a secret.
     answer: Option<AnswerAction>,
-    /// Whether the ask was among the open ones, and not one put aside or in
-    /// the history.
+    /// Whether the ask was among the open ones, and whether it was one of these
+    /// or put aside, and not dealt with.
     open: bool,
+    listed: bool,
     files: usize,
+    /// How many times a card had been left ([`Footplate::secret_left`]).
+    left: u64,
 }
 
 /// What a card says whose ask changed under the prompt of its unlock.
 pub(super) const UNLOCK_CHANGED: &str =
     "Not sent: this changed while the unlock was asked for. Read it again first.";
+
+/// What is said as the prompt of an ask goes that was put aside meanwhile, or
+/// dealt with, from elsewhere.
+pub(super) const UNLOCK_ASIDE: &str =
+    "Not sent: this was put aside while the unlock was asked for.";
+pub(super) const UNLOCK_DEALT: &str =
+    "Not sent: this was dealt with elsewhere while the unlock was asked for.";
+
+/// What a secret's card says where another value is typed under its prompt.
+pub(super) const UNLOCK_TYPED: &str =
+    "Not given yet: you typed another value while the unlock was asked for.";
 
 /// What a secret's card says that wants another value than the one typed.
 pub(super) const VALUE_CHANGED: &str = "This wants another value by now, and the one you typed is dropped. Read it again, then type the value anew.";
@@ -672,7 +686,7 @@ impl Footplate {
             });
         }
         let wanted = self.giving().map(|secret| {
-            let at = self.secret_typed.len();
+            let at = self.secret_at(secret.env.len());
             let name = secret.env.get(at).cloned().unwrap_or_default();
             let of = match secret.env.len() {
                 0 | 1 => String::new(),
@@ -733,6 +747,23 @@ impl Footplate {
     /// Whether anything is typed for the ask the secret field is for.
     fn secret_begun(&self, cx: &gpui::App) -> bool {
         !self.secret_typed.is_empty() || !self.secret.read(cx).value().is_empty()
+    }
+
+    /// Which of the ask's `names` the field is for: the first that has no value
+    /// typed. While the unlock is asked for all of them it is the last, which is
+    /// the one that is typed anew then ([`Footplate::drop_changed_unlocks`]).
+    fn secret_at(&self, names: usize) -> usize {
+        let asked = |stands: &Unlocking| {
+            let pressed = stands.pressed.as_ref();
+            stands.session == self.session
+                && stands.of.is_some()
+                && stands.of == self.secret_for
+                && pressed.is_some_and(|pressed| pressed.left == self.secret_left)
+        };
+        match self.unlocks.iter().any(asked) {
+            true => names.saturating_sub(1),
+            false => self.secret_typed.len(),
+        }
     }
 
     /// Draws the secret as typed, for a look, or as marks again: the
@@ -1214,12 +1245,15 @@ impl Footplate {
         let pressed = (of.as_ref()).and_then(|(bead, ask)| {
             let answer = self.answer_on(session, bead, *ask, cx).flatten();
             let files = self.card_files(bead, *ask).len();
+            let left = self.secret_left;
             let model = self.model_in(session)?;
             Some(Pressed {
                 about: Weighed::of(model, bead, *ask),
                 answer,
                 open: model.asks_still(bead, *ask),
+                listed: model.listed_open(bead, *ask),
                 files,
+                left,
             })
         });
         let held = self.test_prompt.take();
@@ -1340,9 +1374,27 @@ impl Footplate {
             };
             let now = Weighed::of(model, of.0, of.1);
             let open = model.asks_still(of.0, of.1);
+            let listed = model.listed_open(of.0, of.1);
             let secret = model.secret(of.0, of.1).is_some();
-            if pressed.open && !open {
+            if (pressed.open && !open) || (pressed.listed && !listed) {
                 self.let_unlock_go(session, of, false, cx);
+                // The prompt went by itself. The words of an answer have a
+                // notice of their own.
+                let worded = matches!(
+                    &pressed.answer,
+                    Some(
+                        AnswerAction::Answer { words, .. }
+                            | AnswerAction::Picks { words, .. }
+                            | AnswerAction::Note { words }
+                    ) if !words.trim().is_empty()
+                );
+                if !worded {
+                    let why = match listed {
+                        true => UNLOCK_ASIDE,
+                        false => UNLOCK_DEALT,
+                    };
+                    self.notice_in(session, why.to_string(), cx);
+                }
             } else if pressed.about.changed(&now) {
                 // A value that was typed for this very name is back in its
                 // field, and one for another goes nowhere.
@@ -1359,9 +1411,9 @@ impl Footplate {
                 && self.secret_begun(cx)
             {
                 // The field was empty as the prompt came: what stands there
-                // now is the value they mean.
-                self.let_unlock_go(session, of, false, cx);
-                self.refused_in(session, at, UNLOCK_CHANGED.to_string(), cx);
+                // now is the value they mean, the last one of several.
+                self.let_unlock_go(session, of, true, cx);
+                self.refused_in(session, at, UNLOCK_TYPED.to_string(), cx);
             } else if let Some(answer) = pressed.answer {
                 let card = self.answer_on(session, of.0, of.1, cx);
                 let other = card.is_some_and(|now| now != Some(answer));
@@ -1411,6 +1463,10 @@ impl Footplate {
         if approving.is_some_and(|(b, a)| b == bead && *a == ask) {
             self.clear_approving_in(session);
         }
+        // A secret's field is for its first value again, where none came back.
+        if (self.model_in(session)).is_some_and(|m| m.secret(bead, ask).is_some()) {
+            self.shown(cx);
+        }
     }
 
     /// Enter in the field of a secret ask: the value goes to the yard in
@@ -1447,6 +1503,8 @@ impl Footplate {
         if self.write_sending(&bead, ask).is_some() {
             return;
         }
+        // Typed anew under its prompt, this may be the press that comes first.
+        self.drop_changed_unlocks(cx);
         let names = secret.env.clone();
         // A weighty secret with no gate takes its number first, as a
         // terminal asks it before the values: with anything but the ask's
@@ -1461,7 +1519,7 @@ impl Footplate {
         let value = self.secret.read(cx).value().trim().to_string();
         self.secret
             .update(cx, |field, cx| field.set_value("", window, cx));
-        let Some(name) = names.get(self.secret_typed.len()) else {
+        let Some(name) = names.get(self.secret_at(names.len())) else {
             return self.forget_secret(cx);
         };
         if value.is_empty() {
@@ -1527,10 +1585,11 @@ impl Footplate {
                         this.send_give_in(session, bead, ask, values, true, cx)
                     },
                     move |this, session, cx| {
-                        this.give_kept(session, &at, left, back, cx);
+                        this.give_kept(session, &at, left, back, true, cx);
                         this.shown(cx);
                     },
                 );
+                self.shown(cx);
             }
             Approval::Direct => self.send_give_in(session, bead, ask, values, false, cx),
         }
@@ -1614,10 +1673,16 @@ impl Footplate {
                         .map(|model| Weighed::of(model, &at.0, at.1));
                     let another =
                         (wanted.zip(now)).is_some_and(|(then, now)| then.for_another(&now));
+                    // What is typed for the one it wants now is not dropped.
+                    let typed = session == this.session
+                        && this.secret_for.as_ref() == Some(&at)
+                        && this.secret_begun(cx);
                     if stopped.lost && another {
-                        this.refused_in(session, at.clone(), VALUE_CHANGED.to_string(), cx);
+                        if !typed {
+                            this.refused_in(session, at.clone(), VALUE_CHANGED.to_string(), cx);
+                        }
                     } else if stopped.lost {
-                        this.give_kept(session, &at, left, stopped.values, cx);
+                        this.give_kept(session, &at, left, stopped.values, false, cx);
                     }
                     let write = Write::Give { names };
                     let (lost, why) = (stopped.lost, stopped.why);
@@ -1636,24 +1701,30 @@ impl Footplate {
     /// it went: leaving the card forgets a secret, and none is kept for a
     /// return, not even to a card opened again before the call ended. A
     /// field typed in since has the person's own words, which are not
-    /// overwritten: the values are dropped instead.
+    /// overwritten: the values are dropped instead. Typed under the `prompt`
+    /// of these values, it stands for the last of them, and the others are kept
+    /// ([`Footplate::secret_at`]).
     fn give_kept(
         &mut self,
         session: u64,
         at: &(String, u64),
         left: u64,
         values: Vec<(String, String)>,
+        prompt: bool,
         cx: &mut Context<Self>,
     ) {
+        let typed = !self.secret.read(cx).value().is_empty();
         if session != self.session
             || self.secret_left != left
             || self.secret_for.as_ref() != Some(at)
-            || self.secret_begun(cx)
+            || !self.secret_typed.is_empty()
+            || (typed && !prompt)
         {
             return;
         }
         let mut back: Vec<String> = values.into_iter().map(|(_, value)| value).collect();
-        if let Some(last) = back.pop() {
+        let last = back.pop();
+        if let Some(last) = last.filter(|_| !typed) {
             set_input_value(self.handle, &self.secret, last, cx);
         }
         self.secret_typed = back;
@@ -2175,11 +2246,13 @@ impl Footplate {
         }
         // A later queue read may close an ask another way after this card
         // said it was still open. That warning describes only the queue
-        // read that made it: do not leave it under a decided card.
+        // read that made it: do not leave it under a decided card. Nor does one
+        // want a value.
+        let of_open = |why: &str| model::is_not_taken(why) || why == VALUE_CHANGED;
         let warnings: Vec<(String, u64)> = if session == self.session {
             self.refused
                 .iter()
-                .filter(|(_, why)| model::is_not_taken(why))
+                .filter(|(_, why)| of_open(why))
                 .map(|(at, _)| at.clone())
                 .collect()
         } else {
@@ -2189,7 +2262,7 @@ impl Footplate {
                 .map(|held| {
                     held.refused
                         .iter()
-                        .filter(|(_, why)| model::is_not_taken(why))
+                        .filter(|(_, why)| of_open(why))
                         .map(|(at, _)| at.clone())
                         .collect()
                 })
@@ -5807,8 +5880,10 @@ impl Footplate {
             (Some(_), Some(secret)) if sends => Some((
                 format!("{prefix}give {bead_id} {ask_seq}"),
                 match approval {
-                    Approval::Unlock => give_unlock_label(&secret, self.secret_typed.len()),
-                    _ => give_label(&secret, self.secret_typed.len()),
+                    Approval::Unlock => {
+                        give_unlock_label(&secret, self.secret_at(secret.env.len()))
+                    }
+                    _ => give_label(&secret, self.secret_at(secret.env.len())),
                 },
                 numbered && !self.secret.read(cx).value().is_empty(),
             )),
@@ -5950,7 +6025,7 @@ impl Footplate {
         let write = match (&give, ask.secret.is_some()) {
             _ if prefix.is_empty() || !sends || held || waiting => None,
             (Some(_), _) if self.secret.read(cx).value().is_empty() => {
-                (self.giving()).map(|secret| enter_label(&secret, self.secret_typed.len()))
+                (self.giving()).map(|secret| enter_label(&secret, self.secret_at(secret.env.len())))
             }
             (None, false) if ask.options.is_empty() && answer.is_some() && line_empty => {
                 Some(WRITE_ANSWER.to_string())
@@ -7488,8 +7563,10 @@ impl Footplate {
                 (Some(_), Some(secret)) if sends => Some((
                     format!("give {bead} {ask}"),
                     match approval {
-                        Approval::Unlock => give_unlock_label(secret, self.secret_typed.len()),
-                        _ => give_label(secret, self.secret_typed.len()),
+                        Approval::Unlock => {
+                            give_unlock_label(secret, self.secret_at(secret.env.len()))
+                        }
+                        _ => give_label(secret, self.secret_at(secret.env.len())),
                     },
                     numbered && !self.secret.read(cx).value().is_empty(),
                 )),

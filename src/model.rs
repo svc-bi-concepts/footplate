@@ -3709,6 +3709,7 @@ impl Model {
         }
         picks.declines = self.declines.clone();
         picks.current = self.current.clone();
+        picks.current.extend(self.current_ask());
         picks.moves_picked = self.moves_picked.clone();
         picks.moves_stood = self.moves_stood.clone();
         if let Some(bead) = self.moves_open()
@@ -12732,6 +12733,11 @@ impl Model {
         open: Option<Vec<OpenAsk>>,
         decided: Option<Vec<DecidedAsk>>,
     ) -> Vec<Effect> {
+        // The open card stands, also where an older ask of its bead comes back:
+        // what is typed on it is typed for that one.
+        if let Some((bead, ask)) = self.current_ask() {
+            self.current.insert(bead, ask);
+        }
         let open_before = open.map(|rows| std::mem::replace(&mut self.open, rows));
         let open_bead_moves_changed = match (&open_before, self.selected.as_ref()) {
             (Some(before), Some(Selected::Bead(bead))) => {

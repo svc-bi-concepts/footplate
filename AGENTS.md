@@ -199,7 +199,9 @@ The window, its state and the yard:
     `secret_typed` alone (`give_kept`), never in the line, and leaving the
     card forgets it. So does the ask as it wants another name or source than
     the value was typed for (`Footplate::secret_wants`), which its card says
-    (`VALUE_CHANGED`).
+    (`VALUE_CHANGED`). While its unlock is asked for, the field is for the
+    last value, the one that is typed anew then, and the others are kept
+    (`secret_at`).
 
     What is typed stays with the ask it was typed on, whatever opens, answers
     or refuses meanwhile: the open card's words in the line, the others' in
@@ -240,11 +242,13 @@ The window, its state and the yard:
     asked for (`seen::Weighed`: the card says so, and a secret's value is back
     in its field unless it was for another name), once another option, none or
     other words stand on its card (`answer_on`, which tells that from a card
-    that is not known yet) or a file was put on it, once another value is typed
-    in a secret's field, once an ask that was open at the press is open no more,
-    and with a yard that is followed no more or was opened anew. Nothing is sent
-    then. `Footplate::test_prompt` lets a test hold that prompt
-    (`src/window/tests/declines.rs`, `read_first.rs`, `unlock_ends.rs`).
+    that is not known yet) or a file was put on it, once another value is
+    typed in a secret's field, once an ask that was open at the press is open
+    no more, or one that was put aside is dealt with (the toast says so:
+    `UNLOCK_ASIDE`, `UNLOCK_DEALT`), and with a yard that is followed no more
+    or was opened anew. Nothing is sent then. `Footplate::test_prompt` lets a
+    test hold that prompt (`src/window/tests/declines.rs`, `read_first.rs`,
+    `unlock_ends.rs`).
 
     A press never answers the card that opened under it. A card that opened by
     itself, as the yard took the one before it, takes no answer for
