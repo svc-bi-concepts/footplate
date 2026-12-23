@@ -59,7 +59,7 @@ in a folder of its run's own, `%LOCALAPPDATA%\footplate\WebView2\process-<pid>`
 (the temporary folder's `footplate-WebView2` where there is no
 `%LOCALAPPDATA%`). footplate removes it once WebView2's browser process has
 let go of it, when the last view is gone. On closing the window footplate
-waits up to 1.75 seconds for that notification; when the wait runs out, it
+waits up to 1.25 seconds for that notification; when the wait runs out, it
 says in the log that the browser process had not exited and that the folder
 is left for the next run. At a run's first view it also removes the
 `process-*` folders of runs that no longer run. A folder it cannot remove
