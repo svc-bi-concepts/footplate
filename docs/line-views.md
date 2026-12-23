@@ -199,7 +199,7 @@ is unchanged. Release the old surfaces on replacement and exit.
 Include a `motion` array of logical rectangles `[left, top, width, height]`
 for parts of the picture that need another pose. Omit it or send an empty
 array for a still frame. Rectangles count toward the 8192-entry limit.
-The host sends another request at up to 12 frames per second while an
+The host sends another request at up to 30 frames per second while an
 animated area is visible and the window is in front. The data can be null
 and the camera unchanged. Use elapsed time for animation. Reuse the layout
 and projected hit targets until the scene or camera changes.

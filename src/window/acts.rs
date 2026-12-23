@@ -17,6 +17,7 @@ use super::state::SwitchFor;
 use super::yard::YardEntry;
 use super::{AskAbout, Expand, FocusFilter, FocusWords, Footplate, JumpNewest, JumpOldest};
 use crate::model::{FlowView, Mode, Model, NoticeAct, Selected, Undo};
+use crate::settings::Closing;
 use crate::theme::Look;
 
 /// The commands the application hears itself, wherever the focus is and
@@ -484,9 +485,10 @@ impl Footplate {
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_frame_of(window, cx);
         self.prepare_to_close(cx);
-        let act = match self.closing_hides() {
-            true => SystemAct::Hide,
-            false => SystemAct::Close,
+        let act = match self.closing() {
+            Closing::Hide => SystemAct::Hide,
+            // A Mac alone has this command, and no scratchpad.
+            Closing::Keep | Closing::Quit => SystemAct::Close,
         };
         self.system(act, window, cx);
     }
