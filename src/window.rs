@@ -856,6 +856,9 @@ pub struct Footplate {
     /// The answered ask a notice's act or ⌘Z asked to open before the
     /// history held it: opened once it does (`Footplate::open_answer`).
     answer_wanted: Option<asks::AnswerWanted>,
+    /// How often the person opened a row, so that what a write does once it
+    /// has answered can tell their move from the model's.
+    rows_opened: usize,
     /// The view that filed the card open now, where a step of Providers or
     /// an invite did: where its answer's notice leads back to.
     filed_from: Option<model::Show>,
@@ -1888,6 +1891,7 @@ impl Footplate {
             words_scrolled: Default::default(),
             caret_stood: Default::default(),
             answer_wanted: None,
+            rows_opened: 0,
             filed_from: None,
             card_turned: None,
             approval_turned: HashMap::new(),

@@ -336,10 +336,10 @@ The window, its state and the yard:
     The line stays in view while it is read again, and nothing is written from
     it until that read is there (`line_held`, `line_stale`); a read that
     failed says so over it with Try Again (`line_failed_row`). What is open
-    stays with what was typed in it, and goes only with its stage or its flow
-    (`build_forms_follow`). `yardr flow set` puts a whole flow over whatever
-    stands, so `flow_now` reads the flow right before each write and its Undo,
-    and one that changed since is not written over.
+    stays with what was typed in it while the line is read, and goes only with
+    its stage or its flow (`build_forms_follow`). `yardr flow set` puts a
+    whole flow over whatever stands, so `flow_now` reads the flow right before
+    each write and its Undo, and one that changed since is not written over.
 
     What the local operator changes of the line itself (its stages, who works
     them, a script's command, a depot's new line) is written at once, by the
@@ -360,7 +360,11 @@ The window, its state and the yard:
     toast where it shows no longer or half of the change was made
     (`write_station`, `station_answered` in `add.rs`). Out of view, in another
     flow or another place, each waits and has no key (`station_form_shown`,
-    `build_rename_shown`, `build_cmd_shown`, `new_line_form`).
+    `build_rename_shown`, `build_cmd_shown`, `new_line_form`). The panel has
+    one form at a time, and so one Save: one with nothing typed in it shuts
+    for another, and one with something typed keeps its place and has the keys
+    (`build_form_waits`, `build_form_typed`, `build_worker_alone`), as does
+    one that is with the yard, since no form opens then (`line_held`).
     - `src/window/build/add.rs`: the "+" between two stages: the inline form
       (`BuildPlus`), the ready-made stages (`ReadyStages`) and what an Add
       writes (`Addition::apply`): the group, one route for each depot that has
@@ -387,7 +391,7 @@ The window, its state and the yard:
       the button of those two pages, and a depot with no flow in the depot
       picker (`build_depot_choices`); none while another write is out
       (`offers_new_line`). What it covers waits under it and is not in view
-      (`station_form_shown`, `build_editor_stands`).
+      (`station_form_shown`, `build_rename_shown`, `build_editor_stands`).
       `make_line` reads `Yardr::flows` again (`flow
       set` replaces a flow of the name), writes `model::smallest_flow_json`
       or `Yardr::store_flow`'s copy with its stage files, and points the
@@ -395,10 +399,12 @@ The window, its state and the yard:
       Its undo (`model::LineRestore`, whose `previous` is
       `Yardr::depot_pointer`; `unmake_line`) points the depot back and
       removes the flow, but not one that reads otherwise than it was made
-      (`LineRestore::text`), and `Model::open_line` opens either flow, or the
+      (`LineRestore::text`; one that was not read then has no Undo), and
+      `Model::open_line` opens either flow, or the
       page the form stood on, once the flows are read again (`open_line_in`),
-      unless the person went elsewhere meanwhile (`Stood::stands_still`: the
-      yard's own event may have moved the row, which is no going elsewhere).
+      unless the person went elsewhere meanwhile (`stands_still`, over a
+      `Stood`: the yard's own event may have moved the row, which is no going
+      elsewhere, and `Footplate::rows_opened` tells it from the person's own).
     - `src/window/build/rename.rs`: a stage renamed from the panel's Name
       (`BuildRename`, held at the field by `Model::build_rename_held`): the
       flow, its stage file and its routes (`Renaming::apply`, which reads all

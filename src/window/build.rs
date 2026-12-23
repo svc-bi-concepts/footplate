@@ -1510,10 +1510,10 @@ impl Footplate {
             stage: stage.stage.clone(),
         };
         // Where the stage's worker can be changed here, a tile is a way
-        // into Who works it: it lists that kind's groups alone. Not while one
-        // chosen is with the yard, as the picker itself.
-        let worker_here = (self.build_worker.as_ref())
-            .is_some_and(|edit| edit.pick == pick && !edit.fields.sending);
+        // into Who works it: it lists that kind's groups alone. Not while a
+        // write is with the yard, as the picker itself.
+        let worker_here =
+            !self.line_filing && (self.build_worker.as_ref()).is_some_and(|edit| edit.pick == pick);
         let choosing = self
             .build_worker
             .as_ref()
@@ -1626,7 +1626,14 @@ impl Footplate {
                 && edit.pick.stage == stage.stage
         });
         let who_col = match worker {
-            Some(edit) => edit.picker(palette, meta).w(px(who_wide)),
+            Some(edit) => {
+                let typed = self.build_form_typed(cx);
+                let held = self.line_filing || typed.is_some();
+                let meta = typed.map_or(meta, |(_, what)| {
+                    format!("Save or cancel the {what} first.")
+                });
+                edit.picker(palette, meta, held).w(px(who_wide))
+            }
             None => div()
                 .w(px(who_wide))
                 .flex_none()

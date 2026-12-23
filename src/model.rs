@@ -1565,10 +1565,10 @@ impl Undo {
 }
 
 /// A depot's new line, as its Undo needs it: the flow made and its stages as
-/// the yard read them then (by [`line_flow_json`]; none where it told of
-/// none), the flow the depot was pointed at before (none where it was pointed
-/// at none) and what was open: a flow in Build, the Overview or the depot's
-/// page.
+/// the yard read them then (by [`line_flow_json`]; empty where it told of
+/// none, and there is no Undo then), the flow the depot was pointed at before
+/// (none where it was pointed at none) and what was open: a flow in Build, the
+/// Overview or the depot's page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRestore {
     pub depot: String,
@@ -1580,8 +1580,11 @@ pub struct LineRestore {
 
 impl LineRestore {
     pub fn applied(self) -> Notice {
-        let text = format!("{} follows {} now", self.depot, self.flow);
-        Notice::done(text).with(NoticeAct::Undo(Undo::Line(Box::new(self))))
+        let notice = Notice::done(format!("{} follows {} now", self.depot, self.flow));
+        match self.text.is_empty() {
+            true => notice,
+            false => notice.with(NoticeAct::Undo(Undo::Line(Box::new(self)))),
+        }
     }
 
     pub fn undone(&self) -> Notice {

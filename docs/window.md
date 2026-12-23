@@ -1297,7 +1297,14 @@ other outcomes stay as they were. No stage file is required. A form you have
 begun waits here while you look at another flow or another place, and so do a
 new name and a pick under **Who works it**. Esc shuts none of them while they
 are out of view, and the usage panel opened over one shuts first. List or
-Board, another stage picked or another yard drops them.
+Board, another stage picked or another yard drops them, and so does a **+**
+for what was begun in the panel.
+
+A stage's panel has one of them open at a time: its name, its command or who
+works it. One in which you typed nothing shuts as you open another. One with
+something typed stays, with the focus back in its field, until you save or
+cancel it, and **Who works it** says so. While the yard is taking one of them
+no other opens.
 
 If several depots use this flow, the stage appears in all of them. Build
 checks their routes before making any changes. It creates any new group first,
@@ -1415,14 +1422,15 @@ over the command that stands. **Save**, or Enter, writes it at once with
 `yardr group set`, as you. Several words are one command (`scripts/land
 --squash`). Save is held while the line is blank, breaks across lines or is
 what stands. Esc leaves the field with the text kept, Cancel drops it, and
-picking another stage drops it.
+picking another stage or pressing a **+** drops it.
 
 The command is the group's, so every stage the group works runs the new one,
 in every depot, from its next session. The panel and the track show it once the
 line is read again, and **Undo** in the toast, or `cmd+z`, writes the old
 command back. Where yardr refuses, the field keeps what you typed with its
 words underneath, and where you have gone to another place meanwhile the toast
-says them. The command is read again before Save and Undo write: one that
+says them. Where the group works the stage no more, the field shuts and the
+toast says so. The command is read again before Save and Undo write: one that
 changed since you opened it is left alone, and the words say what it is now.
 Save again to write over that one.
 
@@ -1499,12 +1507,14 @@ that depot its first. The form stands in the track's place, with a name
 merged`, or a copy of any flow in the yard's store, with its stage files. It
 says which flow the depot follows now, and why a name can't be used: a flow of
 the yard or of a depot's repository has it already. Esc or Cancel brings the
-track back, and so does a pick of a flow. A form you have begun waits while you
-look at another place.
+track back, and so does a pick of a flow. What you had begun in the track or
+its panel is there again then. A form you have begun waits while you look at
+another place.
 
 A depot with no flow has no line to open in Build. Its own page then says **No
-Line Yet** with **New Line…** under it, for the same operator, and the form
-stands on that page. Where no depot has a flow, Lines' Overview says **No Lines
+Line Yet** with **New Line…** under it, for the same operator, or has the
+button in one line over the depot's beads where it has some all the same, and
+the form stands on that page. Where no depot has a flow, Lines' Overview says **No Lines
 Yet** the same way, or has the button in one line over the beads that travel
 with no flow, and the form stands in the Overview. With more than one depot it
 has a **Depot** picker there, and a pick keeps the name you typed.
@@ -1524,7 +1534,8 @@ followed, or at none, removes the new flow and opens the one that was open
 before, or the page the form stood on. The stage files of a copy stay in the
 yard's folder, where a later flow of the same name would find them. Nothing is
 undone where the depot was pointed at another flow meanwhile, or where someone
-changed the new one: it is theirs too by then.
+changed the new one: it is theirs too by then. A line that the window could
+not read as it was made has no Undo.
 
 If you go elsewhere while a line is being made or taken back, you stay there,
 and the toast says what came of it.

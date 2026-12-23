@@ -52,13 +52,14 @@ pub(crate) struct BuildNewLine {
 }
 
 /// Where the person stood in Lines as a line was written or taken back: the
-/// open row, and how it is shown.
+/// open row, how it is shown, and how many they had opened by then.
 #[derive(Clone, PartialEq)]
 struct Stood {
     row: Option<Selected>,
     view: FlowView,
     departures: bool,
     plugin: bool,
+    opened: usize,
 }
 
 fn starts_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> Picker {
@@ -145,8 +146,8 @@ fn make_line(
             Ok(()) => why,
             Err(_) => format!("{}. The flow {name} stays", why.trim_end_matches('.')),
         })?;
-    // The line is made, whatever this read says: one it does not tell of is
-    // one that Undo leaves alone.
+    // The line is made, whatever this read says: one it does not tell of has
+    // no Undo, which could not know it again.
     let text = own_flow(client, depot, name).ok().flatten();
     Ok(model::LineRestore {
         depot: depot.to_string(),
@@ -246,21 +247,25 @@ impl Footplate {
             view: model.flow_view(),
             departures: model.departures(),
             plugin: self.panel.plugin.is_some(),
+            opened: self.rows_opened,
         })
     }
 
     /// Whether the person stands still where they did as the write went. The
     /// yard tells of a depot that follows another flow before the write has
     /// answered, and the row of the one that was open is gone with it: the
-    /// Overview, which the model opens then, is no place they went to.
+    /// Overview, which the model opens then, is no place they went to, unless
+    /// they opened it themself.
     fn stands_still(&self, from: &Stood) -> bool {
         let (Some(mut now), Some(model)) = (self.stood(), self.model.as_ref()) else {
             return false;
         };
         let gone = matches!(&from.row, Some(row @ Selected::Flow(..)) if !model.flow_stands(row));
-        if gone && now.row == Some(Selected::Arrivals) {
+        if gone && now.opened == from.opened && now.row == Some(Selected::Arrivals) {
             now.row = from.row.clone();
         }
+        // Back where they stood, they stand there.
+        now.opened = from.opened;
         now == *from
     }
 
@@ -313,8 +318,7 @@ impl Footplate {
         )
         .detach();
         window.focus(&field.focus_handle(cx), cx);
-        self.build_plus = None;
-        self.build_rename = None;
+        // A form that it covers waits under it, and a question goes.
         self.build_delete = None;
         // Its foot comes in view with it, in a low window too.
         self.build_foot_to = true;
@@ -623,7 +627,10 @@ impl Footplate {
             .err()
             .filter(|why| !why.is_empty() && !unread && !form.sending)
             .cloned();
+        // While the line is made the board may have it already as the one the
+        // depot follows.
         let says = match form.flows.is_none() && !form.field.read(cx).value().is_empty() {
+            _ if form.sending => String::new(),
             true => FLOWS_AWAITED.to_string(),
             false => follows_now(&form.depot, own),
         };
@@ -713,12 +720,12 @@ impl Footplate {
                     .children(self.build_foot_in_view())
                     .child(
                         div()
-                            .debug_selector(|| "new line says".to_string())
+                            .debug_selector(|| format!("new line says {says}"))
                             .flex_1()
                             .min_w(rems(9.))
                             .text_size(rems(TYPE_BODY))
                             .text_color(palette.faint)
-                            .child(says),
+                            .child(says.clone()),
                     )
                     // The two stand together, also where they stand under
                     // the words.
@@ -785,7 +792,7 @@ impl Footplate {
         let made = model::LineRestore {
             depot: "drafts".into(),
             flow: "drafts-line".into(),
-            text: String::new(),
+            text: model::smallest_flow_json(),
             previous: None,
             back: Selected::Flow("yardr".into(), "default".into(), String::new()),
         };

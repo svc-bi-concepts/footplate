@@ -26,7 +26,7 @@ pub(crate) struct BuildCmd {
     /// The command the field was opened over: Save writes over this one
     /// alone. A refusal that names another moves it there, since the person
     /// has then read that one.
-    over: String,
+    pub(super) over: String,
     pub(crate) field: Entity<InputState>,
     /// The save is with the yard: the field is off until it answers.
     pub(crate) sending: bool,
@@ -103,6 +103,9 @@ impl Footplate {
             window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
+        if self.build_form_waits(window, cx) {
+            return;
+        }
         let initial = text.to_string();
         let field = cx.new(|cx| InputState::new(window, cx).default_value(initial));
         // Save is held or not by what is typed: drawn again with it. Enter
@@ -153,7 +156,7 @@ impl Footplate {
     /// on stands open in Build, and the group works that stage still. Another
     /// stage picked shuts it, and no form of a new line opens over it while
     /// its save is out.
-    fn build_cmd_shown(&self) -> bool {
+    pub(super) fn build_cmd_shown(&self) -> bool {
         let (Some(edit), Some(pick), Some(model)) =
             (&self.build_cmd, &self.build_pick, &self.model)
         else {
@@ -381,7 +384,7 @@ impl Footplate {
                     let (depot, name) = (depot.to_string(), group.name.clone());
                     let text = read.to_string();
                     ui::button_bezel("build cmd edit", "Edit…")
-                        .disabled(self.line_stale())
+                        .disabled(self.line_held())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
                         }))

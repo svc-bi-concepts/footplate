@@ -148,16 +148,17 @@ that is read: you are the user the device's token is of, as the yard's
 **Where it was written.** Mail the window sends carries one line, `on`, that
 says what the window showed as the mail was written, and the yard shows it
 beside your name, after `via`. It is the view's name, then the depot, flow,
-stage and bead it stood on, as the yard knows them, joined by ` · `, with
-what it had none of left out. A conversation in Crew says `Crew`. The
-yardmaster's column beside Build says `Build · yardr · default`, with the
-stage picked in Build added. The one beside a group's prompt says `Agent
-Groups · yardr`. The context drawer's **Served By…** picker says `Context ·
-yardr · default · review`: its depot, flow and stage.
-The yard records the line and decides nothing by it. A request spoken to the
-voice carries none, nor do `MailPeer` and notes. A yard from before `on`
-refuses it, in its words (`argument "on": Mail has none of that name`), and is
-sent the mail again without it: the mail goes either way.
+stage and bead it stood on, as the yard knows them, joined by ` · `, with what
+it had none of left out. A conversation in Crew says `Crew`. The yardmaster's
+column beside Build says `Build · yardr · default`, with the stage picked in
+Build added; while the form of a new line stands it says `Build · notes · New
+Line`, with the depot the line is for. The one beside a group's prompt says
+`Agent Groups · yardr`. The context drawer's **Served By…** picker says
+`Context · yardr · default · review`: its depot, flow and stage. The yard
+records the line and decides nothing by it. A request spoken to the voice
+carries none, nor do `MailPeer` and notes. A yard from before `on` refuses it,
+in its words (`argument "on": Mail has none of that name`), and is sent the
+mail again without it: the mail goes either way.
 
 **Unread** is the yard's, so `yardr chat`, `yardr inbox` and the window
 agree. Opening a conversation marks its mail read, and so does mail that

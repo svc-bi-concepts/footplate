@@ -883,6 +883,7 @@ fn a_form_with_the_yard_is_not_changed_under_its_answer(cx: &mut TestAppContext)
     let worker_sending = |on: bool| {
         move |v: &mut Footplate, cx: &mut Context<Footplate>| {
             v.build_worker.as_mut().unwrap().fields.sending = on;
+            v.line_filing = on;
             cx.notify();
         }
     };

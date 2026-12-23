@@ -5806,8 +5806,10 @@ impl Footplate {
             self.toggle_quiet(cx);
         }
         self.shut_sheets();
-        // An answer still waited for does not take the person from here.
+        // An answer still waited for does not take the person from here, and
+        // no line that is being made does.
         self.answer_wanted = None;
+        self.rows_opened += 1;
         self.row_to.set(!matches!(sel, Selected::Bead(_)));
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.card_opened();

@@ -221,6 +221,78 @@ fn a_line_is_opened_though_the_yard_s_event_is_read_first(cx: &mut TestAppContex
     assert_eq!(said(&view, cx), "short removed from yardr");
 }
 
+/// Someone who opens the Overview while a line is made, or taken back, stays
+/// there, also where the row that was open is gone by then.
+#[gpui::test]
+fn the_overview_that_was_opened_meanwhile_stays(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = in_build(&yard, dir.path(), "default", cx);
+    form("yardr", &view, cx);
+    let after = flows(Some(own("short")), None);
+    yard.answer("Flows", &after.to_string());
+    yard.answer_for("Line", "depot", "yardr", &short_line("yardr", &SMALLEST));
+    view.update_in(cx, |v, window, cx| {
+        v.build_make_line(cx);
+        assert!(v.line_filing);
+        v.set_departures(false, cx);
+        v.select(Selected::Arrivals, window, cx);
+        board(v, &after, cx);
+    });
+    answered(&view, cx);
+    assert_eq!(said(&view, cx), "yardr follows short now");
+    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+
+    view.update_in(cx, |v, window, cx| {
+        v.select(flow_row("yardr", "short").unwrap(), window, cx)
+    });
+    wait(cx, "the new line", |cx| drawn(cx, "build stage backlog"));
+    let before = flows(None, None);
+    yard.answer("Flows", &before.to_string());
+    yard.answer_once_status("Line", 200, &short_line("yardr", &SMALLEST));
+    yard.answer_for("Line", "depot", "yardr", &line("assembly", "scripts/old"));
+    view.update_in(cx, |v, window, cx| {
+        v.take_back(window, cx);
+        assert!(v.line_filing);
+        v.select(Selected::Arrivals, window, cx);
+        board(v, &before, cx);
+    });
+    answered(&view, cx);
+    assert_eq!(said(&view, cx), "short removed from yardr");
+    assert_eq!(open_row(&view, cx), Some(Selected::Arrivals));
+}
+
+/// A line that could not be read as it was made has no Undo, which could not
+/// tell whether someone changed it since. And while a line is made the form
+/// says nothing of the flow the depot follows, which may be that line.
+#[gpui::test]
+fn a_new_line_that_was_not_read_has_no_undo(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, program, cx) = in_build(&yard, dir.path(), "default", cx);
+    form("notes", &view, cx);
+    assert!(!drawn(cx, "new line says "));
+    let after = flows(None, Some("short"));
+    yard.answer("Flows", &after.to_string());
+    yard.answer_for("Line", "depot", "notes", &short_line("notes", &SMALLEST));
+    let busy = r#"{"error": {"code": "error", "message": "busy"}}"#;
+    yard.answer_once_status("Line", 200, busy);
+    view.update(cx, |v, cx| {
+        v.build_make_line(cx);
+        board(v, &after, cx);
+    });
+    assert!(drawn_untick(cx, "new line says "));
+    wait(cx, "the new line", |cx| drawn(cx, "build stage backlog"));
+    answered(&view, cx);
+    assert_eq!(said(&view, cx), "notes follows short now");
+    assert!(!drawn(cx, "toast undo line"));
+    assert_eq!(
+        cx.update(|window, cx| view.read(cx).undo_stands(window, cx)),
+        None
+    );
+    assert!(!(standin::calls(&program).iter()).any(|call| call.starts_with("[flow] [rm]")));
+}
+
 /// A new line that someone filled in since is theirs too: ⌘Z has nothing to
 /// take back once the line is read so, and an Undo that is pressed before it
 /// is leaves the flow, with why.
@@ -507,45 +579,284 @@ fn retype(text: &str, cx: &mut VisualTestContext) {
     cx.simulate_input(text);
 }
 
-/// The panel has one form at a time, and so one Save: the command's shuts as
-/// another worker is chosen, and that choice and a name begun go as the
-/// command is edited. An empty command says what Save waits for.
+/// A press where `selector` is drawn now, with no turn of the executor: a
+/// write that is out stays out.
+fn press_at_once(cx: &mut VisualTestContext, selector: &'static str) {
+    assert!(
+        drawn_untick(cx, selector),
+        "nothing is drawn for {selector}"
+    );
+    let position = cx.debug_bounds(selector).unwrap().center();
+    let modifiers = gpui::Modifiers::default();
+    cx.update(|window, cx| {
+        let down = gpui::MouseDownEvent {
+            position,
+            modifiers,
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = gpui::MouseUpEvent {
+            position,
+            modifiers,
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+}
+
+/// Waits until no write of Build's is with the yard.
+fn answered(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+    wait(cx, "the answer", |cx| {
+        view.read_with(cx, |v, _| !v.line_filing)
+    });
+    settle(cx);
+}
+
+/// What stands in the command's editor, the name's field and the ones of a
+/// new group, where they are open.
+fn typed(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> [Option<String>; 4] {
+    let read = |field: &Entity<InputState>, cx: &App| field.read(cx).value().to_string();
+    view.read_with(cx, |v, cx| {
+        let fields = v.build_worker.as_ref().map(|edit| &edit.fields);
+        [
+            v.build_cmd.as_ref().map(|edit| read(&edit.field, cx)),
+            v.build_rename.as_ref().map(|open| read(&open.field, cx)),
+            fields.map(|fields| read(&fields.group, cx)),
+            fields.map(|fields| read(&fields.cmd, cx)),
+        ]
+    })
+}
+
+/// Picks the script's stage, and has the panel's three forms at hand.
+fn in_panel(cx: &mut VisualTestContext) {
+    click_on(cx, "build stage merged");
+    wait(cx, "the panel", |cx| {
+        drawn(cx, "build cmd edit") && drawn(cx, "build worker") && drawn(cx, "build rename")
+    });
+}
+
+fn choose(cx: &mut VisualTestContext) {
+    click_on(cx, "build type herdr off");
+    wait(cx, "the groups", |cx| drawn(cx, "worker reviewers"));
+    click_on(cx, "worker reviewers");
+    wait(cx, "the worker's Save", |cx| drawn(cx, "build worker save"));
+}
+
+fn begin_rename(cx: &mut VisualTestContext) {
+    click_on(cx, "build rename");
+    wait(cx, "the name's field", |cx| drawn(cx, "build rename save"));
+}
+
+/// The panel has one form at a time, and so one Save: one in which nothing
+/// was typed shuts as another opens. An empty command says what Save waits
+/// for.
 #[gpui::test]
 fn the_panel_has_one_form_at_a_time(cx: &mut TestAppContext) {
     let yard = Yard::start();
     let dir = tempfile::tempdir().unwrap();
     let (_view, _, cx) = with_groups(&yard, dir.path(), cx);
-    click_on(cx, "build stage merged");
-    wait(cx, "the command", |cx| {
-        drawn(cx, "build cmd edit") && drawn(cx, "build worker")
-    });
-    let choose = |cx: &mut VisualTestContext| {
-        click_on(cx, "build type herdr off");
-        wait(cx, "the groups", |cx| drawn(cx, "worker reviewers"));
-        click_on(cx, "worker reviewers");
-        wait(cx, "the worker's Save", |cx| drawn(cx, "build worker save"));
-    };
+    in_panel(cx);
     retype("", cx);
     assert!(drawn(cx, "build cmd editor blank") && !drawn(cx, "build cmd editor words"));
     cx.simulate_input("scripts/new");
     assert!(drawn(cx, "build cmd editor words"));
+    retype("scripts/old", cx);
     choose(cx);
     assert!(!drawn(cx, "build cmd editor"));
     click_on(cx, "build cmd edit");
     wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
     assert!(!drawn(cx, "build worker save"));
 
-    click_on(cx, "build rename");
-    wait(cx, "the name's field", |cx| drawn(cx, "build rename save"));
+    begin_rename(cx);
     assert!(!drawn(cx, "build cmd editor"));
     choose(cx);
     assert!(!drawn(cx, "build rename save"));
-    click_on(cx, "build rename");
-    wait(cx, "the name's field", |cx| drawn(cx, "build rename save"));
+    begin_rename(cx);
     assert!(!drawn(cx, "build worker save"));
     click_on(cx, "build cmd edit");
     wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
     assert!(!drawn(cx, "build rename save"));
+}
+
+/// What is typed in one of the panel's forms is not dropped for another: the
+/// other does not open, the keys go where the text is, and who works the
+/// stage says what is to be saved or cancelled first.
+#[gpui::test]
+fn what_is_typed_in_the_panel_keeps_its_place(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    in_panel(cx);
+    let first = "Save or cancel the";
+    retype("scripts/typed", cx);
+    for other in ["build rename", "build type herdr off", "build worker"] {
+        click_on(cx, other);
+        cx.run_until_parked();
+        assert!(!drawn(cx, "build rename save") && !drawn(cx, "worker reviewers"));
+        assert_eq!(
+            typed(&view, cx)[0].as_deref(),
+            Some("scripts/typed"),
+            "{other}"
+        );
+    }
+    assert!(drawn(
+        cx,
+        &format!("build works held {first} command first.")
+    ));
+    click_on(cx, "build rename");
+    cx.simulate_input("2");
+    assert_eq!(typed(&view, cx)[0].as_deref(), Some("scripts/typed2"));
+    click_on(cx, "build cmd editor cancel");
+    wait(cx, "the command", |cx| drawn(cx, "build cmd edit"));
+
+    begin_rename(cx);
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("shipped");
+    for other in ["build cmd edit", "build type herdr off"] {
+        click_on(cx, other);
+        cx.run_until_parked();
+        assert!(!drawn(cx, "build cmd editor") && !drawn(cx, "worker reviewers"));
+        assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"), "{other}");
+    }
+    assert!(drawn(cx, &format!("build works held {first} name first.")));
+    click_on(cx, "build rename cancel");
+    wait(cx, "the name", |cx| drawn(cx, "build rename"));
+
+    // A new group's name, and its command.
+    click_on(cx, "build stage review");
+    wait(cx, "the panel", |cx| drawn(cx, "build worker"));
+    click_on(cx, "build type exec off");
+    wait(cx, "the list", |cx| drawn(cx, "worker new"));
+    click_on(cx, "worker new");
+    wait(cx, "the form", |cx| drawn(cx, "build group command"));
+    for (at, text) in [
+        ("build group command", "scripts/check --all"),
+        ("build group name", "checkers"),
+    ] {
+        let field = bounds_of(cx, at);
+        cx.simulate_click(
+            gpui::point(field.center().x, field.bottom() - px(8.)),
+            gpui::Modifiers::default(),
+        );
+        cx.simulate_input(text);
+        click_on(cx, "build rename");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "build rename save"));
+        let at = usize::from(at.ends_with("command")) + 2;
+        assert_eq!(typed(&view, cx)[at].as_deref(), Some(text));
+    }
+    // A tile of the form's own is no other form, and lists its groups.
+    click_on(cx, "build type manual off");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        let edit = v.build_worker.as_ref().unwrap();
+        assert_eq!(edit.fields.kind, Some("manual"));
+    });
+}
+
+/// While one of the panel's forms is with the yard no other opens, so that a
+/// refusal is said over what was typed, where it was.
+#[gpui::test]
+fn a_form_that_is_with_the_yard_keeps_its_place(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, program, cx) = with_groups(&yard, dir.path(), cx);
+    let locked = json!({"error": "locked"});
+    for command in ["group-set", "flow-set", "route-set"] {
+        standin::answers(&program, command, 1, &locked);
+    }
+    let out = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.line_filing);
+    in_panel(cx);
+    retype("scripts/new --squash", cx);
+    press_at_once(cx, "build cmd editor save");
+    press_at_once(cx, "build type herdr off");
+    press_at_once(cx, "build worker");
+    assert!(out(cx) && !drawn_untick(cx, "worker reviewers"));
+    answered(&view, cx);
+    assert!(drawn(cx, "build cmd editor said") && !drawn(cx, "worker reviewers"));
+    assert_eq!(typed(&view, cx)[0].as_deref(), Some("scripts/new --squash"));
+    click_on(cx, "build cmd editor cancel");
+    wait(cx, "the command", |cx| drawn(cx, "build cmd edit"));
+
+    begin_rename(cx);
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("shipped");
+    press_at_once(cx, "build rename save");
+    press_at_once(cx, "build cmd edit");
+    assert!(out(cx) && !drawn_untick(cx, "build cmd editor"));
+    answered(&view, cx);
+    assert!(drawn(cx, "build rename refused"));
+    assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"));
+    click_on(cx, "build rename cancel");
+    wait(cx, "the name", |cx| drawn(cx, "build rename"));
+
+    choose(cx);
+    press_at_once(cx, "build worker save");
+    press_at_once(cx, "build cmd edit");
+    assert!(out(cx) && !drawn_untick(cx, "build cmd editor"));
+    answered(&view, cx);
+    assert!(drawn(cx, "build form refused") && drawn(cx, "build worker save"));
+    assert!(!drawn(cx, "build cmd editor"));
+}
+
+/// A + shuts the panel, and the name that was begun in it goes with it: it
+/// has no keys once it is out of view.
+#[gpui::test]
+fn a_plus_shuts_the_name_that_was_begun(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    in_panel(cx);
+    begin_rename(cx);
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_keystrokes("escape");
+    wait(cx, "the track alone", |cx| !drawn(cx, "build naming field"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.layer_over(), None);
+        assert_eq!(v.new_line_depot().as_deref(), Some("yardr"));
+    });
+}
+
+/// A new stage's form and a name that was begun wait under the form of a new
+/// line, as what else it covers does, and have no key meanwhile.
+#[gpui::test]
+fn what_is_begun_waits_under_a_new_line(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (view, _, cx) = with_groups(&yard, dir.path(), cx);
+    let over = |cx: &mut VisualTestContext| {
+        click_on(cx, "build flow pick");
+        wait(cx, "the flows", |cx| drawn(cx, "build new line"));
+        click_on(cx, "build new line");
+        wait(cx, "the new line", |cx| drawn(cx, "new line"));
+        view.read_with(cx, |v, _| {
+            assert!(!v.build_rename_shown() && !v.station_form_shown(StationForm::Add));
+        });
+        cx.simulate_keystrokes("escape");
+        wait(cx, "the track", |cx| drawn(cx, "build stage review"));
+    };
+    wait(cx, "the +", |cx| drawn(cx, "build plus 1"));
+    click_on(cx, "build plus 1");
+    wait(cx, "the form", |cx| drawn(cx, "build naming field"));
+    cx.simulate_input("approve");
+    over(cx);
+    assert!(drawn(cx, "build naming field"));
+    view.read_with(cx, |v, cx| {
+        let plus = v.build_plus.as_ref().unwrap();
+        assert_eq!(plus.field.read(cx).value(), "approve");
+    });
+
+    in_panel(cx);
+    begin_rename(cx);
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("shipped");
+    over(cx);
+    assert!(drawn(cx, "build rename save"));
+    assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"));
 }
 
 /// A command whose group works the stage no more has no editor to be refused

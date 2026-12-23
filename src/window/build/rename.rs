@@ -166,6 +166,9 @@ impl Footplate {
             window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
+        if self.build_form_waits(window, cx) {
+            return;
+        }
         let name = pick.stage.clone();
         let field = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.subscribe_in(
@@ -202,8 +205,12 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the field is in view: the flow of its stage stands open.
+    /// Whether the field is in view: the flow of its stage stands open, with
+    /// no form of a new line over it.
     pub(crate) fn build_rename_shown(&self) -> bool {
+        if self.new_line_form().is_some() {
+            return false;
+        }
         let selected = self.model.as_ref().and_then(Model::selected);
         self.build_rename.as_ref().is_some_and(|open| {
             matches!(selected, Some(Selected::Flow(depot, flow, kind))

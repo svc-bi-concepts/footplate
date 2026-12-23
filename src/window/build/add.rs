@@ -118,7 +118,7 @@ fn worker_picker(search: bool, w: &mut Window, cx: &mut Context<Footplate>) -> P
                 p.said = None;
                 cx.notify();
                 this.build_foot_to = true;
-                this.build_worker_alone();
+                this.build_worker_alone(cx);
             }
         },
         w,
@@ -291,11 +291,16 @@ impl WorkerFields {
         }
     }
 
-    /// The Select of who works it, off while the form is with the yard.
-    pub(super) fn worker_select(&self, placeholder: impl Into<SharedString>) -> impl IntoElement {
+    /// The Select of who works it, off while the form is with the yard or
+    /// something else holds it.
+    pub(super) fn worker_select(
+        &self,
+        placeholder: impl Into<SharedString>,
+        held: bool,
+    ) -> impl IntoElement {
         kit_select(&self.worker_list)
             .placeholder(placeholder.into())
-            .disabled(self.sending)
+            .disabled(self.sending || held)
     }
 
     /// Why the form was refused, behind the fault's mark, where it was.
@@ -643,14 +648,60 @@ impl Footplate {
             .or_else(|| self.build_worker.as_mut().map(|p| &mut p.fields))
     }
 
-    /// One form of the picked stage's panel stands at a time, so that it has
-    /// one Save: the command's editor and the name's shut as another worker
-    /// is chosen, and what was chosen goes as one of them opens
-    /// ([`Footplate::build_worker_let_go`]).
-    pub(super) fn build_worker_alone(&mut self) {
-        if self.worker_chosen() {
+    /// The field of the command's editor or of the stage's name in the panel,
+    /// where something is typed in it and it is in view, and what it is of.
+    /// One form of the panel stands at a time, so that it has one Save: one
+    /// with nothing typed in it shuts for another, and this one does not.
+    pub(super) fn build_form_typed(&self, cx: &App) -> Option<(Entity<InputState>, &'static str)> {
+        let typed = |field: &Entity<InputState>, over: &str| field.read(cx).value() != over;
+        let command = (self.build_cmd.as_ref())
+            .filter(|edit| self.build_cmd_shown() && typed(&edit.field, &edit.over))
+            .map(|edit| (edit.field.clone(), "command"));
+        command.or_else(|| {
+            (self.build_rename.as_ref())
+                .filter(|open| self.build_rename_shown() && typed(&open.field, &open.pick.stage))
+                .map(|open| (open.field.clone(), "name"))
+        })
+    }
+
+    /// The field of a new group in which something is typed, in the panel.
+    fn build_group_typed(&self, cx: &App) -> Option<Entity<InputState>> {
+        let fields = (self.build_worker.as_ref())
+            .filter(|_| self.worker_chosen() && self.station_form_shown(StationForm::Worker))
+            .map(|edit| &edit.fields)
+            .filter(|fields| fields.worker == NEW)?;
+        [
+            (&fields.group, true),
+            (&fields.cmd, fields.new_runner() == "exec"),
+        ]
+        .into_iter()
+        .find(|(field, drawn)| *drawn && !field.read(cx).value().is_empty())
+        .map(|(field, _)| field.clone())
+    }
+
+    /// Whether another form of the panel does not open now: what is typed in
+    /// the one that stands keeps its place, and has the keys.
+    pub(super) fn build_form_waits(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let typed = self.build_form_typed(cx).map(|(field, _)| field);
+        let Some(field) = typed.or_else(|| self.build_group_typed(cx)) else {
+            return false;
+        };
+        window.focus(&field.focus_handle(cx), cx);
+        true
+    }
+
+    /// Another worker is chosen: the command's editor and the name's shut,
+    /// but the choice goes where one of them is with the yard or has
+    /// something typed in it.
+    fn build_worker_alone(&mut self, cx: &App) {
+        if !self.worker_chosen() {
+            return;
+        }
+        if !self.line_filing && self.build_form_typed(cx).is_none() {
             self.build_cmd = None;
             self.build_rename = None;
+        } else if let Some(edit) = &mut self.build_worker {
+            edit.fields.worker.clear();
         }
     }
 
@@ -731,8 +782,10 @@ impl Footplate {
             .detach();
         }
         window.focus(&field.focus_handle(cx), cx);
+        // The panel shuts, and with it what is open in it.
         self.build_pick = None;
         self.build_cmd = None;
+        self.build_rename = None;
         self.build_delete = None;
         self.build_plus = Some(BuildPlus {
             depot: depot.into(),
@@ -999,7 +1052,10 @@ impl Footplate {
                             .debug_selector(|| "build naming field".into())
                             .child(kit_input(&p.field).disabled(p.fields.sending)),
                     )
-                    .child(column("Who works it").child(p.fields.worker_select("Choose a group"))),
+                    .child(
+                        column("Who works it")
+                            .child(p.fields.worker_select("Choose a group", false)),
+                    ),
             );
         block = p.fields.new_group(block, m, palette, cx);
         let result = p.validate(m, flow, cx);

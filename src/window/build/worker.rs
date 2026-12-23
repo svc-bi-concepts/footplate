@@ -317,7 +317,10 @@ impl WorkerEdit {
         }
     }
 
-    pub(super) fn picker(&self, palette: Palette, meta: String) -> Div {
+    /// Who works the stage, over `meta`. The Select is off where it is
+    /// `held`: while a write is with the yard, or by another form of the
+    /// panel, which `meta` names then.
+    pub(super) fn picker(&self, palette: Palette, meta: String, held: bool) -> Div {
         div()
             .flex_none()
             .flex()
@@ -331,15 +334,19 @@ impl WorkerEdit {
                     .text_color(palette.faint)
                     .child("Who works it"),
             )
-            .child(self.fields.worker_select(self.placeholder()))
+            .child(self.fields.worker_select(self.placeholder(), held))
             .when(
                 self.fields.worker.is_empty() || self.fields.worker == self.current,
                 |el| {
                     el.child(
                         div()
+                            .debug_selector(|| match held {
+                                true => format!("build works held {meta}"),
+                                false => "build works meta".to_string(),
+                            })
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(meta),
+                            .child(meta.clone()),
                     )
                 },
             )
@@ -396,8 +403,9 @@ impl Footplate {
 
     /// A press on a Type tile: Who works it lists that kind's groups alone,
     /// opened, and New group… makes one of that kind. A press on the
-    /// station's own type lists every kind again. Not while a worker chosen
-    /// is with the yard: its answer is said where it was chosen.
+    /// station's own type lists every kind again. Not while a write is with
+    /// the yard, whose answer is said where it was made, and not over what is
+    /// typed in another form of the panel, which has the keys then.
     pub(super) fn build_pick_kind(
         &mut self,
         runner: &'static str,
@@ -405,7 +413,13 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = (self.build_worker.as_mut()).filter(|edit| !edit.fields.sending) else {
+        if self.line_filing {
+            return;
+        }
+        if let Some((field, _)) = self.build_form_typed(cx) {
+            return window.focus(&field.focus_handle(cx), cx);
+        }
+        let Some(edit) = self.build_worker.as_mut() else {
             return;
         };
         edit.fields.worker.clear();
