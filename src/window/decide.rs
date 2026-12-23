@@ -2041,7 +2041,8 @@ impl Footplate {
         .children(
             self.refused
                 .get(&(bead.clone(), 0))
-                .map(|why| fault_line(&format!("waiting refused {bead}"), begun(why), palette)),
+                .map(|why| fault_line(&format!("waiting refused {bead}"), begun(why), palette))
+                .map(|why| self.foot_part(div().child(why))),
         )
         .when(self.reconnecting(), |el| {
             el.child(quiet(format!("waiting held {bead}"), MOVE_HELD))
@@ -2098,14 +2099,23 @@ impl Footplate {
                 palette,
                 click,
             );
-            row = row.child(match hints {
+            let button = match hints {
                 true => tipped(button, &id, tip_words(how.label.clone())),
                 false => tipped(
                     button,
                     &id,
                     tip_of(how.label.clone(), Some(how.number.to_string())),
                 ),
-            });
+            };
+            // The picked one is what comes into view, but for why it was refused.
+            let measured = how.chosen
+                && prefix.is_empty()
+                && self.card_foot_shows.get()
+                && !self.refused.contains_key(&(detail.bead.clone(), 0));
+            row = match measured {
+                true => row.child(self.foot_part(div().child(button))),
+                false => row.child(button),
+            };
         }
         self.clear_of_toast(row)
     }

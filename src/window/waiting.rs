@@ -244,7 +244,7 @@ impl Footplate {
                 buttons = buttons.child(move_button(&bead, how, waits, self.hints(), click));
             }
         }
-        block = block.child(self.foot_part(self.clear_of_toast(buttons)));
+        block = block.child(self.clear_of_toast(buttons));
         block = block.child(match noting {
             true => self.note_frame(format!("waiting note {bead}"), palette, cx),
             false => self.add_note(cx),

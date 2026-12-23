@@ -322,8 +322,7 @@ fn a_decline_grows_in_the_lowest_pane_at_the_largest_text(cx: &mut TestAppContex
 /// A parked bead's move that is picked, and one the yard refuses, say so in
 /// view, where the pane has no room for a pinned foot: the moves stand at the
 /// card's end then.
-#[gpui::test]
-fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
+fn a_move_shows_with_no_foot_pinned(text: u8, cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_with_long_moves(&yard);
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
@@ -341,13 +340,7 @@ fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
     frames(cx);
     view.update(cx, |v, cx| {
         let settings = v.settings.clone();
-        v.set(
-            Settings {
-                text: 16,
-                ..settings
-            },
-            cx,
-        )
+        v.set(Settings { text, ..settings }, cx)
     });
     frames(cx);
     assert!(!drawn(cx, "decide pinned"), "no foot has room here");
@@ -376,4 +369,14 @@ fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
     });
     frames(cx);
     assert!(seen("waiting refused bead-s", cx));
+}
+
+#[gpui::test]
+fn a_parked_bead_s_move_shows_where_no_foot_is_pinned(cx: &mut TestAppContext) {
+    a_move_shows_with_no_foot_pinned(16, cx);
+}
+
+#[gpui::test]
+fn a_parked_bead_s_move_shows_at_the_largest_text(cx: &mut TestAppContext) {
+    a_move_shows_with_no_foot_pinned(settings::TEXT_MAX, cx);
 }
