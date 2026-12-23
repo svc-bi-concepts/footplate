@@ -19680,6 +19680,7 @@ mod tests {
             kind: "image/png".into(),
             bytes: 120,
             name: "before.png".into(),
+            page_kind: String::new(),
             not_taken: String::new(),
         };
         let txt = BlobRef {
@@ -19687,6 +19688,7 @@ mod tests {
             kind: "text/plain; charset=utf-8".into(),
             bytes: 40,
             name: "draft.txt".into(),
+            page_kind: String::new(),
             not_taken: String::new(),
         };
         m.bead_loaded(Bead {

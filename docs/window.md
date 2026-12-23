@@ -1821,6 +1821,10 @@ that address gives it the cookie. Where this window has no address for the
 yard's web view, **Set Web Address…** opens [Connection](#connection), where
 it is set.
 
+Where the page is a deck (it declares so itself), its row says `deck` before
+its size, and **Present** stands before **Open in Browser**: it opens the same
+address at the deck's first slide (`#s1`), and is off whenever that is.
+
 A page the yard does not list for you is not shown, and one opened by its id
 that is not yours to read says "This page is missing.". Share, unshare and
 erase are the command line's (`yardr page`), not the window's.

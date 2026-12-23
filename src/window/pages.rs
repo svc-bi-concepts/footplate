@@ -73,8 +73,8 @@ use super::providers::{meta_line, when};
 use super::ui::{
     button_bezel, button_filled, button_plain, button_symbol, empty_state, file_glyph, group,
     group_row, in_row, kit_link, measure, pane_head, scrolls, section_label, segmented,
-    set_textarea_value, setting_note, textarea as kit_textarea, tip_of, tip_words, tipped,
-    tipped_row,
+    set_textarea_value, setting_note, text_measured, textarea as kit_textarea, tip_of, tip_words,
+    tipped, tipped_row,
 };
 use crate::api::{Address, Bead, BeadNote, BlobRef, Event as YardEvent, PageRow};
 use crate::model::{self, Model, READ_INTERVAL};
@@ -647,6 +647,24 @@ pub(crate) fn host_url(host: Option<&str>) -> Option<String> {
     match !host.is_empty() && host.chars().all(plain) {
         true => Some(format!("https://{host}/")),
         false => None,
+    }
+}
+
+/// Whether a page declares itself a deck, whose slides a browser presents.
+fn is_deck(file: &BlobRef) -> bool {
+    file.page_kind == "deck"
+}
+
+/// What a page file's row says of it: its name, and quiet after it its size,
+/// with `deck` before that where it is one. A page with no name is called by
+/// its kind.
+fn file_words(file: &BlobRef) -> (String, String) {
+    let size = model::size(file.bytes);
+    match (file.name.as_str(), is_deck(file)) {
+        ("", false) => ("Page".to_string(), size),
+        ("", true) => ("Deck".to_string(), size),
+        (name, false) => (name.to_string(), size),
+        (name, true) => (name.to_string(), format!("deck, {size}")),
     }
 }
 
@@ -2806,6 +2824,9 @@ impl Footplate {
     ///
     /// Where the page's row has a host (`host`, its address), Open in Browser
     /// goes there, with neither line nor sentence: the view is not needed.
+    ///
+    /// A deck has Present beside it: the same address at its first slide, so
+    /// that the two never disagree about where the page opens.
     fn page_open_row(
         &self,
         file: &BlobRef,
@@ -2841,15 +2862,23 @@ impl Footplate {
         };
         let unset = host.is_none() && self.view_base().is_none();
         let url = host.or_else(|| self.page_open_url(&hash));
-        let open = self.means.open.clone();
+        let present = is_deck(file).then(|| url.as_ref().map(|url| format!("{url}#s1")));
         let line = match &gate {
             Some(Ok(())) => Some((named("page first time"), FIRST_TIME.to_string())),
             Some(Err(why)) => Some((named("page held"), why.clone())),
             None => None,
         };
-        let name = match file.name.is_empty() {
-            true => "Page".to_string(),
-            false => file.name.clone(),
+        let (name, said) = file_words(file);
+        let button = |act: &str, label: &'static str, url: Option<String>| {
+            let open = self.means.open.clone();
+            button_bezel(named(&format!("page {act}")), label)
+                .tab_stop(false)
+                .disabled(url.is_none())
+                .on_click(move |_, _, cx| {
+                    if let Some(url) = &url {
+                        (open)(url, cx)
+                    }
+                })
         };
         row.child(
             div()
@@ -2871,17 +2900,20 @@ impl Footplate {
                                 .text_size(rems(TYPE_BODY))
                                 .child(name),
                         )
-                        .child(meta_line(model::size(file.bytes), palette).flex_none()),
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(text_measured(&named("page words"), said)),
+                        ),
                 )
                 .child(
-                    button_bezel(named("page open"), OPEN_IN_BROWSER)
-                        .tab_stop(false)
-                        .disabled(url.is_none())
-                        .on_click(move |_, _, cx| {
-                            if let Some(url) = &url {
-                                (open)(url, cx)
-                            }
-                        }),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .children(present.map(|url| button("present", "Present", url)))
+                        .child(button("open", OPEN_IN_BROWSER, url)),
                 ),
         )
         .children(
@@ -3078,13 +3110,16 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
         .collect()
 }
 
-/// What the Pages shots of Linux's own check pose the engine as, on any
-/// system: the build being checked, or a check that could not run because
-/// `/dev/net/tun` is not open. None for any other shot. A debug build's
+/// What the Pages shots pose the engine as, on any system: a Mac's WebKit
+/// not proved for the deck's row, and for Linux's own check the build being
+/// checked, or a check that could not run because `/dev/net/tun` is not
+/// open. None for any other shot. A debug build's
 /// alone.
 #[cfg(debug_assertions)]
 pub(crate) fn shot_engine() -> Option<Engine> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        // A proved system draws the page in the pane, with no file row.
+        Ok("pages-deck") => Some(Engine::Held(Held::WebKit("20622.1.3".into()))),
         Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
         Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
             "2.54.6".into(),
@@ -3100,9 +3135,10 @@ pub(crate) fn shot_engine() -> Option<Engine> {
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages" | "pages-crew" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
-            Some("jo".to_string())
-        }
+        Ok(
+            "pages" | "pages-crew" | "pages-deck" | "pages-preedit" | "pages-checking"
+            | "pages-check-failed",
+        ) => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }
@@ -3404,6 +3440,29 @@ mod tests {
         assert_eq!(step_page(&ordered, Some("old"), -1).as_deref(), Some("mid"));
         assert_eq!(step_page(&ordered, Some("mid"), -1).as_deref(), Some("new"));
         assert_eq!(step_page(&[], None, 1), None);
+    }
+
+    #[test]
+    fn a_page_s_words_name_a_deck_and_no_other_kind() {
+        let words = |name: &str, kind: &str| {
+            file_words(&BlobRef {
+                name: name.into(),
+                bytes: 2048,
+                page_kind: kind.into(),
+                ..BlobRef::default()
+            })
+        };
+        let size = model::size(2048);
+        let said = |name: &str, meta: &str| (name.to_string(), meta.to_string());
+        for kind in ["", "board"] {
+            assert_eq!(words("", kind), said("Page", &size));
+            assert_eq!(words("week.html", kind), said("week.html", &size));
+        }
+        assert_eq!(words("", "deck"), said("Deck", &size));
+        assert_eq!(
+            words("week.html", "deck"),
+            said("week.html", &format!("deck, {size}"))
+        );
     }
 
     #[test]
