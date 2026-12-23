@@ -145,7 +145,9 @@ The window, its state and the yard:
     `by_stage`, in the order of `stage_order`). A route is a row whose links
     say what the yard would do with a bead now (`route_band`, `route_link`,
     `link_state` over the route's `now`, unread from a yard before it), and
-    the head says who takes a plain task (`plain_task`). Its edits are
+    the head says who takes a plain task (`plain_task`). Where every route is
+    a depot's own (`line_routes`) the page and the entry's count say so
+    (`in_lines`, whose "Lines" is `set_mode`). Its edits are
     `route_edit.rs`'s.
 
     The floats: a ⋯ (`dots_control`) and a right press (`menu_on_right_press`)

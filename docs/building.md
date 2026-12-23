@@ -887,7 +887,9 @@ yard's default routes under the entry in the list column, `new`, `review`,
 each route a numbered row with its links left to right, from a yard that says
 nothing of now, so no mark, no state line and no answer in the head; the route
 of the depot `web`'s own and the two to a person's group or a script alone are
-not drawn), `agents-routing-new` (stage new's ten routes with what the yard
+not drawn), `agents-routing-lines` (that entry on a yard whose 71 routes are
+all its six depots' own: no stage under it, and the page that says so with its
+`Lines` link), `agents-routing-new` (stage new's ten routes with what the yard
 says each link would do now, the label routes held on the machine's load at
 82%, the difficulty routes on Claude's Weekly window, the head's `10 routes, a
 plain task waits`, and the third row's ⋯ menu open; a mark on each stage of

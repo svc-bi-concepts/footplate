@@ -2614,7 +2614,7 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::StartAtLogin;
                         }
-                        Ok("agents-routing") => {
+                        Ok("agents-routing" | "agents-routing-lines") => {
                             self.agents_open = true;
                             self.agents_entry = YardEntry::Routing;
                         }

@@ -1949,6 +1949,11 @@ mark for whether a plain task is taken there now (green), waits, or cannot be
 told. A press on a stage shows its routes, and the head says the same in
 words: `10 routes, a plain task waits`.
 
+A yard whose routes are all its depots' own says so: `No yard-wide routes. Each
+line has its own: 71 routes in 6 lines. Open a line under Lines to see who
+works each station.`, where `Lines` opens [Lines](#lines), and its entry in the
+list says `None yard-wide · 71 in lines`.
+
 A stage's routes are one table, in the order the yard tries them:
 
 - **Takes** is what the route takes: `P0 beads`, `Label claude`, `Type task`,

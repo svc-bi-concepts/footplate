@@ -172,7 +172,7 @@ fn words_of(code: &str, text: &str, at: usize, all: &[(String, String)]) -> Vec<
 
 /// What makes a thing that is pressed or that heads one, with the place of its
 /// words among what it is given.
-const SAYS: [(&str, usize); 15] = [
+const SAYS: [(&str, usize); 16] = [
     ("button_filled(", 1),
     ("button_bezel(", 1),
     ("button_plain(", 1),
@@ -188,6 +188,7 @@ const SAYS: [(&str, usize); 15] = [
     ("group_head(", 1),
     ("pane_head(", 1),
     ("empty_state(", 2),
+    ("empty_state_with(", 2),
 ];
 
 /// 5.1: a button, a link that acts, a menu's row, a tab and a head are in
