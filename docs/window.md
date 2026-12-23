@@ -41,8 +41,9 @@ yard that was not reached says why, with the button that mends it where there
 is one (**Sign In Again…**, **Pair Again…**, or **Pair Device…** where it was
 never paired), which asks for what it needs over the window, where you are.
 The arrows move, Enter opens the yard they are on, and the last row, **Add
-Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). How the
-open yard is stands under the head only while there is something to say, such
+Yard…** (`cmd+n`), opens [the dialog that adds one](#adding-a-yard). With six
+yards or more the list has [a field and an order](yards.md#many-yards) over
+its rows. How the open yard is stands under the head only while there is something to say, such
 as `Reconnecting…` or `Stopped`, with what mends it at its right. Where no
 list stands, the pane's head starts with the yard.
 
@@ -829,8 +830,8 @@ table says so.
 | `alt+cmd+1`–`alt+cmd+9` | opens the place at that place in the rail |
 | `cmd+[`, `cmd+]` | the view before, after, around the ends |
 | `cmd+k` | opens [Go to…](#the-menus-and-the-keys), a field that goes to any place of the window by a few letters of its name |
-| `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` opens Add Yard, `esc` or a click outside leaves |
-| `cmd+1`–`cmd+9` | opens the yard at that place in the switcher, from anywhere |
+| `cmd+y` | opens the switcher; the arrows move, Enter opens the yard they are on, `+` opens Add Yard, `esc` or a click outside leaves; [with six yards or more](yards.md#many-yards) letters search it and Tab changes its order |
+| `cmd+1`–`cmd+9` | opens the yard at that place in the settings' list, from anywhere; its row in the switcher has the key |
 | `cmd+n` | opens [Add Yard](#adding-a-yard), from anywhere |
 | `cmd+shift+p` | opens [the Pages](#pages); `esc`, or the key again, goes back to what was open |
 | `cmd+shift+y` | opens [the Yard view](#yard) on the entry last shown and asks the yard again; `esc`, or the key again, goes back |

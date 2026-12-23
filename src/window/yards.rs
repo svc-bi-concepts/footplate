@@ -21,6 +21,7 @@ use super::agents::{
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::chrome::{fault_line, field_row, noted, setting_help, under_row};
 use super::commands;
+use super::find_yard::{Found, machine_head, none_found};
 use super::keys::{self, MAC, spell};
 use super::layer::Layer;
 use super::metrics::{
@@ -156,6 +157,7 @@ impl Footplate {
         let open = yards.iter().position(|yard| yard.name == self.yard);
         self.switching = Some(open.unwrap_or(0));
         window.focus(&self.focus.clone(), cx);
+        self.stand_finder(window, cx);
     }
     /// A press outside the switcher's list shuts it by the path esc takes,
     /// so the focus lands where esc lands it, and is no press on what
@@ -2077,12 +2079,26 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let rows: Vec<AnyElement> = (self.settings.yards.iter().enumerate())
-            .map(|(place, yard)| {
-                self.switcher_row(place, yard, place == at, palette, cx)
-                    .into_any_element()
-            })
-            .collect();
+        let yards = self.settings.yards.iter().enumerate();
+        let rows: Vec<AnyElement> = match &self.finder {
+            None => yards
+                .map(|(place, yard)| {
+                    self.switcher_row(place, yard, None, place == at, palette, cx)
+                        .into_any_element()
+                })
+                .collect(),
+            Some(finder) if finder.shown.is_empty() => vec![none_found(palette)],
+            Some(finder) => (finder.shown.iter().enumerate())
+                .filter_map(|(n, row)| {
+                    let (place, yard) = yards.clone().find(|(_, yard)| yard.name == row.yard)?;
+                    let head = (row.head.as_ref()).map(|head| machine_head(head, n == 0, palette));
+                    let row = self.switcher_row(place, yard, Some((n, row)), n == at, palette, cx);
+                    Some(head.into_iter().chain([row.into_any_element()]))
+                })
+                .flatten()
+                .collect(),
+        };
+        let scroll = self.finder.as_ref().map(|finder| finder.scroll.clone());
         let room = window.viewport_size();
         // Its keys in words stand under the last row while the window draws
         // key hints.
@@ -2140,7 +2156,16 @@ impl Footplate {
                             spell("enter", MAC),
                             spell("escape", MAC)
                         )))
-                        .child(keys_hint("keys hint switch", cx).flex_none()),
+                        // In a list with a field `?` is a letter of it.
+                        .child(match self.finder.is_some() {
+                            true => div()
+                                .flex_none()
+                                .child(format!("{} order", spell("tab", MAC)))
+                                .into_any_element(),
+                            false => keys_hint("keys hint switch", cx)
+                                .flex_none()
+                                .into_any_element(),
+                        }),
                 )
             });
         // The switcher-shut shot shuts the list as a press outside it
@@ -2164,7 +2189,10 @@ impl Footplate {
             .left(px(RAIL + 8.))
             // Under the yard's name, which opens it.
             .top(px(PANE_HEAD + 4.))
-            .w(rems(SWITCHER_WIDE / 16.))
+            .w(rems(match self.finder.is_some() {
+                true => SWITCHER_FIND_WIDE / 16.,
+                false => SWITCHER_WIDE / 16.,
+            }))
             // Inside the window, whatever the text's size and however many
             // yards there are: the rows scroll, and the foot stays.
             .max_w((room.width - px(RAIL + 16.)).max(px(0.)))
@@ -2182,11 +2210,13 @@ impl Footplate {
             .on_mouse_down_out(
                 cx.listener(|this, _, window, cx| this.press_outside_switcher(window, cx)),
             )
+            .children(self.finder_head(palette, cx))
             .child(
                 div()
                     .id("switch rows")
                     .min_h_0()
                     .overflow_y_scroll()
+                    .when_some(scroll, |el, scroll| el.track_scroll(&scroll))
                     .p_1()
                     .flex()
                     .flex_col()
@@ -2203,12 +2233,14 @@ impl Footplate {
             false => PAIR_DEVICE,
         }
     }
-    /// One yard of the switcher, `place` in it, the one the arrows are on
-    /// where `chosen`.
+    /// One yard of the switcher, `place` in the settings' list, which its key
+    /// goes by, the one the arrows are on where `chosen`. A list that is
+    /// searched says which row of it this is, and what it was `found` by.
     fn switcher_row(
         &self,
         place: usize,
         yard: &settings::Yard,
+        found: Option<(usize, &Found)>,
         chosen: bool,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -2282,16 +2314,26 @@ impl Footplate {
                         .child(format!("Not reached: {why}")),
                 )
                 .children(self.switcher_fix(yard, why, cx)),
-            None => second
-                .text_color(palette.faint)
-                .children(kind(" \u{b7}"))
-                .child(
+            None => match found.and_then(|(_, row)| self.found_words(row)) {
+                // Why it stands here goes before how it is reached.
+                Some(words) => second.text_color(palette.faint).child(
                     div()
-                        .flex_1()
+                        .debug_selector(named(format!("switch found {name}")))
                         .min_w_0()
                         .truncate()
-                        .child(begun(&Self::yard_reach(yard))),
+                        .child(text_measured(&format!("switch found {name}"), words)),
                 ),
+                None => second
+                    .text_color(palette.faint)
+                    .children(kind(" \u{b7}"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(begun(&Self::yard_reach(yard))),
+                    ),
+            },
         };
         div()
             .id(SharedString::from(format!("switch {name}")))
@@ -2313,7 +2355,11 @@ impl Footplate {
             .active(|style| style.bg(palette.pressed))
             .on_click(cx.listener({
                 let name = name.clone();
-                move |this, _, window, cx| this.switch_to(&name, window, cx)
+                let at = found.map(|(at, _)| at);
+                move |this, _, window, cx| match at {
+                    Some(at) => this.open_found(at, window, cx),
+                    None => this.switch_to(&name, window, cx),
+                }
             }))
             // The yard's mark, in its colour, as the head's button has it.
             .child(on_first_line(TYPE_BODY).child(
@@ -3164,6 +3210,8 @@ const STOP_TALL: f32 = 260.;
 /// How wide the switcher is and how low a row of it, in pixels at the usual
 /// text size.
 const SWITCHER_WIDE: f32 = 320.;
+/// The same with a field: as wide as what the yards may stand by, in one row.
+const SWITCHER_FIND_WIDE: f32 = 360.;
 const SWITCHER_ROW: f32 = 44.;
 
 /// What a mark stands in at the start of words that may wrap, whose type is

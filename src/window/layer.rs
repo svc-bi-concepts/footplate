@@ -12,7 +12,7 @@ use super::add_yard::in_dialog;
 use super::build::StationForm;
 use super::keys::{CONTEXT, KEYS_CONTEXT, SWITCH_CONTEXT};
 use super::yard::YardEntry;
-use super::{Footplate, go_to};
+use super::{Footplate, find_yard, go_to};
 use crate::model::{Model, PromptOwner, Selected};
 
 /// A thing that stands over the panes, or where they do, and has the keys
@@ -235,6 +235,8 @@ impl Footplate {
     pub(crate) fn layer_context(&self) -> Option<&'static str> {
         match self.layer_over()? {
             Layer::Keys => Some(KEYS_CONTEXT),
+            // Where it has a field the letters are the field's.
+            Layer::Switcher if self.finder.is_some() => Some(find_yard::CONTEXT),
             Layer::Switcher => Some(SWITCH_CONTEXT),
             // Its field has the letters, and its rows the arrows.
             Layer::GoTo => Some(go_to::CONTEXT),
@@ -312,6 +314,7 @@ impl Footplate {
             super::NextInline, super::PreviousInline, super::keys::InlineAction,
         );
         let root = only!(root, [None, Some(Switcher)] => super::Decide);
+        let root = only!(root, [Some(Switcher)] => super::NextOrder, super::PreviousOrder);
         let root = only!(root, [None, Some(History)] => super::FocusFilter);
         let root = only!(root, [None, Some(Yard)] => super::TakeBack);
         let root = only!(root, [None, Some(GoTo), Some(Switcher), Some(Yard), Some(Pages)] =>

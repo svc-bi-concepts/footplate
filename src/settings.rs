@@ -326,6 +326,63 @@ pub enum Section {
     Plugins,
 }
 
+/// What the switcher's yards stand by, where there are enough of them to be
+/// ordered. One that a newer footplate keeps reads as the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", rename_all = "lowercase")]
+pub enum YardOrder {
+    #[default]
+    Added,
+    Beads,
+    Activity,
+    Name,
+    Machine,
+}
+
+impl From<String> for YardOrder {
+    fn from(name: String) -> YardOrder {
+        let named = |order: &YardOrder| order.title().to_lowercase() == name;
+        YardOrder::ALL.into_iter().find(named).unwrap_or_default()
+    }
+}
+
+impl YardOrder {
+    pub const ALL: [YardOrder; 5] = [
+        YardOrder::Added,
+        YardOrder::Beads,
+        YardOrder::Activity,
+        YardOrder::Name,
+        YardOrder::Machine,
+    ];
+
+    /// What the switcher calls it; the file has it in small letters.
+    pub fn title(self) -> &'static str {
+        match self {
+            YardOrder::Added => "Added",
+            YardOrder::Beads => "Beads",
+            YardOrder::Activity => "Activity",
+            YardOrder::Name => "Name",
+            YardOrder::Machine => "Machine",
+        }
+    }
+
+    /// What it does, under the pointer.
+    pub fn about(self) -> &'static str {
+        match self {
+            YardOrder::Added => "In the order you added them",
+            YardOrder::Beads => "Most beads waiting for you first, then most in transit",
+            YardOrder::Activity => "Worked in now first, then the latest news",
+            YardOrder::Name => "By name",
+            YardOrder::Machine => "Together by the machine they are on",
+        }
+    }
+
+    /// Whether nothing was picked: the file says nothing while it is so.
+    pub fn is_first(&self) -> bool {
+        *self == YardOrder::default()
+    }
+}
+
 impl From<String> for Section {
     /// The section a file names, the first for a name that is none: one
     /// that was removed, or that a newer footplate keeps.
@@ -460,6 +517,10 @@ pub struct Settings {
     /// as it was.
     #[serde(skip_serializing_if = "nobody_chose")]
     pub yards: Vec<Yard>,
+    /// What the switcher's yards stand by. The keys that open a yard by its
+    /// place go by the list above all the same.
+    #[serde(skip_serializing_if = "YardOrder::is_first")]
+    pub yard_order: YardOrder,
     /// The name of the yard the window had open last, which the next start
     /// opens. Empty, or the name of none, is the first of the list.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -590,6 +651,7 @@ struct Kept {
     key_hints: Option<bool>,
     sidebar_hidden: bool,
     yards: Vec<Yard>,
+    yard_order: YardOrder,
     open: String,
     modes: BTreeMap<String, Mode>,
     timetable_seen: BTreeMap<String, u64>,
@@ -618,6 +680,7 @@ impl Default for Kept {
             key_hints: None,
             sidebar_hidden: false,
             yards: Vec::new(),
+            yard_order: YardOrder::default(),
             open: String::new(),
             modes: BTreeMap::new(),
             timetable_seen: BTreeMap::new(),
@@ -699,6 +762,7 @@ impl From<Kept> for Settings {
         }
         Settings {
             yards,
+            yard_order: kept.yard_order,
             text: kept.text,
             look: kept.look,
             key_hints: kept.key_hints,
@@ -814,6 +878,7 @@ impl Default for Settings {
             key_hints: None,
             sidebar_hidden: false,
             yards: vec![Yard::near(HERE, "")],
+            yard_order: YardOrder::default(),
             open: String::new(),
             modes: BTreeMap::new(),
             timetable_seen: BTreeMap::new(),

@@ -1041,6 +1041,16 @@ impl DecideCard {
     }
 }
 
+/// A bead of the yard as the switcher finds it: its id, its words, and what
+/// else tells it (its depot, its stage, what the yard remarks of it, and the
+/// one and the group that work it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BeadTold<'a> {
+    pub bead: &'a str,
+    pub title: &'a str,
+    pub about: [&'a str; 5],
+}
+
 /// How many of `cards` are asks: they stand first, the parked beads after,
 /// the asks that wait before those the yard will take the default of.
 pub fn decide_asks(cards: &[DecideCard]) -> usize {
@@ -1080,6 +1090,12 @@ pub fn waits_on_person(ask: &OpenAsk) -> bool {
 /// cannot be read stands last.
 fn moment(at: &str) -> i64 {
     DateTime::parse_from_rfc3339(at).map_or(i64::MAX, |t| t.timestamp())
+}
+
+/// A time the yard gave (RFC 3339); none for one that cannot be read.
+fn stamp(at: &str) -> Option<DateTime<Utc>> {
+    let at = DateTime::parse_from_rfc3339(at).ok()?;
+    Some(at.with_timezone(&Utc))
 }
 
 /// How many days back "Taken by default" keeps an ask the yard took: the
@@ -3080,6 +3096,9 @@ pub struct Model {
     asked: u64,
     /// What the yard reports, oldest first.
     notifications: Vec<Notification>,
+    /// When the yard's newest event was, of those the window heard: none
+    /// until one came.
+    heard: Option<DateTime<Utc>>,
     /// The open asks, oldest first, with what was dealt with, newest first.
     open: Vec<OpenAsk>,
     /// What was dealt with, as the last whole read of the queue found it:
@@ -3582,6 +3601,7 @@ impl Model {
             ),
         };
         found.room = self.room;
+        found.heard = self.heard;
         // A depot may have changed while the yard was away.
         found.depots_told = self.depots_told + 1;
         // The counts carry on before a row opens and reads, so that a late
@@ -5750,6 +5770,63 @@ impl Model {
             })
             .collect();
         WorkingSplit { kinds, groups }
+    }
+
+    /// How many beads are worked on now, as the flows were read last.
+    pub fn working(&self) -> usize {
+        (self.transit_beads())
+            .filter(|bead| bead.working)
+            .map(|bead| bead.bead.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    /// When something last happened in the yard, as far as the window knows:
+    /// its newest event, or where none came since the start the newest of what
+    /// was read, a mail, a notice, an ask or a bead that landed. None where
+    /// nothing read has a time.
+    pub fn last_heard(&self) -> Option<DateTime<Utc>> {
+        let flows = self.flows.depots.iter().flat_map(|depot| &depot.flows);
+        (self.convo.values().flatten().map(|letter| &letter.at))
+            .chain(self.notifications.iter().map(|notice| &notice.at))
+            .chain(self.open.iter().map(|ask| &ask.since))
+            .chain(flows.flat_map(|flow| flow.landings.iter().map(|bead| &bead.landed_at)))
+            .filter_map(|at| stamp(at))
+            .chain(self.heard)
+            .max()
+    }
+
+    /// Every bead of the yard the window knows, those that wait for the
+    /// person first: what the switcher finds a yard by.
+    pub fn beads_told(&self) -> Vec<BeadTold<'_>> {
+        let asked = (self.waits()).map(|ask| BeadTold {
+            bead: &ask.bead,
+            title: &ask.bead_title,
+            about: [&ask.question, "", "", "", ""],
+        });
+        let parked = self.parked.iter().map(|row| BeadTold {
+            bead: &row.bead,
+            title: &row.title,
+            about: [&row.depot, &row.stage, "", "", &row.group],
+        });
+        fn of<'a>(bead: &'a FlowBead, depot: &'a str, stage: &'a str) -> BeadTold<'a> {
+            BeadTold {
+                bead: &bead.bead,
+                title: &bead.title,
+                about: [depot, stage, &bead.remark, &bead.worker, &bead.group],
+            }
+        }
+        let mut told: Vec<BeadTold<'_>> = asked.chain(parked).collect();
+        for depot in &self.flows.depots {
+            for stage in depot.flows.iter().flat_map(|flow| &flow.stages) {
+                let beads = stage.beads.iter();
+                told.extend(beads.map(|bead| of(bead, &depot.name, &stage.stage)));
+            }
+            let beads = depot.elsewhere.iter();
+            told.extend(beads.map(|bead| of(bead, &depot.name, "")));
+        }
+        told.extend(self.flows.unassigned.iter().map(|bead| of(bead, "", "")));
+        told
     }
 
     /// The yard-wide travelling total the Flows call serves: the open
@@ -11696,6 +11773,10 @@ impl Model {
         // than what changed: the notices are read again.
         let mut effects = Vec::new();
         self.events_seen = self.events_seen.max(e.seq);
+        // That the person read something is no news of the yard.
+        if !matches!(e.kind.as_str(), "mail_read" | "notifications_read") {
+            self.heard = self.heard.max(stamp(&e.at));
+        }
         // One of the person's beads added or closed since they last had
         // Timetable open is its news, unless Timetable is open, which
         // saw it instead.

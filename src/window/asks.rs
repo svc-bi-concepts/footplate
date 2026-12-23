@@ -3817,9 +3817,7 @@ impl Footplate {
         // In the switcher's list the arrows move among the yards, and stop
         // at its ends.
         if let Some(at) = self.switching {
-            let last = self.settings.yards.len().saturating_sub(1);
-            self.switching = Some(at.saturating_add_signed(by).min(last));
-            return cx.notify();
+            return self.step_switcher(at, by, cx);
         }
         // On the Yard view's Routing the arrows walk the stage's routes, and
         // on Depots its depots.

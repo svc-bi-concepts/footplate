@@ -340,6 +340,8 @@ pub(crate) fn name(keystroke: &str, mac: bool) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeysView {
     Switcher,
+    /// The switcher's list where it has a field: its letters are text.
+    Finder,
     Settings,
     /// The Yard view (the Agents view of the code), a list column of the
     /// entries it lists with the chosen one's content beside it. Its
@@ -392,6 +394,18 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             ("escape", "leave the list"),
             ("+", "add a yard"),
             ("?", "show these shortcuts"),
+        ],
+        KeysView::Finder => vec![
+            ("↑↓", "move in the list"),
+            (
+                "enter",
+                "open the yard they are on, at the bead it was found by",
+            ),
+            (
+                "tab · shift-tab",
+                "stand the yards by the next, the previous order",
+            ),
+            ("escape", "leave the list"),
         ],
         KeysView::Settings => vec![("escape", "back to what was open")],
         KeysView::Agents => vec![
@@ -597,6 +611,7 @@ pub(crate) fn rows(view: KeysView, drawer: bool, mac: bool) -> Vec<Row> {
             // A bead open full width shuts the drawer, so none stands
             // beside its details.
             KeysView::Switcher
+            | KeysView::Finder
             | KeysView::Settings
             | KeysView::Agents
             | KeysView::Grants
@@ -644,8 +659,9 @@ mod tests {
     }
 
     /// Every view the cheatsheet has keys of.
-    const VIEWS: [KeysView; 18] = [
+    const VIEWS: [KeysView; 19] = [
         KeysView::Switcher,
+        KeysView::Finder,
         KeysView::Settings,
         KeysView::Agents,
         KeysView::Pages,

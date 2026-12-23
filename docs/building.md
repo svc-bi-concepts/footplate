@@ -722,7 +722,8 @@ yard holds drawn large under its question with Copy beside it, and its one
 option, Done), `switcher` (the switcher's list open over four yards, one of
 them away), `switcher-shut` (that list, shut a second after it drew as a click
 outside it shuts it: the scripts drive no pointer, so the state asks the
-window for what the click asks), `switcher-member` (that list over an own and
+window for what the click asks), `switcher-many` (that list over sixteen
+yards, with its field and what they stand by), `switcher-member` (that list over an own and
 a member hosted yard, the member marked with its operator's handle),
 `member-pair` (the settings' yards, with the Pair This Device dialog open for
 a member yard, asking for the operator-opened QR from the yard's own screen),

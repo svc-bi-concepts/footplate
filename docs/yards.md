@@ -427,6 +427,38 @@ marked read. One yard that is away, or that no longer lets this device in,
 changes nothing of the others, and one that is away is asked again every few
 seconds by itself. The yard that was open is the one the next start opens.
 
+<a id="many-yards"></a>
+**Many yards.** From six yards on the switcher has a field over its rows, with
+the keys in it as it opens. What you type finds a yard by its name, by its
+machine, by the account signed in to it, or by a bead in it: its id, words of
+its title, its depot, its stage, who works it or what it waits for, from two
+letters on. Yards that are named so stand first. A yard that was found by a
+bead says which on its second line, and opens on that bead. Every yard that is
+followed is searched, open or not, by what the window has read of it; a yard
+that is away is found by its name and machine, and by the beads it had.
+
+Under the field stands what the yards are ordered by, by a press or by Tab and
+Shift+Tab, and the window keeps the choice:
+
+- **Added**: the order of the settings' list.
+- **Beads**: most beads waiting for you first (on an answer, or to be moved),
+  then most in transit. The second line has both numbers.
+- **Activity**: where something is worked on now first, then the latest news:
+  an event, a mail, a notice, a question or a bead that landed. The second line
+  says how long ago that was.
+- **Name**: by name.
+- **Machine**: under a head for each machine, this one first. A yard reached
+  directly is on the machine its address names. Where several of its yards end
+  in the same word (`sales-mini`, `hr-mini`), the machine is called by that
+  word. The address of a hosted yard is its edge's and names no machine, so a
+  hosted yard stands with the yards whose names end as its own does, or under
+  the edge.
+
+The rows keep their places while the list is open and nothing is typed or
+picked, whatever arrives meanwhile; only a yard that is read for the first
+time, as the window starts, takes its place among them. `cmd+1` to `cmd+9` go by the settings' list
+whatever the order is, and each row shows its own.
+
 What you wrote and did not send stays with the yard it was written for: the
 line's text, what is attached, the words typed on a card, the comments typed
 on pages, and the open editor of a stage file or a prompt with what is typed

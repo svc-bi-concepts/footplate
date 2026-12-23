@@ -923,7 +923,7 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if matches!(
             std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("switcher") | Ok("switcher-shut") | Ok("switcher-member")
+            Ok("switcher") | Ok("switcher-shut") | Ok("switcher-many") | Ok("switcher-member")
         ) {
             let open = this
                 .settings
@@ -932,6 +932,7 @@ impl Footplate {
                 .position(|yard| yard.name == this.yard)
                 .unwrap_or(0);
             this.switching = Some(open);
+            this.stand_finder(window, cx);
         }
         // The keys shot opens with the cheatsheet standing over the
         // card, as `?` leaves it. A debug build's alone, as above.
@@ -7149,7 +7150,10 @@ impl Footplate {
     /// mode.
     pub(crate) fn keys_view(&self) -> KeysView {
         if self.switching.is_some() {
-            return KeysView::Switcher;
+            return match self.finder.is_some() {
+                true => KeysView::Finder,
+                false => KeysView::Switcher,
+            };
         }
         if self.settings_open {
             return KeysView::Settings;

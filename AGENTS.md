@@ -582,6 +582,19 @@ The window, its state and the yard:
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
     `src/feedback.rs`'s.
+  - `src/window/find_yard.rs`: the switcher's search and order, for a list of
+    `SEARCH_FROM` yards or more (`Finder`, with a key context of its own, where
+    every letter is the field's and Tab steps the orders; `stand_finder` as the
+    list opens, `sync_finder` lets it go with it). What a yard is found and
+    ordered by (`Facts`) is read from the models the window holds, open or
+    `held` (`model_of`: `Model::beads_told`, `working`, `last_heard`), and
+    nothing is asked of a yard. `machines` says where each yard is, by its
+    address and by the word its name ends in, since no call tells it.
+    `Footplate::switching` is the place in the rows that show, and a row found
+    by a bead opens on it (`open_found`). The rows are made as the list opens,
+    at each letter and with another order, and stand still meanwhile. The order
+    is `Settings::yard_order`; a yard's `cmd+1` to `cmd+9` go by the settings'
+    list whatever it is. The rules are plain functions, tested with no screen.
   - `src/window/firstrun.rs`: the first run, "Set Up a Yard Here", which fills
     the window one step at a time (`Step`, `steps`: a machine that needs no
     terminal line has no such step); each step is a command of the yardr on

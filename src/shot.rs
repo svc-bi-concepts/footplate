@@ -198,6 +198,7 @@ pub const STATES: &[&str] = &[
     "code-card",
     "switcher",
     "switcher-shut",
+    "switcher-many",
     "switcher-member",
     "member-pair",
     "refs",
@@ -1909,7 +1910,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         write_far_settings(far.address(), state);
         shot.extra = vec![std::sync::Arc::new(far)];
     }
-    if state == "switcher" || state == "switcher-shut" {
+    if matches!(state, "switcher" | "switcher-shut" | "switcher-many") {
         // The switcher's other live yards, held from the start: adventuretime
         // with two mails and one decision, plantime with twelve mails, so
         // the counts stand one and two figures in their column.
@@ -1918,6 +1919,9 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
         let plantime = Yard::start_tcp();
         switcher_plantime(&plantime);
         write_switcher_settings(adventuretime.address(), plantime.address());
+        if state == "switcher-many" {
+            add_many_yards();
+        }
         shot.extra = vec![
             std::sync::Arc::new(adventuretime),
             std::sync::Arc::new(plantime),
@@ -2255,6 +2259,55 @@ fn write_switcher_settings(adventuretime_at: &str, plantime_at: &str) {
                 eprintln!("footplate: the switcher shot keeps no token: {error}");
                 std::process::exit(1);
             });
+    }
+}
+
+/// Twelve yards more for the `switcher-many` shot, on two machines and behind
+/// an edge, so that the list has its field and scrolls. None keeps a token,
+/// so none is ever reached. They stand by what `FOOTPLATE_SHOT_STEP` names
+/// (`beads`, `activity`, `name`, `machine`).
+fn add_many_yards() {
+    let Some(file) = crate::settings::file() else {
+        return;
+    };
+    let mini = "https://mac-mini-1.example.net";
+    let big = "https://yard.example.net";
+    let direct = [
+        ("it-chris", mini),
+        ("finance-mini", mini),
+        ("viz-mini", mini),
+        ("hr-mini", mini),
+        ("sales-mini", mini),
+        ("yardr-hetzner", big),
+        ("projects-hetzner", big),
+    ];
+    let edge = "https://my.example.net";
+    let hosted = [
+        "bi-data-hetzner",
+        "marketing-hetzner",
+        "bi-data-mini",
+        "marketing-mini",
+        "recruiter-mini",
+    ];
+    let direct =
+        direct.map(|(name, at)| crate::settings::Yard::far(name, at, &format!("{name}.token")));
+    let hosted = hosted.map(|name| {
+        let (token, session) = (format!("{name}.token"), format!("{name}.session"));
+        crate::settings::Yard::hosted(name, edge, &token, &session)
+    });
+    let mut kept = Ok(crate::settings::Settings::read(&file));
+    for yard in direct.into_iter().chain(hosted) {
+        kept = kept.and_then(|set| set.with_yard(None, yard, Some(&file)));
+    }
+    let kept = kept.and_then(|mut set| {
+        set.yard_order = std::env::var("FOOTPLATE_SHOT_STEP")
+            .unwrap_or_default()
+            .into();
+        set.write(&file).map_err(|error| error.to_string())
+    });
+    if let Err(error) = kept {
+        eprintln!("footplate: the switcher-many shot keeps no settings: {error}");
+        std::process::exit(1);
     }
 }
 
@@ -3162,6 +3215,7 @@ fn populate(yard: &Yard, state: &str) {
         | "old-lines"
         | "switcher"
         | "switcher-shut"
+        | "switcher-many"
         | "switcher-member"
         | "member-pair"
         | "about"
@@ -7935,6 +7989,7 @@ mod tests {
                 | "away"
                 | "switcher"
                 | "switcher-shut"
+                | "switcher-many"
                 | "switcher-member"
                 | "member-pair"
                 | "about"

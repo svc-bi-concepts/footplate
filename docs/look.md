@@ -296,6 +296,12 @@ each of them alone in the shot state `pieces` (`gallery`).
   elsewhere opens, and does nothing else: the Return that went there does
   nothing more while it is held down (`hold_key`), so that no card it opened
   is answered by it.
+- **A list that floats is searched once it is long** (the switcher from six
+  yards on, `src/window/find_yard.rs`; a `Select` past ten items). Its field
+  stands at its top with no box and has the keys as it opens, and what its
+  rows stand by is a segmented control under it, in one row, which the list is
+  as wide as (360, else 320). A row says on its second line why it stands
+  there: the bead it was found by, or what it is ordered by.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
   and one sentence more where the act needs it. What a person agrees to, a
   cost, what an approval runs and a failure never stand in a tooltip alone.

@@ -30,7 +30,8 @@
 # FOOTPLATE_SHOT_STEP=advanced|login|code|folder|work|yards|refused|left poses the setup state at
 # another step of the first run, with its defaults open, with a second yard listed, or left at
 # the login over the stopped yard it made. On settings-yards-rename,
-# FOOTPLATE_SHOT_STEP=remove asks the question before the yard is taken off the list.
+# FOOTPLATE_SHOT_STEP=remove asks the question before the yard is taken off the list. On switcher-many,
+# FOOTPLATE_SHOT_STEP=beads|activity|name|machine is what its yards stand by.
 set -eu
 
 caller=$PWD
@@ -90,7 +91,7 @@ case "$state" in
     far|settings-yards-rename)
         printf '{"yards": [{"name": "far", "address": "https://yard.example.net", "token_file": "far.token"}], "open": "far", "look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;
-    away|switcher|switcher-shut|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
+    away|switcher|switcher-shut|switcher-many|switcher-member|member-pair|signedout|screen-hosted|pages-edge|page-unset|page-unset-many|mail-edge|yard-connection-edge|yard-depots-far|yard-shell-cards-far|yard-shell-cards-far-confirm|yard-shell-cards-far-on) ;;
     *)
         printf '{"look": "%s"}\n' "$look" > "$T/config/footplate/settings.json"
         ;;

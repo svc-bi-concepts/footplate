@@ -44,6 +44,7 @@ mod context;
 mod decide;
 mod depots;
 mod feedback;
+mod find_yard;
 mod firstrun;
 mod go_to;
 mod group_prompt;
@@ -143,6 +144,9 @@ actions!(
         UsualSize,
         NextLook,
         SwitchYards,
+        // What the switcher's yards stand by: the next order, the one before.
+        NextOrder,
+        PreviousOrder,
         // Go to…: every place of the window by its name.
         GoTo,
         AddYard,
@@ -458,6 +462,16 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Leave, Some(keys::KEYS_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(keys::KEYS_CONTEXT)),
+    ]);
+    // With a field the switcher's letters are its own, and Tab steps the
+    // orders that stand under it.
+    let finding = Some(find_yard::CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", ChoiceUp, finding),
+        KeyBinding::new("down", ChoiceDown, finding),
+        KeyBinding::new("tab", NextOrder, finding),
+        KeyBinding::new("shift-tab", PreviousOrder, finding),
+        KeyBinding::new("escape", Leave, finding),
     ]);
     // Go to…'s field has the letters; Tab walks the rows as it does a list's.
     let going = Some(go_to::CONTEXT);
@@ -883,6 +897,8 @@ pub struct Footplate {
     /// The switcher's list is shown as a popover at the rail's head: the
     /// row of it the keys are on.
     switching: Option<usize>,
+    /// The field and the rows of the switcher's list where it is searched.
+    finder: Option<find_yard::Finder>,
     /// Go to…, while it stands over the window.
     going: Option<go_to::GoTo>,
     /// Keeps a key that did its work from what opened under it, until it is
@@ -1908,6 +1924,7 @@ impl Footplate {
             command_line: Default::default(),
             key_down: None,
             switching: None,
+            finder: None,
             going: None,
             key_held: None,
             show_keys: false,
@@ -2213,6 +2230,7 @@ impl Render for Footplate {
         // So do People & Access's pages the yard.
         self.sync_people(window, cx);
         self.sync_go_to(window, cx);
+        self.sync_finder(cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // So does Depots, for the yard's depots.
@@ -2298,6 +2316,12 @@ impl Render for Footplate {
                     None => this.decide(window, cx),
                 }),
             )
+            .on_action(cx.listener(|this, _: &NextOrder, window, cx| {
+                this.step_yard_order(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PreviousOrder, window, cx| {
+                this.step_yard_order(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &AddYard, window, cx| this.open_add_yard(window, cx)))
             .on_action(cx.listener(|this, _: &Approve, _, cx| this.approve(cx)))
             .on_action(cx.listener(Self::decline))
@@ -2532,6 +2556,7 @@ mod tests {
     mod depots;
     mod doors;
     mod editors;
+    mod finding_yards;
     mod first_run;
     mod foot_room;
     mod going_to;
