@@ -1058,12 +1058,15 @@ The window, its state and the yard:
     its tooltip says of it (`gear_tip`).
   - `src/window/usage.rs`: how far the providers are used, at the rail's foot
     in every view (`rail_usage`), from the `ProviderStatus` the Providers page
-    reads, so the operator's window alone has it: a logo (`provider_logo`,
-    `assets/providers/`) and a dial for each of the providers used furthest
-    (`usage_meters`), as many as the rail has room for (`rail_dials`). A press
-    floats `usage_panel` (`Footplate::usage_open`) with each provider's plan,
-    age and windows, and a link to the Providers page. The rows, meters and
-    notes are plain functions.
+    reads, so the operator's window alone has it: one group of rings, one
+    inside another, as high as a tile (`RAIL_RINGS`), a ring for each of the
+    three providers used furthest (`usage_meters`, which also keeps a
+    provider's colour, `Palette::rings`, its own) drawn by `ring` over
+    `ring_radius` and `ring_arc`. Their tooltip is the key to them
+    (`Tip::rows`). A press floats `usage_panel` (`Footplate::usage_open`) with
+    each provider's logo (`provider_logo`, `assets/providers/`), plan, age and
+    windows, their bars in the ring's colour, and a link to the Providers
+    page. The rows, rings and notes are plain functions.
   - `src/window/views.rs`: the rail's views (`View`, `plugin_rail`: the
     enabled Lines views among them), and the round the brackets step
     (`next_stop`), in which Work stands first and the Pages last.

@@ -931,7 +931,7 @@ fn provider_status_ledger_shot() -> String {
 /// The usage as a working yard tells it: Anthropic's weekly window and the one
 /// that counts for Fable alone, OpenAI's weekly, nothing of Moonshot or, with
 /// `third`, its window past its pace, and the machine's own load, which is no
-/// provider's and has no dial.
+/// provider's and has no ring.
 fn usage_status_shot(third: bool) -> String {
     let mut status: serde_json::Value =
         serde_json::from_str(&provider_status_ledger_shot()).unwrap();
@@ -3135,7 +3135,7 @@ fn populate(yard: &Yard, state: &str) {
             r#"{"error": {"code": "not-found", "message": "user: not found"}}"#,
         );
     }
-    // A state of each place has the providers' usage, for the dials at the
+    // A state of each place has the providers' usage, for the rings at the
     // rail's foot.
     if matches!(
         state,
@@ -3796,7 +3796,7 @@ fn populate(yard: &Yard, state: &str) {
                 yard.answer("Providers", &frame_providers_shot());
                 let mut status: serde_json::Value =
                     serde_json::from_str(&frame_status_shot()).unwrap();
-                // The page's own picture has the dials at the rail's foot.
+                // The page's own picture has the rings at the rail's foot.
                 if state == "agents-groups" {
                     let usage: serde_json::Value =
                         serde_json::from_str(&usage_status_shot(true)).unwrap();

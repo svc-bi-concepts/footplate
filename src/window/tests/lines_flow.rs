@@ -23,8 +23,8 @@ fn on_lines<'a>(
     (view, cx)
 }
 
-/// The usage of the three providers the head has a dial for.
-fn three_dials() -> String {
+/// The usage of the three providers the rail has a ring for.
+fn three_rings() -> String {
     let of = |provider: &str, plan: &str| {
         let mut limits = claude_limits(62);
         limits["provider"] = json!(provider);
@@ -266,7 +266,7 @@ fn a_flow_s_head_leaves_the_usage_to_the_rail(cx: &mut TestAppContext) {
     a_yard_of_jo(&yard);
     yard.answer("Flows", &panel_flows());
     yard.answer("Providers", &steps_answer(json!({})));
-    yard.answer("ProviderStatus", &three_dials());
+    yard.answer("ProviderStatus", &three_rings());
     let line = panel_line(&numbered("the check", 12)).to_string();
     yard.answer_for("Line", "depot", "yardr", &line);
     let (view, cx) = on_lines(&yard, 1280., cx);
@@ -274,7 +274,7 @@ fn a_flow_s_head_leaves_the_usage_to_the_rail(cx: &mut TestAppContext) {
         let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
         v.select(flow, window, cx)
     });
-    wait(cx, "three dials", |cx| drawn(cx, "rail usage meter 2"));
+    wait(cx, "three rings", |cx| drawn(cx, "rail usage ring 2"));
     for (to, at) in [
         (FlowView::List, "flow list"),
         (FlowView::Board, "flow board"),
@@ -287,7 +287,7 @@ fn a_flow_s_head_leaves_the_usage_to_the_rail(cx: &mut TestAppContext) {
             for gone in ["usage chip", "usage meter 0"] {
                 assert!(!drawn(cx, gone), "{at} {width} {gone}");
             }
-            assert!(drawn(cx, "rail usage meter 0"), "{at} {width}");
+            assert!(drawn(cx, "rail usage ring 0"), "{at} {width}");
             let views = bounds_of(cx, at);
             assert!(views.right() <= px(width), "{at} {width} {views:?}");
             if to == FlowView::Build {

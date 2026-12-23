@@ -173,7 +173,7 @@ pub(crate) const RAIL_TILE_H: f32 = 52.;
 pub(crate) const RAIL_TILE_LOW: f32 = 44.;
 
 /// The least height of each of the rail's `tiles` in a window `high` pixels
-/// high, the providers' dials counted as one more.
+/// high, the providers' rings counted as one more.
 pub(crate) fn rail_tile_h(high: f32, tiles: usize) -> f32 {
     let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT;
     match (tiles + 1) as f32 * RAIL_TILE_H <= room {
@@ -190,11 +190,14 @@ pub(crate) const RAIL_FILL_Y: f32 = 2.;
 pub(crate) const RAIL_PAD_TOP: f32 = 4.;
 pub(crate) const RAIL_PAD_FOOT: f32 = 6.;
 
-/// Over and under the providers' dials in their fill at the rail's foot, and
-/// between one and the next, in pixels: a dial with the count of the rest
-/// under it is as high as a tile ([`RAIL_TILE_H`]).
-pub(crate) const RAIL_DIALS_PAD: f32 = 4.;
-pub(crate) const RAIL_DIALS_GAP: f32 = 5.;
+/// The providers' rings at the rail's foot, one inside another: how wide the
+/// outermost is, how wide each is drawn and what is free between two, in pixels
+/// as a tile's glyph is. They fit in the fill of the lowest tile, so that a
+/// window at its floor has all of them.
+pub(crate) const RAIL_RINGS: f32 = 40.;
+pub(crate) const RAIL_RING: f32 = 4.5;
+pub(crate) const RAIL_RINGS_GAP: f32 = 1.25;
+const _: () = assert!(RAIL_RINGS + 2. * RAIL_FILL_Y <= RAIL_TILE_LOW);
 
 /// A rail tile's glyph, in pixels.
 pub(crate) const RAIL_GLYPH: f32 = 20.;

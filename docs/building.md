@@ -534,7 +534,7 @@ switcher's search and orders), `pieces` (every shared piece of
 `src/window/ui.rs` in each of its states, beside that list), `crew` (chat with
 the sidebar's groups full: crew working and stopped, a linked yard's people,
 this yard's people, and unread notices), `rail-usage` (that chat with the
-usage panel open from the three dials at the rail's foot), `crew-empty` (the
+usage panel open from the three rings at the rail's foot), `crew-empty` (the
 yardmaster's conversation before a word is said in it), `crew-none` (a yard
 with nobody to write to), `thread` (a long wrapped thread from alternating
 senders, the newest mail holding the whole-text Markdown sample, above one
@@ -889,7 +889,7 @@ yardr's, with its path), `about-missing` (that card with no yardr on the
 machine), `feedback` (the Feedback form open over the yardmaster's
 conversation, with a message typed, against a capture of this machine's that
 stands in for PostHog), `agents` (the yardmaster's conversation with the
-rail's foot as an operator's window has it: Yard over the dials and Settings,
+rail's foot as an operator's window has it: Yard over the rings and Settings,
 with its dot, since the yard says Claude Code's sign-in was lost and Codex's
 5h window used up; `SHOT_SIZE=624x418` shoots it at the window's floor),
 `agents-pane` (that window with the Yard view open in place of the list and

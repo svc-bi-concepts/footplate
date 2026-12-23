@@ -1,6 +1,6 @@
 # Provider logos
 
-The marks the rail draws beside a provider's dial
+The marks the usage panel draws beside a provider's name
 (`src/window/usage.rs`, `provider_logo`), named by the provider's word in
 the yard. Each is one SVG of paths on a 24 by 24 grid, drawn in the text's
 colour. They are trademarks of their owners and stand here only to name

@@ -15,13 +15,15 @@ question, a provider that needs you), and quiet on Lines, where beads changed
 since you last looked. Under the pointer a tile says how much, and its key.
 
 Where you are the yard's operator, the rail's foot also says how far the
-providers your agents run on are used: the provider's logo, and a ring with
-the percent of its window used furthest. The ring is grey, in the ink past the
-pace the yard would have it at, and in the warning's colour once it is used
-up. As many stand there as the window's height has room for, three at the
-most, with `+1` for the rest. Under the pointer one says which window it is,
-the plan and when it resets. A press opens the panel beside it: each provider
-with its plan, when the yard last told of it, and every window with its bar,
+providers your agents run on are used, as rings one inside another: a ring for
+each provider in a colour of its own, filled as far as its window used
+furthest. One that is used up is closed and in the warning's colour. There are
+three rings at the most, for the providers used furthest; a yard with one
+provider has its percent inside the ring. Under the pointer they say whose
+each is, which window it is, how far it is used, whether that is over the pace
+the yard would have it at, and when it resets, and how many providers have no
+ring. A press opens the panel beside them: each provider with its plan, when
+the yard last told of it, and every window with its bar in the ring's colour,
 its pace and its reset, a model's own windows under the model's name. **Open
 Providers** goes to [the page](#providers) where a provider is turned off or
 signed in. While the yard is away the rings are dimmed and say what it last

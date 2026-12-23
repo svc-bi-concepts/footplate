@@ -30,7 +30,7 @@ use super::metrics::{
     RADIUS_FLOAT, RAIL_GLYPH, ROW_LAMP, ROW_TWO, SETTING_ROW,
 };
 use crate::model::Outcome;
-use crate::select::Tooltip;
+use crate::select::{Tooltip, line_of};
 use crate::theme::{
     LINE_QUESTION, Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE,
     yard_color,
@@ -459,6 +459,7 @@ pub(crate) struct Tip {
     title: SharedString,
     key: Option<String>,
     help: Option<SharedString>,
+    rows: Vec<(Rgba, SharedString)>,
 }
 
 /// The tip of a command: its `title` as its menu says it, and its `key` as
@@ -468,6 +469,7 @@ pub(crate) fn tip_of(title: impl Into<SharedString>, key: Option<String>) -> Tip
         title: title.into(),
         key,
         help: None,
+        rows: Vec::new(),
     }
 }
 
@@ -493,16 +495,23 @@ fn tip_said(tip: &Tip) -> String {
         Some(key) => format!("{title} ({key})"),
         None => title,
     };
-    match help {
-        Some(help) => format!("{title} \u{b7} {help}"),
-        None => title,
-    }
+    let rows = tip.rows.iter().map(|(_, words)| words.to_string());
+    let said: Vec<String> = [title].into_iter().chain(rows).chain(help).collect();
+    said.join(" \u{b7} ")
 }
 
 impl Tip {
     /// One sentence under the title, wrapped.
     pub(crate) fn help(mut self, sentence: impl Into<SharedString>) -> Self {
         self.help = Some(sentence.into());
+        self
+    }
+
+    /// A row for each part of a chart the tip is of, over its sentence: a
+    /// short bar in the part's colour and what it stands for. A dot would say
+    /// that something waits, and a square whose yard it is.
+    pub(crate) fn rows(mut self, rows: Vec<(Rgba, SharedString)>) -> Self {
+        self.rows = rows;
         self
     }
 
@@ -533,6 +542,27 @@ impl Tip {
                                     .map(|key| div().flex_none().text_color(quiet).child(key)),
                             ),
                     )
+                    .children(tip.rows.iter().map(|(color, words)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(line_of(TYPE_META))
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .w(px(TIP_KEY_W))
+                                            .h(px(TIP_KEY_H))
+                                            .rounded_full()
+                                            .bg(*color),
+                                    ),
+                            )
+                            .child(div().min_w_0().child(words.clone()))
+                    }))
                     .children(
                         tip.help
                             .clone()
@@ -547,6 +577,9 @@ impl Tip {
 
 /// The most a tip is wide, in rems: some 45 characters of its text.
 const TIP_WIDTH: f32 = 17.5;
+/// The bar at the start of a tip's row ([`Tip::rows`]), in pixels.
+const TIP_KEY_W: f32 = 10.;
+const TIP_KEY_H: f32 = 4.;
 
 /// `button` with `tip` under the pointer. `id` is the button's selector: a
 /// test reads what the button was given by it (`key_tip_given`), since a

@@ -954,7 +954,7 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("keys") {
             this.show_keys = true;
         }
-        // The usage panel hangs from the rail once the dials stand there.
+        // The usage panel hangs from the rail once the rings stand there.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("rail-usage") {
             this.usage_open = true;
@@ -9181,12 +9181,12 @@ impl Footplate {
     /// The rail on the window's far left: the room of the window's top line
     /// ([`Footplate::rail_top_part`]), then a tile for each view and one for
     /// the Pages, which scroll where the window is short, and at its foot
-    /// the Yard, where one is open, how far the providers are used ([`Footplate::rail_usage`]) and the settings,
-    /// which stay in view. The tile of what shows is filled. A
-    /// tile carries a dot where something in it waits, and its tooltip says
-    /// what in words. While the yard is away the views and the Pages stand
-    /// dimmed and take no press; the foot stays alive, because leaving is
-    /// its job.
+    /// the Yard, where one is open, how far the providers are used
+    /// ([`Footplate::rail_usage`]) and the settings, which stay in view. The
+    /// tile of what shows is filled. A tile carries a dot where something in
+    /// it waits, and its tooltip says what in words. While the yard is away
+    /// the views and the Pages stand dimmed and take no press; the foot stays
+    /// alive, because leaving is its job.
     pub(crate) fn rail(
         &self,
         palette: Palette,
@@ -9342,7 +9342,7 @@ impl Footplate {
             .children(
                 providers.map(|needing| self.agents_tile(needing, palette, cx).min_h(px(tile_h))),
             )
-            .children(self.rail_usage(count, tile_h, !away, palette, cx))
+            .children(self.rail_usage(tile_h, !away, palette, cx))
             .child(gear)
     }
 

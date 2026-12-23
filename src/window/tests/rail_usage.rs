@@ -1,10 +1,10 @@
-//! Window tests of the providers' dials at the rail's foot.
+//! Window tests of the providers' rings at the rail's foot.
 
 use super::colours::fills;
 use super::*;
 
 /// The control, its fill and the panel it floats.
-const DIALS: &str = "rail usage";
+const RINGS: &str = "rail usage";
 
 /// A provider's answer with one window, used to `percent`.
 fn limits(provider: &str, percent: u32) -> Value {
@@ -29,22 +29,33 @@ fn a_yard_that_tells(yard: &Yard, used: &[(&str, u32)]) {
 }
 
 const THREE: &[(&str, u32)] = &[("claude", 45), ("codex", 25), ("kimi", 78)];
+/// One more than there are rings.
+const FOUR: &[(&str, u32)] = &[("claude", 45), ("codex", 25), ("kimi", 78), ("grok", 3)];
 
-/// The dials stand in every place, between the Yard and the settings, at one
+/// The rings stand in every place, between the Yard and the settings, at one
 /// spot, and take the room of none of the tiles.
 #[gpui::test]
-fn the_dials_stand_in_every_view_at_one_place(cx: &mut TestAppContext) {
+fn the_rings_stand_in_every_view_at_one_place(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_that_tells(&yard, THREE);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(960.), px(640.)));
-    wait(cx, "the dials", |cx| drawn(cx, "rail usage meter 2"));
-    let at = bounds_of(cx, DIALS);
+    wait(cx, "the rings", |cx| drawn(cx, "rail usage ring 2"));
+    let at = bounds_of(cx, RINGS);
     assert_eq!(at.top(), bounds_of(cx, "agents tile").bottom());
     assert_eq!(at.bottom(), bounds_of(cx, "settings").top());
-    assert!(!drawn(cx, "rail usage more"));
+    // One inside another, round one middle.
+    let rings: Vec<_> = (0..3)
+        .map(|n| bounds_of(cx, &format!("rail usage ring {n}")))
+        .collect();
+    assert_eq!(rings[0], bounds_of(cx, "rail usage rings"));
+    for pair in rings.windows(2) {
+        assert_eq!(pair[0].center(), pair[1].center());
+        assert!(pair[1].size.width < pair[0].size.width);
+    }
 
     for tile in [
+        "home",
         "rail decisions",
         "rail timetable",
         "pages tile",
@@ -53,8 +64,8 @@ fn the_dials_stand_in_every_view_at_one_place(cx: &mut TestAppContext) {
         "rail chat",
     ] {
         click_on(cx, tile);
-        assert_eq!(bounds_of(cx, DIALS), at, "after {tile}");
-        assert!(drawn(cx, "rail usage meter 2"), "after {tile}");
+        assert_eq!(bounds_of(cx, RINGS), at, "after {tile}");
+        assert!(drawn(cx, "rail usage ring 2"), "after {tile}");
     }
     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
 }
@@ -63,40 +74,40 @@ fn the_dials_stand_in_every_view_at_one_place(cx: &mut TestAppContext) {
 /// window; the control, Esc and a press outside each shut it, and leave what
 /// it stood over; its link opens Providers.
 #[gpui::test]
-fn the_dials_float_the_usage_beside_the_rail(cx: &mut TestAppContext) {
+fn the_rings_float_the_usage_beside_the_rail(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_that_tells(&yard, THREE);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     for (wide, high) in [(1280., 860.), (WINDOW_MIN, WINDOW_MIN_H)] {
         cx.simulate_resize(gpui::size(px(wide), px(high)));
-        wait(cx, "the dials", |cx| drawn(cx, DIALS));
-        click_on(cx, DIALS);
+        wait(cx, "the rings", |cx| drawn(cx, RINGS));
+        click_on(cx, RINGS);
         wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
         let (panel, rail) = (bounds_of(cx, "usage panel"), bounds_of(cx, "rail"));
         assert!(panel.left() >= rail.right(), "{panel:?}");
         assert!(panel.top() >= px(8.) && panel.bottom() <= px(high - 8.));
         assert!(panel.right() <= px(wide), "{panel:?}");
         assert!(drawn(cx, "usage provider 2") && drawn(cx, "usage window 0 0 reset"));
-        click_on(cx, DIALS);
+        click_on(cx, RINGS);
         assert!(!drawn(cx, "usage panel"), "its own press shuts it");
     }
 
     // Esc shuts the panel and not the settings under it.
     click_on(cx, "settings");
-    click_on(cx, DIALS);
+    click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
     cx.simulate_keystrokes("escape");
     assert!(!drawn(cx, "usage panel"));
     assert!(view.read_with(cx, |v, _| v.settings_open));
 
     // A press outside it does what it does, and the panel is gone.
-    click_on(cx, DIALS);
+    click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
     click_on(cx, "rail chat");
     assert!(!drawn(cx, "usage panel"));
     assert!(!view.read_with(cx, |v, _| v.settings_open));
 
-    click_on(cx, DIALS);
+    click_on(cx, RINGS);
     wait(cx, "the link", |cx| drawn(cx, "usage providers"));
     click_on(cx, "usage providers");
     assert!(drawn(cx, "agents content") && !drawn(cx, "usage panel"));
@@ -108,51 +119,103 @@ fn the_dials_float_the_usage_beside_the_rail(cx: &mut TestAppContext) {
     });
 }
 
-/// In a low window every tile of the foot is whole and one dial stands, the
-/// one used furthest, over the count of the rest.
+/// In a window at its floor every tile of the foot is whole and every ring
+/// stands, and what is under the pointer says whose each of them is.
 #[gpui::test]
-fn a_low_window_keeps_the_dial_used_furthest(cx: &mut TestAppContext) {
+fn a_low_window_keeps_every_ring(cx: &mut TestAppContext) {
     let yard = Yard::start();
-    a_yard_that_tells(&yard, THREE);
+    a_yard_that_tells(&yard, FOUR);
     let (_, cx) = opened(&yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
-    wait(cx, "the dial", |cx| drawn(cx, "rail usage more"));
-    assert!(!drawn(cx, "rail usage meter 1"));
-    let said = ui::key_tip_given("rail usage meter 0").unwrap();
-    assert!(said.contains("5h 78%"), "{said}");
+    wait(cx, "the rings", |cx| drawn(cx, "rail usage ring 2"));
+    assert!(!drawn(cx, "rail usage ring 3"));
+    let said = ui::key_tip_given(RINGS).unwrap();
+    // From the outermost in; the one used least has no ring and is counted.
+    let at = |words: &str| said.find(words).unwrap_or_else(|| panic!("{said}"));
+    assert!(at("5h 45%") < at("5h 25%") && at("5h 25%") < at("5h 78%"));
+    assert!(
+        !said.contains("5h 3%") && said.ends_with("And 1 more"),
+        "{said}"
+    );
     assert!(bounds_of(cx, "settings").bottom() <= px(WINDOW_MIN_H));
-    // Nothing of the four views has given way to it.
+    // As high as each tile beside them, which is lower here.
+    let tile = bounds_of(cx, "agents tile").size;
+    assert_eq!(bounds_of(cx, RINGS).size, tile);
+    assert_eq!(tile.height, px(metrics::RAIL_TILE_LOW));
+    // No tile has given way to them, nor has to be scrolled to.
+    assert!(bounds_of(cx, "home").top() >= px(metrics::PANE_HEAD));
     assert!(bounds_of(cx, "pages tile").bottom() <= bounds_of(cx, "agents tile").top());
+}
+
+/// A provider's bars in the panel have its ring's colour, one's with no ring
+/// are grey, and a window that is used up is in the warning's in both.
+#[gpui::test]
+fn a_provider_s_bars_have_its_ring_s_colour(cx: &mut TestAppContext) {
+    let yard = Yard::start();
+    a_yard_that_tells(
+        &yard,
+        &[("claude", 45), ("codex", 100), ("kimi", 78), ("grok", 3)],
+    );
+    let (_, cx) = opened(&yard, &["Shall I land it?"], cx);
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
+    click_on(cx, RINGS);
+    wait(cx, "the panel", |cx| drawn(cx, "usage window 3 0 bar"));
+    let palette = palette(cx);
+    let [first, _, third] = palette.rings;
+    for (row, color) in [
+        (0, first),
+        (1, palette.warn),
+        (2, third),
+        (3, palette.faint),
+    ] {
+        let at = bounds_of(cx, &format!("usage window {row} 0 filled"));
+        let drawn = cx.update(|window, _| {
+            let at = at.scale(window.scale_factor());
+            let near = |a: gpui::ScaledPixels, b: gpui::ScaledPixels| (a.0 - b.0).abs() <= 1.;
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|quad| {
+                    near(quad.bounds.left(), at.left())
+                        && near(quad.bounds.top(), at.top())
+                        && near(quad.bounds.right(), at.right())
+                        && near(quad.bounds.bottom(), at.bottom())
+                })
+                .map(|quad| quad.background)
+                .collect::<Vec<_>>()
+        });
+        // One that is used up lies over the whole of its track.
+        assert_eq!(drawn.last(), Some(&color.into()), "{row}");
+    }
 }
 
 /// A yard that goes away leaves what it last told, dimmed, and says of when
 /// it is.
 #[gpui::test]
-fn a_yard_that_is_away_keeps_its_last_dials(cx: &mut TestAppContext) {
+fn a_yard_that_is_away_keeps_its_last_rings(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_that_tells(&yard, THREE);
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-    wait(cx, "the dials", |cx| drawn(cx, "rail usage meter 0"));
+    wait(cx, "the rings", |cx| drawn(cx, "rail usage ring 0"));
     let tip = |cx: &mut VisualTestContext| {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        ui::key_tip_given("rail usage meter 0").unwrap()
+        ui::key_tip_given(RINGS).unwrap()
     };
     let live = tip(cx);
     assert!(
-        live.contains("5h 45%") && live.contains("Max, resets ") && !live.contains("as of"),
+        live.contains("5h 45%, resets ") && !live.contains("as of"),
         "{live}"
     );
-    let at = bounds_of(cx, DIALS);
+    let at = bounds_of(cx, RINGS);
     yard.stop();
     wait(cx, "that the yard is away", |cx| {
         view.read_with(cx, |v, _| v.reconnecting())
     });
-    assert_eq!(bounds_of(cx, DIALS), at);
+    assert_eq!(bounds_of(cx, RINGS), at);
     let away = tip(cx);
     assert!(away.contains("as of 5m ago"), "{away}");
     // The rest is in the panel, which it still opens.
-    click_on(cx, DIALS);
+    click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
     let palette = palette(cx);
     assert_eq!(fills(cx, "rail usage fill"), [palette.open.into()]);
@@ -161,7 +224,7 @@ fn a_yard_that_is_away_keeps_its_last_dials(cx: &mut TestAppContext) {
 /// Nothing stands there where the yard tells no percent, and where the
 /// window is not the operator's.
 #[gpui::test]
-fn a_yard_that_tells_no_limits_has_no_dials(cx: &mut TestAppContext) {
+fn a_yard_that_tells_no_limits_has_no_rings(cx: &mut TestAppContext) {
     let yard = Yard::start();
     a_yard_that_tells(&yard, &[]);
     let mut unread = limits("claude", 0);
@@ -173,19 +236,19 @@ fn a_yard_that_tells_no_limits_has_no_dials(cx: &mut TestAppContext) {
     );
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     wait(cx, "the status", |cx| status_of(&view, cx).is_some());
-    assert!(!drawn(cx, DIALS));
+    assert!(!drawn(cx, RINGS));
     assert_eq!(
         bounds_of(cx, "agents tile").bottom(),
         bounds_of(cx, "settings").top()
     );
 }
 
-/// The dials are the open yard's: another yard's never stand for it, and
+/// The rings are the open yard's: another yard's never stand for it, and
 /// they are back with their yard.
 // Unix: the second yard is one of this machine's, by its socket.
 #[cfg(unix)]
 #[gpui::test]
-fn the_dials_are_the_open_yard_s_alone(cx: &mut TestAppContext) {
+fn the_rings_are_the_open_yard_s_alone(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let near = Yard::start();
     a_yard_that_tells(&near, THREE);
@@ -195,14 +258,14 @@ fn the_dials_are_the_open_yard_s_alone(cx: &mut TestAppContext) {
     a_far_yard_of_jo(&far);
     let file = three_yards(dir.path(), &second, &far);
     let (view, cx) = opened_at(env_on(&near, &file), &file, cx);
-    wait(cx, "the dials", |cx| drawn(cx, DIALS));
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
     cx.simulate_keystrokes("secondary-2");
     wait(cx, "the second home's yard", |cx| {
         texts(&view, cx) == ["From the second home."]
     });
-    assert!(!drawn(cx, DIALS));
+    assert!(!drawn(cx, RINGS));
     cx.simulate_keystrokes("secondary-1");
-    wait(cx, "the first yard's again", |cx| drawn(cx, DIALS));
+    wait(cx, "the first yard's again", |cx| drawn(cx, RINGS));
 }
 
 /// The panel stands over the page beside the Pages' list, where the system's
@@ -225,11 +288,11 @@ fn a_page_gives_way_to_the_usage_panel(cx: &mut TestAppContext) {
     );
     let (web, seen) = proved_web();
     let (_, cx) = pages_drawn_by(&yard, web, cx);
-    wait(cx, "the page and the dials", |cx| {
-        drawn(cx, "page web") && drawn(cx, DIALS)
+    wait(cx, "the page and the rings", |cx| {
+        drawn(cx, "page web") && drawn(cx, RINGS)
     });
     assert!(!seen.hidden.get());
-    click_on(cx, DIALS);
+    click_on(cx, RINGS);
     wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
     assert!(bounds_of(cx, "usage panel").right() > bounds_of(cx, "page web").left());
     assert!(seen.hidden.get(), "the page is not over the panel");
@@ -248,15 +311,15 @@ fn the_panel_grows_with_the_text(cx: &mut TestAppContext) {
     let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
     cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
     let wide = |cx: &mut VisualTestContext| {
-        click_on(cx, DIALS);
+        click_on(cx, RINGS);
         wait(cx, "the panel", |cx| drawn(cx, "usage panel"));
         let panel = bounds_of(cx, "usage panel");
         assert!(panel.right() <= px(WINDOW_MIN) && panel.top() >= px(0.));
         assert!(panel.bottom() <= px(WINDOW_MIN_H), "{panel:?}");
-        click_on(cx, DIALS);
+        click_on(cx, RINGS);
         f32::from(panel.size.width)
     };
-    wait(cx, "the dials", |cx| drawn(cx, DIALS));
+    wait(cx, "the rings", |cx| drawn(cx, RINGS));
     let usual = wide(cx);
     view.update(cx, |v, cx| {
         v.settings.text = 20;

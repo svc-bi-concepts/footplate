@@ -1,13 +1,14 @@
 //! How far the yard's LLM providers are used, at the rail's foot in every
 //! view: from the `ProviderStatus` the Yard view's Providers page reads, so
 //! it stands for the operator's window alone and asks the yard nothing of its
-//! own. `rail_usage` is a logo and a dial for each of up to three providers,
-//! by its window used furthest (`usage_meters`), with `+N` for the rest; a
-//! press floats a panel at the rail's right (`agents::kit_hang_beside`) with
-//! each provider's plan, when the yard last told of it and its windows, each
-//! with its bar, the pace's tick, the percent and what the provider says of
-//! its pace and reset (`window_note`), and a link to that page. The rows are
-//! plain functions of the read, tested with no screen.
+//! own. `rail_usage` is one group of rings, a ring for each of up to three
+//! providers, filled by its window used furthest (`usage_meters`); under the
+//! pointer it names each of them, and a press floats a panel at the rail's
+//! right (`agents::kit_hang_beside`) with each provider's plan, when the yard
+//! last told of it and its windows, each with its bar in the ring's colour,
+//! the pace's tick, the percent and what the provider says of its pace and
+//! reset (`window_note`), and a link to that page. The rows, the rings' shares
+//! and their arcs are plain functions, tested with no screen.
 
 use std::fmt::Display;
 
@@ -20,8 +21,7 @@ use gpui::{
 use super::Footplate;
 use super::agents::{EDIT_TALL, kit_hang_beside, popped};
 use super::metrics::{
-    PANE_HEAD, RADIUS_CONTROL, RAIL, RAIL_DIALS_GAP, RAIL_DIALS_PAD, RAIL_FILL_X, RAIL_FILL_Y,
-    RAIL_LABEL_LINE, RAIL_PAD_FOOT, RAIL_PAD_TOP,
+    RADIUS_CONTROL, RAIL, RAIL_FILL_X, RAIL_FILL_Y, RAIL_RING, RAIL_RINGS, RAIL_RINGS_GAP,
 };
 use super::providers::{WindowRow, as_of_line, login_words, provider_label, window_row};
 use super::ui::{button_bezel, in_row, tip_of, tip_words, tipped_row};
@@ -34,22 +34,14 @@ use crate::theme::{Palette, TYPE_BODY, TYPE_META, veiled};
 /// words in it.
 const USAGE_WIDE: f32 = 340.;
 const RAIL_SPOT: &str = "rail usage";
-/// A dial's width in rems, so that it grows with the text in it and stands
-/// inside a control's height, its ring's share of that width and its
-/// number's size; and a window's bar in the panel.
-const DIAL: f32 = 26. / 16.;
-const DIAL_RING: f32 = 0.11;
-const DIAL_NUMBER: f32 = 9.5 / 16.;
 /// A provider's logo, in rems.
 const LOGO: f32 = 14. / 16.;
-/// A provider's logo at the rail's foot and the gap between it and its dial,
-/// in pixels, as the rail's glyphs are: with a dial at the largest text they
-/// are as wide as a tile's fill.
-const RAIL_LOGO: f32 = 12.;
-const RAIL_LOGO_GAP: f32 = 3.;
+/// A window's bar in the panel, in pixels.
 const METER_HIGH: f32 = 4.;
 /// The room a window's percent has after its bar, so the bars end together.
 const AMOUNT_WIDE: f32 = 3.5;
+/// How strong the rings of a yard that is away are drawn.
+const RINGS_AWAY: f32 = 0.45;
 /// What stands for a provider whose read failed.
 const NOT_READ: &str = "usage not read";
 
@@ -65,9 +57,6 @@ pub(crate) struct UsageOf {
     /// Why the read failed, in the yard's words; empty for an answer.
     pub unread: String,
     pub windows: Vec<WindowRow>,
-    /// The dial's name for it: the provider's own word, capitalised and
-    /// cut to [`SHORT`] letters (`Claude`, `Codex`).
-    pub short: String,
     /// For each of `windows`, the one model it counts for; empty for a
     /// window every model draws from. A model's windows stand under its
     /// name in the panel, their labels without it.
@@ -127,8 +116,7 @@ pub(crate) fn account_tag(plan: &str) -> String {
 
 /// A provider's logo by its word, or its maker's: the mark's SVG, one path
 /// drawn in the text's colour. `assets/providers/README.md` says where each
-/// is from. None for a provider with no mark here, whose short name stands
-/// in its place.
+/// is from. None for a provider with no mark here.
 pub(crate) fn provider_logo(word: &str) -> Option<&'static [u8]> {
     let logo: &'static [u8] = match word.trim().to_lowercase().as_str() {
         "claude" | "anthropic" => include_bytes!("../../assets/providers/claude.svg"),
@@ -153,19 +141,6 @@ fn logo(word: &str, size: f32, color: gpui::Rgba) -> Option<gpui::Svg> {
             .size(rems(size))
             .text_color(color)
     })
-}
-
-/// How many letters a provider's short name keeps.
-const SHORT: usize = 6;
-
-/// A provider's word where it has no logo.
-pub(crate) fn short_name(word: &str) -> String {
-    let mut letters = word.trim().chars();
-    let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
-    first
-        .into_iter()
-        .chain(letters.take(SHORT - 1).map(String::from))
-        .collect()
 }
 
 /// The panel's rows, in the yard's order: each answer of the status that
@@ -229,7 +204,6 @@ where
                 as_of: as_of_line(&limits.at, now),
                 unread,
                 windows,
-                short: short_name(word),
                 models,
                 word: word.to_string(),
                 name: name.to_string(),
@@ -243,37 +217,33 @@ where
         .collect()
 }
 
-/// How many providers have a dial at the most.
+/// How many providers have a ring at the most.
 pub(crate) const METERS: usize = 3;
 
-/// One provider at the rail's foot: its name, how full its dial is (its window used
-/// furthest), whether that window is used up or past its pace, and the
-/// words under the pointer, as `Claude · 5h 62%`.
+/// One provider's ring at the rail's foot: whose it is, how full it is (by
+/// the window used furthest), whether that window is used up, and what it
+/// says under the pointer.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Meter {
-    /// The provider's word, for its logo, and the short name that stands
-    /// where it has none.
-    pub word: String,
-    /// The kind of account; empty where the yard told none.
-    pub account: String,
-    pub label: String,
-    /// What stands in the dial: the percent's digits, or nothing where the
-    /// provider says none.
+    /// Which of the panel's rows it is of.
+    pub row: usize,
+    /// The percent's digits, which stand inside the ring where it is alone;
+    /// empty where the provider says none.
     pub number: String,
     pub filled: f32,
     pub used_up: bool,
-    pub over: bool,
+    /// `Claude · 5h 62%, resets 14:30`, with `over pace` where it is.
     pub tip: String,
-    /// When that window resets, in [`window_note`]'s words, and when the yard
-    /// last told of the provider; each empty where nobody said.
-    pub reset: String,
+    /// When the yard last told of the provider, or empty.
     pub as_of: String,
 }
 
-/// The meters and how many providers have none: `most` of them at the most,
-/// the providers used furthest (one used up before any other), standing in the
-/// yard's order so that a meter keeps its place.
-pub(crate) fn usage_meters(rows: &[UsageOf], most: usize) -> (Vec<Meter>, usize) {
+/// The rings from the outermost in, and how many providers have none: the
+/// [`METERS`] used furthest at the most (one used up before any other). A
+/// ring's colour goes with its place, so the first three of the yard's order
+/// keep their own, and one that comes in from after them takes the place of
+/// the one it left out: no provider that stays has another colour for it.
+pub(crate) fn usage_meters(rows: &[UsageOf]) -> (Vec<Meter>, usize) {
     fn peak(row: &UsageOf) -> Option<(&WindowRow, &String)> {
         row.windows
             .iter()
@@ -285,90 +255,75 @@ pub(crate) fn usage_meters(rows: &[UsageOf], most: usize) -> (Vec<Meter>, usize)
     ranked.sort_by_key(|&at| {
         std::cmp::Reverse(peak(&rows[at]).map(|(window, _)| (window.used_up, window.percent)))
     });
-    ranked.truncate(most);
+    ranked.truncate(METERS);
     ranked.sort();
-    let meters = ranked
-        .into_iter()
+    let mut late = ranked.iter().copied().filter(|&at| at >= METERS);
+    let meters: Vec<Meter> = (0..ranked.len())
+        .filter_map(|place| match ranked.contains(&place) {
+            true => Some(place),
+            false => late.next(),
+        })
         .map(|at| {
             let row = &rows[at];
-            match peak(row) {
-                Some((window, model)) => Meter {
-                    word: row.word.clone(),
-                    account: row.account.clone(),
-                    label: row.short.clone(),
-                    number: match (window.used_up, window.percent) {
-                        (true, _) => "100".to_string(),
-                        (false, Some(percent)) => percent.to_string(),
-                        (false, None) => String::new(),
-                    },
-                    filled: window.filled(),
-                    used_up: window.used_up,
-                    over: window.over(),
-                    tip: format!(
-                        "{} · {} {}",
-                        row.label,
-                        format!("{} {model}", window.label).trim(),
-                        window.amount()
-                    ),
-                    reset: window_note(window).1,
-                    as_of: row.as_of.clone(),
-                },
-                None => Meter {
-                    word: row.word.clone(),
-                    account: row.account.clone(),
-                    label: row.short.clone(),
+            let Some((window, model)) = peak(row) else {
+                return Meter {
+                    row: at,
                     number: String::new(),
                     filled: 0.,
                     used_up: false,
-                    over: false,
                     tip: match row.unread.is_empty() {
                         false => format!("{} · {NOT_READ}", row.label),
                         true => row.label.clone(),
                     },
-                    reset: String::new(),
                     as_of: row.as_of.clone(),
+                };
+            };
+            let label = format!("{} {model}", window.label);
+            let mut tip = format!("{} · {} {}", row.label, label.trim(), window.amount());
+            if window.over() && !window.used_up {
+                tip.push_str(", over pace");
+            }
+            let reset = window_note(window).1;
+            if !reset.is_empty() {
+                tip = format!("{tip}, {reset}");
+            }
+            Meter {
+                row: at,
+                number: match (window.used_up, window.percent) {
+                    (true, _) => "100".to_string(),
+                    (false, Some(percent)) => percent.to_string(),
+                    (false, None) => String::new(),
                 },
+                filled: window.filled(),
+                used_up: window.used_up,
+                tip,
+                as_of: row.as_of.clone(),
             }
         })
-        .collect::<Vec<_>>();
+        .collect();
     let more = rows.len() - meters.len();
     (meters, more)
 }
 
-/// How many of the `told` providers have a dial at the foot of a rail of
-/// `tiles` tiles in a window `high` pixels high, at a text size of `rem`: as
-/// many as stand there with every tile whole, up to [`METERS`], and one at
-/// the least, for which the tiles over it scroll.
-pub(crate) fn rail_dials(high: f32, tiles: f32, told: usize, rem: f32) -> usize {
-    let room = high - PANE_HEAD - RAIL_PAD_TOP - RAIL_PAD_FOOT - tiles;
-    let group = |dials: usize| {
-        let rest = match told > dials {
-            true => RAIL_LABEL_LINE * rem / 16.,
-            false => 0.,
-        };
-        let gaps = RAIL_DIALS_GAP * (dials - 1) as f32;
-        dials as f32 * DIAL * rem + gaps + rest + 2. * (RAIL_DIALS_PAD + RAIL_FILL_Y)
-    };
-    let most = told.min(METERS);
-    (1..=most)
-        .rev()
-        .find(|&dials| group(dials) <= room)
-        .unwrap_or(most.min(1))
+/// Where the middle of ring `at`'s stroke runs, from the rings' centre, in
+/// pixels: the outermost is 0.
+fn ring_radius(at: usize) -> f32 {
+    RAIL_RINGS / 2. - RAIL_RING / 2. - at as f32 * (RAIL_RING + RAIL_RINGS_GAP)
 }
 
-/// What a dial at the rail's foot says under the pointer, below its
-/// [`Meter::tip`]: the account's kind and the reset, which have no room beside
-/// it, and of a yard that is away also when it last told.
-fn rail_help(meter: &Meter, live: bool) -> String {
-    let as_of = match live {
-        true => "",
-        false => meter.as_of.as_str(),
-    };
-    let said: Vec<&str> = [meter.account.as_str(), meter.reset.as_str(), as_of]
-        .into_iter()
-        .filter(|words| !words.is_empty())
-        .collect();
-    said.join(", ")
+/// The arc a ring of `radius` is filled by, as shares of a turn from the top
+/// clockwise, less the round ends the stroke puts on it, so that what is seen
+/// is `filled` and no more. The least there is to see is a dot. None where
+/// nothing is used, and the whole turn, which has no ends, where all is.
+fn ring_arc(filled: f32, radius: f32) -> Option<(f32, f32)> {
+    if filled <= 0. {
+        return None;
+    }
+    if filled >= 1. {
+        return Some((0., 1.));
+    }
+    let end = RAIL_RING / 2. / (radius * std::f32::consts::TAU);
+    Some((end, (filled - end).max(end + 0.001)))
 }
 
 /// What a window's row says beside its bar: of its pace (`pace 40%`,
@@ -393,22 +348,25 @@ pub(crate) fn window_note(window: &WindowRow) -> (String, String, bool) {
 }
 
 /// One window in the panel: its label and what it says of its pace, with
-/// its reset at the right ([`window_note`]), over a bar the panel's width with the pace's tick and
-/// the percent after it. The fill is grey, the ink past its pace and the
-/// warning's colour used up, as the dial is.
+/// its reset at the right ([`window_note`]), over a bar the panel's width with
+/// the pace's tick and the percent after it. The fill is in its provider's
+/// `color` over that colour's track, and in the warning's once the window is
+/// used up, as the ring is.
 fn usage_window(
     window: &WindowRow,
     selector: String,
     mono: Option<&gpui::SharedString>,
+    color: gpui::Rgba,
     palette: Palette,
 ) -> Div {
     let (pace, reset, warn) = window_note(window);
-    let fill = match (window.used_up, window.over()) {
-        (true, _) => palette.warn,
-        (false, true) => palette.text,
-        (false, false) => palette.faint,
+    let (fill, said) = match (window.used_up, window.over()) {
+        (true, _) => (palette.warn, palette.warn),
+        (false, true) => (color, palette.text),
+        (false, false) => (color, palette.faint),
     };
     let (bar_at, reset_at) = (format!("{selector} bar"), format!("{selector} reset"));
+    let fill_at = format!("{selector} filled");
     let has_bar = window.used_up || window.percent.is_some();
     div()
         .debug_selector(move || selector.clone())
@@ -433,7 +391,7 @@ fn usage_window(
                     div()
                         .flex_none()
                         .whitespace_nowrap()
-                        .text_color(if warn { palette.warn } else { palette.faint })
+                        .text_color(said)
                         .child(pace)
                 }))
                 .child(div().flex_1())
@@ -461,9 +419,10 @@ fn usage_window(
                         .flex_1()
                         .h(px(METER_HIGH))
                         .rounded(px(METER_HIGH / 2.))
-                        .bg(palette.open)
+                        .bg(palette.track(color))
                         .child(
                             div()
+                                .debug_selector(move || fill_at.clone())
                                 .h_full()
                                 .rounded(px(METER_HIGH / 2.))
                                 .bg(fill)
@@ -495,78 +454,65 @@ fn usage_window(
         }))
 }
 
-/// A provider's dial: a ring filled clockwise from the top by `filled`
-/// (0 to 1) over its grey track, with `number` in the middle.
-fn dial(filled: f32, number: String, fill: gpui::Rgba, palette: Palette) -> Div {
-    let track = palette.open;
+/// Ring `at` of the rings at the rail's foot, over its track, both in
+/// `color`: `filled` of the way round (0 to 1), clockwise from the top.
+fn ring(at: usize, filled: f32, color: gpui::Rgba, palette: Palette) -> Div {
+    let radius = ring_radius(at);
+    let track = palette.track(color);
     div()
-        .relative()
-        .flex_none()
-        .size(rems(DIAL))
+        .debug_selector(move || format!("rail usage ring {at}"))
+        .absolute()
+        .inset(px(RAIL_RINGS / 2. - RAIL_RING / 2. - radius))
         .child(
             gpui::canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    let wide = f32::from(bounds.size.width);
-                    let stroke = wide * DIAL_RING;
-                    let r = (wide - stroke) / 2.;
                     let c = bounds.center();
-                    let at = |turn: f32| {
+                    let point = |turn: f32| {
                         let a = turn * std::f32::consts::TAU;
-                        gpui::point(c.x + px(r * a.sin()), c.y - px(r * a.cos()))
+                        gpui::point(c.x + px(radius * a.sin()), c.y - px(radius * a.cos()))
                     };
-                    let radii = gpui::point(px(r), px(r));
-                    // Each ring is drawn as arcs of under half a turn, which
-                    // have one way round.
-                    let ring = |upto: f32, color: gpui::Rgba, window: &mut Window| {
-                        let mut path = gpui::PathBuilder::stroke(px(stroke));
-                        path.move_to(at(0.));
-                        let steps = (upto * 3.).ceil().max(1.) as usize;
+                    let radii = gpui::point(px(radius), px(radius));
+                    // Drawn as arcs of under half a turn, which have one way
+                    // round.
+                    let arc = |(from, to): (f32, f32), color: gpui::Rgba, window: &mut Window| {
+                        let mut path = gpui::PathBuilder::stroke(px(RAIL_RING));
+                        path.style = gpui::PathStyle::Stroke(gpui::StrokeOptions {
+                            line_width: RAIL_RING,
+                            line_cap: match to - from < 1. {
+                                true => gpui::LineCap::Round,
+                                false => gpui::LineCap::Butt,
+                            },
+                            ..Default::default()
+                        });
+                        path.move_to(point(from));
+                        let steps = ((to - from) * 3.).ceil().max(1.) as usize;
                         for step in 1..=steps {
-                            path.arc_to(
-                                radii,
-                                px(0.),
-                                false,
-                                true,
-                                at(upto * step as f32 / steps as f32),
-                            );
+                            let turn = from + (to - from) * step as f32 / steps as f32;
+                            path.arc_to(radii, px(0.), false, true, point(turn));
                         }
                         if let Ok(path) = path.build() {
                             window.paint_path(path, color);
                         }
                     };
-                    ring(1., track, window);
-                    if filled > 0.005 {
-                        ring(filled.min(1.), fill, window);
+                    arc((0., 1.), track, window);
+                    if let Some(span) = ring_arc(filled, radius) {
+                        arc(span, color, window);
                     }
                 },
             )
-            .absolute()
             .size_full(),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(rems(DIAL_NUMBER))
-                .line_height(rems(DIAL_NUMBER))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text)
-                .child(number),
         )
 }
 
 impl Footplate {
     /// Whether the usage panel is in view, for Esc to shut and a page's web
-    /// view to give way to: the dials it floats from stand drawn.
+    /// view to give way to: the rings it floats from stand drawn.
     pub(crate) fn usage_shown(&self) -> bool {
         self.usage_open && self.rail_told().is_some()
     }
 
-    /// The open yard's providers for the dials at the rail's foot: none in
+    /// The open yard's providers for the rings at the rail's foot: none in
     /// the first run, nor where no window of any of them has a percent.
     fn rail_told(&self) -> Option<Vec<UsageOf>> {
         let model = self.model.as_ref().filter(|_| self.first_run.is_none())?;
@@ -578,47 +524,67 @@ impl Footplate {
         rows.iter().any(told).then_some(rows)
     }
 
-    /// How far the providers are used, at the foot of a rail of `tiles`
-    /// tiles, in every view: a logo and a dial for each of as many as the
-    /// window has room for ([`rail_dials`]), one control that floats the
-    /// panel at the rail's right. While the yard is away, which
-    /// `live` says it is not, they are what it last told, dimmed.
+    /// How far the providers are used, at the rail's foot in every view: a
+    /// ring for each of up to three, one inside another ([`usage_meters`]),
+    /// one control that floats the panel at the rail's right and says under
+    /// the pointer whose each ring is. Where one provider is told of alone,
+    /// its percent stands inside the ring. It is `tile_h` high, as each tile
+    /// of the rail is in this window. While the yard is away, which `live`
+    /// says it is not, the rings are what it last told, dimmed.
     pub(crate) fn rail_usage(
         &self,
-        tiles: usize,
         tile_h: f32,
         live: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let rows = self.rail_told()?;
-        let high = f32::from(self.panel_spots.window().height);
-        let rem = f32::from(self.settings.rem());
-        let (meters, more) = usage_meters(
-            &rows,
-            rail_dials(high, tiles as f32 * tile_h, rows.len(), rem),
-        );
+        let (meters, more) = usage_meters(&rows);
         let open = self.usage_open;
-        let ink = |color: gpui::Rgba| match live {
-            true => color,
-            false => palette.disabled,
-        };
-        // A dial's own ground is the fill of the open control, which it is
-        // told from there by the stronger line.
-        let drawn = Palette {
-            text: ink(palette.text),
-            open: if open { palette.strong } else { palette.open },
-            ..palette
-        };
-        let mut fill = div()
+        let mut colors: Vec<Option<gpui::Rgba>> = vec![None; rows.len()];
+        let mut said = Vec::new();
+        let mut rings = div()
+            .debug_selector(|| "rail usage rings".to_string())
+            .relative()
+            .flex_none()
+            .size(px(RAIL_RINGS));
+        if let [alone] = meters.as_slice() {
+            rings = rings.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if live { palette.text } else { palette.disabled })
+                    .child(alone.number.clone()),
+            );
+        }
+        for (at, meter) in meters.into_iter().enumerate() {
+            let own = palette.rings[at];
+            colors[meter.row] = Some(own);
+            let color = if meter.used_up { palette.warn } else { own };
+            let drawn = gpui::Rgba {
+                a: if live { 1. } else { RINGS_AWAY },
+                ..color
+            };
+            rings = rings.child(ring(at, meter.filled, drawn, palette));
+            let words = match live || meter.as_of.is_empty() {
+                true => meter.tip,
+                false => format!("{}, {}", meter.tip, meter.as_of),
+            };
+            said.push((color, words.into()));
+        }
+        let fill = div()
             .id("fill")
             .debug_selector(|| "rail usage fill".to_string())
             .w_full()
-            .py(px(RAIL_DIALS_PAD))
+            .h(px(tile_h - 2. * RAIL_FILL_Y))
             .rounded(px(RADIUS_CONTROL))
             .flex()
-            .flex_col()
             .items_center()
+            .justify_center()
             .when(open, |el| el.bg(palette.open))
             .group_hover(RAIL_SPOT, |el| el.bg(palette.under_pointer(open)))
             .group_active(RAIL_SPOT, |el| {
@@ -627,57 +593,13 @@ impl Footplate {
                     true => veiled(palette.pressed, palette.open),
                     false => palette.pressed,
                 })
-            });
-        for (at, meter) in meters.into_iter().enumerate() {
-            let color = match (meter.used_up, meter.over) {
-                (true, _) => palette.warn,
-                (false, true) => palette.text,
-                (false, false) => palette.faint,
-            };
-            let help = rail_help(&meter, live);
-            let tip = tip_of(meter.tip, None);
-            let tip = match help.is_empty() {
-                true => tip,
-                false => tip.help(help),
-            };
-            let letters: String = meter.label.chars().take(2).collect();
-            let mark = match logo(&meter.word, RAIL_LOGO / rem, drawn.text) {
-                Some(logo) => logo.into_any_element(),
-                None => div()
-                    .flex_none()
-                    .text_color(ink(palette.faint))
-                    .child(letters)
-                    .into_any_element(),
-            };
-            let row = div()
-                .id(("rail usage meter", at))
-                .debug_selector(move || format!("rail usage meter {at}"))
-                .when(at > 0, |el| el.mt(px(RAIL_DIALS_GAP)))
-                .flex_none()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(RAIL_LOGO_GAP))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(RAIL_LOGO))
-                        .flex()
-                        .justify_end()
-                        .child(mark),
-                )
-                .child(dial(meter.filled, meter.number, ink(color), drawn));
-            fill = fill.child(tipped_row(row, &format!("rail usage meter {at}"), tip));
-        }
-        if more > 0 {
-            fill = fill.child(
-                div()
-                    .debug_selector(|| "rail usage more".to_string())
-                    .flex_none()
-                    .text_color(ink(palette.faint))
-                    .child(format!("+{more}")),
-            );
-        }
+            })
+            .child(rings);
+        let tip = tip_of("Provider Usage", None).rows(said);
+        let tip = match more {
+            0 => tip,
+            more => tip.help(format!("And {more} more")),
+        };
         let group = div()
             .id(RAIL_SPOT)
             .debug_selector(|| RAIL_SPOT.to_string())
@@ -690,8 +612,8 @@ impl Footplate {
                 cx.notify();
             }))
             .child(fill);
-        let group = tipped_row(group, RAIL_SPOT, tip_of("Provider Usage", None));
-        let panel = open.then(|| self.usage_panel(&rows, palette, cx));
+        let group = tipped_row(group, RAIL_SPOT, tip);
+        let panel = open.then(|| self.usage_panel(&rows, &colors, palette, cx));
         Some(kit_hang_beside(
             div().flex_none().child(group),
             RAIL_SPOT.to_string(),
@@ -701,8 +623,16 @@ impl Footplate {
     }
 
     /// The panel: a block for each provider, its name, plan and when the yard
-    /// last told of it over its windows, then the way to the page.
-    fn usage_panel(&self, rows: &[UsageOf], palette: Palette, cx: &mut Context<Self>) -> Div {
+    /// last told of it over its windows, then the way to the page. `colors`
+    /// has each provider's ring, whose colour its bars take; the bars of one
+    /// with no ring are grey.
+    fn usage_panel(
+        &self,
+        rows: &[UsageOf],
+        colors: &[Option<gpui::Rgba>],
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mono = select::mono(cx);
         let faint = |words: String| {
             div()
@@ -741,7 +671,8 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_3();
-        for (at, row) in rows.iter().enumerate() {
+        for (at, (row, color)) in rows.iter().zip(colors).enumerate() {
+            let color = color.unwrap_or(palette.faint);
             let mut windows = div().flex().flex_col().gap_2().min_w_0();
             // The windows every model draws from, then each model's own
             // under its name.
@@ -771,6 +702,7 @@ impl Footplate {
                         window,
                         format!("usage window {at} {n}"),
                         mono.as_ref(),
+                        color,
                         palette,
                     ));
                 }
@@ -862,7 +794,6 @@ impl Footplate {
 
 #[cfg(test)]
 mod tests {
-    use super::super::metrics::RAIL_TILE_H;
     use super::*;
     use crate::api::{LimitWindow, ProviderLimits};
 
@@ -916,66 +847,31 @@ mod tests {
         assert!(provider_logo("unheard").is_none());
     }
 
-    /// The rail's foot has as many dials as leave every tile whole, and one
-    /// where none does.
+    /// A ring is seen filled as far as its window is used, its round ends
+    /// counted in, and one used up is closed. The rings do not touch, and the
+    /// innermost still has its middle free.
     #[test]
-    fn the_rail_has_the_dials_there_is_room_for() {
-        // Six tiles, and seven with a view of Lines or Feedback.
-        assert_eq!(rail_dials(418., 6. * RAIL_TILE_H, 3, 16.), 1);
-        assert_eq!(rail_dials(418., 7. * RAIL_TILE_H, 3, 16.), 1);
-        assert_eq!(rail_dials(460., 6. * RAIL_TILE_H, 3, 16.), 2);
-        for high in [640., 860.] {
-            for rem in [16., 18. * 16. / 14.] {
-                assert_eq!(
-                    rail_dials(high, 7. * RAIL_TILE_H, 3, rem),
-                    3,
-                    "{high} {rem}"
-                );
-                assert_eq!(
-                    rail_dials(high, 7. * RAIL_TILE_H, 5, rem),
-                    3,
-                    "{high} {rem}"
-                );
+    fn a_ring_is_filled_as_far_as_its_window_is_used() {
+        for at in 0..METERS {
+            let radius = ring_radius(at);
+            assert_eq!(ring_arc(0., radius), None);
+            assert_eq!(ring_arc(1., radius), Some((0., 1.)));
+            let end = RAIL_RING / 2. / (radius * std::f32::consts::TAU);
+            for filled in [0.25, 0.5, 0.97] {
+                let (from, to) = ring_arc(filled, radius).unwrap();
+                assert!((from - end).abs() < 1e-6 && (to + end - filled).abs() < 1e-6);
             }
+            // The least there is to see is a dot, never an arc turned round.
+            let (from, to) = ring_arc(0.01, radius).unwrap();
+            assert!(from < to && to - from < 0.01, "{at}");
         }
-        // A larger text has room for fewer.
-        assert_eq!(rail_dials(478., 6. * RAIL_TILE_H, 3, 16.), 3);
-        assert_eq!(rail_dials(478., 6. * RAIL_TILE_H, 3, 18. * 16. / 14.), 2);
-        // No more than are told of.
-        assert_eq!(rail_dials(860., 6. * RAIL_TILE_H, 1, 16.), 1);
-        assert_eq!(rail_dials(860., 6. * RAIL_TILE_H, 0, 16.), 0);
-    }
-
-    /// A dial in the rail has no words beside it: they are in its tip.
-    #[test]
-    fn a_dial_in_the_rail_says_the_rest_under_the_pointer() {
-        let meter = Meter {
-            word: "claude".into(),
-            account: "Max 20x".into(),
-            label: "Claude".into(),
-            number: "62".into(),
-            filled: 0.62,
-            used_up: false,
-            over: false,
-            tip: "Anthropic · 5h 62%".into(),
-            reset: "resets 14:30".into(),
-            as_of: "as of 5 min ago".into(),
-        };
-        assert_eq!(rail_help(&meter, true), "Max 20x, resets 14:30");
-        assert_eq!(
-            rail_help(&meter, false),
-            "Max 20x, resets 14:30, as of 5 min ago"
-        );
-        let bare = Meter {
-            account: String::new(),
-            reset: String::new(),
-            ..meter
-        };
-        assert_eq!(rail_help(&bare, true), "");
+        let gap = ring_radius(0) - ring_radius(1) - RAIL_RING;
+        assert!((gap - RAIL_RINGS_GAP).abs() < 1e-4);
+        assert!(ring_radius(METERS - 1) > RAIL_RING / 2.);
     }
 
     #[test]
-    fn the_providers_used_furthest_have_a_dial() {
+    fn the_providers_used_furthest_have_a_ring() {
         let now = chrono::Utc::now();
         let window = |label: &str, used: Option<f64>| LimitWindow {
             label: label.into(),
@@ -1009,22 +905,14 @@ mod tests {
             ("claude", "Max")
         );
         assert_eq!(rows[0].windows.len(), 2);
-        let (meters, more) = usage_meters(&rows, METERS);
+        let (meters, more) = usage_meters(&rows);
         assert_eq!(more, 0);
-        assert_eq!(
-            (meters[0].label.as_str(), meters[0].number.as_str()),
-            ("Claude", "62")
-        );
+        assert_eq!((meters[0].row, meters[0].number.as_str()), (0, "62"));
         assert_eq!(
             (meters[0].filled, meters[0].tip.as_str()),
             (0.62, "claude · 5h 62%")
         );
         assert!(!meters[0].used_up && meters[1].filled == 0.12);
-        assert_eq!(short_name("anthropic"), "Anthro");
-        assert_eq!(
-            (meters[0].word.as_str(), meters[0].account.as_str()),
-            ("claude", "Max")
-        );
         assert_eq!(
             (rows[0].name.as_str(), rows[0].login.as_str()),
             ("claude", "")
@@ -1043,6 +931,14 @@ mod tests {
             !warn && pace == "over pace" && reset.starts_with("resets "),
             "{reset}"
         );
+        // The rings say it under the pointer, where a colour says no pace.
+        let mut fast = status.clone();
+        fast.limits[0].windows[0] = paced.clone();
+        let (meters, _) = usage_meters(&usage_rows(&fast, None, &now));
+        assert_eq!(
+            meters[0].tip,
+            format!("claude · 5h 62%, over pace, {reset}")
+        );
         paced.target_percent = Some(80.);
         paced.resets_at.clear();
         assert_eq!(window_note(&window_row(&paced, &now)).0, "pace 80%");
@@ -1056,7 +952,7 @@ mod tests {
         let rows = usage_rows(&with_model, None, &now);
         assert_eq!(rows[0].models, ["", "", "Fable"]);
         assert_eq!(rows[0].windows[2].label, "Weekly");
-        let (meters, _) = usage_meters(&rows, METERS);
+        let (meters, _) = usage_meters(&rows);
         assert_eq!(
             (meters[0].number.as_str(), meters[0].tip.as_str()),
             ("88", "claude · Weekly Fable 88%")
@@ -1074,11 +970,11 @@ mod tests {
             warn && pace == "used up" && reset.starts_with("until "),
             "{reset}"
         );
-        let (meters, more) = usage_meters(&rows, METERS);
+        let (meters, more) = usage_meters(&rows);
         assert_eq!((meters.len(), more), (3, 0));
         assert!(meters[1].used_up && meters[1].filled == 1.);
         assert_eq!(meters[1].number, "100");
-        assert_eq!(meters[1].tip, "codex · 5h used up");
+        assert_eq!(meters[1].tip, format!("codex · 5h used up, {reset}"));
         assert_eq!(meters[2].tip, "grok · usage not read");
 
         // What no harness kind burns (the machine's own load) has no row.
@@ -1108,13 +1004,20 @@ mod tests {
         assert_ne!(rows[0].login, rows[3].login);
         assert!(rows[0].label.starts_with("claude "));
 
-        // Past three, the ones used furthest keep a dial, in the yard's
-        // order, and the rest are counted.
-        let (meters, more) = usage_meters(&rows, METERS);
+        // Past three, the ones used furthest have a ring. The first of the
+        // yard's keep their place and with it their colour, and the fourth
+        // takes the place of the one it left out.
+        let (meters, more) = usage_meters(&rows);
         assert_eq!(more, 1);
-        let tips: Vec<&str> = meters.iter().map(|m| m.tip.as_str()).collect();
-        assert_eq!(tips[1], "codex · 5h used up");
-        assert!(tips[0].ends_with("5h 62%") && tips[2].ends_with("5h 5%"));
-        assert_eq!(usage_meters(&[], METERS), (vec![], 0));
+        let of: Vec<usize> = meters.iter().map(|m| m.row).collect();
+        assert_eq!(of, [0, 1, 3]);
+        assert!(meters[1].tip.starts_with("codex · 5h used up"));
+        assert!(meters[0].tip.ends_with("5h 62%") && meters[2].tip.ends_with("5h 5%"));
+        status.limits[1].windows[0].used_percent = Some(2.);
+        status.limits[2] = limits("grok", "ambient", vec![window("5h", Some(30.))]);
+        let (meters, _) = usage_meters(&usage_rows(&status, None, &now));
+        let of: Vec<usize> = meters.iter().map(|m| m.row).collect();
+        assert_eq!(of, [0, 3, 2]);
+        assert_eq!(usage_meters(&[]), (vec![], 0));
     }
 }

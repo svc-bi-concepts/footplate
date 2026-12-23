@@ -251,6 +251,11 @@ pub struct Palette {
     /// What lies over the window behind a sheet or a dialog, so that the one
     /// is read and the other is not.
     pub scrim: Rgba,
+    /// The providers' rings at the rail's foot from the outermost in, and
+    /// their bars in the panel: cyan, indigo and plum. They say which
+    /// provider and never a state, so they keep clear of the accent, `warn`
+    /// and `ok`, and of each other to an eye that sees no red or no green.
+    pub rings: [Rgba; 3],
 }
 
 /// `over` at `share` of its strength over `under`, mixed in sRGB as the
@@ -302,6 +307,15 @@ impl Palette {
         Rgba {
             a: self.faint.a * 0.55,
             ..self.faint
+        }
+    }
+
+    /// The track under a ring of `color`: a shade of it over whatever the
+    /// ring stands on, so that an empty one still says whose it is.
+    pub fn track(&self, color: Rgba) -> Rgba {
+        Rgba {
+            a: color.a * if self.dark { 0.2 } else { 0.15 },
+            ..color
         }
     }
 
@@ -431,6 +445,7 @@ impl Palette {
                 code: rgba(0xffffff14),
                 shadow: rgba(0x04050766),
                 scrim: rgba(0x00000073),
+                rings: [rgb(0x2bb3d6), rgb(0x5a6ff2), rgb(0xc750a6)],
             }
         } else {
             Palette {
@@ -464,6 +479,7 @@ impl Palette {
                 code: rgba(0x0000000f),
                 shadow: rgba(0x1414141f),
                 scrim: rgba(0x00000026),
+                rings: [rgb(0x0086a8), rgb(0x4f46e5), rgb(0x93197f)],
             }
         }
     }
@@ -801,6 +817,23 @@ mod tests {
         all.push(("bubble".to_string(), palette.bubble()));
         all.push(("picked".to_string(), palette.picked()));
         all
+    }
+
+    /// A ring and a bar in its colour stand off every ground at rest and the
+    /// ring's own track by the 3 to 1 that a mark needs.
+    #[test]
+    fn the_rings_stand_off_their_grounds_and_their_tracks() {
+        for (look, palette) in looks() {
+            for (at, ring) in palette.rings.into_iter().enumerate() {
+                for (name, ground) in at_rest(palette) {
+                    let got = contrast(ring, ground);
+                    assert!(got >= 3., "{look}: ring {at} on {name} is {got:.2}");
+                }
+                let track = drawn(palette.track(ring), palette.side);
+                let got = contrast(ring, track);
+                assert!(got >= 3., "{look}: ring {at} on its track is {got:.2}");
+            }
+        }
     }
 
     /// The figures the changed colours were chosen by, to two places, in the

@@ -776,7 +776,7 @@ pub struct Footplate {
     /// ⌘Z takes back after its toast has gone: until the next write, or a read
     /// of the line that differs from what it left.
     build_undo: Option<model::Undo>,
-    /// Whether the usage panel floats from the dials at the rail's foot.
+    /// Whether the usage panel floats from the rings at the rail's foot.
     usage_open: bool,
     /// The "+" held in the fill the pointer gives it, which a screenshot
     /// state sets, since a shot has no pointer: its place on the track.
@@ -33811,7 +33811,7 @@ yardr.dev
     }
 
     /// The rail's foot says how far the providers are used, over a flow too: a
-    /// press floats each provider's windows from the dial, Esc shuts the
+    /// press floats each provider's windows from the rings, Esc shuts the
     /// panel, and its link opens the Providers page.
     #[gpui::test]
     fn the_rail_floats_each_window_of_a_provider(cx: &mut TestAppContext) {
@@ -33835,8 +33835,8 @@ yardr.dev
             &panel_line(&numbered("the check", 12)).to_string(),
         );
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
-        wait(cx, "the dial", |cx| drawn(cx, "rail usage meter 0"));
-        assert!(!drawn(cx, "rail usage meter 1") && !drawn(cx, "rail usage more"));
+        wait(cx, "the ring", |cx| drawn(cx, "rail usage ring 0"));
+        assert!(!drawn(cx, "rail usage ring 1"));
         assert!(!drawn(cx, "usage panel"));
         click_on(cx, "rail usage");
         wait(cx, "the panel", |cx| {

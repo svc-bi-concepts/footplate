@@ -41,6 +41,7 @@ screen names a colour of its own.
 | warn | `#FF6B6B` | `#B4232A` | what failed, a refusal, a line taken out, a word that removes something |
 | link | `#7AA2F7` | `#1A56C8` | what leaves the window or opens an address or a file, and bead ids |
 | peer | `#B693F5` | `#6440B8` | a linked name's peer suffix (`@airy`) |
+| rings | `#2BB3D6` `#5A6FF2` `#C750A6` | `#0086A8` `#4F46E5` `#93197F` | the providers' rings from the outermost in, and their bars |
 | code | white at 8% | black at 6% | the ground under code |
 | selection | accent at 33% | accent at 25% | selected text |
 | tint | accent at 14% | accent at 12% | the place a dragged file would land in, and nothing else |
@@ -61,6 +62,18 @@ is off, paused or idle; a triangle in `warn` is a fault. Its words stand
 in `text` or `faint` beside it. No word of consent, cost or weight is in
 red: red is for what failed and for the word of an act that takes
 something away.
+
+The three colours of the providers' rings are the only ones that say which
+thing a mark is of, and they say nothing of its state. They were chosen by
+measure: clear of the accent, `warn` and `ok`, apart from each other also to
+an eye that sees no red or no green, and at 3 to 1 on every ground and on
+their own track, which is the ring's colour at 20% in the dark and 15% in the
+light (`Palette::track`). A colour keeps its provider: the first three of the
+yard's order have their own, and one that comes in from after them takes that
+of the one it leaves out (`usage_meters`). They never stand alone: under the
+pointer each has its provider's name beside a short bar of it (`Tip::rows`),
+and in the panel the provider's bars have it. A window that is used up is in
+`warn` in place of its colour, and its ring is closed.
 
 A veil is translucent, so that one value does for every ground, and it is
 the ground of nothing at rest. What has a ground of its own takes the
@@ -200,9 +213,11 @@ each of them alone in the shot state `pieces` (`gallery`).
   and a pane. `src/window/layout.rs` lays the places out: the modes
   (`main_place`), the settings, the Yard view, the Pages, the away screen
   and the first run, which has the window to itself. The rail's tiles are
-  Crew, Decide, Lines, each Lines view that is on, and Pages; at its foot
-  stand Yard, the providers' dials and Settings. One tile at the most is
-  lit, and a tile's dot says that something in it waits, never how many.
+  Work, Crew, Decide, Lines, each Lines view that is on, and Pages; at its foot
+  stand Yard, the providers' rings and Settings. One tile at the most is
+  lit, and a tile's dot says that something in it waits, never how many. The
+  rings (`RAIL_RINGS`) stand in the height of a tile, the lower one too, so a
+  window at its floor has all of them.
 - **The pane's head** (`pane_head`) is 44 high over a hairline: at the left
   the title in the title role, with a way back before it where the pane is
   a page of another, and quiet words after it, which are the first to be
@@ -308,8 +323,10 @@ each of them alone in the shot state `pieces` (`gallery`).
   as wide as (360, else 320). A row says on its second line why it stands
   there: the bead it was found by, or what it is ordered by.
 - **A tooltip** (`Tip`) is the act's title with its key at the line's end,
-  and one sentence more where the act needs it. What a person agrees to, a
-  cost, what an approval runs and a failure never stand in a tooltip alone.
+  and one sentence more where the act needs it. The one of a chart, which the
+  providers' rings are, also has a row for each part, after a short bar in the
+  part's colour. What a person agrees to, a cost, what an approval runs and a
+  failure never stand in a tooltip alone.
   A press or a key takes it away, and it does not come back over what they
   opened: it shows again once the pointer has left (`select::tips_rest`).
 - **Buttons are the kit's `Button` in five looks, 28 high and 24 in a row
