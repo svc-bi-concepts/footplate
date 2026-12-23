@@ -691,36 +691,47 @@ fn what_is_typed_in_the_panel_keeps_its_place(cx: &mut TestAppContext) {
     let (view, _, cx) = with_groups(&yard, dir.path(), cx);
     in_panel(cx);
     let first = "Save or cancel the";
+    // With the keys elsewhere, a press on another form's way in gives them
+    // back to the field, where what comes next is typed.
+    let press_and_type = |at: usize, text: &str, others: [&str; 2], cx: &mut VisualTestContext| {
+        let mut text = text.to_string();
+        for other in others {
+            view.update_in(cx, |v, window, cx| {
+                let focus = v.focus.clone();
+                window.focus(&focus, cx)
+            });
+            click_on(cx, other);
+            cx.simulate_input("2");
+            text.push('2');
+            assert_eq!(typed(&view, cx)[at].as_ref(), Some(&text), "{other}");
+            assert!(!drawn(cx, "worker reviewers"));
+            let kind = view.read_with(cx, |v, _| v.build_worker.as_ref().unwrap().fields.kind);
+            assert_eq!(kind, None, "{other}");
+        }
+    };
     retype("scripts/typed", cx);
-    for other in ["build rename", "build type herdr off", "build worker"] {
-        click_on(cx, other);
-        cx.run_until_parked();
-        assert!(!drawn(cx, "build rename save") && !drawn(cx, "worker reviewers"));
-        assert_eq!(
-            typed(&view, cx)[0].as_deref(),
-            Some("scripts/typed"),
-            "{other}"
-        );
-    }
+    click_on(cx, "build worker");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "worker reviewers"));
+    press_and_type(
+        0,
+        "scripts/typed",
+        ["build rename", "build type herdr off"],
+        cx,
+    );
+    assert!(!drawn(cx, "build rename save"));
     assert!(drawn(
         cx,
         &format!("build works held {first} command first.")
     ));
-    click_on(cx, "build rename");
-    cx.simulate_input("2");
-    assert_eq!(typed(&view, cx)[0].as_deref(), Some("scripts/typed2"));
     click_on(cx, "build cmd editor cancel");
     wait(cx, "the command", |cx| drawn(cx, "build cmd edit"));
 
     begin_rename(cx);
     cx.simulate_keystrokes("secondary-a backspace");
     cx.simulate_input("shipped");
-    for other in ["build cmd edit", "build type herdr off"] {
-        click_on(cx, other);
-        cx.run_until_parked();
-        assert!(!drawn(cx, "build cmd editor") && !drawn(cx, "worker reviewers"));
-        assert_eq!(typed(&view, cx)[1].as_deref(), Some("shipped"), "{other}");
-    }
+    press_and_type(1, "shipped", ["build cmd edit", "build type herdr off"], cx);
+    assert!(!drawn(cx, "build cmd editor"));
     assert!(drawn(cx, &format!("build works held {first} name first.")));
     click_on(cx, "build rename cancel");
     wait(cx, "the name", |cx| drawn(cx, "build rename"));
