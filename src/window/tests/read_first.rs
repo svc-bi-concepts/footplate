@@ -267,7 +267,7 @@ fn a_press_as_a_command_changes_approves_nothing(cx: &mut TestAppContext) {
 /// the command takes the toast away.
 #[gpui::test]
 fn a_command_under_a_toast_is_not_read_yet(cx: &mut TestAppContext) {
-    for (args, clear) in [(4, true), (90, false)] {
+    for (args, clear) in [(60, true), (90, false)] {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         asks_for(&yard, &command_of(args), &["It asks."]);
@@ -287,6 +287,7 @@ fn a_command_under_a_toast_is_not_read_yet(cx: &mut TestAppContext) {
         let pane = view.read_with(cx, |v, _| v.mail.viewport_bounds());
         assert!(at.top() >= pane.top() && at.bottom() <= pane.bottom());
         assert_eq!(!toast.intersects(&at), clear, "{toast:?} {at:?}");
+        assert_eq!(toast.bottom() < at.top(), clear, "{toast:?} {at:?}");
         assert_eq!(drawn(cx, APPROVES), clear, "{args}");
         assert_eq!(drawn(cx, SHOWS), !clear, "{args}");
         if !clear {

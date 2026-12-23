@@ -5944,15 +5944,12 @@ impl Footplate {
 
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
-    pub(crate) fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
         }
-        // It is no key of a card in place, which has Decide for that.
-        if self.inline_focused(window, cx).is_none() {
-            self.later_now(cx);
-        }
+        self.later_now(cx);
     }
 
     /// Marks every notice read, on the open yard row: shift-x and the
