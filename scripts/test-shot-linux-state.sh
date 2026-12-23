@@ -298,7 +298,7 @@ esac
 # stands, with exit 2) are given none, with a look asked for or not: the
 # switcher and the state that shuts it, which have long been so, and now
 # away, signedout, screen-hosted, the page-unset shots and the edge shots.
-for st in switcher switcher-shut away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for st in switcher switcher-shut away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
     got=$(settings_given "$st" dark "")
     [ -z "$got" ] || fail "$st at a look was given a settings file: $got"
     got=$(settings_given "$st" "" "")
@@ -309,7 +309,7 @@ done
 # the edge shots, which have no text reader, is refused at once and in
 # words, before anything is written or any container is touched; another
 # state is not.
-for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
+for st in away signedout screen-hosted page-unset page-unset-many mail-edge yard-connection-edge yard-depots-far yard-shell-cards-far yard-shell-cards-far-confirm yard-shell-cards-far-on; do
     export MOCK_LOG=$tmp/log-$st-text
     rc=0
     err=$(PATH="$tmp/bin:$PATH" SHOT_TEXT=16 "$script" "$st" "$tmp/shot-$st-text.png" 2>&1) || rc=$?

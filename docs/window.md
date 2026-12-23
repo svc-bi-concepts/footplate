@@ -864,6 +864,7 @@ table says so.
 | `g`, `cmd+r`, `cmd+backspace`, on a row of [Providers](#providers) | shows its groups; reads the limits again; removes its sign-in, once it has asked |
 | `up`, `down`, `g`, `cmd+backspace`, `n`, on [Routing](#routing) | the route before, after; shows its group; deletes it; makes a new one |
 | `n`, on [Teammates](#teammates) | opens Invite… |
+| `up`, `down`, `cmd+backspace`, `n`, on [Depots](#depots) | the depot before, after; removes it, once it has asked; opens Add Depot… |
 | `left`, `right`, `enter`, `=`, `-`, `0`, `shift` with an arrow, on a [Lines view](line-views.md) | the bead before, after; opens it; closer; further; the whole line; moves the picture |
 | `up`, `down`, on the Pages | walk the list of pages, opening each in the pane, stopping at the ends |
 | `alt+up`, `alt+down`, or `[`, `]`, on the Pages | the open page's versions: newer and older with the arrows, the version before and after with the brackets |
@@ -1805,7 +1806,8 @@ has something to show in it:
 | | Agents & You | always |
 | **People & Access** | Teammates, Grants | for the operator, while the yard answers or reconnects |
 | | Pair a Phone | for the operator on the yard's own machine, while the yard answers or reconnects |
-| **This Yard** | Connection | always |
+| **This Yard** | Depots | for the operator, while the yard answers or reconnects |
+| | Connection | always |
 | | Telemetry | for the operator, while the yard answers or reconnects, where it serves the switch to this window |
 | | Start at Login | on a yard of this machine, where the system has a service manager; never on Windows |
 
@@ -1817,7 +1819,7 @@ paired. A group you paused is no such thing: it says `Paused` in its row and
 asks nothing. Both dots follow the yard with the view shut too.
 
 `tab` and `shift+tab` go to the next or the previous entry. On Providers,
-Agent Groups and Routing they walk the rows first. A press on a row there
+Agent Groups, Routing and Depots they walk the rows first. A press on a row there
 chooses it, and the keys and the **Yard** menu act on the row chosen. A right
 press on the row, its ⋯ and `.` open the same menu.
 
@@ -2041,6 +2043,38 @@ terminal. Name the phone and press **Show Code** (Enter): a QR code to scan
 and a code to type, good for 10 minutes, with how long is left. **End
 Pairing** takes the code back. While it stands open the entry says `Open for
 iphone`, and you can go elsewhere in the window meanwhile.
+
+### Depots
+
+The folders and repositories the yard's work is done in: a row for each, with
+its **Folder**, its **Base** (the branch work starts from; a plain folder has
+none) and the **Flow** its beads follow. The arrows walk the rows, and a double
+click, `enter` or **Edit…** in the ⋯ menu opens one.
+
+- **Add Depot…** (`n`), in the head and in the **Yard** menu, asks in a dialog.
+  **On This Machine** takes a folder, typed or chosen, and offers its name and,
+  for a repository, the branch it has checked out. **Clone a Repository** takes
+  an address; the clone goes into the yard's own `depots` folder and starts
+  from its default branch. **Test** is the command that checks the work, and
+  may be left empty. **Worked By** gives the depot the yard's standard flow and
+  agents of its own on that harness, as [setting a yard
+  up](yards.md#setting-up-a-yard-here) does; with **Nobody Yet** it is only
+  listed, until it gets a flow ([Build](#build)). Nothing is written in your
+  folder. A clone may take a while: the dialog can be closed meanwhile, and a
+  notice says what came of it.
+- **Edit…** changes the folder, the base, the test and the flow. The name
+  stays, since the depot's beads and routes go by it. A depot that was changed
+  elsewhere since you opened it is not written over. The notice's **Undo**, or
+  `cmd+z` on the page, puts the last save back once.
+- **Show in Lines** opens the depot's flows.
+- **Remove…** (`cmd+backspace`) asks first and says what goes with the depot:
+  its routes. Its files stay where they are, a clone's too. The yard refuses
+  while open beads or running sessions are in the depot, and the row says so.
+
+A yard at an address lists its depots and changes none from here, since that is
+done with the `yardr` on its own machine. **Ask Yardmaster…** opens its
+conversation with the request begun in the line, for you to finish and send;
+what it proposes comes back as a card in [Decide](#decide).
 
 ### Connection
 

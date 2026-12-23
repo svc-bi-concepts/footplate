@@ -3885,7 +3885,7 @@ mod tests {
         standin::answers(&program, "depot-list", 0, &json!([record]));
         standin::answers(&program, "depot-rm", 0, &json!({"depot": "web"}));
         let web = yardr.depot_now("web").unwrap();
-        assert_eq!(yardr.depots().unwrap(), [web.clone()]);
+        assert_eq!(yardr.depots().unwrap(), std::slice::from_ref(&web));
         assert!(!web.is_dir());
         assert_eq!(yardr.put_depot(&web).unwrap(), web);
         let folder = Depot {

@@ -548,6 +548,30 @@ The window, its state and the yard:
     yard took (`Model::taken`) offers Change… (`Model::open_change`), or on a
     closed bead `model::DEFAULT_STANDS`; a refused pick on an ask with a
     default reads it again (`Model::write_refused`).
+  - `src/window/depots.rs`: the Yard view's Depots page (`Footplate::depots`,
+    a `Depots`): for a yard of this machine a row for each depot as `yardr
+    depot list` has it, with the flow the yard tells of it. Every command goes
+    through `depot_cli`, the switch's yardr as the operator, and through
+    `on_yardr`, off the window's thread, its answer dropped where another yard
+    was opened since. `sync_depots` reads the list as the page comes to show
+    and once each time `Model::depots_told` moves on (the yard's `depot_*`
+    events, and a yard found again); a write of the window's own has it read
+    again (`reread_depots`). Remove… asks by `confirm_popover`; a refusal
+    stands at the row (`depot_failed`), or in the toast where the page is not
+    in view. One save can come back (`DepotUndo`, by the toast or ⌘Z), until
+    the list no longer reads as it left the depot (`drop_stale_depot_undo`). A
+    yard at an address serves no call that changes a depot: `far_depots` lists
+    what `Flows` tells, and Ask Yardmaster… puts `model::DEPOT_WANTED` in its
+    line, for the person to send.
+    - `src/window/depots/form.rs`: what is asked for a depot, as the kit's
+      `Dialog` (`DepotForm`, stood by `sync_dialogs` in `agents.rs`, its keys
+      by `sync_depot_form`): a folder, a clone or an edit (`Way`). What it
+      writes are plain functions over a `Yardr`, run off the window's thread:
+      `make` (the list is read right before, since `depot add` replaces a
+      depot of the name whole; then `init_depot` where a harness is picked,
+      whose failure leaves the depot standing and is said), `save` (nothing
+      over a depot that is no longer as it was read; the record, then the
+      pointer) and `put_back`. Shutting it recalls nothing that is on its way.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (stood
     by `sync_dialogs` in `agents.rs`, the keys kept in it by `sync_feedback`),
     opened from the menus and the settings; what it sends is
@@ -965,8 +989,8 @@ The window, its state and the yard:
   - `src/window/yard.rs`: the Yard view's own. `YardEntry` names the entries,
     in three groups (`grouped`), and the window lists one where a row of it is
     drawn (`listed` over `Facts`): for the operator, while the yard answers or
-    reconnects, Providers, Agent Groups, Routing, Teammates and Grants, and
-    Pair a Phone and Telemetry where it offers them; for every window, the
+    reconnects, Providers, Agent Groups, Routing, Teammates, Grants and
+    Depots, and Pair a Phone and Telemetry where it offers them; for every window, the
     yard away or not, Agents & You and Connection; and Start at Login for a
     yard of this machine whose system has a service manager. The entry shown
     is the picked one, else the first listed (`shown`). `yard_head` is the
@@ -1631,8 +1655,9 @@ Setup, release and tests:
   `docs/building.md`. The `demo` state has Build, Decide, the pages, a
   conversation and the usage in one yard, to try the window by hand with. The
   launchers install `scripts/shot-yardr.sh` as the local yardr. Its writes
-  call only the shot window's fake socket (`src/fake.rs`, `shot_flow_set`),
-  which updates Line and emits flow_set for Delete and Undo. Linux shots are
+  call only the shot window's fake socket (`src/fake.rs`: `shot_flow_set`,
+  which updates Line and emits flow_set for Delete and Undo, and `shot_depot`
+  for `yardr depot`). Linux shots are
   taken by `scripts/shot-linux.sh` (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`,
   overridden with `SHOT_CPUS`, so other builds can run beside it; `SHOT_IMAGE`
   names another Debian image than `debian:13`, such as `debian:sid`, whose WPE

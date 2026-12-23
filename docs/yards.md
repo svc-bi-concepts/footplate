@@ -886,6 +886,7 @@ through a shell:
 |---|---|
 | the `yardr` on this machine, by its whole path: `doctor`, `init`, `harness login`, `up`, `depot add`, `depot init --yes`, `bead create`, `bead advance`, `subscribe`, each with `--json` | the steps above |
 | the `yardr` on this machine, by its whole path: `doctor` (once per run of footplate, for the PATH above; its one login shell with it) and `status` when a yard of this machine is opened, with no click; `up`, `down`, `up --login`, `daemon uninstall` on a click; each with `--json` | [the yard's row](#starting-and-stopping-the-yard) |
+| the `yardr` on this machine, by its whole path: `depot list` as the Depots page shows and when the yard says a depot changed; `depot show`, `flow show` and `flow list` as one is edited; `depot add`, `depot add --clone`, `depot init`, `depot flow` and `depot rm` on a click; each with `--json` and with you as its `--actor` | [the yard's depots](window.md#depots) |
 | a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | Install on a harness's row |
 | yardr's installer, `https://yardr.dev/install.sh` | Install yardr, where there is none |
 | your login shell, `$SHELL -l -c 'command -v yardr'`, under a timeout | [looking for yardr](#yardr-a-dependency), where the first three steps found none |

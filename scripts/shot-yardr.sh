@@ -23,6 +23,18 @@ group|route)
             --data-binary @- "http://localhost/call/$method"
     )
     ;;
+depot)
+    shift
+    # The shot's fake yard keeps its depots and answers each command.
+    out=$(printf '%s\000' "$@" | (
+        set -- "${TMPDIR:-/tmp}"/footplate-shot-"$PPID"-*/yard.sock
+        [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
+        exec curl -q -fsS --noproxy "*" --max-time 5 --unix-socket "$1" \
+            --data-binary @- "http://localhost/call/ShotDepot"
+    )) || exit 1
+    printf '%s\n' "$out"
+    case "$out" in '{"error"'*) exit 1 ;; esac
+    ;;
 flow)
     # Footplate puts flags before -- and the flow name. Also take the
     # usual "flow set name -f file" spelling. Only this window's fake
@@ -44,6 +56,10 @@ flow)
         [ "$#" -eq 1 ] && [ -S "$1" ] || exit 1
         exec curl -q -fsS --path-as-is --noproxy "*" --max-time 5 --unix-socket "$1" \
             --data-binary "@$file" "http://localhost/call/ShotStageSet/$flow/$stage"
+    fi
+    if [ "$2" = show ]; then
+        shift 2
+        exec /bin/sh "$0" depot flow-show "$@"
     fi
     # The flows a new line in Build can copy, and the names it can't have.
     if [ "$2" = list ]; then

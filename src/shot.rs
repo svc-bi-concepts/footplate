@@ -121,6 +121,11 @@ pub const STATES: &[&str] = &[
     "yard-agents-you",
     "yard-agents-you-member",
     "settings-notifications",
+    "yard-depots",
+    "yard-depots-add",
+    "yard-depots-edit",
+    "yard-depots-remove",
+    "yard-depots-far",
     "yard-connection",
     "yard-connection-edge",
     "settings-voice",
@@ -1882,6 +1887,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
             | "page-unset-many"
             | "mail-edge"
             | "yard-connection-edge"
+            | "yard-depots-far"
             | "yard-shell-cards-far"
             | "yard-shell-cards-far-confirm"
             | "yard-shell-cards-far-on"
@@ -2567,7 +2573,30 @@ fn populate_demo(yard: &Yard) {
     serve_pages(yard, "pages");
     yard.answer("Providers", &providers_ledger_shot());
     yard.answer("ProviderStatus", &usage_status_shot(true));
+    serve_depots(yard);
     yard.live();
+}
+
+/// The yard's depots as its local yardr lists them, each in a folder of the
+/// person's, with one more that is a plain folder and has no flow.
+fn serve_depots(yard: &Yard) {
+    let mut flows = yard
+        .scripted_result("Flows", None)
+        .expect("the shot's yard has flows");
+    let told = flows["depots"].as_array_mut().expect("depots");
+    told.push(
+        json!({"name": "notes", "kind": "dir", "travelling": 0, "flows": [],
+        "elsewhere": []}),
+    );
+    let home = std::env::var("HOME").unwrap_or_default();
+    let record = |depot: &serde_json::Value| {
+        let name = depot["name"].as_str().unwrap_or_default();
+        let git = depot["kind"] != "dir";
+        json!({"name": name, "path": format!("{home}/Projects/{name}"), "kind": depot["kind"],
+            "base": if git { "main" } else { "" }, "test": if git { "make check" } else { "" }})
+    };
+    yard.shot_depots(told.iter().map(record).collect());
+    yard.answer("Flows", &json!({ "result": flows }).to_string());
 }
 
 /// A bead for each parked row of `waiting`, so that every one of them opens.
@@ -3058,6 +3087,11 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-agents-you"
         | "yard-agents-you-member"
         | "settings-notifications"
+        | "yard-depots"
+        | "yard-depots-add"
+        | "yard-depots-edit"
+        | "yard-depots-remove"
+        | "yard-depots-far"
         | "yard-connection"
         | "yard-connection-edge"
         | "settings-voice"
@@ -3391,6 +3425,10 @@ fn populate(yard: &Yard, state: &str) {
                     r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
                 ),
                 _ => {}
+            }
+            if state.starts_with("yard-depots") {
+                yard.answer("Providers", &providers_ledger_shot());
+                serve_depots(yard);
             }
             if state == "yard-telemetry-off" {
                 yard.answer(
@@ -7864,6 +7902,11 @@ mod tests {
                 | "yard-agents-you"
                 | "yard-agents-you-member"
                 | "settings-notifications"
+                | "yard-depots"
+                | "yard-depots-add"
+                | "yard-depots-edit"
+                | "yard-depots-remove"
+                | "yard-depots-far"
                 | "yard-connection"
                 | "yard-connection-edge"
                 | "settings-voice"
@@ -7945,6 +7988,65 @@ mod tests {
                             state.ends_with("-on"),
                             "{state}"
                         );
+                    }
+                    // The depots of the demo change by the words footplate's
+                    // own commands say to yardr.
+                    if *state == "yard-depots" {
+                        let tmp = tempfile::tempdir().unwrap();
+                        let home = tmp
+                            .path()
+                            .join(format!("footplate-shot-{}-0", std::process::id()));
+                        fs::create_dir(&home).unwrap();
+                        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
+                        let program = tmp.path().join("yardr");
+                        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/shot-yardr.sh");
+                        let tmp_dir = tmp.path().display();
+                        fs::write(
+                            &program,
+                            format!(
+                                "#!/bin/sh\nTMPDIR='{tmp_dir}' exec /bin/sh '{script}' \"$@\"\n"
+                            ),
+                        )
+                        .unwrap();
+                        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                        let yardr = crate::setup::Yardr {
+                            program,
+                            home: None,
+                            path: "/usr/bin:/bin".into(),
+                            actor: Some("jo".into()),
+                        };
+                        let names = || -> Vec<String> {
+                            let depots = yardr.depots().unwrap();
+                            depots.into_iter().map(|depot| depot.name).collect()
+                        };
+                        assert_eq!(names(), ["yardr", "footplate", "notes"]);
+                        let web = yardr
+                            .clone_depot("web", "https://example.com/web", "")
+                            .unwrap();
+                        assert_eq!(
+                            (web.kind.as_str(), web.base.as_str()),
+                            ("git", "origin/main")
+                        );
+                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        yardr.init_depot("web", "claude", "jo").unwrap();
+                        assert_eq!(
+                            yardr.depot_pointer("web").unwrap().as_deref(),
+                            Some("default")
+                        );
+                        yardr.point_depot("web", None).unwrap();
+                        assert_eq!(yardr.depot_pointer("web").unwrap(), None);
+                        let tested = crate::setup::Depot {
+                            test: "make test".into(),
+                            ..web
+                        };
+                        assert_eq!(yardr.put_depot(&tested).unwrap(), tested);
+                        assert_eq!(yardr.depot_now("web").unwrap(), tested);
+                        assert_eq!(names(), ["footplate", "notes", "web", "yardr"]);
+                        yardr.remove_depot("web").unwrap();
+                        assert_eq!(names(), ["footplate", "notes", "yardr"]);
+                        assert!(yardr.remove_depot("web").unwrap_err().contains("not found"));
+                        let told = yard.client().flows().unwrap();
+                        assert!(told.depots.iter().all(|depot| depot.name != "web"));
                     }
                     if *state == "yard-telemetry-off" {
                         let preview = loaded.telemetry.as_ref().unwrap();

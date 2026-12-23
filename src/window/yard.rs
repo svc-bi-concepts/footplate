@@ -1355,6 +1355,7 @@ mod tests {
                 (
                     Group::ThisYard,
                     vec![
+                        YardEntry::Depots,
                         YardEntry::Connection,
                         YardEntry::Telemetry,
                         YardEntry::StartAtLogin,
@@ -1378,7 +1379,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_has_ten_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_eleven_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::title),
             [
@@ -1399,7 +1400,7 @@ mod tests {
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..12 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -1412,6 +1413,7 @@ mod tests {
                 YardEntry::Teammates,
                 YardEntry::Grants,
                 YardEntry::PairPhone,
+                YardEntry::Depots,
                 YardEntry::Connection,
                 YardEntry::Telemetry,
                 YardEntry::StartAtLogin,
@@ -1442,8 +1444,8 @@ mod tests {
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
         use YardEntry::{
-            AgentsYou, Connection, Grants, Groups, PairPhone, Providers, Routing, StartAtLogin,
-            Teammates, Telemetry,
+            AgentsYou, Connection, Depots, Grants, Groups, PairPhone, Providers, Routing,
+            StartAtLogin, Teammates, Telemetry,
         };
         let facts = |held, providers, telemetry| Facts {
             held,
@@ -1502,8 +1504,8 @@ mod tests {
             listed(near(false, true, true)),
             [AgentsYou, Connection, StartAtLogin]
         );
-        // The people and what the agents may call are the operator's to
-        // read, the pairing where the yard is this machine's besides, and
+        // The people, what the agents may call and the depots are the
+        // operator's to read, the pairing where the yard is this machine's besides, and
         // none of them while the yard is away.
         let operator = |held, pairing| {
             listed(Facts {
@@ -1514,11 +1516,11 @@ mod tests {
         };
         assert_eq!(
             operator(true, true),
-            [AgentsYou, Teammates, Grants, PairPhone, Connection]
+            [AgentsYou, Teammates, Grants, PairPhone, Depots, Connection]
         );
         assert_eq!(
             operator(true, false),
-            [AgentsYou, Teammates, Grants, Connection]
+            [AgentsYou, Teammates, Grants, Depots, Connection]
         );
         assert_eq!(operator(false, true), [AgentsYou, Connection]);
     }

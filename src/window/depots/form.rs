@@ -389,9 +389,9 @@ impl Footplate {
         };
         let folder = field(short_path(&was.path, home.as_deref()), "~/Projects/web");
         let url = field(String::new(), "https://github.com/acme/web.git");
-        let name = field(was.name.clone(), "web");
-        let base = field(was.base.clone(), "main");
-        let test = field(was.test.clone(), "None");
+        let name = field(was.name.clone(), "");
+        let base = field(was.base.clone(), "The branch it has checked out");
+        let test = field(was.test.clone(), "Optional, like make check");
         for input in [&folder, &url, &name, &base, &test] {
             cx.subscribe_in(
                 input,

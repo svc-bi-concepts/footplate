@@ -2588,6 +2588,15 @@ impl Footplate {
                             self.agents_open = true;
                             self.stop_let_go = Some(StopLetGo::of(self.yard.clone()));
                         }
+                        // The Yard view's Depots: the form and the question
+                        // stand once yardr listed them (`shot_depots`).
+                        Ok(
+                            "yard-depots" | "yard-depots-add" | "yard-depots-edit"
+                            | "yard-depots-remove" | "yard-depots-far",
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = YardEntry::Depots;
+                        }
                         // The Yard view's Connection, of this machine's
                         // yard and of a far one behind the edge.
                         Ok("yard-connection" | "yard-connection-edge") => {

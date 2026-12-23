@@ -2216,6 +2216,8 @@ impl Render for Footplate {
         self.sync_operator(cx);
         // So does Depots, for the yard's depots.
         self.sync_depots(cx);
+        #[cfg(debug_assertions)]
+        self.shot_depots(window, cx);
         // Telemetry's read-only sentence asks whether the web view answers.
         self.sync_telemetry(cx);
         self.sync_stop_let_go();

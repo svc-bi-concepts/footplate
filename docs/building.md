@@ -484,7 +484,8 @@ argument, as above, so the two scripts differ.
 it (the window's floor is 624 by 418). `SHOT_TEXT=<11 to 20>` sets the
 text size, which is 14 without it; `away`, `signedout`, `screen-hosted`,
 `pages-edge`, `page-unset`, `page-unset-many`, `mail-edge`,
-`yard-connection-edge` and the three `yard-shell-cards-far` states write
+`yard-connection-edge`, `yard-depots-far` and the three
+`yard-shell-cards-far` states write
 their own settings, which carry no text size, and refuse it. For dark at
 1200 by 800:
 
@@ -610,7 +611,11 @@ for a member on this machine), `yard-shell-cards`, `yard-shell-cards-confirm`,
 cards switch off, its confirm open, on, and saying its yard is from before the
 switch), `yard-shell-cards-far`, `yard-shell-cards-far-confirm` and
 `yard-shell-cards-far-on` (that switch off, its confirm and on, on a yard at
-an address, the style above it read-only), `yard-connection` (the Yard view on
+an address, the style above it read-only), `yard-depots` (the Yard view on
+Depots, of this machine's yard), `yard-depots-add`, `yard-depots-edit` and
+`yard-depots-remove` (that page with Add Depot…, a depot's Edit… and the
+question before one is removed), `yard-depots-far` (that page for a yard at an
+address, which changes none), `yard-connection` (the Yard view on
 Connection, of this machine's yard), `yard-connection-edge` (that entry for
 that far yard, whose operator is another, so that the list holds Agents & You
 and Connection alone and the head says the window is not its operator, and

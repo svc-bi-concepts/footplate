@@ -131,6 +131,9 @@ struct State {
     // Keep the Build shot's station metadata even when a rule disappears.
     // Undo carries just the flow rules, not routes, groups or files.
     shot_line: Option<Value>,
+    /// The records of a shot's depots, which its local yardr changes.
+    #[cfg(all(unix, debug_assertions))]
+    shot_depots: Vec<Value>,
     /// Replies to the calls of a method with one argument a given string,
     /// by (method, argument, its value), before the standing one.
     answers_for: HashMap<(String, String, String), Reply>,
@@ -454,6 +457,12 @@ impl Yard {
     #[cfg(all(unix, debug_assertions))]
     pub fn shot_line(&self, original: Value) {
         self.shared.state.lock().unwrap().shot_line = Some(original);
+    }
+
+    /// The records of the depots a shot's `Flows` name, for its local yardr.
+    #[cfg(all(unix, debug_assertions))]
+    pub fn shot_depots(&self, depots: Vec<Value>) {
+        self.shared.state.lock().unwrap().shot_depots = depots;
     }
 
     /// Inspect a shot's standing answer without recording a call or consuming
@@ -1617,6 +1626,18 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
             chunk: None,
         });
     }
+    #[cfg(all(unix, debug_assertions))]
+    if !listener && method == "ShotDepot" {
+        let body = shot_depot(&mut state, body)
+            .unwrap_or_else(|why| serde_json::json!({ "error": why }))
+            .to_string();
+        shared.changed.notify_all();
+        return Some(Reply {
+            status: 200,
+            body,
+            chunk: None,
+        });
+    }
     if !listener && let Some(at) = method.strip_prefix("ShotStageSet/") {
         let ok = at
             .split_once('/')
@@ -1991,6 +2012,124 @@ fn shot_stage_set(state: &mut State, flow: &str, stage: &str, text: &[u8]) -> Op
     });
     reply.body = line.to_string();
     Some(())
+}
+
+/// `yardr depot` and `yardr flow show`, as a shot's local yardr sends their
+/// words: the record changes, the flows the yard tells of with it, and the
+/// event says so.
+#[cfg(all(unix, debug_assertions))]
+fn shot_depot(state: &mut State, body: &[u8]) -> Result<Value, String> {
+    let unread = || "a shot takes no such depot command".to_string();
+    let words: Vec<&str> = std::str::from_utf8(body)
+        .map_err(|_| unread())?
+        .split_terminator('\0')
+        .collect();
+    let (command, rest) = words.split_first().ok_or_else(unread)?;
+    let split = rest.iter().position(|word| *word == "--");
+    let (flags, names) = rest.split_at(split.unwrap_or(rest.len()));
+    let flag = |name: &str| {
+        (flags.iter())
+            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_default()
+    };
+    if *command == "list" {
+        return Ok(Value::Array(state.shot_depots.clone()));
+    }
+    let name = *names.get(1).ok_or_else(unread)?;
+    let gone = || format!("depot {name}: not found");
+    let at = (state.shot_depots.iter()).position(|depot| depot["name"] == name);
+    let reply = state.answers.get("Flows").ok_or_else(unread)?;
+    let mut told: Value = serde_json::from_str(&reply.body).map_err(|_| unread())?;
+    let flows = told["result"]["depots"].as_array_mut().ok_or_else(unread)?;
+    let lined = flows.iter().position(|depot| depot["name"] == name);
+    let default =
+        serde_json::json!([{"name": "default", "type": "", "source": "store", "stages": []}]);
+    let (answer, event) = match *command {
+        "show" => return at.map(|at| state.shot_depots[at].clone()).ok_or_else(gone),
+        "flow-show" => {
+            let own = (lined
+                .and_then(|at| flows[at]["flows"].as_array())
+                .into_iter()
+                .flatten())
+            .find(|flow| flow["type"] == "" && flow["source"] == "store")
+            .map(|flow| {
+                serde_json::json!({"type": "", "source": {"kind": "store"},
+                    "flow": {"name": flow["name"]}})
+            });
+            return Ok(Value::Array(own.into_iter().collect()));
+        }
+        "add" => {
+            let clone = !flag("--clone").is_empty();
+            let path = match names.get(2) {
+                Some(path) => path.to_string(),
+                None => format!("/tmp/shot-yard/depots/{name}"),
+            };
+            let base = match clone {
+                true => "origin/main",
+                false => flag("--base"),
+            };
+            let kind = if base.is_empty() { "dir" } else { "git" };
+            let depot = serde_json::json!({"name": name, "path": path, "kind": kind,
+                "base": base, "test": flag("--test")});
+            match at {
+                Some(at) => state.shot_depots[at] = depot.clone(),
+                None => state.shot_depots.push(depot.clone()),
+            }
+            (state.shot_depots).sort_by_key(|depot| depot["name"].to_string());
+            if lined.is_none() {
+                flows.push(
+                    serde_json::json!({"name": name, "kind": kind, "travelling": 0,
+                    "flows": [], "elsewhere": []}),
+                );
+            }
+            (depot, "depot_updated")
+        }
+        "init" => {
+            flows[lined.ok_or_else(gone)?]["flows"] = default;
+            (serde_json::json!({"result": {}}), "flow_pointer_set")
+        }
+        "flow" => {
+            let depot = &mut flows[lined.ok_or_else(gone)?];
+            let clear = flags.contains(&"--clear");
+            let mut pointed = default;
+            match names.get(2) {
+                Some(flow) if !clear => pointed[0]["name"] = (*flow).into(),
+                _ => pointed = serde_json::json!([]),
+            }
+            depot["flows"] = pointed;
+            let event = if clear {
+                "flow_pointer_cleared"
+            } else {
+                "flow_pointer_set"
+            };
+            (serde_json::json!({}), event)
+        }
+        "rm" => {
+            let held = lined.is_some_and(|at| flows[at]["travelling"].as_u64() > Some(0));
+            if held {
+                return Err(format!(
+                    "depot {name}: open beads are in it; close or move them first"
+                ));
+            }
+            state.shot_depots.remove(at.ok_or_else(gone)?);
+            if let Some(at) = lined {
+                flows.remove(at);
+            }
+            (serde_json::json!({"depot": name}), "depot_removed")
+        }
+        _ => return Err(unread()),
+    };
+    if let Some(reply) = state.answers.get_mut("Flows") {
+        reply.body = told.to_string();
+    }
+    let head = state.answers.get_mut("Head").ok_or_else(unread)?;
+    let read: Value = serde_json::from_str(&head.body).map_err(|_| unread())?;
+    let seq = read["result"].as_u64().unwrap_or_default() + 1;
+    head.body = serde_json::json!({ "result": seq }).to_string();
+    let event = serde_json::json!({"seq": seq, "kind": event, "actor": "jo",
+        "at": "2026-10-08T09:30:00Z", "data": {"depot": name}});
+    state.events.push(event.to_string());
+    Ok(answer)
 }
 
 /// Only the shot's local yardr sends this. Publish the changed Line and

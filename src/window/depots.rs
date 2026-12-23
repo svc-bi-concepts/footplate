@@ -87,6 +87,9 @@ pub(crate) struct Depots {
     /// What had the keys before it stood.
     form_back: Option<gpui::FocusHandle>,
     pub(crate) scroll: ScrollHandle,
+    /// A shot's form or question stood already.
+    #[cfg(debug_assertions)]
+    posed: bool,
 }
 
 impl Depots {
@@ -226,6 +229,31 @@ impl Footplate {
                 cx.notify();
             },
         );
+    }
+
+    /// The `yard-depots-add`, `yard-depots-edit` and `yard-depots-remove`
+    /// shots: what a press opens on the page, once, over the depots as read.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shot_depots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
+        if self.depots.posed || self.depots.read.is_none() || !state.starts_with("yard-depots-") {
+            return;
+        }
+        self.depots.posed = true;
+        match state.as_str() {
+            "yard-depots-add" => {
+                self.new_depot(window, cx);
+                let home = self.means.machine.home.clone().unwrap_or_default();
+                let view = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let web = home.join("Projects/web");
+                    let _ = view.update(cx, |this, cx| this.depot_folder_is(&web, cx));
+                });
+            }
+            "yard-depots-edit" => self.edit_depot("footplate", window, cx),
+            "yard-depots-far" => {}
+            _ => self.confirm_remove_depot("footplate", cx),
+        }
     }
 
     /// Runs `work`, a command of yardr, off the window's thread, and `then`
