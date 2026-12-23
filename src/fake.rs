@@ -1610,6 +1610,16 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
     conn.flush()
 }
 
+/// Whether the yard is one of the shots' that a local yardr changes: one with
+/// a line of its own, or with depots.
+fn is_a_shot_s(state: &State) -> bool {
+    #[cfg(all(unix, debug_assertions))]
+    if !state.shot_depots.is_empty() {
+        return true;
+    }
+    state.shot_line.is_some()
+}
+
 /// The yard's answer to one call, plain or sealed: the call recorded
 /// as asked, held where the test holds it, and answered from what the
 /// test stands the yard answering. None where the method is silent:
@@ -1619,7 +1629,7 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     state.asked.push((method.to_string(), args.clone()));
     if !listener
-        && state.shot_line.is_some()
+        && is_a_shot_s(&state)
         && matches!(
             method,
             "ShotGroupAdd" | "ShotGroupSet" | "ShotRouteAdd" | "ShotRouteRm" | "ShotRouteSet"
@@ -1858,7 +1868,7 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
             route
         };
         reply.body = routes.to_string();
-        shot_route_line(state);
+        shot_route_line(state, &route);
         return Some(route);
     }
     let mut group = serde_json::json!({"name":args.last()?,"limit":1,"config":{}});
@@ -1883,10 +1893,12 @@ fn shot_worker(state: &mut State, method: &str, body: &[u8]) -> Option<Value> {
     Some(serde_json::json!({}))
 }
 
-/// The shot's line after its routes changed: each stage of the yardr
-/// depot's line is served by the depot's own route for it, else the yard
-/// default, as the yard reads it, with the group's chain as `Line` gives it.
-fn shot_route_line(state: &mut State) -> Option<()> {
+/// The shot's lines after its route `changed` was made, set or removed: the
+/// stage it names is served, in each depot's line, by the depot's own route,
+/// else the yard default, and by one for the flow's bead type before one for
+/// any, as the yard reads it, with the group's chain as `Line` gives it. Where
+/// `changed` served it and no route does now, nobody serves it.
+fn shot_route_line(state: &mut State, changed: &Value) {
     let rows = |key: &str| {
         state
             .answers
@@ -1896,45 +1908,72 @@ fn shot_route_line(state: &mut State) -> Option<()> {
             .unwrap_or_default()
     };
     let (routes, groups) = (rows("Routes"), rows("Groups"));
-    let reply = state
-        .answers_for
-        .get_mut(&("Line".into(), "depot".into(), "yardr".into()))?;
-    let mut line: Value = serde_json::from_str(&reply.body).ok()?;
-    for flow in line["result"]["flows"].as_array_mut()? {
-        for stage in flow["stages"].as_array_mut().into_iter().flatten() {
-            let of = |depot: Option<&str>| {
-                routes.iter().find(|r| {
-                    r["stage"] == stage["stage"]
-                        && match depot {
-                            Some(depot) => r["depot"] == depot,
-                            None => r["depot"].is_null() || r["depot"] == "",
-                        }
-                })
-            };
-            let Some(route) = of(Some("yardr")).or_else(|| of(None)) else {
-                continue;
-            };
-            let Some(g) = groups.iter().find(|g| g["name"] == route["group"]) else {
-                continue;
-            };
-            let scope = match route["depot"].is_null() {
-                true => "yard-wide",
-                false => "this depot's own",
-            };
-            let mut chain = stage["route"]["chain"][0].clone();
-            if chain["name"] != g["name"] {
-                chain = serde_json::json!({"name": g["name"], "runner": g["runner"],
+    let lines = (state.answers_for.iter_mut())
+        .filter(|((method, by, _), _)| method == "Line" && by == "depot");
+    for ((_, _, depot), reply) in lines {
+        let Ok(mut line) = serde_json::from_str::<Value>(&reply.body) else {
+            continue;
+        };
+        let flows = line["result"]["flows"].as_array_mut();
+        for flow in flows.into_iter().flatten() {
+            route_stages(flow, depot, &routes, &groups, changed);
+        }
+        reply.body = line.to_string();
+    }
+}
+
+/// The stages of one flow of `depot`'s line, for [`shot_route_line`].
+fn route_stages(
+    flow: &mut Value,
+    depot: &str,
+    routes: &[Value],
+    groups: &[Value],
+    changed: &Value,
+) {
+    let kind = flow["type"].as_str().unwrap_or_default().to_string();
+    let unset = |said: &Value| said.as_str().is_none_or(str::is_empty);
+    let stages = flow["stages"].as_array_mut().into_iter().flatten();
+    for stage in stages.filter(|stage| stage["stage"] == changed["stage"]) {
+        let of = |own: bool, typed: bool| {
+            routes.iter().find(|r| {
+                r["stage"] == stage["stage"]
+                    && if own {
+                        r["depot"] == depot
+                    } else {
+                        unset(&r["depot"])
+                    }
+                    && if typed {
+                        r["type"] == *kind
+                    } else {
+                        unset(&r["type"])
+                    }
+            })
+        };
+        let ways = [(true, true), (true, false), (false, true), (false, false)];
+        let Some(route) = ways.into_iter().find_map(|(own, typed)| of(own, typed)) else {
+            if stage["route"]["id"] == changed["id"] {
+                stage["route"] = Value::Null;
+            }
+            continue;
+        };
+        let Some(g) = groups.iter().find(|g| g["name"] == route["group"]) else {
+            continue;
+        };
+        let scope = match route["depot"].is_null() {
+            true => "yard-wide",
+            false => "this depot's own",
+        };
+        let mut chain = stage["route"]["chain"][0].clone();
+        if chain["name"] != g["name"] {
+            chain = serde_json::json!({"name": g["name"], "runner": g["runner"],
                     "members": g["members"].as_array().cloned().unwrap_or_default(),
                     "kind": g["config"]["kind"].as_str().unwrap_or_default(),
                     "model": g["config"]["model"].as_str().unwrap_or_default(),
                     "cmd": g["config"]["cmd"].as_str().unwrap_or_default()});
-            }
-            stage["route"] = serde_json::json!({"id": route["id"], "scope": scope,
-                "chain": [chain], "limit": 1});
         }
+        stage["route"] = serde_json::json!({"id": route["id"], "scope": scope,
+                "chain": [chain], "limit": 1});
     }
-    reply.body = line.to_string();
-    Some(())
 }
 
 /// What a write of the person's leaves in a yard that is [`Yard::live`]: an

@@ -1257,8 +1257,10 @@ flows are the yard's, with the command back that the yard named.
 
 Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
 where a herdr group serves the stage, a person where a manual group does, a
-terminal where a script does. A stage that ends the bead, that no route serves
-or that another yard serves has an empty disc. Under it stand the stage's name
+terminal where a script does, a link where another yard does. A stage that ends
+the bead has a flag, and the backlog a tray. One that nobody works has a dashed
+edge and a person with a plus: press it, and the panel's **Type** and **Who
+works it** fill it. Under it stand the stage's name
 and who works it: the group's name, a script's command in the code face, a
 manual group's members, each cut to the step. A press on a disc picks it, and
 its panel opens under the track; a press on the one picked lets it go.
@@ -1521,7 +1523,8 @@ flow. What you had begun in the track or its panel is there again then. A form
 you have begun waits while you look at another place.
 
 **Bead type** says whose line it is. Left at `Any type` the new line takes over
-from the depot's own, which the form names. With a type in it, such as
+from the depot's own, which the form names; where the depot has lines for some
+types alone, it is for the beads that follow none. With a type in it, such as
 `design`, the beads of that type alone follow the new line, and the others stay
 where they are: so a depot gets a second line beside its first.
 

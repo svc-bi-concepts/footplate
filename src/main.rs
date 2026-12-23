@@ -162,7 +162,12 @@ fn attach_parent_console() {}
 // `IconName` outside them compiles and draws nothing. The whole catalog
 // (`AllAssets`) is 1,830 files for these few. A test walks the sources for
 // every `IconName::` and fails on one that loads nothing.
-gpui_kit::assets::icon_assets!(ExtraIcons, [AudioLines, Paperclip, Scan, ZoomIn, ZoomOut]);
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [
+        AudioLines, Flag, Link, Paperclip, Scan, UserPlus, ZoomIn, ZoomOut
+    ]
+);
 
 /// What the application loads its assets from: footplate's extra icons,
 /// then the kit's own.

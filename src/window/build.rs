@@ -26,7 +26,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
     list::ListItem,
@@ -84,6 +84,28 @@ pub(crate) use worker::WorkerEdit;
 
 /// A glyph's size in a disc, as the kit draws it.
 const GLYPH: f32 = 18.;
+
+/// The stage where beads wait until they are asked for, by its name, which the
+/// yard gives it.
+const BACKLOG: &str = "backlog";
+
+/// The glyph of a stage that no group of this yard works, by the word of
+/// [`model::line_who`]: a flag where the bead's way ends, a link where another
+/// yard serves it, a tray for the backlog, where beads wait and nobody is
+/// missed, and a person to add anywhere else.
+fn unworked_icon(who: &str, stage: &str) -> IconName {
+    match (who, stage) {
+        ("end", _) => IconName::Flag,
+        ("peer", _) => IconName::Link,
+        (_, BACKLOG) => IconName::Inbox,
+        _ => IconName::UserPlus,
+    }
+}
+
+/// Whether beads would come to `stage` and find nobody.
+fn seat_free(stage: &LineStage) -> bool {
+    model::line_who(stage) == "nobody" && stage.stage != BACKLOG
+}
 
 /// How far above the track's centre the words of an exit stand, and how far
 /// below the disc's foot the stage's name does, in pixels, as drawn.
@@ -1275,12 +1297,16 @@ impl Footplate {
             true => palette.text_accent,
             false => palette.faint,
         };
-        let glyph: Option<AnyElement> = match model::line_who(stage) {
-            "agents" => Some(bot_glyph(GLYPH, tint).into_any_element()),
-            "script" => Some(terminal_glyph_at(GLYPH, tint).into_any_element()),
-            "people" => Some(person_glyph(GLYPH, tint).into_any_element()),
-            _ => None,
+        let glyph: AnyElement = match model::line_who(stage) {
+            "agents" => bot_glyph(GLYPH, tint).into_any_element(),
+            "script" => terminal_glyph_at(GLYPH, tint).into_any_element(),
+            "people" => person_glyph(GLYPH, tint).into_any_element(),
+            unworked => Icon::new(unworked_icon(unworked, &stage.stage))
+                .size(px(GLYPH))
+                .text_color(tint)
+                .into_any_element(),
         };
+        let free = seat_free(stage);
         let who_selector = format!("build who {name}");
         let mut who_words = div()
             .debug_selector({
@@ -1319,7 +1345,9 @@ impl Footplate {
             .bg(ground)
             .when(!picked, |el| el.border_1().border_color(palette.strong))
             .when(picked, |el| el.border_2().border_color(palette.accent))
-            .children(glyph)
+            // An empty seat, until someone is picked for it.
+            .when(free, |el| el.border_dashed())
+            .child(glyph)
             .hover(|style| style.bg(veiled(palette.hover, ground)))
             .active(|style| style.bg(veiled(palette.pressed, ground)))
             .on_click(cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)));
@@ -2910,5 +2938,30 @@ fn paint_track(
         if let Ok(path) = head.build() {
             window.paint_path(path, curve);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No disc of the track is blank: where no group of the yard works a
+    /// stage it says why, and one that misses somebody asks for them.
+    #[test]
+    fn a_stage_nobody_works_says_so_in_its_disc() {
+        let stage = |name: &str, terminal| LineStage {
+            stage: name.into(),
+            terminal,
+            ..Default::default()
+        };
+        for (of, icon, free) in [
+            (stage("backlog", false), IconName::Inbox, false),
+            (stage("review", false), IconName::UserPlus, true),
+            (stage("merged", true), IconName::Flag, false),
+        ] {
+            let told = unworked_icon(model::line_who(&of), &of.stage);
+            assert_eq!((told, seat_free(&of)), (icon, free), "{}", of.stage);
+        }
+        assert_eq!(unworked_icon("peer", "review"), IconName::Link);
     }
 }

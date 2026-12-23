@@ -599,7 +599,8 @@ and the flow as two pickers. At a large text the row grows with them, and
 where the views leave the depot's too little room it is narrower, its name cut
 and its chevrons kept. A second row says what the flow has (`5 stages · 5
 groups`). A stage is a disc 44 across, on `raised` with a 1px `strong` edge,
-its glyph 18 in the faint text, and under it the stage's name in the title
+its glyph 18 in the faint text (never none: one that nobody works has a dashed
+edge and `user-plus`), and under it the stage's name in the title
 role, semibold, and who works it in the body role (a script's command in the
 code role), each truncated by gpui's `truncate()` to the step's width. A "+"
 is a disc of 28 (`BUILD_PLUS`) with a 1px `line` edge on the window's ground,

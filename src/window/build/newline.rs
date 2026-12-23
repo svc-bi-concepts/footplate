@@ -828,15 +828,21 @@ pub(crate) fn flowless(depot: &FlowDepot) -> bool {
 }
 
 /// What the new line takes over from: for the beads of the type `kind` alone,
-/// where one is typed, what the depot's others go on with.
+/// where one is typed, what the depot's others go on with. A depot may have
+/// lines for some types and none of its own: then a new one of its own is for
+/// the beads of the other types.
 fn follows_now(depot: Option<&FlowDepot>, name: &str, kind: &str) -> String {
     let of = |kind: &str| {
         let mut flows = depot.into_iter().flat_map(|depot| &depot.flows);
         flows.find(|flow| flow.flow_type == kind)
     };
+    let typed = depot.is_some_and(|depot| !depot.flows.is_empty());
     match (kind.is_empty(), of(kind), of("")) {
         (true, Some(flow), _) => {
             format!("Takes over from {}, which {name} follows now.", flow.name)
+        }
+        (true, None, _) if typed => {
+            format!("For {name}’s beads that follow no flow now. Its other lines stay as they are.")
         }
         (true, None, _) => format!("{name} follows no flow now."),
         (false, Some(flow), _) => format!(
@@ -848,6 +854,9 @@ fn follows_now(depot: Option<&FlowDepot>, name: &str, kind: &str) -> String {
                 "For {name}’s {kind} beads. The others stay on {}.",
                 own.name
             )
+        }
+        (false, None, None) if typed => {
+            format!("For {name}’s {kind} beads. Its other lines stay as they are.")
         }
         (false, None, None) => {
             format!("For {name}’s {kind} beads. The others follow no flow.")
@@ -892,5 +901,54 @@ impl Footplate {
                 String::new(),
             ))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The form says what a new line is for: a depot with lines for some types
+    /// alone has beads that follow none, and is not one with no flow.
+    #[test]
+    fn a_new_line_says_whose_beads_it_takes() {
+        let depot = |flows| -> FlowDepot {
+            serde_json::from_value(json!({"name": "web", "flows": flows})).unwrap()
+        };
+        let own = depot(json!([{"name": "default"}, {"name": "art", "type": "design"}]));
+        let typed = depot(json!([{"name": "art", "type": "design"}]));
+        let none = depot(json!([]));
+        for (depot, kind, says) in [
+            (&own, "", "Takes over from default, which web follows now."),
+            (
+                &own,
+                "design",
+                "Takes over from art, which web’s design beads follow now.",
+            ),
+            (
+                &own,
+                "chore",
+                "For web’s chore beads. The others stay on default.",
+            ),
+            (
+                &typed,
+                "",
+                "For web’s beads that follow no flow now. Its other lines stay as they are.",
+            ),
+            (
+                &typed,
+                "chore",
+                "For web’s chore beads. Its other lines stay as they are.",
+            ),
+            (&none, "", "web follows no flow now."),
+            (
+                &none,
+                "chore",
+                "For web’s chore beads. The others follow no flow.",
+            ),
+        ] {
+            assert_eq!(follows_now(Some(depot), "web", kind), says);
+        }
     }
 }

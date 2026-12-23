@@ -8290,6 +8290,22 @@ mod tests {
                             (line.flows[0].flow_type.as_str(), line.flows[0].stages.len()),
                             ("design", 3)
                         );
+                        // Who works its stage is who the depot's own route
+                        // names, until that is gone.
+                        let works = || {
+                            let line = yard.client().line("web").unwrap();
+                            crate::model::build_who(&line.flows[0].stages[1]).0
+                        };
+                        assert_eq!(works(), "nobody");
+                        yard.answer("Routes", r#"{"result": []}"#);
+                        yard.answer(
+                            "Groups",
+                            r#"{"result": [{"name": "builders", "runner": "herdr", "config": {}}]}"#,
+                        );
+                        let route = yardr.add_route("new", "web", "builders").unwrap();
+                        assert_eq!(works(), "builders");
+                        yardr.remove_route(&route).unwrap();
+                        assert_eq!(works(), "nobody");
                         let copied = yardr.store_flow("sketch").unwrap().0;
                         assert!(copied.contains("transitions"), "{copied}");
                         assert!(yardr.remove_flow("sketch").is_err());
